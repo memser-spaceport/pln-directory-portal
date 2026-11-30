@@ -4,17 +4,40 @@ import { LogService } from '../../shared/log.service';
 import { PrismaService } from '../../shared/prisma.service';
 import { tool, CoreTool } from 'ai';
 import { z } from 'zod';
+import { AccessControlV2Service } from '../../access-control-v2/services/access-control-v2.service';
+import {
+  canViewMemberContactField,
+  ContactViewer,
+  MemberContactField,
+  resolveContactViewer,
+  visibleContactSearchConditions,
+} from '../../members/member-contact-visibility';
+import { HuskyAuthContext } from './husky-auth-context';
+
+/** Social handles the tool lists, in order. Email is never listed. */
+const SOCIAL_LINK_FIELDS: ReadonlyArray<[MemberContactField, string]> = [
+  ['githubHandler', 'GitHub'],
+  ['discordHandler', 'Discord'],
+  ['twitterHandler', 'Twitter'],
+  ['linkedinHandler', 'LinkedIn'],
+  ['blueskyHandler', 'Bluesky'],
+  ['telegramHandler', 'Telegram'],
+];
 
 @Injectable()
 export class MembersTool {
-  constructor(private logger: LogService, private prisma: PrismaService) {}
+  constructor(
+    private logger: LogService,
+    private prisma: PrismaService,
+    private accessControl: AccessControlV2Service
+  ) {}
 
-  getTool(isLoggedIn: boolean): CoreTool {
+  getTool(auth: HuskyAuthContext): CoreTool {
     return tool({
       description:
         'Search for members with detailed information including teams, projects, asks, experiences, and interactions',
       parameters: z.object({
-        search: z.string().describe('Search term to look for in member name, email, bio, or other details').optional(),
+        search: z.string().describe('Search term to look for in member name or bio').optional(),
         isVerified: z.boolean().describe('Filter by verified status').optional(),
         isFeatured: z.boolean().describe('Filter by featured status').optional(),
         openToWork: z.boolean().describe('Filter by open to work status').optional(),
@@ -24,7 +47,7 @@ export class MembersTool {
           .describe('Sort members by name, creation date, or PLN start date')
           .optional(),
       }),
-      execute: (args) => this.execute(args, isLoggedIn),
+      execute: (args) => this.execute(args, auth),
     });
   }
 
@@ -37,23 +60,24 @@ export class MembersTool {
       plnFriend?: boolean;
       orderBy?: 'name' | 'date' | 'plnStartDate';
     },
-    isLoggedIn: boolean
+    auth: HuskyAuthContext
   ) {
     this.logger.info(`Getting members for args: ${JSON.stringify(args)}`);
+    const { isLoggedIn } = auth;
+    // LAB-3477: contacts follow the member page rule for this viewer (member-contact-visibility.ts).
+    const viewer: ContactViewer = await resolveContactViewer(
+      this.accessControl,
+      isLoggedIn ? auth.memberUid : undefined
+    );
 
     const where: Prisma.MemberWhereInput = {};
 
     if (args.search) {
+      // Email and handles match only where this viewer could see them, so a search cannot probe hidden contacts.
       where.OR = [
         { name: { contains: args.search, mode: 'insensitive' } },
-        { email: { contains: args.search, mode: 'insensitive' } },
         { bio: { contains: args.search, mode: 'insensitive' } },
-        { githubHandler: { contains: args.search, mode: 'insensitive' } },
-        { discordHandler: { contains: args.search, mode: 'insensitive' } },
-        { twitterHandler: { contains: args.search, mode: 'insensitive' } },
-        { linkedinHandler: { contains: args.search, mode: 'insensitive' } },
-        { blueskyHandler: { contains: args.search, mode: 'insensitive' } },
-        { telegramHandler: { contains: args.search, mode: 'insensitive' } },
+        ...visibleContactSearchConditions(args.search, viewer),
       ];
     }
 
@@ -106,14 +130,9 @@ export class MembersTool {
 
     return members
       .map((member) => {
-        const socialLinks = [
-          member.githubHandler ? `GitHub: ${member.githubHandler}` : null,
-          member.discordHandler ? `Discord: ${member.discordHandler}` : null,
-          member.twitterHandler ? `Twitter: ${member.twitterHandler}` : null,
-          member.linkedinHandler ? `LinkedIn: ${member.linkedinHandler}` : null,
-          member.blueskyHandler ? `Bluesky: ${member.blueskyHandler}` : null,
-          member.telegramHandler ? `Telegram: ${member.telegramHandler}` : null,
-        ]
+        const socialLinks = SOCIAL_LINK_FIELDS.map(([field, label]) =>
+          member[field] && canViewMemberContactField(member, field, viewer) ? `${label}: ${member[field]}` : null
+        )
           .filter(Boolean)
           .join('\n');
 
@@ -162,7 +181,7 @@ export class MembersTool {
                 Open to Work: ${member.openToWork ? 'Yes' : 'No'}
                 Skills: ${member.skills.map((s) => s.title).join(', ')}
                 Teams: ${teams || 'None'}
-                ${isLoggedIn ? `Social Links: ${socialLinks}` : ''}
+                ${isLoggedIn ? `Social Links: ${socialLinks || 'None'}` : ''}
                 ${isLoggedIn ? `Projects: ${projects || 'None'}` : ''}
                 ${isLoggedIn ? `Asks: ${asks || 'None'}` : ''}
                 ${isLoggedIn ? `Interactions: ${interactions || 'None'}` : ''}
