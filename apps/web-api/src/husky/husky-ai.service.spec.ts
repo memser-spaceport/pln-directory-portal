@@ -122,6 +122,17 @@ function structuredStream(parts: string[], object: Promise<unknown> = Promise.re
   return { textStream: chunks(parts), object };
 }
 
+// LAB-3475: `directorySitePrompt` reads WEB_UI_BASE_URL, and Nx loads the root .env, so every test starts without it
+// and sets it only where it checks the directory line.
+const ORIGINAL_WEB_UI_BASE_URL = process.env.WEB_UI_BASE_URL;
+beforeEach(() => {
+  delete process.env.WEB_UI_BASE_URL;
+});
+afterAll(() => {
+  if (ORIGINAL_WEB_UI_BASE_URL === undefined) delete process.env.WEB_UI_BASE_URL;
+  else process.env.WEB_UI_BASE_URL = ORIGINAL_WEB_UI_BASE_URL;
+});
+
 describe('encodeJsonStringFragment', () => {
   it('escapes everything a JSON string literal cannot hold raw', () => {
     const raw = 'say "hi"\\path\nnew line\ttab \u0001 end';

@@ -4,6 +4,17 @@ import {
   HUSKY_CONTEXTUAL_TOOLS_SYSTEM_PROMPT,
 } from './ai-prompts';
 
+// LAB-3475: `directorySitePrompt` reads WEB_UI_BASE_URL, and Nx loads the root .env, so every test starts without it
+// and sets it only where it checks the directory line.
+const ORIGINAL_WEB_UI_BASE_URL = process.env.WEB_UI_BASE_URL;
+beforeEach(() => {
+  delete process.env.WEB_UI_BASE_URL;
+});
+afterAll(() => {
+  if (ORIGINAL_WEB_UI_BASE_URL === undefined) delete process.env.WEB_UI_BASE_URL;
+  else process.env.WEB_UI_BASE_URL = ORIGINAL_WEB_UI_BASE_URL;
+});
+
 describe('HUSKY_CONTEXTUAL_TOOLS_SYSTEM_PROMPT classification', () => {
   it('treats intent modifiers as ranking intent and ranks by core signals', () => {
     expect(HUSKY_CONTEXTUAL_TOOLS_SYSTEM_PROMPT).toContain('are ranking intent');
