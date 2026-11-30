@@ -67,6 +67,7 @@ import { TeamPitchesModule } from './team-pitches/team-pitches.module';
 import { SpvSpotlightsModule } from './spv-spotlights/spv-spotlights.module';
 import { ContactSupportModule } from './contact-support/contact-support.module';
 import { IntroRequestsModule } from './intro-requests/intro-requests.module';
+import { TimeRequestsModule } from './time-requests/time-requests.module';
 import { PushNotificationsModule } from './push-notifications/push-notifications.module';
 import { WebSocketModule } from './websocket/websocket.module';
 import { TeamEnrichmentModule } from './team-enrichment/team-enrichment.module';
@@ -184,6 +185,7 @@ import { MemberInvitesModule } from './member-invites/member-invites.module';
     SpvSpotlightsModule,
     ContactSupportModule,
     IntroRequestsModule,
+    TimeRequestsModule,
     PushNotificationsModule,
     WebSocketModule,
     TeamEnrichmentModule,

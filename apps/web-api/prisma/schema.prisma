@@ -222,6 +222,8 @@ model Member {
   subscriptions                      MemberSubscription[]
   closedAsks                         Ask[]
   introRequests                      IntroRequest[]
+  sentTimeRequests                   TimeRequest[]                     @relation("TimeRequestRequester")
+  receivedTimeRequests               TimeRequest[]                     @relation("TimeRequestTarget")
   experiences                        MemberExperience[]
   linkedInDetails                    Json?
   recommendationRunsAsTarget         RecommendationRun[]
@@ -1828,6 +1830,19 @@ model IntroRequest {
   @@index([telegramMessageId, createdAt])
 }
 
+model TimeRequest {
+  id              Int      @id @default(autoincrement())
+  uid             String   @unique @default(cuid())
+  requester       Member   @relation("TimeRequestRequester", fields: [requesterUid], references: [uid])
+  requesterUid    String
+  targetMember    Member   @relation("TimeRequestTarget", fields: [targetMemberUid], references: [uid])
+  targetMemberUid String
+  message         String
+  createdAt       DateTime @default(now())
+
+  @@index([targetMemberUid, createdAt])
+}
+
 // Push Notification Categories - for real-time WebSocket notifications
 enum PushNotificationCategory {
   // Demo Day engagement
@@ -1866,6 +1881,9 @@ enum PushNotificationCategory {
   // Kept generic (not AI_APP_DEPLOY) so future non-deploy AI Apps notifications
   // can reuse it, distinguished by metadata.trigger.
   AI_APP
+
+  // "Request time" on a member profile with no office-hours link (LAB-3400); target member only.
+  OFFICE_HOURS_REQUEST
 }
 
 // Push notifications for WebSocket delivery
