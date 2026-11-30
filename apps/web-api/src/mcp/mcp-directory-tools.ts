@@ -15,6 +15,7 @@ import {
   formatTeamForViewer,
 } from './mcp-directory-viewer';
 import { McpToolDef } from './mcp-tools';
+import { contactViewerFromPermissions } from '../members/member-contact-visibility';
 
 const DIRECTORY_SEARCH_LIMIT_MAX = 50;
 const DIRECTORY_SEARCH_LIMIT_DEFAULT = 20;
@@ -65,14 +66,18 @@ export function directoryTools(
     {
       name: 'get_member',
       description:
-        'Fetch one Directory member by uid with the full profile, same as the Directory member page for the connected member. Search first with search_members to get a uid.',
+        'Fetch one Directory member by uid with the full profile, same as the Directory member page for the connected member: contact details the member hides, or that the connected member may not see, are null. Search first with search_members to get a uid.',
       visibility: 'always',
       inputSchema: getByUidInputSchema('Member uid from search_members'),
       execute: async (ctx, args = {}) => {
         const uid = stringArg(args.uid) ?? '';
         const member = await members.findOne(uid, {});
         const canSeeJobSearchStatus = await canViewJobSearchStatus(members, ctx, member.uid);
-        return formatMemberForViewer(member as unknown as Record<string, unknown>, canSeeJobSearchStatus);
+        return formatMemberForViewer(
+          member as unknown as Record<string, unknown>,
+          canSeeJobSearchStatus,
+          contactViewerFromPermissions(ctx.memberUid, ctx.permissions)
+        );
       },
     },
     {

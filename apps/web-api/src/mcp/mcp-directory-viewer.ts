@@ -1,6 +1,7 @@
 import { MembersService } from '../members/members.service';
 import { sanitizeMemberContactsForViewer } from '../members/member-contact-sanitizer';
 import { presentJobSearchStatusForViewer } from '../members/job-search-status';
+import { ContactViewer, hideMemberContactsForViewer } from '../members/member-contact-visibility';
 import { McpActorContext } from './mcp-tools';
 
 type Row = Record<string, unknown>;
@@ -56,8 +57,12 @@ export function compactEventRow(event: Row): Row {
   };
 }
 
-export function formatMemberForViewer(member: Row, canSeeJobSearchStatus: boolean): Row {
-  const sanitized = sanitizeMemberContactsForViewer({ ...member }, true);
+/**
+ * The member as the Directory member page shows it to this viewer: contact fields follow the member's privacy
+ * settings and the viewer's `member.contacts.read` (LAB-3477, member-contact-visibility.ts).
+ */
+export function formatMemberForViewer(member: Row, canSeeJobSearchStatus: boolean, viewer: ContactViewer): Row {
+  const sanitized = hideMemberContactsForViewer(sanitizeMemberContactsForViewer({ ...member }, true), viewer);
   return presentJobSearchStatusForViewer(sanitized, canSeeJobSearchStatus);
 }
 
