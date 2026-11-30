@@ -158,7 +158,13 @@ describe('directoryTools get_member contact visibility (LAB-3477)', () => {
     twitterHandler: 'other-tw',
     linkedinHandler: 'other-li',
     linkedinProfile: { linkedinHandler: 'other-li' },
-    preferences: { showEmail: false, showGithubHandle: false, showTelegram: false, showLinkedin: false },
+    preferences: {
+      showEmail: false,
+      showGithubHandle: false,
+      showTelegram: false,
+      showLinkedin: false,
+      showTwitter: true,
+    },
   };
   const withPermissions = (memberUid: string, permissions: string[]) => ({
     ...ctxFor(memberUid),
@@ -181,6 +187,16 @@ describe('directoryTools get_member contact visibility (LAB-3477)', () => {
       linkedinProfile: null,
       twitterHandler: 'other-tw',
     });
+  });
+
+  it('nulls every contact when the saved settings have no show* keys, as the member page does', async () => {
+    (members.findOne as jest.Mock).mockResolvedValue({ ...target, preferences: { showForumBanner: false } });
+
+    const result = await tool(catalog, 'get_member').execute(withPermissions('actor-1', ['member.contacts.read']), {
+      uid: 'other-member',
+    });
+
+    expect(result).toMatchObject({ email: null, githubHandler: null, twitterHandler: null, linkedinHandler: null });
   });
 
   it('returns no contacts to a member without member.contacts.read', async () => {
