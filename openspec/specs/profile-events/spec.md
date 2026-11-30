@@ -8,7 +8,7 @@ Which IRL events show on a member profile and on a team profile, who may see the
 
 ### Requirement: A member's events are listed in two groups
 
-The system SHALL serve `GET /v1/members/:uid/events` with an optional user token, without caching. It SHALL return `{ upcoming, past }`, each `{ page, limit, total, items }`, built only from the member's event-level guest rows on non-deleted events. An event is upcoming while its `endDate` is after now and past otherwise. Upcoming items SHALL be ordered soonest first; past items newest first. Unknown members SHALL return 404.
+The system SHALL serve `GET /v1/members/:uid/events` with an optional user token, without caching. It SHALL return `{ upcoming, past }`, each `{ page, limit, total, items }`, built only from the member's event-level guest rows on approved, non-deleted events. An event is upcoming while its `endDate` is after now and past otherwise. Upcoming items SHALL be ordered soonest first; past items newest first. Unknown members SHALL return 404.
 
 #### Scenario: A member with upcoming and past events
 
@@ -31,7 +31,7 @@ The system SHALL serve `GET /v1/members/:uid/events` with an optional user token
 ### Requirement: Member event items describe the card
 
 Each member event item SHALL include:
-- the event: `uid`, `name`, `type`, `startDate`, `endDate`, `logo`
+- the event: `uid`, `name`, `type`, `accessOption`, `startDate`, `endDate`, `logo`
 - `locationUid`, `location` (the gathering name) and `city` (the gathering name up to its first comma, or null)
 - the member's `roles` (`Host`, `Speaker`, `Sponsor`; empty for plain attendance)
 - `showOnProfile`
@@ -46,7 +46,7 @@ Each member event item SHALL include:
 
 ### Requirement: Profile event attendance counts like the event drawer
 
-On member and team event items, `goingCount` and `faces` SHALL follow `GET /v1/irl/events/:uid`: distinct members going, REJECTED members left out, and the newest three as faces. A signed-out viewer of an `INVITE_ONLY` event SHALL get count 0 and no faces.
+On member and team event items, `goingCount` and `faces` SHALL follow `GET /v1/irl/events/:uid`: distinct members going, REJECTED members left out, and the newest three as faces. A signed-out viewer of an `INVITE_ONLY` event, or of an event with `accessOption` `INVITE`, SHALL get count 0 and no faces.
 
 #### Scenario: A rejected member is not counted
 
