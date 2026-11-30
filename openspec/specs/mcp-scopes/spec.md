@@ -7,7 +7,7 @@ MCP agents reach LabOS only through a reviewed allowlist. Every tool belongs to 
 ## Requirements
 
 ### Requirement: Every MCP tool belongs to one scope
-The MCP server SHALL define, in one code registry, each scope (key, label, priority order, default admin maximum level) and, for each tool, its scope and level (`read` or `write`). `whoami` SHALL be the only tool outside the registry's scopes, and it SHALL always be listed. A tool not in the registry SHALL NOT be listed or callable. Member RBAC visibility (investor DB, forum read, forum write) SHALL still apply on top of scopes.
+The MCP server SHALL define, in one code registry, each scope (key, label, priority order, default admin maximum level) and, for each tool, its scope and level (`read` or `write`). `whoami` SHALL be the only tool outside the registry's scopes, and it SHALL always be listed. A tool not in the registry SHALL NOT be listed or callable. Member RBAC visibility (investor DB, forum read, forum write, directory admin) SHALL still apply on top of scopes.
 
 #### Scenario: Unregistered tool is never exposed
 - **WHEN** a tool definition exists in code but has no registry entry
