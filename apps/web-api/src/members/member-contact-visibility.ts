@@ -11,8 +11,10 @@ import type { AccessControlV2Service } from '../access-control-v2/services/acces
  * - a viewer without `member.contacts.read` sees none (the page blurs the panel; L0/L1 and Job Aspirants lack it,
  *   which is also the rule the global search email lookup uses);
  * - a directory admin (`directory.admin.full`) sees every field, as the page skips the privacy settings for admins;
- * - anyone else sees a field unless the member's privacy settings turn it off (`preferences.show* === false`);
- *   a member with no saved settings shows everything, like the page's default settings.
+ * - anyone else sees a field only when the member's saved settings turn it on (`preferences.show*` truthy), as the
+ *   page's `hidePreferences` does. A missing key hides the field: other features save `preferences` with only their
+ *   own keys (e.g. `{ showForumBanner: false }`), and the page then hides every contact (LAB-3477 retest);
+ * - a member with no saved settings (`preferences` null) shows everything, like the page's default settings.
  */
 export const MEMBER_CONTACT_PREFERENCE_KEYS = {
   email: 'showEmail',
@@ -86,7 +88,7 @@ export function canViewMemberContactField(
   const preferences = member.preferences;
   if (preferences === null || preferences === undefined) return true;
   if (typeof preferences !== 'object' || Array.isArray(preferences)) return false;
-  return (preferences as Record<string, unknown>)[MEMBER_CONTACT_PREFERENCE_KEYS[field]] !== false;
+  return Boolean((preferences as Record<string, unknown>)[MEMBER_CONTACT_PREFERENCE_KEYS[field]]);
 }
 
 /**
