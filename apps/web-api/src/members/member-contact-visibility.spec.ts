@@ -57,17 +57,42 @@ describe('member contact visibility (LAB-3477)', () => {
     expect(out.name).toBe('Target');
   });
 
-  it('keeps the fields the member shows, and treats a missing setting or no settings as shown', () => {
-    const out: any = hideMemberContactsForViewer(member({ showTelegram: false, showGithubHandle: true }), peer);
+  it('keeps only the fields the member turned on, and treats no settings at all as shown', () => {
+    const out: any = hideMemberContactsForViewer(
+      member({ showTelegram: false, showGithubHandle: true, showLinkedin: true }),
+      peer
+    );
     expect(out.telegramHandler).toBeNull();
     expect(out.telegramUid).toBeNull();
     expect(out.githubHandler).toBe('gh-hidden');
-    expect(out.twitterHandler).toBe('tw-hidden');
     expect(out.linkedinProfile).toEqual(contacts.linkedinProfile);
+    // A missing key hides the field, as on the member page (hidePreferences).
+    expect(out.twitterHandler).toBeNull();
+    expect(out.email).toBeNull();
 
     const noSettings: any = hideMemberContactsForViewer(member(null), peer);
     expect(noSettings.email).toBe('hidden@example.com');
     expect(noSettings.blueskyHandler).toBe('bs-hidden');
+  });
+
+  /* LAB-3477 retest: the forum banner (and other features) saved `preferences` with only their own key. The member
+     page then hides every contact, so the agent must too. */
+  it('hides every contact when the saved settings have no show* keys', () => {
+    const out: any = hideMemberContactsForViewer(member({ showForumBanner: false }), peer);
+    for (const field of [
+      'email',
+      'githubHandler',
+      'discordHandler',
+      'twitterHandler',
+      'linkedinHandler',
+      'blueskyHandler',
+    ]) {
+      expect(out[field]).toBeNull();
+    }
+    expect(out.telegramUid).toBeNull();
+    expect(out.linkedinProfile).toBeNull();
+    expect(canViewMemberContactField(member({}), 'discordHandler', peer)).toBe(false);
+    expect(canViewMemberContactField(member({ showDiscord: null }), 'discordHandler', peer)).toBe(false);
   });
 
   it('shows no contacts to a viewer without member.contacts.read, even when the member shows them all', () => {
