@@ -1,4 +1,8 @@
-import { HUSKY_CONTEXTUAL_TOOLS_CONTINUATION_PROMPT, HUSKY_CONTEXTUAL_TOOLS_SYSTEM_PROMPT } from './ai-prompts';
+import {
+  directorySitePrompt,
+  HUSKY_CONTEXTUAL_TOOLS_CONTINUATION_PROMPT,
+  HUSKY_CONTEXTUAL_TOOLS_SYSTEM_PROMPT,
+} from './ai-prompts';
 
 describe('HUSKY_CONTEXTUAL_TOOLS_SYSTEM_PROMPT classification', () => {
   it('treats intent modifiers as ranking intent and ranks by core signals', () => {
@@ -37,5 +41,27 @@ describe('HUSKY_CONTEXTUAL_TOOLS_SYSTEM_PROMPT web search', () => {
 
   it('gives the continuation prompt the same labeling rule', () => {
     expect(HUSKY_CONTEXTUAL_TOOLS_CONTINUATION_PROMPT).toContain('label the web facts clearly as web information');
+  });
+});
+
+describe('directorySitePrompt (LAB-3475)', () => {
+  it('names the configured directory URL and retires the old host', () => {
+    const line = directorySitePrompt('https://os.pl.xyz/');
+    expect(line).toContain('The Protocol Labs Directory is at https://os.pl.xyz.');
+    expect(line).toContain('write any full link to a directory page with https://os.pl.xyz');
+    expect(line).toContain('directory.plnetwork.io is retired');
+    expect(line).not.toContain('https://os.pl.xyz/.');
+  });
+
+  it('uses whatever host the env configures', () => {
+    expect(directorySitePrompt('https://directory-lab-3272.os.pl.xyz')).toContain(
+      'is at https://directory-lab-3272.os.pl.xyz.'
+    );
+  });
+
+  it('adds nothing without an http(s) web app URL', () => {
+    expect(directorySitePrompt(undefined)).toBe('');
+    expect(directorySitePrompt('')).toBe('');
+    expect(directorySitePrompt('os.pl.xyz')).toBe('');
   });
 });
