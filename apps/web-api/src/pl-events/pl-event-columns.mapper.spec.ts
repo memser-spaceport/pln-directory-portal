@@ -54,6 +54,22 @@ describe('mapEventColumns', () => {
     ).toEqual(empty);
   });
 
+  it('stores no position when the events service sends 0,0, and keeps a real 0 on one axis (LAB-3446)', () => {
+    expect(mapEventColumns({ address_info: { latitude: 0, longitude: 0 } })).toMatchObject({
+      latitude: null,
+      longitude: null,
+    });
+    expect(mapEventColumns({ address_info: { address: 'Somewhere', latitude: '0', longitude: '0.0' } })).toMatchObject({
+      venueAddress: 'Somewhere',
+      latitude: null,
+      longitude: null,
+    });
+    expect(mapEventColumns({ address_info: { latitude: 0, longitude: 32.58 } })).toMatchObject({
+      latitude: 0,
+      longitude: 32.58,
+    });
+  });
+
   it('normalizes format, access and tags', () => {
     expect(toEventFormat('hybrid')).toBe('HYBRID');
     expect(toEventFormat('In Person')).toBe('IN_PERSON');

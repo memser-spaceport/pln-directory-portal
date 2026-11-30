@@ -365,6 +365,20 @@ describe('PLEventsService.listPLEvents', () => {
     });
   });
 
+  it('reads a venue stored at 0,0 as no position, and keeps a real 0 on one axis (LAB-3446)', async () => {
+    const result = await list({
+      pLEvent: [
+        event('sea', { latitude: 0, longitude: 0 }),
+        event('sea-with-address', { venueAddress: 'Lake Nona, Orlando, FL', latitude: 0, longitude: 0 }),
+        event('equator', { latitude: 0, longitude: 32.58 }),
+      ],
+    });
+    const venues = Object.fromEntries(result.items.map((item) => [item.uid, item.venue]));
+    expect(venues['sea']).toBeNull();
+    expect(venues['sea-with-address']).toEqual({ address: 'Lake Nona, Orlando, FL', latitude: null, longitude: null });
+    expect(venues['equator']).toEqual({ address: null, latitude: 0, longitude: 32.58 });
+  });
+
   it('takes the country from the gathering name when the gathering has no country', async () => {
     const result = await list({ pLEvent: [event('denver', { locationUid: 'loc-denver' })] });
     expect(result.items[0].gathering).toEqual({ uid: 'loc-denver', city: 'Denver', country: 'United States' });
