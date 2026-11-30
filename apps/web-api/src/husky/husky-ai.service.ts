@@ -11,6 +11,7 @@ import {
   HUSKY_CONTEXTUAL_TOOLS_SYSTEM_PROMPT,
   HUSKY_CONTEXTUAL_TOOLS_STRUCTURED_PROMPT,
   HUSKY_CONTEXTUAL_TOOLS_CONTINUATION_PROMPT,
+  directorySitePrompt,
 } from '../utils/ai-prompts';
 import Handlebars from 'handlebars';
 import { PrismaService } from '../shared/prisma.service';
@@ -1357,7 +1358,11 @@ function turnSummary(toolNames: string[], payload: HuskyStoredContext): Contextu
   return { toolNames, sources: payload.sources ?? [], sourceRefs: payload.sourceRefs ?? [] };
 }
 
-/** LAB-3367 k7: the shared system prompt, then the caller's answer instructions. With none, the prompt is unchanged. */
+/**
+ * LAB-3367 k7: the shared system prompt, the directory's current URL (LAB-3475, empty without `WEB_UI_BASE_URL`), then
+ * the caller's answer instructions. With none of the last two, the prompt is unchanged.
+ */
 function withAnswerInstructions(system: string, answerInstructions: string): string {
-  return answerInstructions ? `${system}\n\n${answerInstructions}` : system;
+  const withSite = `${system}${directorySitePrompt()}`;
+  return answerInstructions ? `${withSite}\n\n${answerInstructions}` : withSite;
 }

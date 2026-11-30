@@ -458,6 +458,20 @@ You are an AI assistant of Protocol Labs Directory that answers questions based 
 
 ${HUSKY_CONTENT_GUIDELINES}`;
 
+/**
+ * LAB-3475: the directory's current public URL for the answer and continuation calls, built from `WEB_UI_BASE_URL`.
+ * The model otherwise links to the retired host from its own knowledge or a web result. Empty when the env has no
+ * http(s) web app URL, so the prompt is unchanged there.
+ */
+export function directorySitePrompt(baseUrl: string | undefined = process.env.WEB_UI_BASE_URL): string {
+  const base = (baseUrl ?? '').trim().replace(/\/+$/, '');
+  if (!/^https?:\/\/[^/\s]+/i.test(base)) return '';
+  return (
+    `\n\n## Directory links\n- The Protocol Labs Directory is at ${base}. Its old host directory.plnetwork.io is retired: ` +
+    `never give a directory.plnetwork.io link, and write any full link to a directory page with ${base}.`
+  );
+}
+
 export const HUSKY_CONTEXTUAL_TOOLS_CONTINUATION_PROMPT = `
 You are an AI assistant of Protocol Labs Directory. An answer to the user's question was interrupted before it was complete. Using only the provided context, write the rest of that answer.
 

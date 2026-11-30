@@ -24,6 +24,7 @@ jest.mock('./tools/husky-ai-tools.serivice', () => ({ HuskyAiToolsService: jest.
 import { ForbiddenException } from '@nestjs/common';
 import { streamText, streamObject, generateText } from 'ai';
 import {
+  directorySitePrompt,
   HUSKY_CONTEXTUAL_TOOLS_CONTINUATION_PROMPT,
   HUSKY_CONTEXTUAL_TOOLS_STRUCTURED_PROMPT,
   HUSKY_CONTEXTUAL_TOOLS_SYSTEM_PROMPT,
@@ -120,6 +121,17 @@ function answerStream(parts: string[], finishReason = 'stop') {
 function structuredStream(parts: string[], object: Promise<unknown> = Promise.resolve(STRUCTURED)) {
   return { textStream: chunks(parts), object };
 }
+
+// LAB-3475: `directorySitePrompt` reads WEB_UI_BASE_URL, and Nx loads the root .env, so every test starts without it
+// and sets it only where it checks the directory line.
+const ORIGINAL_WEB_UI_BASE_URL = process.env.WEB_UI_BASE_URL;
+beforeEach(() => {
+  delete process.env.WEB_UI_BASE_URL;
+});
+afterAll(() => {
+  if (ORIGINAL_WEB_UI_BASE_URL === undefined) delete process.env.WEB_UI_BASE_URL;
+  else process.env.WEB_UI_BASE_URL = ORIGINAL_WEB_UI_BASE_URL;
+});
 
 describe('encodeJsonStringFragment', () => {
   it('escapes everything a JSON string literal cannot hold raw', () => {
@@ -1061,6 +1073,32 @@ describe('HuskyAiService.createContextualToolsResponse', () => {
       expect(tail.prompt).not.toContain('A fixed rule.');
       // The page context still goes to every call, as before.
       expect(tail.prompt).toContain('Page text.');
+    });
+
+    it('names the configured directory URL in the answer and continuation system messages (LAB-3475)', async () => {
+      const previous = process.env.WEB_UI_BASE_URL;
+      process.env.WEB_UI_BASE_URL = 'https://os.pl.xyz';
+      try {
+        streamTextMock
+          .mockReturnValueOnce(answerStream(['Half'], 'length'))
+          .mockReturnValueOnce(answerStream([' and the rest.']));
+
+        await readAll(
+          await service.createContextualToolsResponse(chatInfo, false, undefined, { answerInstructions: RULES })
+        );
+
+        const site = directorySitePrompt('https://os.pl.xyz');
+        expect(site).toContain('https://os.pl.xyz');
+        expect(streamTextMock.mock.calls[0][0].system).toBe(
+          `${HUSKY_CONTEXTUAL_TOOLS_SYSTEM_PROMPT}${site}\n\n${RULES}`
+        );
+        expect(streamTextMock.mock.calls[1][0].system).toBe(
+          `${HUSKY_CONTEXTUAL_TOOLS_CONTINUATION_PROMPT}${site}\n\n${RULES}`
+        );
+      } finally {
+        if (previous === undefined) delete process.env.WEB_UI_BASE_URL;
+        else process.env.WEB_UI_BASE_URL = previous;
+      }
     });
 
     it('AI search passes nothing: the shared system messages do not change', async () => {
