@@ -52,7 +52,7 @@ Migration `20261119120000_add_labos_agent_use_permission` SHALL add the permissi
 
 ### Requirement: Validate the chat body
 
-The chat body SHALL have `threadId` and `chatId` (1 to 64 characters), `message` (1 to 2000 characters after trim) and an optional `context`. `context.page` SHALL be `news-story`, `home`, `intro`, `member`, `team`, `job` or `profile`. `context.newsUid` SHALL be present when `page` is `news-story`. `context.introTarget` (`type` `member` or `team`, `uid` 1 to 64 characters) SHALL be present when `page` is `intro`, and SHALL NOT be present for other pages. `context.memberUid` (1 to 64 characters) SHALL be present when `page` is `member` and SHALL NOT be present for other pages. `context.teamUid` (1 to 64 characters) SHALL be present when `page` is `team` and SHALL NOT be present for other pages. `context.jobUid` (1 to 64 characters) is optional when `page` is `job` and SHALL NOT be present for other pages. `profile` has no id field. A body that fails these rules SHALL get HTTP 400 with code `VALIDATION_ERROR` before the stream starts.
+The chat body SHALL have `threadId` and `chatId` (1 to 64 characters), `message` (1 to 2000 characters after trim) and an optional `context`. `context.page` SHALL be `news-story`, `home`, `intro`, `member`, `team`, `job`, `profile` or `events` (LAB-3500). `context.newsUid` SHALL be present when `page` is `news-story`. `context.introTarget` (`type` `member` or `team`, `uid` 1 to 64 characters) SHALL be present when `page` is `intro`, and SHALL NOT be present for other pages. `context.memberUid` (1 to 64 characters) SHALL be present when `page` is `member` and SHALL NOT be present for other pages. `context.teamUid` (1 to 64 characters) SHALL be present when `page` is `team` and SHALL NOT be present for other pages. `context.jobUid` (1 to 64 characters) is optional when `page` is `job` and SHALL NOT be present for other pages. `profile` and `events` have no id field; `events` with `newsUid`, `introTarget`, `memberUid`, `teamUid` or `jobUid` SHALL get 400. A body that fails these rules SHALL get HTTP 400 with code `VALIDATION_ERROR` before the stream starts.
 
 #### Scenario: Blank message
 
@@ -676,7 +676,7 @@ A Husky catch and the C1 controller catch SHALL log only `{ name, statusCode, me
 
 ### Requirement: Page context for member, team, job and profile pages
 
-When `context.page` is `member`, `team` or `job` with a `jobUid`, the system SHALL look up the page before the stream starts, after the pilot gate. A member outside the gate SHALL get HTTP 403 `AGENT_NOT_ENABLED` and no lookup SHALL run. The `member` page SHALL use a member with no `deletedAt` who is directory-visible (`directoryVisibleMemberWhere()` in `apps/web-api/src/members/member-visibility.ts`: approved, or `member.profile.visible` and not REJECTED); else HTTP 404 `MEMBER_NOT_FOUND`. The `team` page SHALL use the rule of `GET /v1/teams/:uid` (`TeamsService.assertTeamVisibleToViewer`); every case that hides the page (unknown, `INACTIVE` for a member who is not a directory admin, L0 for a member who is not a lead or admin) SHALL get HTTP 404 `TEAM_NOT_FOUND`, also where the GET gives 403. The `job` page SHALL use the rule of `GET /v1/job-openings/:uid` (`JobOpeningsQueryService.getJobOpening`); an unknown job, a hidden status or a job with no team SHALL get HTTP 404 `JOB_NOT_FOUND`. A job of an `INACTIVE` team SHALL show, as on the GET. `job` with no `jobUid` (the job board) and `profile` SHALL make no lookup. A `member` page with the session member's own uid SHALL be the `profile` page. The 404 body SHALL be `{ statusCode, code, message }`, and no model call SHALL run.
+When `context.page` is `member`, `team` or `job` with a `jobUid`, the system SHALL look up the page before the stream starts, after the pilot gate. A member outside the gate SHALL get HTTP 403 `AGENT_NOT_ENABLED` and no lookup SHALL run. The `member` page SHALL use a member with no `deletedAt` who is directory-visible (`directoryVisibleMemberWhere()` in `apps/web-api/src/members/member-visibility.ts`: approved, or `member.profile.visible` and not REJECTED); else HTTP 404 `MEMBER_NOT_FOUND`. The `team` page SHALL use the rule of `GET /v1/teams/:uid` (`TeamsService.assertTeamVisibleToViewer`); every case that hides the page (unknown, `INACTIVE` for a member who is not a directory admin, L0 for a member who is not a lead or admin) SHALL get HTTP 404 `TEAM_NOT_FOUND`, also where the GET gives 403. The `job` page SHALL use the rule of `GET /v1/job-openings/:uid` (`JobOpeningsQueryService.getJobOpening`); an unknown job, a hidden status or a job with no team SHALL get HTTP 404 `JOB_NOT_FOUND`. A job of an `INACTIVE` team SHALL show, as on the GET. `job` with no `jobUid` (the job board), `profile` and `events` SHALL make no lookup. A `member` page with the session member's own uid SHALL be the `profile` page. The 404 body SHALL be `{ statusCode, code, message }`, and no model call SHALL run.
 
 #### Scenario: Deleted member page
 
@@ -712,7 +712,7 @@ When `context.page` is `member`, `team` or `job` with a `jobUid`, the system SHA
 
 ### Requirement: Public fields only in the page context
 
-The page context SHALL hold one plain sentence and the JSON of the row, from the database and not from the body. The `member` context SHALL have only `uid`, `name`, `bio` (plain text, HTML removed, up to 1000 characters), `teams` (`uid`, `name`, `role` for each current role on a team that is not `INACTIVE`) and `skills` (names). The `team` context SHALL have `uid`, `name` and `shortDescription`. The `job` context SHALL have `uid`, `roleTitle`, `team` (`uid`, `name`), `roleCategory`, `seniority`, `location`, `workMode`, `department`, `postedDate`, `pay` (when present), `applyUrl` and `description` (plain text, up to 2000 characters). The job board context SHALL say to use `getJobOpenings`. The `profile` context SHALL have only the session member's `uid` and the hint to call `get_my_profile`. No context SHALL have an email, a phone, a social handle, Telegram, an office hours link, `jobReferEmail`, `interestedCount`, `viewerIsInterested` or a viewer-gated field.
+The page context SHALL hold one plain sentence and the JSON of the row, from the database and not from the body. The `member` context SHALL have only `uid`, `name`, `bio` (plain text, HTML removed, up to 1000 characters), `teams` (`uid`, `name`, `role` for each current role on a team that is not `INACTIVE`) and `skills` (names). The `team` context SHALL have `uid`, `name` and `shortDescription`. The `job` context SHALL have `uid`, `roleTitle`, `team` (`uid`, `name`), `roleCategory`, `seniority`, `location`, `workMode`, `department`, `postedDate`, `pay` (when present), `applyUrl` and `description` (plain text, up to 2000 characters). The job board context SHALL say to use `getJobOpenings`. The `profile` context SHALL have only the session member's `uid` and the hint to call `get_my_profile`. The `events` context (LAB-3500) SHALL be one sentence with no row: the member is on the LabOS Events page, for a question about IRL events or gatherings call `getIrlEvents`, and the agent did not read the full list of the Events page, so it SHALL not say that it did. The hint SHALL not add a tool: `getIrlEvents` comes from the Husky contextual tools that the agent already has. No context SHALL have an email, a phone, a social handle, Telegram, an office hours link, `jobReferEmail`, `interestedCount`, `viewerIsInterested` or a viewer-gated field.
 
 #### Scenario: Member page with private fields
 
@@ -750,13 +750,19 @@ On a `member` or `team` page, the page target SHALL also be the intro target of 
 
 ### Requirement: Mentions in the chat body
 
-The chat body SHALL take an optional top-level `mentions` list (next to `context`) of 1 to 5 items. An item SHALL be `{ type: 'member' | 'team' | 'news', uid }` (`uid` 1 to 64 characters) or `{ type: 'page', page: 'home' | 'job' | 'profile' }`, with no other key. Two items with the same key (`type` and `uid`, or `page`) SHALL give 400. More than 5 items SHALL give 400 `VALIDATION_ERROR` with the path `mentions`. A body with no `mentions` SHALL parse as before.
+The chat body SHALL take an optional top-level `mentions` list (next to `context`) of 1 to 5 items. An item SHALL be `{ type: 'member' | 'team' | 'news', uid }` (`uid` 1 to 64 characters) or `{ type: 'page', page: 'home' | 'job' | 'profile' | 'events' }`, with no other key. Two items with the same key (`type` and `uid`, or `page`) SHALL give 400. More than 5 items SHALL give 400 `VALIDATION_ERROR` with the path `mentions`. A body with no `mentions` SHALL parse as before.
 
 #### Scenario: Six mentions
 
 - **GIVEN** a chat body with 6 mentions
 - **WHEN** the member posts it
 - **THEN** the response is HTTP 400 with code `VALIDATION_ERROR` and the path `mentions`
+
+#### Scenario: The Events page as context and as a mention (LAB-3500)
+
+- **GIVEN** a chat body with `context: { page: 'events' }` and `mentions: [{ type: 'page', page: 'events' }]`
+- **WHEN** the member posts it
+- **THEN** no lookup runs and the turn has one Events page item with the `getIrlEvents` hint
 
 ### Requirement: Mention lookups before the stream
 

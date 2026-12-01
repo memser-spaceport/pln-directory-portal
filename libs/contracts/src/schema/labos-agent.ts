@@ -10,11 +10,11 @@ export type LabosAgentIntroTarget = z.infer<typeof LabosAgentIntroTargetSchema>;
 /**
  * The page the member is on when they ask (LAB-3272 contract C1). S1: `news-story`, `home`. S3: `intro`.
  * S5 (LAB-3302, contract section 9): `member`, `team`, `job` (no `jobUid` is the job board) and `profile` (no id: the
- * backend reads the own member from the session).
+ * backend reads the own member from the session). LAB-3500: `events`, the LabOS Events page, with no id.
  */
 export const LabosAgentContextSchema = z
   .object({
-    page: z.enum(['news-story', 'home', 'intro', 'member', 'team', 'job', 'profile']),
+    page: z.enum(['news-story', 'home', 'intro', 'member', 'team', 'job', 'profile', 'events']),
     newsUid: z.string().min(1).optional(),
     introTarget: LabosAgentIntroTargetSchema.optional(),
     memberUid: z.string().min(1).max(64).optional(),
@@ -40,6 +40,11 @@ export const LabosAgentContextSchema = z
   .refine((context) => context.page === 'job' || !context.jobUid, {
     message: 'jobUid is allowed only when page is "job"',
     path: ['jobUid'],
+  })
+  // LAB-3500: the Events page names no event. An id on it gives 400.
+  .refine((context) => context.page !== 'events' || !context.newsUid, {
+    message: 'newsUid is not allowed when page is "events"',
+    path: ['newsUid'],
   });
 
 /** The text limits of the C1 `introDraft` (contract change 4, section 11.1). The minimum is 1, not 20 (11.6). */
@@ -70,8 +75,8 @@ export type LabosAgentIntroDraft = z.infer<typeof LabosAgentIntroDraftSchema>;
 /** S6 (LAB-3318, contract 10.3): at most 5 mentions in one C1 message. */
 export const LABOS_AGENT_MAX_MENTIONS = 5;
 
-/** The pages a member can mention (contract 10.3). `job` is the job board. */
-export const LABOS_AGENT_MENTION_PAGES = ['home', 'job', 'profile'] as const;
+/** The pages a member can mention (contract 10.3). `job` is the job board. LAB-3500: `events` is the Events page. */
+export const LABOS_AGENT_MENTION_PAGES = ['home', 'job', 'profile', 'events'] as const;
 
 /**
  * One item the member picked with `@` or + (S6, contract 10.3). `.strict()` rejects an extra key, for example `uid` on
