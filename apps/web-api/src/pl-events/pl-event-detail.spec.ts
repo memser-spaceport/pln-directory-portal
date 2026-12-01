@@ -14,7 +14,14 @@ import { NotFoundException } from '@nestjs/common';
 import { ResponsePLEventDetailSchema } from 'libs/contracts/src/schema/pl-event-attendance';
 import { emptyPLEventDetails } from 'libs/contracts/src/schema/pl-event-details';
 import { EVENTS_SERVICE_EVENT } from './fixtures/events-service-event.fixture';
-import { cityOf, hidesEventAttendance, isInviteOnlyEvent, visibleResources } from './pl-event-detail';
+import {
+  cityOf,
+  eventVenue,
+  hidesEventAttendance,
+  isInviteOnlyEvent,
+  venuePosition,
+  visibleResources,
+} from './pl-event-detail';
 import { mapEventDetails, withEventDetails } from './pl-event-details.mapper';
 import { PLEventsService } from './pl-events.service';
 
@@ -443,6 +450,17 @@ describe('pl-event-detail helpers (LAB-3213)', () => {
     expect(visibleResources(list, true)).toEqual(list);
     expect(visibleResources(list, false)).toEqual([{ a: 1 }]);
     expect(visibleResources(null, false)).toEqual([]);
+  });
+
+  it('eventVenue and venuePosition read 0,0 as no position (LAB-3446)', () => {
+    expect(eventVenue({ venueAddress: null, latitude: 0, longitude: 0 })).toBeNull();
+    expect(eventVenue({ venueAddress: 'Abu Dhabi', latitude: 0, longitude: 0 })).toEqual({
+      address: 'Abu Dhabi',
+      latitude: null,
+      longitude: null,
+    });
+    expect(venuePosition({ latitude: 0, longitude: 32.58 })).toEqual({ latitude: 0, longitude: 32.58 });
+    expect(venuePosition({ latitude: 51.5, longitude: 0 })).toEqual({ latitude: 51.5, longitude: 0 });
   });
 });
 

@@ -1,4 +1,5 @@
 import type { ResponsePLEventDetail } from 'libs/contracts/src/schema/pl-event-attendance';
+import { isNullIsland } from './pl-event-columns.mapper';
 import { assembleEventDetails } from './pl-event-details.mapper';
 import { readEventContacts } from './pl-event-write';
 
@@ -136,6 +137,16 @@ export function visibleResources(resources: unknown[] | null | undefined, isUser
   return isUserLoggedIn ? list : list.filter((resource: any) => !resource?.isPrivate);
 }
 
+/** A stored venue position, with 0,0 read as no position. */
+export function venuePosition(event: { latitude?: number | null; longitude?: number | null }): {
+  latitude: number | null;
+  longitude: number | null;
+} {
+  const latitude = event.latitude ?? null;
+  const longitude = event.longitude ?? null;
+  return isNullIsland(latitude, longitude) ? { latitude: null, longitude: null } : { latitude, longitude };
+}
+
 /** The venue of an event, or null when it has no address and no position. */
 export function eventVenue(event: {
   venueAddress?: string | null;
@@ -143,8 +154,7 @@ export function eventVenue(event: {
   longitude?: number | null;
 }): { address: string | null; latitude: number | null; longitude: number | null } | null {
   const address = event.venueAddress ?? null;
-  const latitude = event.latitude ?? null;
-  const longitude = event.longitude ?? null;
+  const { latitude, longitude } = venuePosition(event);
   return address === null && latitude === null && longitude === null ? null : { address, latitude, longitude };
 }
 
@@ -234,8 +244,7 @@ export function eventEditorFields(event: PLEventDetailRow) {
       city: contacts.address.city,
       state: contacts.address.state,
       country: contacts.address.country,
-      latitude: event.latitude ?? null,
-      longitude: event.longitude ?? null,
+      ...venuePosition(event),
       locationUrl: details.locationUrl ?? null,
       locationInstructions: details.locationInstructions ?? null,
     },
