@@ -24,9 +24,13 @@ export class LabosAgentController {
 
   constructor(private readonly agent: LabosAgentService) {}
 
-  /** The frontend shows the agent dock only when this is true. Never 403. */
+  /**
+   * The frontend shows the agent dock only when this is true. Never 403. The answer is per member, so it is never
+   * cached: the global cache keys signed-in GETs by URL only, so one member's answer would reach every member.
+   */
   @Get('access')
   @UseGuards(UserTokenValidation)
+  @NoCache()
   async access(@Req() req: { userEmail?: string }): Promise<LabosAgentAccessResponse> {
     return { enabled: await this.agent.isEnabled(req.userEmail) };
   }
