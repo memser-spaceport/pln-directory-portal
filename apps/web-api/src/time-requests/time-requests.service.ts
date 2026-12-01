@@ -105,6 +105,7 @@ export class TimeRequestsService {
       const email = renderTimeRequestEmail({
         requesterUid: requester.uid,
         requesterName: requester.name,
+        requesterEmail: requester.email,
         requesterRole: requester.role,
         requesterTeam: this.mainTeamName(requester),
         targetUid: target.uid,

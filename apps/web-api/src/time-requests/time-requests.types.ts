@@ -29,9 +29,11 @@ export interface RenderedTimeRequestEmail {
 export type TimeRequestEmailCopy = {
   subject: string;
   greeting: string;
-  intro: string[];
+  intro: string;
+  requester: { name: string; initials: string; context: string; profileUrl: string };
   message: string;
-  links: { text: string; url: string }[];
-  finePrint: string[];
+  reply: { text: string; url: string };
+  setUpUrl: string;
+  contactUrl: string;
   preferencesUrl: string;
 };

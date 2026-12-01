@@ -111,12 +111,17 @@ describe('TimeRequestsService', () => {
     expect(email.replyTo).toBe(REQUESTER_EMAIL);
     expect(email.from).toBe('noreply@example.com');
     expect(email.subject).toBe('Ada Lovelace would like time with you');
-    expect(email.html).toContain('Ada Lovelace (Engineer, Analytical Engines) asked for a call on your LabOS profile.');
+    expect(email.html).toContain('Ada Lovelace asked for a conversation with you. Ada couldn’t book a time');
+    expect(email.html).toContain('Engineer · Analytical Engines');
+    expect(email.html).toContain('>AL<');
+    expect(email.html).toContain('Reply to Ada');
+    expect(email.html).toContain(`mailto:${REQUESTER_EMAIL}`);
+    expect(email.html).toContain('https://directory.example/?dialog=contactSupport');
     expect(email.html).toContain('Hi &lt;b&gt;Grace&lt;/b&gt;');
     expect(email.html).not.toContain('<b>Grace</b>');
     expect(email.html).toContain('https://directory.example/members/requester');
     expect(email.html).toContain('https://directory.example/members/target');
-    expect(email.text).toContain('Replying shares your email address with Ada.');
+    expect(email.text).toContain('Ada Lovelace (Engineer · Analytical Engines)');
 
     expect(createNotification).toHaveBeenCalledTimes(1);
     expect(createNotification).toHaveBeenCalledWith(
@@ -131,12 +136,14 @@ describe('TimeRequestsService', () => {
     );
   });
 
-  it('omits role and team from the email when the requester has neither', async () => {
+  it('omits the role and team line from the email when the requester has neither', async () => {
     members[0] = member({ uid: 'requester', name: 'Ada Lovelace', email: REQUESTER_EMAIL });
 
     await service.create(REQUESTER_EMAIL, { targetMemberUid: 'target', message: 'Hello' });
 
-    expect(sendHtmlEmail.mock.calls[0][0].text).toContain('Ada Lovelace asked for a call on your LabOS profile.');
+    const { html, text } = sendHtmlEmail.mock.calls[0][0];
+    expect(html).not.toContain(' · ');
+    expect(text).toContain('\nAda Lovelace\n> Hello');
   });
 
   it('allows repeat requests, one email and one notification each', async () => {
