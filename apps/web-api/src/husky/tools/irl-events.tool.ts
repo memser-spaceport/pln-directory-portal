@@ -117,6 +117,19 @@ interface AttendeeTeams {
  * excluded, and guests registered for the gathering as a whole (rather than one of its events)
  * are listed for every event at that location, as the page lists them.
  */
+
+/**
+ * The IRL page of an event location. The location is URL-encoded: a raw space ("South India") ends the markdown
+ * citation `[n](url)`, so the answer showed the citation as text and got no source ref. `(` and `)` are encoded too,
+ * since they would end the link.
+ */
+export function eventLocationLink(location: string | null | undefined): string {
+  const encoded = encodeURIComponent(location ?? '')
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29');
+  return `/events/irl?location=${encoded}`;
+}
+
 @Injectable()
 export class IrlEventsTool {
   private locationsList: string[] = [];
@@ -465,7 +478,7 @@ export class IrlEventsTool {
       : '';
 
     return `Event ID: ${event.uid}
-                [EventLink](/events/irl?location=${event.location?.location})
+                [EventLink](${eventLocationLink(event.location?.location)})
                 Name: ${event.name}
                 Status: ${status}
                 Type: ${event.type}
