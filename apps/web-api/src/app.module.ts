@@ -97,6 +97,7 @@ import { AiAppsModule } from './ai-apps/ai-apps.module';
 import { IntegrationKeysModule } from './integration-keys/integration-keys.module';
 import { AgentSessionsModule } from './agent-sessions/agent-sessions.module';
 import { McpModule } from './mcp/mcp.module';
+import { MemberInvitesModule } from './member-invites/member-invites.module';
 
 @Module({
   controllers: [AppController, MetricsController],
@@ -213,6 +214,7 @@ import { McpModule } from './mcp/mcp.module';
     IntegrationKeysModule,
     AgentSessionsModule,
     McpModule,
+    MemberInvitesModule,
   ],
   providers: [
     {
@@ -246,6 +248,7 @@ export class AppModule {
         { path: 'v1/images', method: RequestMethod.POST },
         { path: 'v1/admin/images', method: RequestMethod.POST },
         { path: 'v1/service/images', method: RequestMethod.POST },
+        { path: 'v1/integrations/events/images', method: RequestMethod.POST },
         { path: 'v1/uploads', method: RequestMethod.POST },
         { path: 'v1/ai-apps/deploy', method: RequestMethod.POST },
         { path: 'v1/ai-apps/draft', method: RequestMethod.POST },

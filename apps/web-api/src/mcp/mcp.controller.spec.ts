@@ -173,7 +173,7 @@ function build(
   };
   const scopes = new McpScopesService(prisma as any, analytics as any, accessRequests);
   const stub = {} as any;
-  const catalog = new McpToolCatalog(...(Array(60).fill(stub) as ConstructorParameters<typeof McpToolCatalog>));
+  const catalog = new McpToolCatalog(...(Array(61).fill(stub) as ConstructorParameters<typeof McpToolCatalog>));
   Object.assign(catalog, { aiApps });
   const controller = new McpController(
     oauth as any,

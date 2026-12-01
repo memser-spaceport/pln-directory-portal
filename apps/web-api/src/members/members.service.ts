@@ -42,6 +42,7 @@ import { assignJobSearchStatusFromInput, omitJobSearchStatus } from './job-searc
 import { directoryListedMemberWhere } from './member-visibility';
 import { memberCrawlIndexWhere, toMemberCrawlIndex } from './member-crawl-index';
 import { searchRelevanceScore } from './member-search-relevance';
+import { VISIBLE_PL_EVENT_WHERE } from '../pl-events/pl-event-visibility';
 
 /**
  * Interface for member search match result (used by entity association)
@@ -548,7 +549,7 @@ export class MembersService {
           eventGuests: {
             where: {
               event: {
-                isDeleted: false,
+                ...VISIBLE_PL_EVENT_WHERE,
               },
             },
             orderBy: {
