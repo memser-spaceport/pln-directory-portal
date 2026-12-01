@@ -113,6 +113,14 @@ import {
 } from './labos-agent-threads.store';
 
 /** Read tools that run in chat, next to the AI search tools (contract section 3: S1 news, S2 profile). */
+/** LAB-3272: the Claude model of the agent answer. AI search keeps its own model. */
+export const LABOS_AGENT_MODEL_ENV_VAR = 'LABOS_AGENT_MODEL';
+export const DEFAULT_LABOS_AGENT_MODEL = 'claude-sonnet-5-5';
+
+export function labosAgentModel(): string {
+  return process.env[LABOS_AGENT_MODEL_ENV_VAR]?.trim() || DEFAULT_LABOS_AGENT_MODEL;
+}
+
 const READ_TOOLS = ['list_news', 'get_news_item', 'get_my_profile', 'list_my_experiences'];
 const PROPOSE_TOOLS: readonly string[] = LABOS_AGENT_PROPOSE_TOOLS;
 
@@ -323,6 +331,8 @@ export class LabosAgentService {
         answerLine: () => introDraftLine(drafts),
         promptContext,
         extraTools,
+        // LAB-3272: the agent model (`LABOS_AGENT_MODEL`), not the AI search model.
+        answerModel: labosAgentModel(),
         // The stream reads these arrays when it ends, so they hold the proposals and drafts the tools made in this turn.
         extraResponseFields: { proposals, drafts },
         turnFields,

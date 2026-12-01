@@ -265,6 +265,23 @@ describe('LabosAgentController', () => {
     expect(fields.toolCount).toBe(2);
   });
 
+  it('answers with LABOS_AGENT_MODEL, claude-sonnet-5-5 when unset', async () => {
+    const before = process.env.LABOS_AGENT_MODEL;
+    try {
+      delete process.env.LABOS_AGENT_MODEL;
+      const { controller, husky, res, req } = setup();
+      await controller.chat(VALID, req, res as any);
+      expect(husky.createContextualToolsResponse.mock.calls[0][3].answerModel).toBe('claude-sonnet-5-5');
+
+      process.env.LABOS_AGENT_MODEL = ' claude-opus-5-5 ';
+      await controller.chat(VALID, req, res as any);
+      expect(husky.createContextualToolsResponse.mock.calls[1][3].answerModel).toBe('claude-opus-5-5');
+    } finally {
+      if (before === undefined) delete process.env.LABOS_AGENT_MODEL;
+      else process.env.LABOS_AGENT_MODEL = before;
+    }
+  });
+
   it('passes a Home context and no context through without a news lookup', async () => {
     const { controller, query, husky, res, req } = setup();
     await controller.chat({ ...VALID, context: { page: 'home' } }, req, res as any);

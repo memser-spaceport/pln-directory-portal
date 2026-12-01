@@ -11,6 +11,7 @@ import {
   AiProviderService,
   isOpusReasoningSseEvent,
   prepareOpusRequestBody,
+  usesOpusRequestRules,
   recordOpusSse,
 } from './ai-provider.service';
 
@@ -94,6 +95,64 @@ describe('AiProviderService provider resolution', () => {
     expect(sent).toEqual({ model: 'claude-opus-5-5', max_tokens: 4096 });
     expect(sent).not.toHaveProperty('temperature');
     expect(sent).not.toHaveProperty('thinking');
+  });
+
+  it('sends Claude Sonnet 5.5 through the Opus request rules and keeps temperature for Sonnet 4.6', async () => {
+    delete process.env.CLAUDE_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.ANTHROPIC_AUTH_MODE;
+    const model = jest.fn();
+    (createAnthropic as jest.Mock).mockReturnValue(model);
+    const fetchMock = jest.fn().mockResolvedValue({});
+    globalThis.fetch = fetchMock as typeof fetch;
+    const service = new AiProviderService();
+
+    service.getResponsesModel(undefined, { providerOverride: 'anthropic', modelOverride: 'claude-sonnet-5-5' });
+
+    expect(model).toHaveBeenCalledWith('claude-sonnet-5-5');
+    const fetchImpl = (createAnthropic as jest.Mock).mock.calls.slice(-1)[0][0].fetch as typeof fetch;
+    await fetchImpl('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'claude-sonnet-5-5', temperature: 0.001, thinking: { type: 'disabled' } }),
+    });
+    const sent = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
+    expect(sent).toEqual({ model: 'claude-sonnet-5-5' });
+
+    expect(usesOpusRequestRules('claude-sonnet-5-5')).toBe(true);
+    expect(usesOpusRequestRules('claude-sonnet-5')).toBe(true);
+    expect(usesOpusRequestRules('claude-opus-5-5')).toBe(true);
+    expect(usesOpusRequestRules('claude-sonnet-4-6')).toBe(false);
+    expect(usesOpusRequestRules('claude-haiku-5-5')).toBe(false);
+  });
+
+  it('turns the forced json tool of streamObject into auto and names the tool in the system prompt', () => {
+    const sent = JSON.parse(
+      prepareOpusRequestBody(
+        JSON.stringify({
+          model: 'claude-sonnet-5-5',
+          system: [{ type: 'text', text: 'Fill the schema.' }],
+          tools: [{ name: 'json', input_schema: {} }],
+          tool_choice: { type: 'tool', name: 'json' },
+        })
+      )
+    );
+    expect(sent.tool_choice).toEqual({ type: 'auto' });
+    expect(sent.system).toEqual([
+      { type: 'text', text: 'Fill the schema.' },
+      {
+        type: 'text',
+        text: 'Answer only by calling the json tool once. Do not write any text outside that tool call.',
+      },
+    ]);
+
+    const noSystem = JSON.parse(
+      prepareOpusRequestBody(JSON.stringify({ tool_choice: { type: 'any', disable_parallel_tool_use: true } }))
+    );
+    expect(noSystem.tool_choice).toEqual({ type: 'auto', disable_parallel_tool_use: true });
+    expect(noSystem.system).toBe('Answer by calling one of the tools.');
+
+    const auto = JSON.parse(prepareOpusRequestBody(JSON.stringify({ system: 'S', tool_choice: { type: 'auto' } })));
+    expect(auto).toEqual({ system: 'S', tool_choice: { type: 'auto' } });
   });
 
   it('drops thinking stream events this SDK cannot handle', () => {

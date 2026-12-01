@@ -245,6 +245,33 @@ describe('HuskyAiService.createContextualToolsResponse', () => {
     });
   });
 
+  it('uses answerModel for the answer and the tail, and keeps summaries on the AI search model', async () => {
+    process.env[HUSKY_SEARCH_OPUS_ENABLED_ENV_VAR] = 'true';
+    aiProvider.getResponsesModel.mockReset();
+    aiProvider.getResponsesModel.mockReturnValueOnce('agent-handle').mockReturnValue('current-handle');
+    streamTextMock.mockReturnValue(answerStream(['Hello']));
+    streamObjectMock.mockReturnValue(structuredStream(['{"followUpQuestions":[],"sources":[],"actions":[]}']));
+
+    await readAll(
+      await service.createContextualToolsResponse(chatInfo, false, undefined, { answerModel: 'claude-sonnet-5-5' })
+    );
+
+    expect(aiProvider.getResponsesModel).toHaveBeenNthCalledWith(1, undefined, {
+      useSearchGrounding: false,
+      providerOverride: 'anthropic',
+      modelOverride: 'claude-sonnet-5-5',
+    });
+    expect(streamTextMock.mock.calls[0][0].model).toBe('agent-handle');
+    expect(streamObjectMock.mock.calls[0][0].model).toBe('agent-handle');
+
+    await flushBackgroundWork();
+    expect(generateTextMock).toHaveBeenCalledWith(expect.objectContaining({ model: 'current-handle' }));
+    expect(aiProvider.getResponsesModel).not.toHaveBeenCalledWith(
+      undefined,
+      expect.objectContaining({ modelOverride: 'claude-opus-5-5' })
+    );
+  });
+
   it('honors HUSKY_SEARCH_OPUS_MODEL when Opus is enabled', async () => {
     process.env[HUSKY_SEARCH_OPUS_ENABLED_ENV_VAR] = 'true';
     process.env[HUSKY_SEARCH_OPUS_MODEL_ENV_VAR] = 'claude-opus-custom';

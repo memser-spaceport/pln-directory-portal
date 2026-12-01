@@ -139,6 +139,12 @@ export interface ContextualToolsOptions {
    */
   threadOwnerUid?: string;
   /**
+   * LAB-3272: a Claude model id for the answer and the structured tail, in place of the AI search model. The LabOS
+   * agent passes `LABOS_AGENT_MODEL` (default `claude-sonnet-5-5`). Titles and summaries stay on the AI search model.
+   * AI search passes nothing.
+   */
+  answerModel?: string;
+  /**
    * LAB-3367 k2, k7: extra text for the system message of the answer call and of the continuation, after the shared
    * prompt. The structured tail call does not get it. Give only fixed rules, never member or card text. The LabOS
    * agent uses it for the rules for "your last answer". AI search passes nothing.
@@ -327,6 +333,14 @@ export class HuskyAiService {
     });
   }
 
+  private getClaudeModel(model: string): LanguageModel {
+    return this.aiProvider.getResponsesModel(undefined, {
+      useSearchGrounding: false,
+      providerOverride: 'anthropic',
+      modelOverride: model,
+    });
+  }
+
   private getStallTimeoutMs(): number {
     const configured = Number(process.env[HUSKY_SEARCH_STALL_TIMEOUT_ENV_VAR]);
     return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_HUSKY_SEARCH_STALL_TIMEOUT_MS;
@@ -404,7 +418,7 @@ export class HuskyAiService {
       latestReplyKey && !turn.omitLatestReply
         ? `${historyPrompt}\n  - ${LATEST_REPLY_LABEL}: ${latestReplyValue}`
         : historyPrompt;
-    const model = this.getSearchModel();
+    const model = options.answerModel ? this.getClaudeModel(options.answerModel) : this.getSearchModel();
 
     const encoder = new TextEncoder();
     // LAB-3367 h3: true after the reader cancels the stream, for example when the C1 client disconnects.

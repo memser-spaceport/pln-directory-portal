@@ -79,7 +79,7 @@ When `context.page` is `news-story`, the system SHALL load the story by `newsUid
 
 ### Requirement: Reuse the AI search stream
 
-The chat SHALL return the AI search stream of `POST /v1/husky/chat/contextual-tools`: the same headers, chunked JSON body, model settings (`HUSKY_SEARCH_*`), stall watchdog, one continuation and stalled notice. The body SHALL have `steps`, `content`, `sources`, `sourceRefs` (when there are any), `followUpQuestions`, `actions`, `proposals` and `drafts`. `proposals` SHALL hold the action proposals of the turn, or `[]`. `drafts` SHALL hold the intro draft of the turn, or `[]`. A hard error after the headers SHALL destroy the connection. The agent SHALL act as the signed-in member, with the AI search tools (including the news and web search tools) and the MCP tools `list_news`, `get_news_item`, `get_my_profile` and `list_my_experiences`. Each `list_news` and `get_news_item` result SHALL carry a `[NewsLink]` line per story, so the answer gets `sourceRefs` for those stories.
+The chat SHALL return the AI search stream of `POST /v1/husky/chat/contextual-tools`: the same headers, chunked JSON body, stall watchdog, one continuation and stalled notice. The body SHALL have `steps`, `content`, `sources`, `sourceRefs` (when there are any), `followUpQuestions`, `actions`, `proposals` and `drafts`. `proposals` SHALL hold the action proposals of the turn, or `[]`. `drafts` SHALL hold the intro draft of the turn, or `[]`. A hard error after the headers SHALL destroy the connection. The agent SHALL act as the signed-in member, with the AI search tools (including the news and web search tools) and the MCP tools `list_news`, `get_news_item`, `get_my_profile` and `list_my_experiences`. Each `list_news` and `get_news_item` result SHALL carry a `[NewsLink]` line per story, so the answer gets `sourceRefs` for those stories.
 
 Each news item of `sourceRefs` SHALL have `directoryLink` `/?news=<uid>` (LAB-3362 D1), the Home page with the story open. This SHALL hold for the news of the agent tools and of the AI search news tool. The `[NewsLink]` marker in the tool results SHALL stay `/home?news=<uid>`, the same as the news tool JSON `url`, and MCP clients keep that url. So a `/home?news=` URL that the model cites or puts in `sources` SHALL fold into the one news ref and SHALL NOT come back as an extra `external` ref. The agent SHALL rewrite only the `sourceRefs`. AI search keeps its own links. The index, the title and the order of each ref SHALL NOT change, so the `[n]` citations still match.
 
@@ -104,6 +104,25 @@ Each news item of `sourceRefs` SHALL have `directoryLink` `/?news=<uid>` (LAB-33
 - **THEN** the response streams the answer about that story
 - **AND** the final body has `proposals: []` when the agent made no proposal
 - **AND** the final body has `drafts: []` when the agent made no draft
+
+### Requirement: Agent model
+
+The answer and the structured tail of every C1 turn SHALL use the Anthropic provider with the Claude model in the env var `LABOS_AGENT_MODEL` (LAB-3272), trimmed. Unset or empty SHALL mean `claude-sonnet-5-5`. The agent SHALL NOT follow `HUSKY_SEARCH_AI_PROVIDER`, `HUSKY_SEARCH_OPUS_ENABLED`, `HUSKY_SEARCH_OPUS_MODEL` or `CLAUDE_MODEL` for these calls. The thread title and the thread summary SHALL stay on the AI search model (`HUSKY_SEARCH_*`). AI search SHALL keep its own model.
+
+A model id with `opus` or `sonnet-5` SHALL go out without `temperature` and without `thinking: disabled`, and the thinking blocks of a tool-call turn SHALL go back on the follow-up request, as for Opus. Claude Sonnet 5 and 5.5 reject a custom `temperature` and disabled thinking.
+
+#### Scenario: Default model
+
+- **GIVEN** `LABOS_AGENT_MODEL` is not set
+- **WHEN** a member sends a C1 message
+- **THEN** the answer comes from `claude-sonnet-5-5` on the Anthropic provider, with no `temperature` in the request
+
+#### Scenario: Model from the env var
+
+- **GIVEN** `LABOS_AGENT_MODEL=claude-opus-5-5`
+- **WHEN** a member sends a C1 message
+- **THEN** the answer and the tail come from `claude-opus-5-5`
+- **AND** an AI search question still uses the `HUSKY_SEARCH_*` model
 
 ### Requirement: No writes in chat
 
