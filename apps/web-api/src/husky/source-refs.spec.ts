@@ -24,6 +24,19 @@ describe('buildSourceRefs', () => {
     expect(mismatches).toEqual(['citation [1](https://example.com/acme) resolved to /home?news=news-1']);
   });
 
+  it('turns a citation of an event location with a space into an event ref', () => {
+    // The link that `eventLocationLink('South India')` of the IRL events tool gives.
+    const link = '/events/irl?location=South%20India';
+    const { sourceRefs } = buildSourceRefs({
+      content: `- **New Test 2027**: Dec 31 [1](${link})`,
+      toolResults: `Event ID: e-1\n[EventLink](${link})\nName: New Test 2027`,
+    });
+
+    expect(sourceRefs).toEqual([
+      expect.objectContaining({ index: 1, type: 'event', directoryLink: '/events/irl?location=South%20India' }),
+    ]);
+  });
+
   it('pairs a job page with its apply URL and leaves an unknown citation external', () => {
     const { sourceRefs } = buildSourceRefs({
       content: 'See [1](/jobs/openings/role-1) and [2](https://elsewhere.example/post).',

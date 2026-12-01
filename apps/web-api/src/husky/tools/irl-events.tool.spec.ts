@@ -8,7 +8,7 @@ jest.mock('p-limit', () => ({ __esModule: true, default: () => (fn: () => unknow
 jest.mock('../../pl-events/pl-event-guests.service', () => ({ PLEventGuestsService: jest.fn() }));
 jest.mock('../../members/members.service', () => ({ MembersService: jest.fn() }));
 
-import { IrlEventsTool } from './irl-events.tool';
+import { eventLocationLink, IrlEventsTool } from './irl-events.tool';
 import { HuskyAuthContext } from './husky-auth-context';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -68,6 +68,14 @@ function teamProfile(team: { uid: string; name: string }, overrides: Record<stri
     ...overrides,
   };
 }
+
+describe('eventLocationLink', () => {
+  it('encodes spaces and parentheses so the markdown citation stays one link', () => {
+    expect(eventLocationLink('South India')).toBe('/events/irl?location=South%20India');
+    expect(eventLocationLink('Bengaluru (India)')).toBe('/events/irl?location=Bengaluru%20%28India%29');
+    expect(eventLocationLink(undefined)).toBe('/events/irl?location=');
+  });
+});
 
 describe('IrlEventsTool', () => {
   const logger = { error: jest.fn(), info: jest.fn() };
@@ -337,6 +345,14 @@ describe('IrlEventsTool', () => {
     expect(retryWhere.OR[0].name.contains).toBe('Climate Week NYC');
     expect(result).toContain('no attendee named "Climate Week NYC" was found');
     expect(result).toContain('David Casey');
+  });
+
+  it('gives an EventLink with the location encoded', async () => {
+    const { tool } = setup();
+
+    const result = await execute(tool, {});
+
+    expect(result).toContain('[EventLink](/events/irl?location=New%20York)');
   });
 
   it('reports no events instead of an empty string', async () => {
