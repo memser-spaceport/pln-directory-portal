@@ -242,7 +242,22 @@ export const LABOS_AGENT_ERROR_CODES = {
   DRAFT_NOT_FOUND: 'DRAFT_NOT_FOUND',
   /** LAB-3457 C5: the draft is already sent or cancelled. The body has `status`. */
   DRAFT_CLOSED: 'DRAFT_CLOSED',
+  /** LAB-3358: C1 over the member's daily message limit (429). The body has `limit` and `resetAt`. */
+  RATE_LIMITED: 'RATE_LIMITED',
 } as const;
+
+/**
+ * Body of a C1 429 `RATE_LIMITED` error (LAB-3358). The response also has a `Retry-After` header: the seconds until
+ * `resetAt`, the next 00:00 UTC.
+ */
+export type LabosAgentRateLimitedError = {
+  statusCode: 429;
+  code: typeof LABOS_AGENT_ERROR_CODES.RATE_LIMITED;
+  message: string;
+  limit: number;
+  /** ISO 8601 UTC time of the next 00:00 UTC, when the count resets. */
+  resetAt: string;
+};
 
 /** The propose-only tools (contract section 3, S2). Only C2 runs them. */
 export const LABOS_AGENT_PROPOSE_TOOLS = [

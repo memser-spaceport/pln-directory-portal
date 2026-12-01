@@ -11,6 +11,7 @@ import {
 import { ADMIN_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
 import { McpActorContext, McpToolDef } from '../mcp/mcp-tools';
 import { PrismaService } from '../shared/prisma.service';
+import { keyPrefix } from './labos-agent-key-prefix';
 
 /** A proposal is open for 15 minutes (contract section 4). */
 export const PROPOSAL_TTL_SECONDS = 15 * 60;
@@ -27,11 +28,7 @@ export type StoredProposal = {
   threadId?: string;
 };
 
-/**
- * Keys start with the app environment (`ENVIRONMENT`), the same `<env>:` prefix as member proofs and member access.
- * Feature envs share the dev Redis, so one env never reads or closes another env's proposal.
- */
-export const keyPrefix = () => `${process.env.ENVIRONMENT ?? 'local'}:labos-agent`;
+export { keyPrefix };
 export const proposalRecordKey = (id: string) => `${keyPrefix()}:proposal:${id}`;
 const openKey = (id: string) => `${keyPrefix()}:proposal-open:${id}`;
 

@@ -51,7 +51,9 @@ function setup(doc: ThreadDoc | null = null) {
     { findAgentTargetName: jest.fn(), findEligibleRequester: jest.fn() } as any,
     {} as any,
     {} as any,
-    threads as any
+    threads as any,
+    // LAB-3358: the daily limit is not under test here.
+    { take: jest.fn().mockResolvedValue(undefined) } as any
   );
   const controller = new LabosAgentController(service);
   const res = {
