@@ -125,6 +125,36 @@ describe('AiProviderService provider resolution', () => {
     expect(usesOpusRequestRules('claude-haiku-5-5')).toBe(false);
   });
 
+  it('turns the forced json tool of streamObject into auto and names the tool in the system prompt', () => {
+    const sent = JSON.parse(
+      prepareOpusRequestBody(
+        JSON.stringify({
+          model: 'claude-sonnet-5-5',
+          system: [{ type: 'text', text: 'Fill the schema.' }],
+          tools: [{ name: 'json', input_schema: {} }],
+          tool_choice: { type: 'tool', name: 'json' },
+        })
+      )
+    );
+    expect(sent.tool_choice).toEqual({ type: 'auto' });
+    expect(sent.system).toEqual([
+      { type: 'text', text: 'Fill the schema.' },
+      {
+        type: 'text',
+        text: 'Answer only by calling the json tool once. Do not write any text outside that tool call.',
+      },
+    ]);
+
+    const noSystem = JSON.parse(
+      prepareOpusRequestBody(JSON.stringify({ tool_choice: { type: 'any', disable_parallel_tool_use: true } }))
+    );
+    expect(noSystem.tool_choice).toEqual({ type: 'auto', disable_parallel_tool_use: true });
+    expect(noSystem.system).toBe('Answer by calling one of the tools.');
+
+    const auto = JSON.parse(prepareOpusRequestBody(JSON.stringify({ system: 'S', tool_choice: { type: 'auto' } })));
+    expect(auto).toEqual({ system: 'S', tool_choice: { type: 'auto' } });
+  });
+
   it('drops thinking stream events this SDK cannot handle', () => {
     const thinking = 'data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}';
     const delta = 'data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"x"}}';
