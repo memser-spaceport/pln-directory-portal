@@ -74,8 +74,9 @@ type UpcomingEventRow = {
   type?: string | null;
   startDate: Date;
   endDate: Date;
+  timezone: string | null;
   logo: { url: string } | null;
-  location: { location: string | null; flag: string | null } | null;
+  location: { location: string | null; flag: string | null; timezone: string | null } | null;
 };
 
 /**
@@ -118,6 +119,7 @@ export function toUpcomingEvent(event: UpcomingEventRow, goingCount: number | nu
     flag: event.location?.flag ?? null,
     startDate: new Date(event.startDate).toISOString(),
     endDate: new Date(event.endDate).toISOString(),
+    timezone: event.timezone ?? event.location?.timezone ?? null,
     goingCount,
   };
 }

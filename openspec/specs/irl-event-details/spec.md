@@ -225,3 +225,25 @@ Every row of `GET /v1/irl/events/upcoming` SHALL include `goingCount` (LAB-3271)
 - **GIVEN** an upcoming invite-only event with listed guests
 - **WHEN** `GET /v1/irl/events/upcoming` is called
 - **THEN** its row has `goingCount` null
+
+### Requirement: Upcoming events carry their time zone
+
+Every row of `GET /v1/irl/events/upcoming` SHALL include `timezone`: the event's own IANA zone, else its gathering's, else null, as on All Events. All other fields SHALL stay as they are.
+
+#### Scenario: An event with its own zone
+
+- **GIVEN** an upcoming event with zone `America/New_York` in a gathering with zone `Europe/Lisbon`
+- **WHEN** `GET /v1/irl/events/upcoming` is called
+- **THEN** its row has `timezone` `America/New_York`
+
+#### Scenario: An event without its own zone
+
+- **GIVEN** an upcoming event with no zone in a gathering with zone `Europe/Lisbon`
+- **WHEN** `GET /v1/irl/events/upcoming` is called
+- **THEN** its row has `timezone` `Europe/Lisbon`
+
+#### Scenario: Neither has a zone
+
+- **GIVEN** an upcoming event with no zone in a gathering with no zone
+- **WHEN** `GET /v1/irl/events/upcoming` is called
+- **THEN** its row has `timezone` null

@@ -849,6 +849,8 @@ export const LabosDigestEventSchema = z.object({
   name: z.string(),
   startDate: z.string(),
   endDate: z.string(),
+  /** IANA zone to read the dates in: the event's own, else its gathering's. Null when neither has one. */
+  timezone: z.string().nullable(),
   /** "Lisbon, Portugal", or null when the gathering has none. */
   location: z.string().nullable(),
   /** The gathering, for links that open the event. */

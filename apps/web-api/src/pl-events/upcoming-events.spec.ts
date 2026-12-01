@@ -87,8 +87,9 @@ describe('upcomingEventsFindArgs and toUpcomingEvent (LAB-3071)', () => {
         websiteURL: null,
         startDate: new Date('2026-11-07T09:00:00Z'),
         endDate: new Date('2026-11-08T18:00:00Z'),
+        timezone: null,
         logo: { url: 'https://img/x.png' },
-        location: { location: 'Lisbon', flag: 'PT' },
+        location: { location: 'Lisbon', flag: 'PT', timezone: 'Europe/Lisbon' },
       })
     ).toEqual({
       uid: 'e1',
@@ -101,6 +102,7 @@ describe('upcomingEventsFindArgs and toUpcomingEvent (LAB-3071)', () => {
       flag: 'PT',
       startDate: '2026-11-07T09:00:00.000Z',
       endDate: '2026-11-08T18:00:00.000Z',
+      timezone: 'Europe/Lisbon',
       goingCount: null,
     });
   });
@@ -113,11 +115,39 @@ describe('upcomingEventsFindArgs and toUpcomingEvent (LAB-3071)', () => {
       websiteURL: null,
       startDate: new Date('2026-11-07T09:00:00Z'),
       endDate: new Date('2026-11-07T18:00:00Z'),
+      timezone: null,
       logo: null,
       location: null,
     });
     expect(row.externalId).toBeNull();
     expect(row.locationUid).toBeNull();
+  });
+
+  describe('timezone', () => {
+    const row = (timezone: string | null, gatheringZone: string | null) =>
+      toUpcomingEvent({
+        uid: 'e3',
+        name: 'Zoned event',
+        externalId: null,
+        websiteURL: null,
+        startDate: new Date('2026-11-07T09:00:00Z'),
+        endDate: new Date('2026-11-07T18:00:00Z'),
+        timezone,
+        logo: null,
+        location: { location: 'Lisbon', flag: 'PT', timezone: gatheringZone },
+      });
+
+    it("answers the event's own zone over its gathering's", () => {
+      expect(row('America/New_York', 'Europe/Lisbon').timezone).toBe('America/New_York');
+    });
+
+    it("falls back to the gathering's zone", () => {
+      expect(row(null, 'Europe/Lisbon').timezone).toBe('Europe/Lisbon');
+    });
+
+    it('answers null when neither has one', () => {
+      expect(row(null, null).timezone).toBeNull();
+    });
   });
 });
 
@@ -148,6 +178,7 @@ describe('going count on upcoming events (LAB-3271)', () => {
         websiteURL: null,
         startDate: new Date('2026-11-07T09:00:00Z'),
         endDate: new Date('2026-11-08T18:00:00Z'),
+        timezone: null,
         logo: null,
         location: null,
       },

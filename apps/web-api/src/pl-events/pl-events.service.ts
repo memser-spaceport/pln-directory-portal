@@ -542,6 +542,7 @@ export class PLEventsService {
             accessOption: true,
             startDate: true,
             endDate: true,
+            timezone: true,
             logo: {
               select: {
                 url: true,
