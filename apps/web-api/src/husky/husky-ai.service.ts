@@ -2,7 +2,8 @@ import { ForbiddenException, Injectable, NotFoundException, BadRequestException 
 import { RedisCacheDbService } from './db/redis-cache-db.service';
 import { MongoPersistantDbService } from './db/mongo-persistant-db.service';
 import { LogService } from '../shared/log.service';
-import { generateText, LanguageModel, streamObject, streamText } from 'ai';
+import { logSafeError } from './log-safe-error.util';
+import { CoreTool, generateText, LanguageModel, streamObject, streamText } from 'ai';
 import { HuskyChatInterface, HuskyResponseContextSchema, HuskySourceRef } from 'libs/contracts/src/schema/husky-chat';
 import {
   HUSKY_CHAT_SUMMARY_SYSTEM_PROMPT,
@@ -10,6 +11,7 @@ import {
   HUSKY_CONTEXTUAL_TOOLS_SYSTEM_PROMPT,
   HUSKY_CONTEXTUAL_TOOLS_STRUCTURED_PROMPT,
   HUSKY_CONTEXTUAL_TOOLS_CONTINUATION_PROMPT,
+  directorySitePrompt,
 } from '../utils/ai-prompts';
 import Handlebars from 'handlebars';
 import { PrismaService } from '../shared/prisma.service';
@@ -19,8 +21,10 @@ import { HuskyAiToolsService } from './tools/husky-ai-tools.serivice';
 import { HuskyAuthContext } from './tools/husky-auth-context';
 import { AiProviderService } from '../shared/ai-provider.service';
 import { StallWatchdog } from './stall-watchdog';
+import { AnswerOverride } from './answer-override.util';
 import { MAX_OVERLAP_CHARS, trimRepeatedPrefix } from './answer-continuation.util';
 import { buildSourceRefs } from './source-refs';
+import { textPartBreak } from './text-parts.util';
 import { z } from 'zod';
 
 import {
@@ -43,6 +47,18 @@ export const DEFAULT_HUSKY_SEARCH_OPUS_MODEL = 'claude-opus-5-5';
 export const HUSKY_SEARCH_STALL_TIMEOUT_ENV_VAR = 'HUSKY_SEARCH_STALL_TIMEOUT_MS';
 export const DEFAULT_HUSKY_SEARCH_STALL_TIMEOUT_MS = 30_000;
 
+/**
+ * LAB-3367 i1: the longest wait for one latest reply cache step (the read and the clear together, the write, or the
+ * clear after a cancel). After it the turn goes on as if the step failed. The wait ends, but the Redis command is not
+ * cancelled and can still run later.
+ */
+export const LATEST_REPLY_CACHE_TIMEOUT_MS = 1_000;
+
+/** LAB-3367 F3: the `latestReply` prompt value when the latest reply is not known. A stored reply is JSON text. */
+/** LAB-3367 F5: the plain label of the latest reply line in the C1 answer prompt. It is not a field name to quote. */
+export const LATEST_REPLY_LABEL = 'Previous reply';
+export const LATEST_REPLY_UNKNOWN = 'not available';
+
 /** Appended to an answer that stayed incomplete after the one continuation attempt. */
 export const HUSKY_SEARCH_STALLED_NOTICE =
   '\n\n_The answer was cut short because the AI provider stopped responding. Please try again._';
@@ -54,9 +70,159 @@ export const HUSKY_SEARCH_STALLED_NOTICE =
 type AnswerMode = { kind: 'initial' } | { kind: 'continuation'; partialAnswer: string; toolResults: string };
 
 interface AnswerInput {
+  /** The chat history line, plus the `latestReply` line when `ContextualToolsOptions.latestReplyKey` is set. */
   historyPrompt: string;
   question: string;
   currentDate: string;
+  /** Prompt lines from ContextualToolsOptions.promptContext, or ''. */
+  pageContext: string;
+  /** ContextualToolsOptions.answerInstructions, or ''. It goes at the end of the system message (LAB-3367 k7). */
+  answerInstructions: string;
+  /** LAB-3367 K3: a fixed answer from `latestReplyTurn`. The answer then runs no model call and no tool. */
+  fixedAnswer?: string;
+}
+
+/** LAB-3367: the options that `ContextualToolsOptions.latestReplyTurn` can replace for one turn. */
+export type LatestReplyTurn = Partial<
+  Pick<ContextualToolsOptions, 'promptContext' | 'extraTools' | 'answerLine' | 'answerInstructions'>
+> & {
+  /** A fixed answer for this turn. The turn then runs no model call and no tool, and the tail has no follow-ups. */
+  fixedAnswer?: string;
+  /** LAB-3367 G7: true to send no `Previous reply` line in the answer prompt of this turn. */
+  omitLatestReply?: boolean;
+  /**
+   * LAB-3367 w1: true to send no chat history (the thread summary) in the answer, the continuation and the structured
+   * tail of this turn. So a recovery turn cannot use an older request.
+   */
+  omitHistory?: boolean;
+};
+
+/**
+ * Optional extension point for callers other than AI search (the LabOS agent, LAB-3298).
+ * AI search passes nothing and keeps its behavior.
+ */
+export interface ContextualToolsOptions {
+  /** Extra prompt lines for every model call, for example the page the member is on. */
+  promptContext?: string;
+  /** Extra tools for the answer model, next to the AI search tools. */
+  extraTools?: Record<string, CoreTool>;
+  /** Extra fields added to the end of the streamed JSON object, for example `proposals`. */
+  extraResponseFields?: Record<string, unknown>;
+  /**
+   * LAB-3362 D4: while this gives a line, the stream drops the model text. When the turn ends and it still gives the
+   * line, the stream adds the line, so the line goes out only with a draft card. The LabOS agent uses it for an intro
+   * draft. AI search passes nothing.
+   */
+  answerLine?: () => string | undefined;
+  /** False: keep the thread summary in the cache only, and write nothing to MongoDB. Default true. */
+  persistHistory?: boolean;
+  /**
+   * LAB-3367 h3: the cache key of the latest reply, for the LabOS agent only. The caller scopes the key (member and
+   * thread). With a key, the stream reads the value into the answer prompt as the line
+   * `Previous reply` (`LATEST_REPLY_LABEL`; `not available` when empty, LAB-3367 F3, F5), then writes `''` before
+   * the stream starts. Before the stream closes, it writes the reply of this turn: only the answer line for a turn
+   * with that line, else the answer text. A failed, cancelled or still cut-off turn writes nothing, so the key stays
+   * `''`. A cache error does not stop the turn. AI search passes nothing.
+   */
+  latestReplyKey?: string;
+  /**
+   * LAB-3459 / LAB-3457: the cache key of the thread summary (the `chatHistory` line). Without it the key is
+   * `<threadId>:summary`, which any caller that knows the thread id shares. The LabOS agent passes a key of the member
+   * and the thread, so a summary written by one member is never read by another. The MongoDB `chats_summary` row stays
+   * keyed by `threadId` (written only with `persistHistory`). AI search passes nothing.
+   */
+  summaryKey?: string;
+  /**
+   * LAB-3457: the member uid of a caller that already checked the thread owner itself (the LabOS agent: memberUid
+   * first, then email). A thread whose `memberUid` is this uid passes the LAB-3459 writer check even when its stored
+   * `email` is an older email of that member. Any other thread gets the email rule as before. AI search passes nothing.
+   */
+  threadOwnerUid?: string;
+  /**
+   * LAB-3272: a Claude model id for the answer and the structured tail, in place of the AI search model. The LabOS
+   * agent passes `LABOS_AGENT_MODEL` (default `claude-sonnet-5-5`). Titles and summaries stay on the AI search model.
+   * AI search passes nothing.
+   */
+  answerModel?: string;
+  /**
+   * LAB-3367 k2, k7: extra text for the system message of the answer call and of the continuation, after the shared
+   * prompt. The structured tail call does not get it. Give only fixed rules, never member or card text. The LabOS
+   * agent uses it for the rules for "your last answer". AI search passes nothing.
+   */
+  answerInstructions?: string;
+  /**
+   * LAB-3367 F1, F3, K3: for the LabOS agent only, with `latestReplyKey`. Called once with the latest reply ('' when
+   * not known), after the cache read and before the stream starts. The fields it gives replace `promptContext`,
+   * `extraTools` and `answerLine` for this turn. A field with the value `undefined` removes that option for the turn.
+   * Give no member text in log lines. AI search passes nothing.
+   */
+  latestReplyTurn?: (latestReply: string) => LatestReplyTurn;
+  /**
+   * LAB-3367: with `latestReplyKey`, a fixed line (the LabOS agent draft line). When the model text of a turn with no
+   * answer line is the same as this line, the stream stores '' (not known), so a model echo never looks like a draft
+   * turn. AI search passes nothing.
+   */
+  reservedReply?: string;
+  /**
+   * LAB-3367 t7b: with `reservedReply`, other forms of that line, for example "Here’s" for "Here is". The stream
+   * removes these forms and the line, also in bold, from the model text of a turn with no answer line.
+   */
+  reservedReplyForms?: string[];
+  /**
+   * LAB-3367 t1: with `reservedReply`, a fixed line for a turn with no answer line and no text after trim, for example
+   * when the stream removed the reserved line. The latest reply stays '' (not known). AI search passes nothing.
+   */
+  emptyReplyLine?: string;
+  /**
+   * LAB-3367 G3: with `reservedReply`, the bare words for the `Previous reply` line when the stored reply is that line
+   * (for example `an intro draft card`). The model then cannot quote the line. AI search passes nothing.
+   */
+  reservedReplyLabel?: string;
+  /**
+   * Extra fields for the end of the streamed JSON object that need the finished turn, for example the answer counts
+   * of the LabOS agent (LAB-3297). Called once, after `extraResponseFields`. A field with the key of a tail field
+   * replaces it in the body, for example the agent `sources` (LAB-3362 D2). AI search passes nothing.
+   */
+  turnFields?: (turn: ContextualTurnSummary) => Record<string, unknown>;
+  /**
+   * LAB-3457: with `persistHistory`, the caller saves the finished turn itself, instead of the AI search turn write
+   * (`persistContextualHistory`). The stream waits for it before it closes, at most `PERSIST_TURN_TIMEOUT_MS`, so a
+   * read right after the end finds the turn. A stopped, failed or cancelled turn is not given. The callback handles
+   * its own errors. AI search passes nothing.
+   */
+  persistTurn?: (turn: PersistedTurn) => Promise<void>;
+  /**
+   * LAB-3457 G1: removes the turn that `persistTurn` saved, when the reader stopped the stream during the save wait. The
+   * client got no end, so the turn counts as stopped. Called after the save settles, only when it saved. The callback
+   * handles its own errors. AI search passes nothing.
+   */
+  discardTurn?: () => Promise<void>;
+}
+
+/** LAB-3457: the finished turn for `ContextualToolsOptions.persistTurn`: what the member saw. */
+export interface PersistedTurn {
+  question: string;
+  /** The answer text, as streamed. */
+  content: string;
+  /** The step lines of the stream, in order. */
+  steps: string[];
+  /** The tail, before `turnFields`. */
+  tail: HuskyStoredContext;
+  /** The same input that `turnFields` gets. */
+  summary: ContextualTurnSummary;
+}
+
+/** LAB-3457: the longest wait for `ContextualToolsOptions.persistTurn` before the stream closes. */
+export const PERSIST_TURN_TIMEOUT_MS = 3000;
+
+/** What the finished turn did, for `ContextualToolsOptions.turnFields`. */
+export interface ContextualTurnSummary {
+  /** The name of each tool call of the answer model in the turn, in order. One entry for each call. */
+  toolNames: string[];
+  /** The `sources` of the tail. */
+  sources: string[];
+  /** The `sourceRefs` of the tail. */
+  sourceRefs: HuskySourceRef[];
 }
 
 interface AnswerResult {
@@ -65,10 +231,12 @@ interface AnswerResult {
   /** True when the model ended the answer itself (finish reason `stop`). */
   complete: boolean;
   reason: string;
+  /** The name of each tool call in the finished steps of this generation. */
+  toolNames: string[];
 }
 
 type HuskyResponseContext = z.infer<typeof HuskyResponseContextSchema>;
-type HuskyStoredContext = HuskyResponseContext & { sourceRefs?: HuskySourceRef[] };
+export type HuskyStoredContext = HuskyResponseContext & { sourceRefs?: HuskySourceRef[] };
 
 const EMPTY_RESPONSE_CONTEXT: HuskyResponseContext = { followUpQuestions: [], sources: [], actions: [] };
 
@@ -165,6 +333,14 @@ export class HuskyAiService {
     });
   }
 
+  private getClaudeModel(model: string): LanguageModel {
+    return this.aiProvider.getResponsesModel(undefined, {
+      useSearchGrounding: false,
+      providerOverride: 'anthropic',
+      modelOverride: model,
+    });
+  }
+
   private getStallTimeoutMs(): number {
     const configured = Number(process.env[HUSKY_SEARCH_STALL_TIMEOUT_ENV_VAR]);
     return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_HUSKY_SEARCH_STALL_TIMEOUT_MS;
@@ -183,16 +359,24 @@ export class HuskyAiService {
    * cut off (stall, token limit, content filter) is continued once from where it
    * stopped before the structured tail is generated.
    */
-  async createContextualToolsResponse(chatInfo: HuskyChatInterface, isLoggedIn: boolean, userEmail?: string) {
+  async createContextualToolsResponse(
+    chatInfo: HuskyChatInterface,
+    isLoggedIn: boolean,
+    userEmail?: string,
+    options: ContextualToolsOptions = {}
+  ) {
     const { question, threadId, chatId, chatSummary } = chatInfo;
+    const persistHistory = options.persistHistory !== false;
+    const { turnFields } = options;
+    const summaryKey = options.summaryKey ?? `${threadId}:summary`;
     const currentDate = new Date().toISOString().split('T')[0];
-    await this.assertThreadWriter(threadId, userEmail);
+    await this.assertThreadWriter(threadId, userEmail, options.threadOwnerUid);
     const auth = await this.resolveAuthContext(isLoggedIn, userEmail);
 
     // A conversation started elsewhere (e.g. a blog embed) is handed over with its
     // first exchange so the thread keeps that context.
-    if (chatSummary) {
-      await this.updateChatSummary(threadId, chatSummary);
+    if (chatSummary && persistHistory) {
+      await this.updateChatSummary(threadId, chatSummary, summaryKey);
       await this.persistContextualHistory(
         threadId,
         chatSummary.chatId,
@@ -204,25 +388,63 @@ export class HuskyAiService {
       );
     }
 
-    const chatSummaryFromDb = await this.huskyCacheDbService.get(`${threadId}:summary`);
-    const historyPrompt = chatSummaryFromDb ? ` - chatHistory: ${chatSummaryFromDb}` : '';
-    const model = this.getSearchModel();
+    const chatSummaryFromDb = await this.huskyCacheDbService.get(summaryKey);
+    const threadHistoryPrompt = chatSummaryFromDb ? ` - chatHistory: ${chatSummaryFromDb}` : '';
+    const { latestReplyKey } = options;
+    const latestReply = latestReplyKey ? await this.takeLatestReply(latestReplyKey) : '';
+    // LAB-3367 F1, F3, K3: the caller can change the prompt context, the extra tools and the answer line of this turn
+    // from the latest reply. It runs once, before the stream starts. AI search passes nothing.
+    const turn: ContextualToolsOptions & LatestReplyTurn = options.latestReplyTurn
+      ? { ...options, ...options.latestReplyTurn(latestReply) }
+      : options;
+    // LAB-3367 w1: a recovery turn gets no chat history, also in the structured tail.
+    const historyPrompt = turn.omitHistory ? '' : threadHistoryPrompt;
+    // LAB-3367 F6, t7b: the model text never has the reserved line (the draft line) or its other forms when the turn
+    // has no answer line. Only with `reservedReply`, so AI search does not change.
+    const override = new AnswerOverride(
+      turn.answerLine,
+      options.reservedReply ? [options.reservedReply, ...(options.reservedReplyForms ?? [])] : []
+    );
+    const pageContext = turn.promptContext ? `  - pageContext: ${turn.promptContext}` : '';
+    // LAB-3367 F3, F5: with a key, an empty value (a first turn, or a stopped, failed or cut-off turn, or a cache
+    // failure) is the bare words `not available`. A stored reply is JSON text, so it is always in quotes.
+    // LAB-3367 G3: the stored reserved line is bare words, not the line in quotes. G7: the turn can omit the line.
+    const latestReplyValue = !latestReply
+      ? LATEST_REPLY_UNKNOWN
+      : options.reservedReplyLabel && latestReply === options.reservedReply
+      ? options.reservedReplyLabel
+      : JSON.stringify(latestReply);
+    const answerHistoryPrompt =
+      latestReplyKey && !turn.omitLatestReply
+        ? `${historyPrompt}\n  - ${LATEST_REPLY_LABEL}: ${latestReplyValue}`
+        : historyPrompt;
+    const model = options.answerModel ? this.getClaudeModel(options.answerModel) : this.getSearchModel();
 
     const encoder = new TextEncoder();
+    // LAB-3367 h3: true after the reader cancels the stream, for example when the C1 client disconnects.
+    let cancelled = false;
     const stream = new ReadableStream({
+      cancel: () => {
+        cancelled = true;
+      },
       start: async (controller) => {
         const enqueue = (text: string) => controller.enqueue(encoder.encode(text));
 
         let content = '';
+        // LAB-3367 h3: false when the answer stayed cut off after the continuation. Then no latest reply is written.
+        let complete = true;
         try {
           // Status lines stream as a JSON array ahead of `content`, so the client
           // can show the latest one during the tool phase. Closed on the first
           // answer character; a late tool finish must not write into that string.
           let stepsOpen = true;
           let stepCount = 0;
+          // LAB-3457: the step lines as streamed, for `persistTurn`.
+          const steps: string[] = [];
           const pushStep = (label: string) => {
             if (!stepsOpen) return;
             enqueue(`${stepCount ? ', ' : ''}${JSON.stringify(label)}`);
+            steps.push(label);
             stepCount += 1;
           };
           const emitText = (fragment: string) => {
@@ -235,34 +457,96 @@ export class HuskyAiService {
             enqueue(fragment);
           };
 
+          // LAB-3367 F6: the model text that the override held back (a possible start of the reserved line). Called
+          // once after all generations, before the stalled notice and the answer line, so the text order stays.
+          const flushHeld = () => {
+            const held = override.flush();
+            if (!held) return;
+            content += held;
+            emitText(encodeJsonStringFragment(held));
+          };
+
           enqueue('{ "steps": [');
           pushStep(UNDERSTANDING_STEP);
 
-          const input: AnswerInput = { historyPrompt, question, currentDate };
-          const answer = await this.streamAnswer(model, auth, input, { kind: 'initial' }, emitText, pushStep);
+          const input: AnswerInput = {
+            historyPrompt: answerHistoryPrompt,
+            question,
+            currentDate,
+            pageContext,
+            // LAB-3367 G1, G4, G7: `latestReplyTurn` can give other rules for this turn.
+            answerInstructions: turn.answerInstructions ?? '',
+            fixedAnswer: turn.fixedAnswer,
+          };
+          const answer = await this.streamAnswer(
+            model,
+            auth,
+            input,
+            { kind: 'initial' },
+            emitText,
+            pushStep,
+            turn.extraTools,
+            override
+          );
           content = answer.text;
           let toolResults = answer.toolResults;
+          const toolNames = [...answer.toolNames];
 
-          if (!answer.complete) {
+          // LAB-3362 D4: with the answer line on, more model text is dropped, so a cut-off answer is not continued.
+          if (!answer.complete && !override.isOn()) {
             this.logger.error(
               `Husky answer for thread ${threadId}, chat ${chatId} was cut off after ${content.length} chars (${answer.reason}); continuing once`
             );
             // Nothing reached the client yet and no context was gathered: start over.
             // Otherwise complete the visible text from the context already in hand.
+            // LAB-3367 t7a: the text that the override holds back is part of the answer so far. The continuation
+            // repeats nothing of it: its opening is compared with this partial answer, and the held text goes first.
+            const partialAnswer = content + override.held();
             const mode: AnswerMode =
-              content || toolResults
-                ? { kind: 'continuation', partialAnswer: content, toolResults }
-                : { kind: 'initial' };
-            const continuation = await this.streamAnswer(model, auth, input, mode, emitText, pushStep);
+              partialAnswer || toolResults ? { kind: 'continuation', partialAnswer, toolResults } : { kind: 'initial' };
+            const continuation = await this.streamAnswer(
+              model,
+              auth,
+              input,
+              mode,
+              emitText,
+              pushStep,
+              turn.extraTools,
+              override
+            );
             content += continuation.text;
+            // LAB-3367 F6: flush after the continuation, not between the generations, so the line cannot form across them.
+            flushHeld();
             toolResults += continuation.toolResults;
+            toolNames.push(...continuation.toolNames);
             if (!continuation.complete) {
               this.logger.error(
                 `Husky answer continuation for thread ${threadId}, chat ${chatId} was cut off as well (${continuation.reason})`
               );
+              complete = false;
               content += HUSKY_SEARCH_STALLED_NOTICE;
               emitText(encodeJsonStringFragment(HUSKY_SEARCH_STALLED_NOTICE));
             }
+          }
+
+          flushHeld();
+          // LAB-3362 D4: the line goes out only now, when the turn still has the draft card.
+          const lastLine = override.finish(content);
+          if (lastLine) {
+            content += lastLine;
+            emitText(encodeJsonStringFragment(lastLine));
+          }
+          // LAB-3367 t1: with `reservedReply` only, a turn with no draft and no text (for example the model wrote only
+          // the draft line, also after a refused draft tool) gets `emptyReplyLine`. The latest reply stays not known.
+          // G3: the stream holds a first text with no letter or digit, and drops it when the filter removed a line.
+          const emptyAnswer =
+            !lastLine &&
+            Boolean(options.reservedReply) &&
+            turn.fixedAnswer === undefined &&
+            (!content.trim() || (override.removedLine() && !/[\p{L}\p{N}]/u.test(content)));
+          if (emptyAnswer && options.emptyReplyLine) {
+            content += options.emptyReplyLine;
+            emitText(encodeJsonStringFragment(options.emptyReplyLine));
           }
 
           if (stepsOpen) {
@@ -279,15 +563,82 @@ export class HuskyAiService {
               currentDate,
               content,
               toolResults,
+              pageContext,
+              fixed: turn.fixedAnswer !== undefined,
             },
-            enqueue
+            enqueue,
+            options.extraResponseFields,
+            turnFields ? (payload) => turnFields(turnSummary(toolNames, payload)) : undefined,
+            // LAB-3367 i5: a client stop during the tail is not a tail failure, so it gets no log line.
+            () => Boolean(latestReplyKey) && cancelled
           );
+
+          // LAB-3367 h3: write before close, so the next C1 turn can read the reply as soon as the client sees the end.
+          // A draft turn stores only the answer line, never the draft text. A cut-off or cancelled turn stores nothing.
+          if (latestReplyKey && cancelled) return;
+          if (latestReplyKey && complete) {
+            // LAB-3367: model text that is the same as `reservedReply` is not that line, so it is stored as not known.
+            const reply = lastLine ? lastLine.trim() : content;
+            // F6, t1: the stream removed the line from the model text, so text with nothing more is also not known.
+            const reserved =
+              !lastLine && Boolean(options.reservedReply) && (emptyAnswer || content.trim() === options.reservedReply);
+            await this.saveLatestReply(latestReplyKey, reserved ? '' : reply);
+            // A cancel during the write: the client gets no end, so the reply is not latest. Clear it again and do not
+            // close the cancelled stream. No await comes between this check and `controller.close()`.
+            if (cancelled) {
+              await this.saveLatestReply(latestReplyKey, '', 'clear');
+              return;
+            }
+          }
+
+          // LAB-3457: the caller saves the turn before the stream closes, so a thread read right after the end has it.
+          if (persistHistory && options.persistTurn && !cancelled) {
+            const saving = options
+              .persistTurn({
+                question,
+                content,
+                steps,
+                tail: responseContext,
+                summary: turnSummary(toolNames, responseContext),
+              })
+              .then(
+                () => 'saved' as const,
+                () => 'failed' as const
+              );
+            const saved = await this.withinTimeout(saving, this.persistTurnTimeoutMs);
+            if (saved !== 'saved') {
+              this.logger.error(
+                `${saved ? 'Failed' : 'Timed out'} saving the turn of thread ${threadId}, chat ${chatId}`
+              );
+            }
+            // LAB-3457 G1: a stop during the save wait. The client gets no end, so the turn is a stopped turn: the
+            // reply is not latest (as h3), the saved turn is removed once the save settles, and the cancelled stream is
+            // not closed (close() would throw). No summary update. No await comes between this check and close().
+            if (cancelled) {
+              if (latestReplyKey) await this.saveLatestReply(latestReplyKey, '', 'clear');
+              const { discardTurn } = options;
+              if (discardTurn) {
+                void saving
+                  .then((result) => (result === 'saved' ? discardTurn() : undefined))
+                  .catch(() =>
+                    this.logger.error(`Failed removing the stopped turn of thread ${threadId}, chat ${chatId}`)
+                  );
+              }
+              return;
+            }
+          }
 
           controller.close();
 
-          this.updateChatSummary(threadId, { user: question, system: content })
-            .then((summary) => this.updateChatSummaryInMongo(threadId, summary))
-            .catch((error) => this.logger.error(`Failed to update chat summary for thread ${threadId}:`, error));
+          // LAB-3367 K3: a fixed answer runs no summary model call and keeps the earlier summary.
+          if (turn.fixedAnswer !== undefined) return;
+          this.updateChatSummary(threadId, { user: question, system: content }, summaryKey)
+            .then((summary) => (persistHistory ? this.updateChatSummaryInMongo(threadId, summary) : undefined))
+            .catch((error) =>
+              this.logger.error(`Failed to update chat summary for thread ${threadId}: ${logSafeError(error)}`)
+            );
+          // LAB-3457: a caller that saves its own turn (`persistTurn`) gets no AI search turn write.
+          if (!persistHistory || options.persistTurn) return;
           this.persistContextualHistory(
             threadId,
             chatId,
@@ -297,9 +648,19 @@ export class HuskyAiService {
             responseContext.followUpQuestions,
             responseContext.actions,
             responseContext.sourceRefs
-          ).catch((error) => this.logger.error(`Failed to persist chat history for thread ${threadId}:`, error));
+          ).catch((error) =>
+            this.logger.error(`Failed to persist chat history for thread ${threadId}: ${logSafeError(error)}`)
+          );
         } catch (error) {
-          this.logger.error(`Husky search failed for thread ${threadId}, chat ${chatId}:`, error);
+          if (latestReplyKey && cancelled) return;
+          // LAB-3362: log the name, status and message only. The error can hold the whole prompt. A tool name is
+          // logged only when it is one of the caller's extra tools (for example draft_intro).
+          this.logger.error(
+            `Husky search failed for thread ${threadId}, chat ${chatId}: ${logSafeError(
+              error,
+              Object.keys(turn.extraTools ?? {})
+            )}`
+          );
           controller.error(error);
         }
       },
@@ -313,12 +674,13 @@ export class HuskyAiService {
    * `email` takes them only from that member. A guest thread (no `email`) and a new thread stay open, as before. It
    * runs before any read or write, so a refused call changes nothing and does not read the thread's summary.
    */
-  private async assertThreadWriter(threadId: string, email?: string) {
+  private async assertThreadWriter(threadId: string, email?: string, ownerUid?: string) {
     const thread = await this.huskyPersistentDbService.findOneByKeyValue(
       process.env.MONGO_THREADS_COLLECTION || 'threads',
       'threadId',
       threadId
     );
+    if (ownerUid && thread?.memberUid === ownerUid) return;
     if (thread?.email && thread.email !== email) {
       throw new ForbiddenException(
         'You are not authorized to add to this thread. Start a new thread or duplicate this one.'
@@ -338,14 +700,25 @@ export class HuskyAiService {
     input: AnswerInput,
     mode: AnswerMode,
     enqueue: (text: string) => void,
-    pushStep: (label: string) => void
+    pushStep: (label: string) => void,
+    extraTools?: Record<string, CoreTool>,
+    override?: AnswerOverride
   ): Promise<AnswerResult> {
+    if (input.fixedAnswer !== undefined) {
+      enqueue(encodeJsonStringFragment(input.fixedAnswer));
+      return { text: input.fixedAnswer, toolResults: '', complete: true, reason: 'fixed', toolNames: [] };
+    }
     const watchdog = new StallWatchdog(this.getStallTimeoutMs());
     let text = '';
     let toolResults = '';
+    const toolNames: string[] = [];
     const emit = (chunk: string) => {
-      text += chunk;
-      enqueue(encodeJsonStringFragment(chunk));
+      const out = override
+        ? override.filter(chunk, (mode.kind === 'continuation' ? mode.partialAnswer : '') + text)
+        : chunk;
+      if (!out) return;
+      text += out;
+      enqueue(encodeJsonStringFragment(out));
     };
 
     // A continuation often restates the line it picks up from. Its opening is held
@@ -376,25 +749,29 @@ export class HuskyAiService {
     const generation =
       mode.kind === 'initial'
         ? {
-            system: HUSKY_CONTEXTUAL_TOOLS_SYSTEM_PROMPT,
-            tools: this.huskyAiToolsService.getTools(auth),
+            system: withAnswerInstructions(HUSKY_CONTEXTUAL_TOOLS_SYSTEM_PROMPT, input.answerInstructions),
+            tools: { ...this.huskyAiToolsService.getTools(auth), ...extraTools },
             maxSteps: 5,
             prompt: `
           ${input.historyPrompt}
             - question: ${input.question}
             - currentDate: ${input.currentDate}
+          ${input.pageContext}
           `,
           }
         : {
-            system: HUSKY_CONTEXTUAL_TOOLS_CONTINUATION_PROMPT,
+            system: withAnswerInstructions(HUSKY_CONTEXTUAL_TOOLS_CONTINUATION_PROMPT, input.answerInstructions),
             prompt: `
           ${input.historyPrompt}
             - question: ${input.question}
             - currentDate: ${input.currentDate}
             - context: ${mode.toolResults}
             - partialAnswer: ${mode.partialAnswer}
+          ${input.pageContext}
           `,
           };
+    // LAB-3362: the tools of this call. A tool argument error log names only one of these.
+    const callToolNames = Object.keys((generation as { tools?: Record<string, CoreTool> }).tools ?? {});
 
     const result = streamText({
       model,
@@ -402,6 +779,9 @@ export class HuskyAiService {
       ...this.searchCallOptions(),
       abortSignal: watchdog.signal,
       onStepFinish: async (step) => {
+        // LAB-3297: one entry for each tool call of the step. A step without `toolCalls` counts its tool results.
+        const calls = (step.toolCalls ?? step.toolResults ?? []) as { toolName?: string }[];
+        toolNames.push(...calls.map((call) => call.toolName ?? ''));
         if (step.toolResults?.length > 0) {
           toolResults += step.toolResults.map((tool: { result: string }) => tool.result).join('\n\n');
           for (const tool of step.toolResults as { toolName?: string; result?: unknown }[]) {
@@ -412,6 +792,19 @@ export class HuskyAiService {
         }
       },
     });
+
+    // LAB-3362 D3: the text of the model before and after a tool call are two text parts. `written` is the text of
+    // this generation so far; after a tool call, the next text part starts with `textPartBreak`. The deltas of one
+    // text part get no break.
+    let written = '';
+    let toolSinceText = false;
+    const forwardText = (delta: string) => {
+      if (!delta) return;
+      const gap = toolSinceText ? textPartBreak(written, delta) : '';
+      toolSinceText = false;
+      written += gap + delta;
+      forward(gap + delta);
+    };
 
     const announcedTools = new Set<string>();
     const announceSearch = (toolCallId: string, toolName: string) => {
@@ -434,20 +827,33 @@ export class HuskyAiService {
         watchdog.touch();
         if (part.type === 'tool-call-streaming-start' || part.type === 'tool-call') {
           announceSearch(part.toolCallId, part.toolName);
+          toolSinceText = true;
         } else if (part.type === 'text-delta') {
-          forward(part.textDelta);
+          forwardText(part.textDelta);
+        } else if (part.type === 'error') {
+          // The provider error (quota, auth, 5xx) ends the stream with finish reason
+          // "unknown". Log it, or the cut-off log line is the only trace. LAB-3362: only the safe fields, because a
+          // tool argument error has the model input (for example a draft_intro text) in its message. A tool
+          // name is logged only when it is a tool of this call.
+          this.logger.error(`Husky answer stream provider error: ${logSafeError(part.error, callToolNames)}`);
         }
       }
       release();
       watchdog.touch();
       const finishReason = await watchdog.race(result.finishReason);
-      return { text, toolResults, complete: finishReason === 'stop', reason: `finish reason "${finishReason}"` };
+      return {
+        text,
+        toolResults,
+        complete: finishReason === 'stop',
+        reason: `finish reason "${finishReason}"`,
+        toolNames,
+      };
     } catch (error) {
       if (!watchdog.stalled) {
         throw error;
       }
       release();
-      return { text, toolResults, complete: false, reason: `no chunk for ${watchdog.timeoutMs}ms` };
+      return { text, toolResults, complete: false, reason: `no chunk for ${watchdog.timeoutMs}ms`, toolNames };
     } finally {
       watchdog.stop();
     }
@@ -482,9 +888,26 @@ export class HuskyAiService {
    */
   private async streamResponseContext(
     model: LanguageModel,
-    input: { historyPrompt: string; question: string; currentDate: string; content: string; toolResults: string },
-    enqueue: (text: string) => void
+    input: {
+      historyPrompt: string;
+      question: string;
+      currentDate: string;
+      content: string;
+      toolResults: string;
+      pageContext: string;
+      /** LAB-3367 K3: a fixed answer. The tail then runs no model call and has no follow-ups, sources or actions. */
+      fixed?: boolean;
+    },
+    enqueue: (text: string) => void,
+    extraResponseFields?: Record<string, unknown>,
+    turnFields?: (payload: HuskyStoredContext) => Record<string, unknown>,
+    stopped?: () => boolean
   ): Promise<HuskyStoredContext> {
+    if (input.fixed) {
+      const payload = this.withSourceRefs(EMPTY_RESPONSE_CONTEXT, input);
+      enqueue(JSON.stringify({ ...payload, ...extraResponseFields, ...turnFields?.(payload) }).substring(1));
+      return payload;
+    }
     const watchdog = new StallWatchdog(this.getStallTimeoutMs());
     try {
       const objectStream = streamObject({
@@ -497,6 +920,7 @@ export class HuskyAiService {
             - currentDate: ${input.currentDate}
             - content: ${input.content}
             - context: ${input.toolResults}
+          ${input.pageContext}
           `,
         ...this.searchCallOptions(),
         abortSignal: watchdog.signal,
@@ -517,16 +941,18 @@ export class HuskyAiService {
       watchdog.touch();
       const object = await watchdog.race(objectPromise);
       const payload = this.withSourceRefs(object, input);
-      enqueue(JSON.stringify(payload).substring(1));
+      enqueue(JSON.stringify({ ...payload, ...extraResponseFields, ...turnFields?.(payload) }).substring(1));
       return payload;
     } catch (error) {
+      if (stopped?.()) throw error;
       if (watchdog.stalled) {
         this.logger.error(`Husky structured response generation stalled: no chunk for ${watchdog.timeoutMs}ms`);
       } else {
-        this.logger.error('Husky structured response generation failed:', error);
+        // LAB-3362: an APICallError (rate limit, 529, 5xx) holds `requestBodyValues`, the whole prompt.
+        this.logger.error(`Husky structured response generation failed: ${logSafeError(error)}`);
       }
       const payload = this.withSourceRefs(EMPTY_RESPONSE_CONTEXT, input);
-      enqueue(JSON.stringify(payload).substring(1));
+      enqueue(JSON.stringify({ ...payload, ...extraResponseFields, ...turnFields?.(payload) }).substring(1));
       return payload;
     } finally {
       watchdog.stop();
@@ -614,7 +1040,7 @@ export class HuskyAiService {
     if (email && guestUserId) {
       throw new BadRequestException('You cannot duplicate a thread with both email and guestUserId');
     }
-    const threadPromise = this.huskyPersistentDbService.findOneByKeyValue(
+    const threadPromise = this.huskyPersistentDbService.findOneLiveByKeyValue(
       process.env.MONGO_THREADS_COLLECTION || 'threads',
       'threadId',
       threadId
@@ -683,7 +1109,7 @@ export class HuskyAiService {
   }
 
   async deleteThreadEmail(threadId: string, email: string) {
-    const thread = await this.huskyPersistentDbService.findOneByKeyValue(
+    const thread = await this.huskyPersistentDbService.findOneLiveByKeyValue(
       process.env.MONGO_THREADS_COLLECTION || 'threads',
       'threadId',
       threadId
@@ -701,8 +1127,92 @@ export class HuskyAiService {
     );
   }
 
-  async updateChatSummary(chatId: string, rawChatHistory: any) {
-    const previousSummary = await this.huskyCacheDbService.get(`${chatId}:summary`);
+  /**
+   * LAB-3367 h3, i1: the latest reply under `key`, or '' when there is none, the read fails or the step times out. The
+   * read and the clear ('') go to the cache client one after the other, with no wait between them. So the clear
+   * follows the read in the order of the one Redis connection, and a late read cannot start a clear after a newer
+   * turn. The two together wait at most `latestReplyTimeoutMs`. On a timeout the value is not used, because it can be
+   * old. The log lines are fixed texts: a Redis error can hold the command arguments, that is, the reply text.
+   */
+  private async takeLatestReply(key: string): Promise<string> {
+    const read = this.latestReplyCall(() => this.huskyCacheDbService.get(key));
+    const clear = this.latestReplyCall(() => this.huskyCacheDbService.set(key, ''));
+    const settled = await this.withinLatestReplyTimeout(Promise.all([read, clear]));
+    if (!settled) {
+      this.logger.error('Timed out reading and clearing the latest reply of the LabOS agent thread');
+      return '';
+    }
+    const [value, cleared] = settled;
+    if (cleared.failed) this.logger.error('Failed to clear the latest reply of the LabOS agent thread');
+    if (value.failed) {
+      this.logger.error('Failed to read the latest reply of the LabOS agent thread');
+      return '';
+    }
+    return typeof value.value === 'string' ? value.value : '';
+  }
+
+  /**
+   * LAB-3367 h3, i1: writes `reply` ('write') or '' after a cancel ('clear'). It waits at most `latestReplyTimeoutMs`.
+   * A failure or a timeout is logged with a fixed text and does not stop the turn.
+   */
+  private async saveLatestReply(key: string, reply: string, step: 'write' | 'clear' = 'write'): Promise<void> {
+    const saved = await this.withinLatestReplyTimeout(
+      this.latestReplyCall(() => this.huskyCacheDbService.set(key, reply))
+    );
+    if (!saved) this.logger.error(`Timed out on the ${step} of the latest reply of the LabOS agent thread`);
+    else if (saved.failed) this.logger.error(`Failed to ${step} the latest reply of the LabOS agent thread`);
+  }
+
+  /** LAB-3367 i1: the wait of one latest reply cache step. A field, so a test can make it short. */
+  private latestReplyTimeoutMs = LATEST_REPLY_CACHE_TIMEOUT_MS;
+
+  /** Starts one cache call now. The result never rejects, so a late failure after a timeout is not unhandled. */
+  private latestReplyCall<T>(call: () => Promise<T>): Promise<{ failed: false; value: T } | { failed: true }> {
+    let started: Promise<T>;
+    try {
+      started = call();
+    } catch {
+      return Promise.resolve({ failed: true });
+    }
+    return Promise.resolve(started).then(
+      (value) => ({ failed: false as const, value }),
+      () => ({ failed: true as const })
+    );
+  }
+
+  /** LAB-3457: the wait for `persistTurn`. A field, so a test can make it short. */
+  private persistTurnTimeoutMs = PERSIST_TURN_TIMEOUT_MS;
+
+  /** LAB-3457: the result of `work`, or undefined after `ms`. The timer does not keep the process alive. */
+  private async withinTimeout<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), ms);
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([work, timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /** The result of `work`, or undefined after `latestReplyTimeoutMs`. The timer does not keep the process alive. */
+  private async withinLatestReplyTimeout<T>(work: Promise<T>): Promise<T | undefined> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), this.latestReplyTimeoutMs);
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([work, timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async updateChatSummary(chatId: string, rawChatHistory: any, summaryKey = `${chatId}:summary`) {
+    const previousSummary = await this.huskyCacheDbService.get(summaryKey);
 
     // Define a maximum length for the summary
     const maxLength = 500; // Adjust this value as needed
@@ -718,7 +1228,7 @@ export class HuskyAiService {
       model: this.getModel(),
       prompt: aiPrompt,
     });
-    await this.huskyCacheDbService.set(`${chatId}:summary`, text);
+    await this.huskyCacheDbService.set(summaryKey, text);
     return text;
   }
 
@@ -734,7 +1244,7 @@ export class HuskyAiService {
   }
 
   async createThreadBasicInfo(threadId: string, question: string, email = '') {
-    const thread = await this.huskyPersistentDbService.findOneByKeyValue(
+    const thread = await this.huskyPersistentDbService.findOneLiveByKeyValue(
       process.env.MONGO_THREADS_COLLECTION || 'threads',
       'threadId',
       threadId
@@ -761,14 +1271,7 @@ export class HuskyAiService {
       throw new NotFoundException('Member not found');
     }
 
-    const prompt = Handlebars.compile(PROMPT_FOR_GENERATE_TITLE)({
-      question: question,
-    });
-    const { text } = await generateText({
-      model: this.getModel(),
-      prompt: prompt,
-    });
-    const createdTitle = text || '';
+    const createdTitle = await this.generateThreadTitle(question);
     await this.huskyPersistentDbService.updateByKeyValue(
       process.env.MONGO_THREADS_COLLECTION || 'threads',
       'threadId',
@@ -780,6 +1283,18 @@ export class HuskyAiService {
     );
   }
 
+  /** The thread title from the first question: the AI search title prompt on `getModel()`. '' when the model gives none. */
+  async generateThreadTitle(question: string): Promise<string> {
+    const prompt = Handlebars.compile(PROMPT_FOR_GENERATE_TITLE)({
+      question: question,
+    });
+    const { text } = await generateText({
+      model: this.getModel(),
+      prompt: prompt,
+    });
+    return text || '';
+  }
+
   async getThreadsByEmail(email: string) {
     try {
       const threads = await this.huskyPersistentDbService.findByKeyValue(
@@ -787,8 +1302,9 @@ export class HuskyAiService {
         'email',
         email
       );
+      // LAB-3457: agent threads are listed by `GET /v1/labos-agent/threads` only. A thread with no `source` stays.
       return threads
-        .filter((thread) => thread?.title?.length > 0)
+        .filter((thread) => thread?.title?.length > 0 && thread?.source !== 'agent')
         .sort((a, b) => b.updatedAt - a.updatedAt)
         .map((thread) => ({
           threadId: thread?.threadId,
@@ -802,8 +1318,10 @@ export class HuskyAiService {
     }
   }
 
+  // LAB-3457: the thread reads by id (read, duplicate, delete, title) leave soft-deleted threads out, so a deleted chat
+  // never comes back. The LAB-3459 writer check still sees them, so a deleted thread is never taken as a new one.
   async getThreadById(threadId: string, email = '') {
-    const threadPromise = this.huskyPersistentDbService.findOneByKeyValue(
+    const threadPromise = this.huskyPersistentDbService.findOneLiveByKeyValue(
       process.env.MONGO_THREADS_COLLECTION || 'threads',
       'threadId',
       threadId
@@ -848,4 +1366,17 @@ export class HuskyAiService {
       ...(thread?.guestUserId && { guestUserId: thread?.guestUserId }),
     };
   }
+}
+
+function turnSummary(toolNames: string[], payload: HuskyStoredContext): ContextualTurnSummary {
+  return { toolNames, sources: payload.sources ?? [], sourceRefs: payload.sourceRefs ?? [] };
+}
+
+/**
+ * LAB-3367 k7: the shared system prompt, the directory's current URL (LAB-3475, empty without `WEB_UI_BASE_URL`), then
+ * the caller's answer instructions. With none of the last two, the prompt is unchanged.
+ */
+function withAnswerInstructions(system: string, answerInstructions: string): string {
+  const withSite = `${system}${directorySitePrompt()}`;
+  return answerInstructions ? `${withSite}\n\n${answerInstructions}` : withSite;
 }

@@ -68,6 +68,11 @@ function toCoordinate(value: unknown, limit: number): number | null {
   return Number.isFinite(number) && Math.abs(number) <= limit ? number : null;
 }
 
+/** Latitude 0 with longitude 0 is open sea: a source that sends it had no position (LAB-3446). */
+export function isNullIsland(latitude: number | null, longitude: number | null): boolean {
+  return latitude === 0 && longitude === 0;
+}
+
 function toTimezone(value: unknown): string | null {
   const timezone = nonEmptyString(value);
   return timezone && isIanaTimezone(timezone) ? timezone : null;
@@ -77,6 +82,10 @@ function toTimezone(value: unknown): string | null {
 export function mapEventColumns(raw: unknown): PLEventTypedColumns {
   const event = isPlainObject(raw) ? raw : {};
   const address = isPlainObject(event.address_info) ? event.address_info : {};
+  const latitude = toCoordinate(address.latitude, 90);
+  const longitude = toCoordinate(address.longitude, 180);
+  // The events service sends 0,0 for an event with no address (LAB-3446).
+  const noPosition = isNullIsland(latitude, longitude);
 
   return {
     timezone: toTimezone(event.timezone),
@@ -85,8 +94,8 @@ export function mapEventColumns(raw: unknown): PLEventTypedColumns {
     tags: toEventTagNames(event.tags),
     hostName: nonEmptyString(event.host),
     venueAddress: nonEmptyString(address.address),
-    latitude: toCoordinate(address.latitude, 90),
-    longitude: toCoordinate(address.longitude, 180),
+    latitude: noPosition ? null : latitude,
+    longitude: noPosition ? null : longitude,
     registrationUrl: toHttpUrl(event.registration_link),
     meetingUrl: toHttpUrl(event.meeting_link),
   };

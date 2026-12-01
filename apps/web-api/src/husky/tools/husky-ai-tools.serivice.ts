@@ -50,7 +50,7 @@ export class HuskyAiToolsService implements OnModuleInit {
     const { isLoggedIn } = auth;
     const tools: Record<string, CoreTool> = {
       getIrlEvents: this.irlEventsTool.getTool(auth),
-      getMembers: this.membersTool.getTool(isLoggedIn),
+      getMembers: this.membersTool.getTool(auth),
       getTeams: this.teamsTool.getTool(),
       getProjects: this.projectsTool.getTool(),
       getFocusAreas: this.focusAreasTool.getTool(),

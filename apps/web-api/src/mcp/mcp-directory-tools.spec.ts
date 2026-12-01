@@ -136,6 +136,84 @@ describe('directoryTools get_member permission parity', () => {
   });
 });
 
+describe('directoryTools get_member contact visibility (LAB-3477)', () => {
+  const members = {
+    searchMembers: jest.fn(),
+    findOne: jest.fn(),
+    findMemberByEmail: jest.fn().mockResolvedValue({ uid: 'actor-1', isDirectoryAdmin: false }),
+  } as unknown as MembersService;
+  const catalog = directoryTools(
+    members,
+    {} as unknown as TeamsService,
+    {} as unknown as ProjectsService,
+    {} as unknown as PLEventsService
+  );
+  const target = {
+    uid: 'other-member',
+    name: 'Other',
+    email: 'other@hidden.example',
+    githubHandler: 'other-gh',
+    telegramHandler: 'other_tg',
+    telegramUid: '987',
+    twitterHandler: 'other-tw',
+    linkedinHandler: 'other-li',
+    linkedinProfile: { linkedinHandler: 'other-li' },
+    preferences: {
+      showEmail: false,
+      showGithubHandle: false,
+      showTelegram: false,
+      showLinkedin: false,
+      showTwitter: true,
+    },
+  };
+  const withPermissions = (memberUid: string, permissions: string[]) => ({
+    ...ctxFor(memberUid),
+    permissions: new Set(permissions),
+  });
+
+  beforeEach(() => (members.findOne as jest.Mock).mockResolvedValue({ ...target }));
+
+  it('nulls the contact fields the member hides and keeps the ones they show', async () => {
+    const result = await tool(catalog, 'get_member').execute(withPermissions('actor-1', ['member.contacts.read']), {
+      uid: 'other-member',
+    });
+
+    expect(result).toMatchObject({
+      email: null,
+      githubHandler: null,
+      telegramHandler: null,
+      telegramUid: null,
+      linkedinHandler: null,
+      linkedinProfile: null,
+      twitterHandler: 'other-tw',
+    });
+  });
+
+  it('nulls every contact when the saved settings have no show* keys, as the member page does', async () => {
+    (members.findOne as jest.Mock).mockResolvedValue({ ...target, preferences: { showForumBanner: false } });
+
+    const result = await tool(catalog, 'get_member').execute(withPermissions('actor-1', ['member.contacts.read']), {
+      uid: 'other-member',
+    });
+
+    expect(result).toMatchObject({ email: null, githubHandler: null, twitterHandler: null, linkedinHandler: null });
+  });
+
+  it('returns no contacts to a member without member.contacts.read', async () => {
+    const result = await tool(catalog, 'get_member').execute(withPermissions('actor-1', []), { uid: 'other-member' });
+
+    expect(result.twitterHandler).toBeNull();
+  });
+
+  it('returns every field to the member themselves', async () => {
+    (members.findOne as jest.Mock).mockResolvedValue({ ...target, uid: 'actor-1' });
+
+    const result = await tool(catalog, 'get_member').execute(withPermissions('actor-1', []), { uid: 'actor-1' });
+
+    expect(result).toMatchObject({ email: 'other@hidden.example', githubHandler: 'other-gh', telegramUid: '987' });
+  });
+});
+
 describe('directoryTools get_team permission parity', () => {
   const members = {} as unknown as MembersService;
   const teams = { searchTeams: jest.fn(), findTeamByUid: jest.fn() } as unknown as TeamsService;

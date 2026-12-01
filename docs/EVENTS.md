@@ -127,6 +127,9 @@ Notes on an item:
 - `timezone` is the event's own time zone, or its gathering's when the event has none.
 - `gathering` is null for an event with no gathering (a virtual event). `venue` is null when the event has no
   address and no position.
+- A venue position of exactly latitude 0, longitude 0 means no position (LAB-3446): the old events service sends it
+  for an event with no address. `mapEventColumns` stores null for it, every read returns null for it, and migration
+  `20261130120000_pl_event_null_island_venue` cleared the rows stored before.
 - `goingCount` counts distinct members the attendee list shows, as on the event drawer. An invite-only event
   (`type: "INVITE_ONLY"` or `accessOption: "INVITE"`) has `goingCount: null` and no `faces`. The drawer, upcoming
   events, profile events and the digest page hide the attendance of such an event from signed-out viewers.
