@@ -22,6 +22,14 @@ type OpusTurnPart = OpusThinkingBlock | { type: 'tool_use'; id: string };
 const pendingTurnByToolCallId = new Map<string, OpusTurnPart[]>();
 
 /**
+ * Models with the Opus request rules: no `temperature`, thinking always on, thinking blocks sent back on the tool-call
+ * follow-up. Opus, and Claude Sonnet 5 / 5.5 (LAB-3272: the LabOS agent runs on `claude-sonnet-5-5`).
+ */
+export function usesOpusRequestRules(model: string): boolean {
+  return /opus|sonnet-5/i.test(model);
+}
+
+/**
  * Opus rejects `temperature`, and `ai@4.0.19` throws on reasoning chunks.
  * Thinking stays on (this model rejects `disabled`). Reasoning events are
  * removed from the stream, then restored on the tool-call follow-up.
@@ -42,14 +50,43 @@ function rewriteOpusRequest(init?: RequestInit): RequestInit | undefined {
   }
 }
 
-/** Drops `temperature` and puts captured thinking blocks back on tool-use turns. */
+/**
+ * Drops `temperature`, turns a forced tool choice into `auto` and puts captured thinking blocks back on tool-use
+ * turns.
+ */
 export function prepareOpusRequestBody(body: string): string {
   const parsed = JSON.parse(body);
   if (!parsed || typeof parsed !== 'object') return body;
   if ('temperature' in parsed) delete parsed.temperature;
   if (parsed.thinking?.type === 'disabled') delete parsed.thinking;
+  unforceToolChoice(parsed);
   restoreThinkingBlocks(parsed.messages);
   return JSON.stringify(parsed);
+}
+
+/**
+ * Opus 5.5 and Sonnet 5.5 reject `tool_choice` `tool` and `any` (400). `streamObject` of `@ai-sdk/anthropic@1.x`
+ * forces its `json` tool, so the choice becomes `auto` and the system prompt names the tool.
+ */
+function unforceToolChoice(parsed: {
+  tool_choice?: { type?: string; name?: string; disable_parallel_tool_use?: boolean };
+  system?: unknown;
+}) {
+  const choice = parsed.tool_choice;
+  if (choice?.type !== 'tool' && choice?.type !== 'any') return;
+  const line =
+    choice.type === 'tool'
+      ? `Answer only by calling the ${choice.name} tool once. Do not write any text outside that tool call.`
+      : 'Answer by calling one of the tools.';
+  parsed.tool_choice = {
+    type: 'auto',
+    ...(choice.disable_parallel_tool_use !== undefined
+      ? { disable_parallel_tool_use: choice.disable_parallel_tool_use }
+      : {}),
+  };
+  if (Array.isArray(parsed.system)) parsed.system = [...parsed.system, { type: 'text', text: line }];
+  else if (typeof parsed.system === 'string' && parsed.system) parsed.system = `${parsed.system}\n\n${line}`;
+  else parsed.system = line;
 }
 
 function restoreThinkingBlocks(messages: unknown) {
@@ -321,7 +358,9 @@ export class AiProviderService {
     if (provider === 'anthropic') {
       const model =
         options?.modelOverride || process.env.CLAUDE_MODEL || process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6';
-      const client = /opus/i.test(model) ? this.getAnthropicClientOmittingTemperature() : this.getAnthropicClient();
+      const client = usesOpusRequestRules(model)
+        ? this.getAnthropicClientOmittingTemperature()
+        : this.getAnthropicClient();
       return client(model) as LanguageModel;
     }
 

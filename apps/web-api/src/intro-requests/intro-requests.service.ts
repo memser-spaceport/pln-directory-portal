@@ -7,7 +7,7 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { IntroRequestType, Prisma } from '@prisma/client';
+import { IntroRequestType, Prisma, TeamStatus } from '@prisma/client';
 import { CreateIntroRequestDto } from 'libs/contracts/src/schema';
 import { MembersService } from '../members/members.service';
 import { PL_INFRA_POLICY_CODE } from '../pl-infra-members/pl-infra-members.constants';
@@ -21,7 +21,17 @@ const NOT_ELIGIBLE = 'Only members of portfolio teams and PL Infra can send an i
 const CLAIM_STALE_MS = 10 * 60 * 1000;
 const RETRY_BATCH = 20;
 
-type RequesterRow = {
+/**
+ * LAB-3457: a check that the C3 route (`POST /v1/intro-requests`) runs before it sends. `send` is the plain C3 send. The
+ * LabOS agent registers one so an intro draft that is saved in a chat thread is never sent twice (C3 and C5).
+ */
+export type IntroRequestRouteGate = (
+  email: string,
+  input: CreateIntroRequestDto,
+  send: () => Promise<{ uid: string }>
+) => Promise<{ uid: string }>;
+
+export type RequesterRow = {
   uid: string;
   name: string;
   teamMemberRoles: { mainTeam: boolean; team: { name: string } }[];
@@ -37,6 +47,23 @@ export class IntroRequestsService {
     private readonly telegram: IntroRequestTelegram,
     @Inject(forwardRef(() => MembersService)) private readonly membersService: MembersService
   ) {}
+
+  private routeGate?: IntroRequestRouteGate;
+
+  /** LAB-3457: set by the LabOS agent at start (`LabosAgentThreadsService`). Only the C3 route uses it. */
+  useRouteGate(gate: IntroRequestRouteGate): void {
+    this.routeGate = gate;
+  }
+
+  /**
+   * C3, the HTTP route. With a gate, the gate decides and calls the plain send. Other callers (the LabOS agent C5) call
+   * `create` and do not pass the gate.
+   */
+  async createFromRoute(email: string | undefined, input: CreateIntroRequestDto): Promise<{ uid: string }> {
+    const send = () => this.create(email, input);
+    if (!this.routeGate || !email?.trim()) return send();
+    return this.routeGate(email, input, send);
+  }
 
   async create(email: string | undefined, input: CreateIntroRequestDto): Promise<{ uid: string }> {
     if (!email?.trim()) {
@@ -112,12 +139,37 @@ export class IntroRequestsService {
     });
   }
 
-  private async loadEligibleRequester(email: string): Promise<RequesterRow> {
+  /**
+   * The intro sender rule, shared by C3 (`create`) and the LabOS agent `draft_intro` tool (LAB-3300): a live member
+   * with a current role on a PL Portfolio team, or with the PL Infra policy. Returns the member, or null.
+   */
+  async findEligibleRequester(email: string | null | undefined): Promise<RequesterRow | null> {
+    if (!email?.trim()) return null;
     const requester = (await this.prisma.member.findFirst({
       where: { email: email.toLowerCase().trim(), deletedAt: null },
       select: this.requesterSelect(new Date()),
     })) as RequesterRow | null;
-    if (!requester || !this.isEligible(requester)) {
+    return requester && this.isEligible(requester) ? requester : null;
+  }
+
+  /**
+   * The LabOS agent target lookup (LAB-3300 C1 and `draft_intro`): a member with no `deletedAt`, or a team that is
+   * not deleted (status INACTIVE, LAB-3192). Returns the target name, or null. This mirrors `GET /v1/teams/:uid`, which
+   * gives a non-admin 404 for a deleted team (`enforceDeletedTeamHidden`). The agent has no admin exception. C3
+   * (`create`) checks a team target with `requireVisibleTeam` (LAB-3323).
+   */
+  async findAgentTargetName(type: IntroRequestType, targetId: string): Promise<string | null> {
+    if (type === 'MEMBER') return this.lookupTargetName(type, targetId);
+    const team = await this.prisma.team.findFirst({
+      where: { uid: targetId, status: { not: TeamStatus.INACTIVE } },
+      select: { name: true },
+    });
+    return team?.name ?? null;
+  }
+
+  private async loadEligibleRequester(email: string): Promise<RequesterRow> {
+    const requester = await this.findEligibleRequester(email);
+    if (!requester) {
       throw new ForbiddenException(NOT_ELIGIBLE);
     }
     return requester;

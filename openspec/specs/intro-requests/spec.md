@@ -26,6 +26,8 @@ The system SHALL accept `POST /v1/intro-requests` from a signed-in member. The b
 
 A member who is not a current member of a portfolio team and is not assigned the PL Infra policy SHALL receive HTTP 403. A current membership has no end date, or an end date that is still ahead. The system SHALL NOT store that request.
 
+One public method, `IntroRequestsService.findEligibleRequester`, SHALL hold this rule. `POST /v1/intro-requests` and the LabOS agent `draft_intro` tool (LAB-3300) SHALL both use it, so both give the same result for the same member. C3 SHALL accept a member target with no `deletedAt`, and SHALL check a team target with the `GET /v1/teams/:uid` rule (see the target requirement below, LAB-3323). The LabOS agent SHALL use `IntroRequestsService.findAgentTargetName`, which has the same member rule and treats a deleted (`INACTIVE`) team as unknown, with no admin exception. `IntroRequestsModule` SHALL export `IntroRequestsService`.
+
 #### Scenario: Another member sends
 
 - **GIVEN** a signed-in member with no current portfolio team and no PL Infra policy
@@ -94,3 +96,13 @@ When the Telegram post fails, the system SHALL keep the request, return `{ uid }
 - **WHEN** the retry runs and the post succeeds
 - **THEN** the request is posted once and the message id is stored
 - **AND** a further retry does not post it again
+
+### Requirement: Route gate for saved agent drafts
+
+`POST /v1/intro-requests` SHALL call the route gate that the LabOS agent registers (`IntroRequestsService.useRouteGate`), when one is set and the request has a session, before the plain send (LAB-3457). The gate decides whether the request is refused, sent through the saved-draft claim, or sent as before (see the LabOS agent spec, "The C3 route never sends a saved draft twice"). Other callers of `IntroRequestsService.create` (the agent C5) SHALL NOT pass the gate. Without a gate, the route SHALL send as before.
+
+#### Scenario: No gate
+
+- **GIVEN** no gate is registered
+- **WHEN** a member sends an intro request
+- **THEN** it is created as before

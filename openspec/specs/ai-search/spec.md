@@ -35,11 +35,20 @@ AI Search (`POST /v1/husky/chat/contextual-tools`) SHALL give the answer model a
 
 Each web page that the answer cites SHALL become a source ref with `type: "web"` and an `externalUrl`, and with no `directoryLink`. The answer text SHALL put directory facts first and SHALL label web facts as web information. A cited URL that no tool returned SHALL keep the type `external`. While the web search runs, the stream SHALL show the step "Searching the web".
 
+The `Web page:` title SHALL be the real page title. When the grounding title is a bare domain of the page host (no space, has a dot, and equals the host or the host ends with "." and the title), the title SHALL be the full page host without `www.` (LAB-3362). So two pages on two subdomains get two labels.
+
 #### Scenario: An answer with both kinds of source
 
 - **WHEN** an answer cites a team page and a web page
 - **THEN** `sourceRefs` holds a `team` ref with a `directoryLink`
 - **AND** a `web` ref with the page URL as `externalUrl` and no `directoryLink`
+
+#### Scenario: Two subdomains of one site
+
+- **GIVEN** Gemini grounding gives the title "textile.io" for https://docs.textile.io/guide and https://blog.textile.io/post
+- **WHEN** the web search returns its page lines
+- **THEN** the titles are "docs.textile.io" and "blog.textile.io"
+- **AND** a page with a real title, such as "Textile | About us", keeps that title
 
 ### Requirement: Web search failure gives a directory-only answer
 
@@ -120,6 +129,26 @@ The `searchWeb` result SHALL tell the answer model that its summary comes from p
 - **THEN** the summary keeps "Its data sources: on-chain logs."
 - **AND** the URL list is not part of the summary
 
+### Requirement: Text parts around tool calls are separate paragraphs
+
+The answer stream SHALL join the text before a tool call and the text after it with a blank line (`\n\n`). It SHALL add only the line breaks that the text does not already have. It SHALL NOT add a break between the deltas of one text part, or before the first text of the answer (LAB-3362 D3).
+
+#### Scenario: Text after a tool call
+
+- **GIVEN** the model writes "Checking.", calls two tools, then writes "Done."
+- **WHEN** the answer finishes
+- **THEN** `content` is "Checking.\n\nDone."
+
+### Requirement: Agent threads stay out of the AI search list
+
+`GET /v1/husky/threads` SHALL leave out threads with `source: 'agent'` (LAB-3457); the LabOS agent lists them. A thread with no `source` SHALL stay in the list, also when the agent continued it. Thread delete SHALL stay a soft delete (`isDeleted: true`), and the AI search turn write SHALL not change for AI search callers. The thread reads by id (`GET /v1/husky/threads/:id`, duplicate, delete, the title update) SHALL leave a soft-deleted thread out and answer 404 "Thread not found", for members and guests, so a deleted chat never comes back. The LAB-3459 writer check SHALL still see a deleted thread, so another member's deleted thread is refused and never taken as a new one.
+
+#### Scenario: A member with an agent thread
+
+- **GIVEN** a member with one AI search thread and one agent thread
+- **WHEN** they call `GET /v1/husky/threads`
+- **THEN** only the AI search thread is listed
+
 ### Requirement: Only the owner writes to a member's thread
 
 `POST /v1/husky/chat/contextual-tools` writes the turn, the Redis and Mongo summary and a handed-over `chatSummary` to the thread that the body names (LAB-3459). When the thread doc has an `email` that is not the caller's email, the request SHALL fail with 403 before any read or write: no turn, no summary, no hand-over, and the thread's summary SHALL NOT reach the answer. The owner, a thread with no `email` (a guest thread) and a thread with no doc yet SHALL work as before. Duplicate (`POST /v1/husky/threads/:id`) SHALL work as before, and the copy belongs to the caller.
@@ -139,6 +168,16 @@ The `searchWeb` result SHALL tell the answer model that its summary comes from p
 
 - **WHEN** a member or a guest sends a question with the `threadId` of a thread doc that has no `email`
 - **THEN** the turn and the summary are written as before
+
+### Requirement: Directory links use the current host
+
+When `WEB_UI_BASE_URL` is an http(s) URL, the system message of the answer call and of the continuation SHALL name it as the Protocol Labs Directory URL. It SHALL say that the old host `directory.plnetwork.io` is retired, and that every full link to a directory page uses the configured URL (LAB-3475). AI search and the LabOS agent share these calls. Without `WEB_UI_BASE_URL` the system message SHALL stay as it was. The structured tail SHALL NOT change.
+
+#### Scenario: A member asks for directory links
+
+- **GIVEN** `WEB_UI_BASE_URL` is `https://os.pl.xyz`
+- **WHEN** a member asks "Show me Protocol labs directory links"
+- **THEN** the answer call's system message names `https://os.pl.xyz` as the directory URL and says that `directory.plnetwork.io` is retired
 
 ### Requirement: Member contacts follow the member page rule
 
