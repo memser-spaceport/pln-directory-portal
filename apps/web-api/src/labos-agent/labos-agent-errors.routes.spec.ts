@@ -27,6 +27,7 @@ import request from 'supertest';
 import { LABOS_AGENT_ERROR_CODES } from 'libs/contracts/src/schema/labos-agent';
 import { LogException } from '../filters/log-exception.filter';
 import { LabosAgentController } from './labos-agent.controller';
+import { LabosAgentRateLimitException } from './labos-agent-chat-limit';
 import { LabosAgentService } from './labos-agent.service';
 
 // The jest node environment predates the web streams globals that the controller and this Node runtime use.
@@ -101,6 +102,26 @@ describe('LabOS agent error bodies over HTTP (LAB-3300)', () => {
     agent.chat.mockRejectedValue(new ForbiddenException(body));
     const res = await request(app.getHttpServer()).post('/v1/labos-agent/chat').send(chatBody).expect(403);
     expect(res.body).toEqual(body);
+  });
+
+  it('LAB-3358: C1 over the daily limit gives 429 RATE_LIMITED with Retry-After, limit and resetAt', async () => {
+    agent.chat.mockRejectedValue(new LabosAgentRateLimitException(9000, new Date('2026-12-02T00:00:00.000Z')));
+    const res = await request(app.getHttpServer()).post('/v1/labos-agent/chat').send(chatBody).expect(429);
+    expect(res.headers['retry-after']).toBe('9000');
+    expect(res.body).toEqual({
+      statusCode: 429,
+      code: LABOS_AGENT_ERROR_CODES.RATE_LIMITED,
+      message: "You've reached today's limit of 50 messages to the agent. It resets at 00:00 UTC.",
+      limit: 50,
+      resetAt: '2026-12-02T00:00:00.000Z',
+    });
+  });
+
+  it('LAB-3358: other coded errors get no Retry-After', async () => {
+    const body = { statusCode: 403, code: LABOS_AGENT_ERROR_CODES.AGENT_NOT_ENABLED, message: 'off' };
+    agent.chat.mockRejectedValue(new ForbiddenException(body));
+    const res = await request(app.getHttpServer()).post('/v1/labos-agent/chat').send(chatBody).expect(403);
+    expect(res.headers['retry-after']).toBeUndefined();
   });
 
   it('S1: C1 bad body gives 400 VALIDATION_ERROR with the errors list', async () => {

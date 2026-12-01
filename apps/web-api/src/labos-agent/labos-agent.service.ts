@@ -42,6 +42,7 @@ import { TeamNewsQueryService } from '../team-news/team-news-query.service';
 import { TeamsService } from '../teams/teams.service';
 import { LabosAgentAccessService } from './labos-agent-access.service';
 import { answerCounts } from './labos-agent-answer-counts';
+import { LabosAgentChatLimit } from './labos-agent-chat-limit';
 import {
   ADD_THAT_LINE,
   DRAFT_FACTS_RULE,
@@ -212,7 +213,8 @@ export class LabosAgentService {
     private introRequests: IntroRequestsService,
     private teams: TeamsService,
     private jobs: JobOpeningsQueryService,
-    private threads: LabosAgentThreadStore
+    private threads: LabosAgentThreadStore,
+    private chatLimit: LabosAgentChatLimit
   ) {}
 
   private readonly logger = new Logger(LabosAgentService.name);
@@ -231,7 +233,7 @@ export class LabosAgentService {
     return searchMentions(this.prisma, memberUid, new Set(access.effectivePermissions ?? []), query);
   }
 
-  /** Runs the checks that come before the stream (403, 404), then returns the stream. */
+  /** Runs the checks that come before the stream (403, 404, 429), then returns the stream. */
   async chat(email: string, body: LabosAgentChatRequest): Promise<ReadableStream> {
     const memberUid = await this.enabledMember(email);
     // LAB-3457: the thread must be new or the member's own (also an old AI search thread), with or without `persist`,
@@ -242,6 +244,9 @@ export class LabosAgentService {
     const mentioned = await this.mentionContext(body, memberUid, email);
     // Contract change 4 (LAB-3362, section 11): the waiting intro card, for this turn only. Nothing stores it.
     const card = body.introDraft ? await this.introDraftContext(body.introDraft) : undefined;
+    // LAB-3358: a message that passed the 403 and 404 checks counts toward the member's daily limit. The 51st of the UTC
+    // day is a 429 before the intro state steps, the model call and the stream.
+    await this.chatLimit.take(memberUid);
     // LAB-3367 B3: the intro target that the member chose wins over the page target until a draft is made.
     const targetKey = introTargetKey(memberUid, body.threadId);
     const claimsKey = ownClaimsKey(memberUid, body.threadId);

@@ -159,7 +159,9 @@ function setup() {
     {} as any,
     {} as any,
     // LAB-3457: every thread id here is new (no saved thread).
-    threads as any
+    threads as any,
+    // LAB-3358: the daily limit is not under test here.
+    { take: jest.fn().mockResolvedValue(undefined) } as any
   );
   const controller = new LabosAgentController(service);
   const req = { userEmail: 'ada@example.com' };

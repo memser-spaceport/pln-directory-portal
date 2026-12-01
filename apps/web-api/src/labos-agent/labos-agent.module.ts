@@ -10,6 +10,7 @@ import { TeamsModule } from '../teams/teams.module';
 import { LabosAgentController } from './labos-agent.controller';
 import { LabosAgentService } from './labos-agent.service';
 import { LabosAgentAccessService } from './labos-agent-access.service';
+import { LabosAgentChatLimit } from './labos-agent-chat-limit';
 import { LabosAgentProposalStore } from './labos-agent-proposals';
 import { LabosAgentThreadsController } from './labos-agent-threads.controller';
 import { LabosAgentThreadsService } from './labos-agent-threads.service';
@@ -36,6 +37,7 @@ import { LabosAgentThreadStore } from './labos-agent-threads.store';
   providers: [
     LabosAgentService,
     LabosAgentAccessService,
+    LabosAgentChatLimit,
     LabosAgentProposalStore,
     LabosAgentThreadStore,
     LabosAgentThreadsService,

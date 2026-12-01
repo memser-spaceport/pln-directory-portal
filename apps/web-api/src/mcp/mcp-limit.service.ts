@@ -4,6 +4,7 @@ import { McpCallType, MCP_CALL_TYPES, UpsertMcpLimitOverrideSchema } from 'libs/
 import { AnalyticsService } from '../analytics/service/analytics.service';
 import { PL_INFRA_POLICY_CODE } from '../pl-infra-members/pl-infra-members.constants';
 import { PrismaService } from '../shared/prisma.service';
+import { RedisReply, redisReply } from '../utils/cache/redis-reply.util';
 import { ANALYTICS_EVENTS } from '../utils/constants';
 import {
   limitBucket,
@@ -14,8 +15,6 @@ import {
   mcpLimitWindow,
   tierLimit,
 } from './mcp-limits.config';
-
-type RedisReply<T> = (error: Error | null, value: T) => void;
 
 /**
  * The cache store uses Redis 3. Its commands return `true` when queued and pass the reply to a callback.
@@ -32,31 +31,6 @@ type LimitRedis = {
   get: (key: string, callback?: RedisReply<string | null>) => unknown;
   set: (key: string, value: string, ...args: unknown[]) => unknown;
 };
-
-function redisReply<T>(invoke: (callback: RedisReply<T>) => unknown): Promise<T> {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const finish = (error: Error | null, value?: T) => {
-      if (settled) return;
-      settled = true;
-      if (error) reject(error);
-      else resolve(value as T);
-    };
-    let result: unknown;
-    try {
-      result = invoke((error, value) => finish(error, value));
-    } catch (error) {
-      finish(error instanceof Error ? error : new Error(String(error)));
-      return;
-    }
-    if (result && typeof (result as Promise<T>).then === 'function') {
-      (result as Promise<T>).then(
-        (value) => finish(null, value),
-        (error: unknown) => finish(error instanceof Error ? error : new Error(String(error)))
-      );
-    }
-  });
-}
 
 type MemberRow = { uid: string; name: string | null; email: string | null };
 

@@ -18,6 +18,11 @@ import { UserTokenValidation } from '../guards/user-token-validation.guard';
 import { APP_ENV } from '../utils/constants';
 import { LabosAgentAccessService } from './labos-agent-access.service';
 import { answerCounts } from './labos-agent-answer-counts';
+import {
+  LABOS_AGENT_CHAT_DAILY_LIMIT,
+  LabosAgentChatLimit,
+  LabosAgentRateLimitException,
+} from './labos-agent-chat-limit';
 import { LabosAgentController } from './labos-agent.controller';
 import { LAST_ANSWER_RULES, LabosAgentService } from './labos-agent.service';
 import { mcpToolsAsAgentTools, newsLinkFields, newsLinkLines, withNewsStoryLinks } from './labos-agent-news.tools';
@@ -43,6 +48,19 @@ const NEWS_ITEM = {
 
 const VALID = { threadId: 'thread-1', chatId: 'chat-1', message: '  What does this story mean?  ' };
 
+/** LAB-3358: an in-memory Redis with the promise-style INCR and EXPIRE that the chat limit uses. */
+function fakeRedisCache() {
+  const counts = new Map<string, number>();
+  const client = {
+    incr: jest.fn(async (key: string) => {
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      return counts.get(key);
+    }),
+    expire: jest.fn(async () => 1),
+  };
+  return { counts, client, cache: { store: { getClient: () => client } } };
+}
+
 function setup(env = APP_ENV.DEV as string, pilot = false) {
   process.env.ENVIRONMENT = env;
   const prisma = { member: { findUnique: jest.fn().mockResolvedValue({ uid: 'member-1', deletedAt: null }) } };
@@ -61,6 +79,8 @@ function setup(env = APP_ENV.DEV as string, pilot = false) {
   const caps = { profile: 'write' };
   const scopes = { adminCaps: jest.fn().mockResolvedValue(caps) };
   const accessControl = { getMemberAccess: jest.fn().mockResolvedValue({ effectivePermissions: ['forum.read'] }) };
+  const redis = fakeRedisCache();
+  const chatLimit = new LabosAgentChatLimit(redis.cache as any);
   const service = new LabosAgentService(
     prisma as any,
     new LabosAgentAccessService({ hasPermission: jest.fn().mockResolvedValue({ allowed: pilot }) } as any),
@@ -68,13 +88,14 @@ function setup(env = APP_ENV.DEV as string, pilot = false) {
     query as any,
     catalog as any,
     accessControl as any,
-    {} as any,
+    { load: jest.fn().mockResolvedValue(undefined) } as any,
     scopes as any,
     { findAgentTargetName: jest.fn(), findEligibleRequester: jest.fn() } as any,
     {} as any,
     {} as any,
     // LAB-3457: every thread id here is new (no saved thread).
-    { find: jest.fn().mockResolvedValue(null) } as any
+    { find: jest.fn().mockResolvedValue(null) } as any,
+    chatLimit
   );
   const controller = new LabosAgentController(service);
   const res = {
@@ -87,7 +108,7 @@ function setup(env = APP_ENV.DEV as string, pilot = false) {
     off: jest.fn(),
   };
   const req = { userEmail: 'ada@example.com' };
-  return { prisma, husky, query, stream, controller, res, req, catalog, caps };
+  return { prisma, husky, query, stream, controller, res, req, catalog, caps, service, redis };
 }
 
 async function chatError(body: unknown, env?: string) {
@@ -309,6 +330,64 @@ describe('LabosAgentController', () => {
     await expect(prod.controller.access(prod.req)).resolves.toEqual({ enabled: true });
     await prod.controller.chat(VALID, prod.req, prod.res as any);
     expect(prod.husky.createContextualToolsResponse).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('LabOS agent daily chat limit on C1 (LAB-3358)', () => {
+  const originalEnv = process.env.ENVIRONMENT;
+  afterAll(() => {
+    process.env.ENVIRONMENT = originalEnv;
+  });
+
+  it('T1: the 50th message of the day streams, the 51st is a 429 RATE_LIMITED before the stream and the model call', async () => {
+    const { controller, husky, res, req } = setup();
+    for (let i = 0; i < LABOS_AGENT_CHAT_DAILY_LIMIT; i++) await controller.chat(VALID, req, res as any);
+    expect(husky.createContextualToolsResponse).toHaveBeenCalledTimes(LABOS_AGENT_CHAT_DAILY_LIMIT);
+    husky.createContextualToolsResponse.mockClear();
+    res.flushHeaders.mockClear();
+
+    const error = await controller.chat(VALID, req, res as any).catch((e) => e);
+
+    expect(error).toBeInstanceOf(LabosAgentRateLimitException);
+    expect(error.getStatus()).toBe(429);
+    expect(error.getResponse()).toEqual({
+      statusCode: 429,
+      code: 'RATE_LIMITED',
+      message: "You've reached today's limit of 50 messages to the agent. It resets at 00:00 UTC.",
+      limit: 50,
+      resetAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/),
+    });
+    expect(error.retryAfterSeconds).toBeGreaterThan(0);
+    expect(husky.createContextualToolsResponse).not.toHaveBeenCalled();
+    expect(res.flushHeaders).not.toHaveBeenCalled();
+  });
+
+  it('counts by the live member uid, after the 403 and 404 checks', async () => {
+    const { controller, query, redis, res, req } = setup();
+    await controller.chat(VALID, req, res as any);
+    expect([...redis.counts.keys()]).toEqual([expect.stringContaining('"member-1"')]);
+
+    // A message that gets a 404 is not accepted, so it does not count.
+    query.getTeamNewsItemDto.mockResolvedValue(null);
+    await controller
+      .chat({ ...VALID, context: { page: 'news-story', newsUid: 'missing' } }, req, res as any)
+      .catch(() => undefined);
+    expect([...redis.counts.values()]).toEqual([1]);
+
+    // Outside the pilot gate: 403, not counted.
+    const prod = setup(APP_ENV.PRODUCTION);
+    await prod.controller.chat(VALID, prod.req, prod.res as any).catch(() => undefined);
+    expect(prod.redis.client.incr).not.toHaveBeenCalled();
+  });
+
+  it('T4: access, mentions and confirm do not count', async () => {
+    const { controller, service, redis, req } = setup();
+    await controller.access(req);
+    await controller.mentions({ q: 'ada' }, req).catch(() => undefined);
+    await expect(
+      service.confirm('ada@example.com', { proposalId: 'ap_1', decision: 'confirm' })
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(redis.client.incr).not.toHaveBeenCalled();
   });
 });
 
