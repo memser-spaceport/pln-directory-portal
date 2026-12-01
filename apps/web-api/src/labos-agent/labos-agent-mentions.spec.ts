@@ -267,6 +267,13 @@ describe('LabOS agent mention search C4 (LAB-3318)', () => {
       expect(Reflect.getMetadata('path', handler)).toBe('mentions');
     });
 
+    it('GET access uses the UserTokenValidation guard and is never cached (one answer per member)', () => {
+      const handler = LabosAgentController.prototype.access;
+      expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([UserTokenValidation]);
+      expect(Reflect.getMetadata('ignoreCaching', handler)).toBe(true);
+      expect(Reflect.getMetadata('path', handler)).toBe('access');
+    });
+
     it('S6-C2: a member outside the gate gets 403 AGENT_NOT_ENABLED and no search runs', async () => {
       const h = setup({ teams: [team('t-1', 'Ada Team')] }, APP_ENV.PRODUCTION);
       const error = await h.searchError({ q: 'ada' });

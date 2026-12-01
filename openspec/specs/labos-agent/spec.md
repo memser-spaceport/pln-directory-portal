@@ -40,7 +40,7 @@ Migration `20261119120000_add_labos_agent_use_permission` SHALL add the permissi
 
 ### Requirement: Access check
 
-`GET /v1/labos-agent/access` SHALL return `{ "enabled": boolean }` from the pilot gate. It SHALL never return 403.
+`GET /v1/labos-agent/access` SHALL return `{ "enabled": boolean }` from the pilot gate. It SHALL never return 403. The answer is per member, so the route SHALL never be cached (`@NoCache()`): the global response cache keys signed-in GETs by URL alone, and a cached answer would reach every signed-in member.
 
 #### Scenario: Dev and production
 
