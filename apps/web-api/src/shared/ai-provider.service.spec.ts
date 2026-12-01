@@ -11,6 +11,7 @@ import {
   AiProviderService,
   isOpusReasoningSseEvent,
   prepareOpusRequestBody,
+  usesOpusRequestRules,
   recordOpusSse,
 } from './ai-provider.service';
 
@@ -94,6 +95,34 @@ describe('AiProviderService provider resolution', () => {
     expect(sent).toEqual({ model: 'claude-opus-5-5', max_tokens: 4096 });
     expect(sent).not.toHaveProperty('temperature');
     expect(sent).not.toHaveProperty('thinking');
+  });
+
+  it('sends Claude Sonnet 5.5 through the Opus request rules and keeps temperature for Sonnet 4.6', async () => {
+    delete process.env.CLAUDE_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.ANTHROPIC_AUTH_MODE;
+    const model = jest.fn();
+    (createAnthropic as jest.Mock).mockReturnValue(model);
+    const fetchMock = jest.fn().mockResolvedValue({});
+    globalThis.fetch = fetchMock as typeof fetch;
+    const service = new AiProviderService();
+
+    service.getResponsesModel(undefined, { providerOverride: 'anthropic', modelOverride: 'claude-sonnet-5-5' });
+
+    expect(model).toHaveBeenCalledWith('claude-sonnet-5-5');
+    const fetchImpl = (createAnthropic as jest.Mock).mock.calls.slice(-1)[0][0].fetch as typeof fetch;
+    await fetchImpl('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'claude-sonnet-5-5', temperature: 0.001, thinking: { type: 'disabled' } }),
+    });
+    const sent = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
+    expect(sent).toEqual({ model: 'claude-sonnet-5-5' });
+
+    expect(usesOpusRequestRules('claude-sonnet-5-5')).toBe(true);
+    expect(usesOpusRequestRules('claude-sonnet-5')).toBe(true);
+    expect(usesOpusRequestRules('claude-opus-5-5')).toBe(true);
+    expect(usesOpusRequestRules('claude-sonnet-4-6')).toBe(false);
+    expect(usesOpusRequestRules('claude-haiku-5-5')).toBe(false);
   });
 
   it('drops thinking stream events this SDK cannot handle', () => {

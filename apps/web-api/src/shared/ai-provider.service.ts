@@ -22,6 +22,14 @@ type OpusTurnPart = OpusThinkingBlock | { type: 'tool_use'; id: string };
 const pendingTurnByToolCallId = new Map<string, OpusTurnPart[]>();
 
 /**
+ * Models with the Opus request rules: no `temperature`, thinking always on, thinking blocks sent back on the tool-call
+ * follow-up. Opus, and Claude Sonnet 5 / 5.5 (LAB-3272: the LabOS agent runs on `claude-sonnet-5-5`).
+ */
+export function usesOpusRequestRules(model: string): boolean {
+  return /opus|sonnet-5/i.test(model);
+}
+
+/**
  * Opus rejects `temperature`, and `ai@4.0.19` throws on reasoning chunks.
  * Thinking stays on (this model rejects `disabled`). Reasoning events are
  * removed from the stream, then restored on the tool-call follow-up.
@@ -321,7 +329,9 @@ export class AiProviderService {
     if (provider === 'anthropic') {
       const model =
         options?.modelOverride || process.env.CLAUDE_MODEL || process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6';
-      const client = /opus/i.test(model) ? this.getAnthropicClientOmittingTemperature() : this.getAnthropicClient();
+      const client = usesOpusRequestRules(model)
+        ? this.getAnthropicClientOmittingTemperature()
+        : this.getAnthropicClient();
       return client(model) as LanguageModel;
     }
 
