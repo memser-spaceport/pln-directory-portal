@@ -296,8 +296,9 @@ describe('LabosDigestPageService', () => {
         locationUid: 'loc1',
         externalId: `ext-${uid}`,
         type: 'IN_PERSON',
+        timezone: null,
         logo: { url: `https://logo/${uid}.png` },
-        location: { location: 'Lisbon, Portugal' },
+        location: { location: 'Lisbon, Portugal', timezone: 'Europe/Lisbon' },
         ...extra,
       });
 
@@ -338,6 +339,7 @@ describe('LabosDigestPageService', () => {
             name: 'Event e1',
             startDate: '2026-11-20T10:00:00.000Z',
             endDate: '2026-11-20T18:00:00.000Z',
+            timezone: 'Europe/Lisbon',
             location: 'Lisbon, Portugal',
             locationUid: 'loc1',
             externalId: 'ext-e1',
@@ -346,6 +348,23 @@ describe('LabosDigestPageService', () => {
             goingCount: 2,
           },
           expect.objectContaining({ uid: 'e2', location: null, logoUrl: null, externalId: null, goingCount: null }),
+        ]);
+      });
+
+      it("gives each event its own zone, else its gathering's, else null", async () => {
+        const { service } = build({
+          items: [item('a')],
+          events: [
+            event('own', { timezone: 'America/New_York' }),
+            event('gathering'),
+            event('none', { location: { location: 'Online', timezone: null } }),
+          ],
+        });
+        const { events } = await service.read(token());
+        expect(events.items.map((row) => [row.uid, row.timezone])).toEqual([
+          ['own', 'America/New_York'],
+          ['gathering', 'Europe/Lisbon'],
+          ['none', null],
         ]);
       });
     });
