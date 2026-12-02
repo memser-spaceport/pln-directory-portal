@@ -37,6 +37,14 @@ export const TeamsMenu = () => {
             <CaretIcon />
           </Link>
         )}
+
+        {isDirectoryAdmin && (
+          <Link href="/teams/closure-review" className={s.menuItem}>
+            <ClosureReviewIcon />
+            <span className={s.menuItemLabel}>Closure Review</span>
+            <CaretIcon />
+          </Link>
+        )}
       </div>
     </div>
   );
@@ -57,6 +65,12 @@ const DataQualityIcon = () => (
       d="M10 2a8 8 0 100 16A8 8 0 0010 2zm-1.5 10.94L5.56 10l1.06-1.06 1.88 1.87 4.44-4.43 1.06 1.06-5.5 5.5z"
       fill="#3D4A5C"
     />
+  </svg>
+);
+
+const ClosureReviewIcon = () => (
+  <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M10 2a8 8 0 100 16A8 8 0 0010 2zm.75 11.5h-1.5V12h1.5v1.5zm0-3h-1.5v-4h1.5v4z" fill="#3D4A5C" />
   </svg>
 );
 
