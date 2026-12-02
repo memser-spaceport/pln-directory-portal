@@ -99,6 +99,8 @@ import { IntegrationKeysModule } from './integration-keys/integration-keys.modul
 import { AgentSessionsModule } from './agent-sessions/agent-sessions.module';
 import { McpModule } from './mcp/mcp.module';
 import { MemberInvitesModule } from './member-invites/member-invites.module';
+import { ActivationEmailsModule } from './activation-emails/activation-emails.module';
+import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
 
 @Module({
   controllers: [AppController, MetricsController],
@@ -217,11 +219,17 @@ import { MemberInvitesModule } from './member-invites/member-invites.module';
     AgentSessionsModule,
     McpModule,
     MemberInvitesModule,
+    ActivationEmailsModule,
   ],
   providers: [
     {
       provide: APP_GUARD,
       useClass: InternalServiceThrottlerGuard,
+    },
+    // Before the cache interceptor, which can answer a request without calling the next interceptor (LAB-3506).
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: LastSeenInterceptor,
     },
     {
       provide: APP_INTERCEPTOR,
@@ -282,7 +290,9 @@ export class AppModule {
         { path: 'oauth/token', method: RequestMethod.POST },
         { path: 'oauth/revoke', method: RequestMethod.POST },
         { path: 'register', method: RequestMethod.POST },
-        { path: 'mcp', method: RequestMethod.ALL }
+        { path: 'mcp', method: RequestMethod.ALL },
+        // A mail client's List-Unsubscribe one-click POST is form-encoded (RFC 8058, LAB-3506).
+        { path: 'v1/activation-emails/stop', method: RequestMethod.POST }
       )
       .forRoutes(
         { path: '*', method: RequestMethod.POST },

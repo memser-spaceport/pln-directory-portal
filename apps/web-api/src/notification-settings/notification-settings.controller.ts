@@ -5,6 +5,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  Logger,
   Param,
   Patch,
   Put,
@@ -35,17 +36,28 @@ import { NotificationServiceClient } from '../notifications/notification-service
 import { MEMBER_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
 import { AccessControlV2Service } from '../access-control-v2/services/access-control-v2.service';
 import { SuggestedCandidatesEmailPreferenceService } from './suggested-candidates-email-preference.service';
+import {
+  UpdateActivationEmailsSettingsSchema,
+  type ActivationEmailsSettingsResponse,
+} from 'libs/contracts/src/schema/activation-emails';
+import { ActivationEmailPreferenceService } from '../activation-emails/activation-email-preference.service';
+import { trackActivationEmailsChanged } from '../activation-emails/activation-emails-analytics';
+import { AnalyticsService } from '../analytics/service/analytics.service';
 
 @ApiTags('NotificationSettings')
 @UseGuards(UserTokenValidation)
 @Controller('v1/notification/settings')
 export class NotificationSettingsController {
+  private readonly logger = new Logger(NotificationSettingsController.name);
+
   constructor(
     private notificationSettingsService: NotificationSettingsService,
     private memberService: MembersService,
     private notificationServiceClient: NotificationServiceClient,
     private accessControlV2Service: AccessControlV2Service,
-    private suggestedCandidatesEmailPreference: SuggestedCandidatesEmailPreferenceService
+    private suggestedCandidatesEmailPreference: SuggestedCandidatesEmailPreferenceService,
+    private activationEmailPreference: ActivationEmailPreferenceService,
+    private analytics: AnalyticsService
   ) {}
 
   @Get(':memberUid')
@@ -287,5 +299,47 @@ export class NotificationSettingsController {
       throw new BadRequestException('suggestedCandidatesEmailEnabled must be a boolean');
     }
     return this.suggestedCandidatesEmailPreference.set(memberUid, parsed.data.suggestedCandidatesEmailEnabled);
+  }
+
+  /** Activation emails (LAB-3506): the member themself only, no admin access (403 for anyone else). */
+  @Get(':memberUid/activation-emails')
+  @NoCache()
+  async getActivationEmailsSettings(
+    @Param('memberUid') memberUid: string,
+    @Req() request: Request
+  ): Promise<ActivationEmailsSettingsResponse> {
+    await this.assertSelf(memberUid, request);
+    return this.activationEmailPreference.get(memberUid);
+  }
+
+  /** Body checked with `safeParse` and an explicit 400. A change is tracked in PostHog with `via: settings`. */
+  @Put(':memberUid/activation-emails')
+  @NoCache()
+  async updateActivationEmailsSettings(
+    @Param('memberUid') memberUid: string,
+    @Body() body: unknown,
+    @Req() request: Request
+  ): Promise<ActivationEmailsSettingsResponse> {
+    await this.assertSelf(memberUid, request);
+    const parsed = UpdateActivationEmailsSettingsSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException('activationEmailsEnabled must be a boolean');
+    }
+    const result = await this.activationEmailPreference.change(memberUid, parsed.data.activationEmailsEnabled);
+    if (result.changed) {
+      trackActivationEmailsChanged(this.analytics, this.logger, {
+        memberUid,
+        enabled: result.activationEmailsEnabled,
+        via: 'settings',
+      });
+    }
+    return { memberUid, activationEmailsEnabled: result.activationEmailsEnabled };
+  }
+
+  private async assertSelf(memberUid: string, request: Request): Promise<void> {
+    const authenticatedUser = await this.memberService.findMemberFromEmail(request['userEmail']);
+    if (authenticatedUser.uid !== memberUid) {
+      throw new ForbiddenException(`User isn't authorized to access the activation email settings`);
+    }
   }
 }

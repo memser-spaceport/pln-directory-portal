@@ -69,17 +69,24 @@ export function font(args: {
   };${args.tracking ? ` letter-spacing: ${args.tracking}px;` : ''} color: ${args.color};`;
 }
 
+/** The footer's last line: email preferences (job-match and time-request emails) or "Stop these emails". */
+export type EmailFooterLinks =
+  | { preferencesUrl: string; unsubscribeUrl?: string; stopUrl?: undefined }
+  /** Activation emails (LAB-3506): no preferences line, only the stop link on its own line. */
+  | { stopUrl: string; preferencesUrl?: undefined; unsubscribeUrl?: undefined };
+
 /**
  * The page: a 640px white column on #f6f7fb (full width on a phone) with the logo masthead, `rawRows`, and the
- * sign-off footer. `unsubscribeUrl` adds "· Unsubscribe" to the preferences line (founder email only).
+ * sign-off footer. `unsubscribeUrl` adds "· Unsubscribe" to the preferences line (founder email only); `stopUrl`
+ * gives the activation footer instead (LAB-3506).
  */
-export function emailShell(args: {
-  title: string;
-  preheader: string;
-  rawRows: string[];
-  preferencesUrl: string;
-  unsubscribeUrl?: string;
-}): string {
+export function emailShell(
+  args: {
+    title: string;
+    preheader: string;
+    rawRows: string[];
+  } & EmailFooterLinks
+): string {
   return `<!DOCTYPE html>
 <html lang="en">
   <head>
@@ -115,7 +122,7 @@ export function emailShell(args: {
               </td>
             </tr>
 ${args.rawRows.join('\n')}
-${footer(args.preferencesUrl, args.unsubscribeUrl)}
+${args.stopUrl !== undefined ? activationFooter(args.stopUrl) : footer(args.preferencesUrl, args.unsubscribeUrl)}
           </table>
         </td>
       </tr>
@@ -139,6 +146,37 @@ function footer(preferencesUrl: string, unsubscribeUrl: string | undefined): str
   const preferences = `${footerLink(preferencesUrl, 'Manage')} your email preferences${
     unsubscribeUrl ? ` &middot; ${footerLink(unsubscribeUrl, 'Unsubscribe')}` : '.'
   }`;
+  return signOff(caption, [
+    `<p style="margin: 0; text-align: center; ${caption}">${escapeHtml(FOOTER_REASON)}</p>`,
+    `<p style="margin: 0; text-align: center; ${caption}">${preferences}</p>`,
+  ]);
+}
+
+/** The link text of the activation footer's stop line (LAB-3506). */
+export const STOP_EMAILS_TEXT = 'Stop these emails';
+
+/**
+ * The activation footer (LAB-3506, Figma "Activation email / Footer"): the same sign-off and divider, then the
+ * reason and, on its own line, "Stop these emails"; no preferences line. The caption has the design's -0.2px
+ * letter spacing.
+ */
+function activationFooter(stopUrl: string): string {
+  const caption = font({ size: 12, line: 16, color: COLORS.caption, tracking: -0.2 });
+  const stopLink = `<a href="${escapeHtml(stopUrl)}" style="${font({
+    size: 12,
+    line: 16,
+    weight: 500,
+    color: COLORS.caption,
+    tracking: -0.2,
+  })} text-decoration: underline;">${escapeHtml(STOP_EMAILS_TEXT)}</a>`;
+  return signOff(caption, [
+    `<p style="margin: 0; text-align: center; ${caption}">${escapeHtml(FOOTER_REASON)}</p>`,
+    `<p style="margin: 0; text-align: center; ${caption}">${stopLink}</p>`,
+  ]);
+}
+
+/** "Cheers," / "The LabOS Team", a divider, then the caption paragraphs (already-built HTML). */
+function signOff(caption: string, rawCaptionLines: string[]): string {
   return `            <tr>
               <td class="email-pad" align="center" style="padding: 16px 24px;">
                 <p style="margin: 0; text-align: center; ${font({
@@ -160,8 +198,7 @@ function footer(preferencesUrl: string, unsubscribeUrl: string | undefined): str
                     <td align="center" style="border-top: 1px solid ${
                       COLORS.divider
                     }; padding-top: 10px; text-align: center; ${caption}">
-                      <p style="margin: 0; text-align: center; ${caption}">${escapeHtml(FOOTER_REASON)}</p>
-                      <p style="margin: 0; text-align: center; ${caption}">${preferences}</p>
+                      ${rawCaptionLines.join('\n                      ')}
                     </td>
                   </tr>
                 </table>

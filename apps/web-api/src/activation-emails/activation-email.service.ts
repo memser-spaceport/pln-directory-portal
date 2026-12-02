@@ -1,0 +1,238 @@
+import { Injectable, Logger } from '@nestjs/common';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { emailShell, FOOTER_REASON, STOP_EMAILS_TEXT } from '../job-match/emails/email-layout';
+import { webUiBase } from '../job-openings/job-openings-url';
+import { PrismaService } from '../shared/prisma.service';
+import { AwsService } from '../utils/aws/aws.service';
+import { maskEmail } from '../utils/mask-email';
+import { hasActivationEmailTokenSecret, issueActivationEmailStopToken } from './activation-email-token.util';
+import {
+  ACTIVATION_EMAIL_CAP_DAYS,
+  ACTIVATION_EMAIL_UTM,
+  DAY_MS,
+  PROFILE_UPDATE_PAUSE_DAYS,
+  isActivationEmailDryRun,
+  type ActivationEmailKind,
+} from './activation-emails.constants';
+
+export type ActivationEmailSkipReason = 'no-email' | 'opted-out' | 'came-back' | 'profile-updated' | 'cap';
+
+export type ActivationEmailResult =
+  | { status: 'sent' }
+  | { status: 'skipped'; reason: ActivationEmailSkipReason }
+  | { status: 'failed' }
+  /** `ACTIVATION_EMAIL_DRY_RUN` on: logged only. */
+  | { status: 'dry-run' }
+  /** `IS_EMAIL_ENABLED` off: rendered to a local preview file only. */
+  | { status: 'preview' };
+
+export interface ActivationEmailInput {
+  memberUid: string;
+  kind: ActivationEmailKind;
+  /** The caller's inactivity cut-off: a member seen at or after it has come back and is skipped. */
+  notSeenSince: Date;
+  /** The email asks for a profile update: skipped for 90 days after the member's (or `teamUid`'s) last one. */
+  profilePrompt: boolean;
+  /** The team the email is about (F1). */
+  teamUid?: string | null;
+  subject: string;
+  preheader: string;
+  /**
+   * The email's own rows (`row(...)` helpers of `email-layout.ts`). The service wraps them in `emailShell` with the
+   * activation footer, so every activation email ends with the same sign-off and stop link.
+   */
+  html: (stopUrl: string) => string;
+  /** The plain-text body; the service appends the footer text with the stop link. */
+  text: (stopUrl: string) => string;
+}
+
+type Mode = 'dry-run' | 'preview' | 'send';
+
+type Recipient = { uid: string; email: string };
+
+/**
+ * The one way to send an activation email (LAB-3399, rules from LAB-3506). Checks, in order, right before the
+ * send: an email to send to, the member's preference, came back since `notSeenSince`, the 90-day pause after a
+ * profile update (profile prompts only), then the 90-day cap across every kind, claimed under a per-member lock
+ * before SES is called and released again when SES fails.
+ *
+ * `ACTIVATION_EMAIL_DRY_RUN` (on unless `false`) only logs; `IS_EMAIL_ENABLED` off only writes a preview. Neither
+ * claims the slot. Without `ACTIVATION_EMAIL_TOKEN_SECRET` anything but a dry run throws: no email goes out
+ * without a working stop link.
+ */
+@Injectable()
+export class ActivationEmailService {
+  private readonly logger = new Logger(ActivationEmailService.name);
+
+  constructor(private readonly prisma: PrismaService, private readonly awsService: AwsService) {}
+
+  async send(input: ActivationEmailInput, now = new Date()): Promise<ActivationEmailResult> {
+    const mode = this.mode();
+    if (mode !== 'dry-run' && !hasActivationEmailTokenSecret()) {
+      throw new Error('ACTIVATION_EMAIL_TOKEN_SECRET is not set; activation email aborted');
+    }
+    if (mode === 'send' && !apiBase()) {
+      throw new Error('WEB_API_BASE_URL is not set; activation email aborted (no List-Unsubscribe URL)');
+    }
+
+    const checked = await this.check(input, now);
+    if ('skip' in checked) return this.skipped(input, checked.skip);
+    const recipient = checked.recipient;
+
+    if (mode !== 'send') {
+      // Read-only: a dry run or a preview never claims the slot.
+      if (await this.capped(this.prisma, input.memberUid, now)) return this.skipped(input, 'cap');
+    }
+    if (mode === 'dry-run') {
+      this.logger.log(
+        `DRY RUN would send activation email ${input.kind} to member ${input.memberUid}${
+          input.teamUid ? ` about team ${input.teamUid}` : ''
+        }: "${input.subject}"`
+      );
+      return { status: 'dry-run' };
+    }
+
+    const token = issueActivationEmailStopToken(input.memberUid, recipient.email, now.getTime());
+    const stopUrl = `${webUiBase()}/settings/email/stop?token=${encodeURIComponent(token)}&${ACTIVATION_EMAIL_UTM}`;
+    const email = renderActivationEmail(input, stopUrl);
+
+    if (mode === 'preview') {
+      this.preview(email, recipient, input.kind);
+      return { status: 'preview' };
+    }
+
+    const claimUid = await this.claim(input, now);
+    if (!claimUid) return this.skipped(input, 'cap');
+    try {
+      await this.awsService.sendHtmlEmail({
+        from: process.env.SES_SOURCE_EMAIL || 'no-reply@plnetwork.io',
+        to: [recipient.email],
+        subject: email.subject,
+        html: email.html,
+        text: email.text,
+        headers: {
+          'List-Unsubscribe': `<${apiBase()}/v1/activation-emails/stop?token=${encodeURIComponent(token)}>`,
+          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+        },
+      });
+    } catch (error) {
+      this.logger.error(`activation email ${input.kind} to member ${input.memberUid} failed: ${errorText(error)}`);
+      await this.prisma.activationEmailSend.deleteMany({ where: { uid: claimUid } }).catch((deleteError) => {
+        this.logger.error(`could not release activation email claim ${claimUid}: ${errorText(deleteError)}`);
+      });
+      return { status: 'failed' };
+    }
+    return { status: 'sent' };
+  }
+
+  private mode(): Mode {
+    if (isActivationEmailDryRun(process.env.ACTIVATION_EMAIL_DRY_RUN)) return 'dry-run';
+    return this.awsService.isEmailServiceEnabled() ? 'send' : 'preview';
+  }
+
+  /** The send rules before the cap; the recipient when none of them skips the email. */
+  private async check(
+    input: ActivationEmailInput,
+    now: Date
+  ): Promise<{ skip: ActivationEmailSkipReason } | { recipient: Recipient }> {
+    const member = await this.prisma.member.findUnique({
+      where: { uid: input.memberUid },
+      select: {
+        email: true,
+        hasInactiveEmail: true,
+        deletedAt: true,
+        activity: { select: { lastSeenAt: true, profileUpdatedAt: true } },
+        notificationSetting: { select: { activationEmailsEnabled: true } },
+      },
+    });
+    if (!member || !member.email || member.hasInactiveEmail || member.deletedAt) return { skip: 'no-email' };
+    if (member.notificationSetting?.activationEmailsEnabled === false) return { skip: 'opted-out' };
+    const lastSeenAt = member.activity?.lastSeenAt;
+    if (lastSeenAt && lastSeenAt.getTime() >= input.notSeenSince.getTime()) return { skip: 'came-back' };
+    if (input.profilePrompt) {
+      const pauseFrom = now.getTime() - PROFILE_UPDATE_PAUSE_DAYS * DAY_MS;
+      const memberUpdatedAt = member.activity?.profileUpdatedAt;
+      if (memberUpdatedAt && memberUpdatedAt.getTime() > pauseFrom) return { skip: 'profile-updated' };
+      if (input.teamUid) {
+        const team = await this.prisma.teamActivity.findUnique({
+          where: { teamUid: input.teamUid },
+          select: { profileUpdatedAt: true },
+        });
+        if (team?.profileUpdatedAt && team.profileUpdatedAt.getTime() > pauseFrom) return { skip: 'profile-updated' };
+      }
+    }
+    return { recipient: { uid: input.memberUid, email: member.email } };
+  }
+
+  /** True when the member got any activation email in the last 90 days. */
+  private async capped(db: Pick<PrismaService, 'activationEmailSend'>, memberUid: string, now: Date): Promise<boolean> {
+    const recent = await db.activationEmailSend.findFirst({
+      where: { memberUid, sentAt: { gt: new Date(now.getTime() - ACTIVATION_EMAIL_CAP_DAYS * DAY_MS) } },
+      select: { uid: true },
+    });
+    return Boolean(recent);
+  }
+
+  /**
+   * Checks the cap and records the send in one transaction under a per-member advisory lock, so two senders
+   * cannot both claim. Returns the new row's uid, or null when the member is capped.
+   */
+  private async claim(input: ActivationEmailInput, now: Date): Promise<string | null> {
+    return this.prisma.$transaction(async (tx) => {
+      // Held until the transaction ends; a second sender for the same member waits here, then sees this row.
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`activation-email:${input.memberUid}`}))::text`;
+      if (await this.capped(tx, input.memberUid, now)) return null;
+      const row = await tx.activationEmailSend.create({
+        data: { memberUid: input.memberUid, kind: input.kind, teamUid: input.teamUid ?? null, sentAt: now },
+        select: { uid: true },
+      });
+      return row.uid;
+    });
+  }
+
+  private skipped(input: ActivationEmailInput, reason: ActivationEmailSkipReason): ActivationEmailResult {
+    this.logger.log(`activation email ${input.kind} to member ${input.memberUid} skipped: ${reason}`);
+    return { status: 'skipped', reason };
+  }
+
+  private preview(email: RenderedActivationEmail, recipient: Recipient, kind: ActivationEmailKind) {
+    try {
+      const previewPath = path.join(os.tmpdir(), `activation-email-${kind}-${recipient.uid}-${Date.now()}.html`);
+      fs.writeFileSync(previewPath, email.html, 'utf-8');
+      this.logger.log(
+        '\n────── EMAIL PREVIEW (IS_EMAIL_ENABLED is not true) ──────\n' +
+          `  To:       ${maskEmail(recipient.email)}\n` +
+          `  Subject:  ${email.subject}\n` +
+          `  Preview:  file://${previewPath}\n` +
+          '─────────────────────────────────────────────────────────'
+      );
+    } catch (error) {
+      this.logger.error(`Failed to write email preview: ${errorText(error)}`);
+    }
+  }
+}
+
+export type RenderedActivationEmail = { subject: string; html: string; text: string };
+
+/** The full email: the caller's rows in the shell with the activation footer, and the text with its footer. */
+export function renderActivationEmail(input: ActivationEmailInput, stopUrl: string): RenderedActivationEmail {
+  return {
+    subject: input.subject,
+    html: emailShell({ title: input.subject, preheader: input.preheader, rawRows: [input.html(stopUrl)], stopUrl }),
+    text: `${input.text(stopUrl).trimEnd()}\n\n${activationTextFooter(stopUrl)}\n`,
+  };
+}
+
+export function activationTextFooter(stopUrl: string): string {
+  return `Cheers,\nThe LabOS Team\n\n${FOOTER_REASON}\n${STOP_EMAILS_TEXT}: ${stopUrl}`;
+}
+
+function apiBase(): string {
+  return (process.env.WEB_API_BASE_URL || '').replace(/\/+$/, '');
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

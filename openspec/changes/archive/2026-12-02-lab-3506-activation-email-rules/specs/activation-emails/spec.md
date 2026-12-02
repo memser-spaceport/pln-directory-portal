@@ -33,7 +33,7 @@ A member SHALL get at most one activation email, of any kind, in any 90 days. Ea
 
 ### Requirement: 90-day pause after a profile update
 
-For a profile-prompt email, a member whose `profileUpdatedAt` is within 90 days SHALL be skipped with reason `profile-updated`. For an email about a team (F1, `teamUid` given), the team's `profileUpdatedAt` within 90 days SHALL also skip it. `Member.profileUpdatedAt` SHALL be set when the signed-in member edits their own profile through the app: `PUT v1/member/:uid`, `PATCH v1/members/:uid`, `PATCH members/:uid/self-role`, `DELETE members/:uid/image`, `PUT members/:uid/investor-profile`, the `v1/member-experiences` create, update and delete routes, and `POST members/:uid/cv-imports/apply`. `Team.profileUpdatedAt` SHALL be set when a signed-in member edits the team through the app: `PUT v1/teams/:uid`, `PATCH v1/teams/:uid/profile-update`, the team asks route, a deal submission for the team, and an IRL guest add or edit that carries the team. Background jobs, the back office, MCP tools and an admin editing another member's profile SHALL NOT set them.
+For a profile-prompt email, a member whose `profileUpdatedAt` is within 90 days SHALL be skipped with reason `profile-updated`. For an email about a team (F1, `teamUid` given), the team's `profileUpdatedAt` within 90 days SHALL also skip it. `MemberActivity.profileUpdatedAt` SHALL be set when the signed-in member edits their own profile through the app: `PUT v1/member/:uid`, `PATCH v1/members/:uid`, `PATCH members/:uid/self-role`, `DELETE members/:uid/image`, `PUT members/:uid/investor-profile`, the `v1/member-experiences` create, update and delete routes, and `POST members/:uid/cv-imports/apply`. `TeamActivity.profileUpdatedAt` SHALL be set when a signed-in member edits the team through the app: `PUT v1/teams/:uid`, `PATCH v1/teams/:uid/profile-update`, the team asks route, a deal submission for the team, and an IRL guest add or edit that carries the team. Background jobs, the back office, MCP tools and an admin editing another member's profile SHALL NOT set them.
 
 #### Scenario: Team updated last month
 
@@ -48,7 +48,7 @@ For a profile-prompt email, a member whose `profileUpdatedAt` is within 90 days 
 
 ### Requirement: Skip members who came back or opted out
 
-Right before each send, a member SHALL be skipped with reason `came-back` when `lastSeenAt` is at or after the caller's `notSeenSince`, and with reason `opted-out` when `NotificationSetting.activationEmailsEnabled` is false. A member without a setting row has activation emails on. `Member.lastSeenAt` SHALL be set for the signed-in member of any request that a member token guard validated, at most once an hour per member, without delaying or failing the request. Routes under `/mcp` and service-to-service routes SHALL NOT set it.
+Right before each send, a member SHALL be skipped with reason `came-back` when `lastSeenAt` is at or after the caller's `notSeenSince`, and with reason `opted-out` when `NotificationSetting.activationEmailsEnabled` is false. A member without a setting row has activation emails on. `MemberActivity.lastSeenAt` SHALL be set for the signed-in member of any request that a member token guard validated, at most once an hour per member, without delaying or failing the request. Routes under `/mcp` and service-to-service routes SHALL NOT set it.
 
 #### Scenario: Came back yesterday
 
@@ -61,6 +61,16 @@ Right before each send, a member SHALL be skipped with reason `came-back` when `
 - **GIVEN** a member's `lastSeenAt` was set 10 minutes ago
 - **WHEN** the member makes another signed-in request
 - **THEN** no database write happens for `lastSeenAt`
+
+### Requirement: Activity timestamps are not in member or team reads
+
+`lastSeenAt` and `profileUpdatedAt` SHALL be stored in `MemberActivity` and `TeamActivity`, not as Member or Team columns, and no member or team read route SHALL return them.
+
+#### Scenario: Member profile read
+
+- **GIVEN** a member with a `lastSeenAt`
+- **WHEN** anyone reads `GET v1/members/:uid`
+- **THEN** the response has no `lastSeenAt`, `profileUpdatedAt` or `activity`
 
 ### Requirement: Stop these emails
 
