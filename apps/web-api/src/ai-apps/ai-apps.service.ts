@@ -34,6 +34,7 @@ import { PrismaService } from '../shared/prisma.service';
 import { isDirectoryAdmin } from '../utils/constants';
 import { AwsService } from '../utils/aws/aws.service';
 import { AI_APPS_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
+import { AccessControlV2Service } from '../access-control-v2/services/access-control-v2.service';
 import { PushNotificationsService } from '../push-notifications/push-notifications.service';
 import { AnalyticsService } from '../analytics/service/analytics.service';
 import { DeployAppDto } from './dto/deploy-app.dto';
@@ -407,7 +408,8 @@ export class AiAppsService {
     private readonly awsService: AwsService,
     private readonly pushNotifications: PushNotificationsService,
     private readonly analyticsService: AnalyticsService,
-    @Optional() @InjectQueue(AI_APPS_DEPLOY_QUEUE) private readonly deployQueue?: Queue<AiAppDeployJobData>
+    @Optional() @InjectQueue(AI_APPS_DEPLOY_QUEUE) private readonly deployQueue?: Queue<AiAppDeployJobData>,
+    @Optional() private readonly accessControlV2Service?: AccessControlV2Service
   ) {}
 
   private async withMember<T extends { memberUid: string }>(records: T[]): Promise<Array<WithMember<T>>> {
@@ -445,6 +447,12 @@ export class AiAppsService {
    * later (add fields/sections here rather than exposing internal endpoints).
    * Deliberately NO contact info (email, office-hours link, …): apps
    * personalize with the identity, they never get a channel to the member.
+   *
+   * `roles` are the member's Access Control V2 policies (code and name only) and
+   * `permissions` their effective permission codes, so an app can show a
+   * different view per role. Both are read on every call (no cache), and a
+   * failed lookup fails the request: empty lists would show an admin the
+   * default view.
    */
   async getMemberContext(memberUid: string) {
     const member = await this.prisma.member.findUnique({
@@ -469,6 +477,10 @@ export class AiAppsService {
     if (!member) {
       throw new NotFoundException(`Member not found: ${memberUid}`);
     }
+    if (!this.accessControlV2Service) {
+      throw new InternalServerErrorException('Member access is not available');
+    }
+    const access = await this.accessControlV2Service.getMemberAccess(memberUid);
     const { image, location, skills, teamMemberRoles, ...identity } = member;
     return {
       member: {
@@ -483,6 +495,8 @@ export class AiAppsService {
           mainTeam: tmr.mainTeam,
           teamLead: tmr.teamLead,
         })),
+        roles: access.policies.map((policy) => ({ code: policy.code, name: policy.name })),
+        permissions: access.effectivePermissions,
       },
     };
   }

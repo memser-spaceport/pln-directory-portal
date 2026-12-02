@@ -75,3 +75,40 @@ The system SHALL send each `ai_app_*` event from `POST /v1/ai-apps/track` to Pos
 - **GIVEN** `ANALYTICS_PROVIDER` is `db` and PostHog is configured
 - **WHEN** the server sends `ai_apps_agent_feedback_submitted`
 - **THEN** only the database provider gets the event
+
+### Requirement: Member context carries the member's roles and permissions
+
+The system SHALL include `member.roles` and `member.permissions` in every `GET /v1/ai-apps/me` response. `roles` SHALL be a list of `{ code, name }`, one for each Access Control V2 policy assigned to the member. `permissions` SHALL be the sorted list of the member's effective permission codes, from policies and from direct grants. Each SHALL be an empty list when the member has none. The system SHALL read both on each call and SHALL NOT cache them. The system SHALL NOT share policy uids, groups, permission descriptions or modules. The other fields of the response SHALL stay the same.
+
+#### Scenario: A member with a policy gets the role and its permissions
+
+- **GIVEN** a member with the policy `directory_admin_pl_internal`
+- **WHEN** an AI app calls `GET /v1/ai-apps/me` for that member
+- **THEN** `member.roles` has `{ code: "directory_admin_pl_internal", name: "Directory Admin" }`
+- **AND** `member.permissions` has the permission codes of that policy
+
+#### Scenario: A member with no roles gets empty lists
+
+- **GIVEN** a member with no policy and no direct permission
+- **WHEN** an AI app calls `GET /v1/ai-apps/me` for that member
+- **THEN** `member.roles` is `[]`
+- **AND** `member.permissions` is `[]`
+
+#### Scenario: A role change shows on the next call
+
+- **GIVEN** an admin removed a policy from a member in the Back Office
+- **WHEN** the member opens the app again
+- **THEN** `member.roles` and `member.permissions` no longer have that policy and its permissions
+
+#### Scenario: A testing user gets empty lists
+
+- **WHEN** a Preview testing session calls `GET /v1/ai-apps/me`
+- **THEN** `member.roles` is `[]`
+- **AND** `member.permissions` is `[]`
+
+#### Scenario: A failed access lookup fails the request
+
+- **GIVEN** the access lookup throws
+- **WHEN** an AI app calls `GET /v1/ai-apps/me`
+- **THEN** the request fails
+- **AND** the response does not carry empty role and permission lists
