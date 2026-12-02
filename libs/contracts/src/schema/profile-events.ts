@@ -36,6 +36,8 @@ const ProfileEventFieldsSchema = z.object({
   accessOption: z.string().nullable().optional(),
   startDate: z.string(),
   endDate: z.string(),
+  /** IANA zone to read the dates in: the event's own, else its gathering's. Null when neither has one. */
+  timezone: z.string().nullable(),
   logo: z.string().nullable(),
   locationUid: z.string().nullable(),
   /** The gathering's name, e.g. "Berlin, Germany". */

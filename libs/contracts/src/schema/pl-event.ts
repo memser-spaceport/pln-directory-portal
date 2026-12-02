@@ -82,6 +82,8 @@ export const ResponseUpcomingEventSchema = z.object({
   flag: z.string().nullable(),
   startDate: z.string(),
   endDate: z.string(),
+  /** IANA zone to read the dates in: the event's own, else its gathering's. Null when neither has one. */
+  timezone: z.string().nullable(),
   /**
    * Distinct listed members who go, the same count as the event drawer (LAB-3271). Null when the event hides its
    * attendance (invite-only). 0 when nobody goes yet.

@@ -74,9 +74,10 @@ export type EventCardRow = {
   accessOption?: string | null;
   startDate: Date;
   endDate: Date;
+  timezone: string | null;
   logo: { url: string } | null;
   locationUid: string | null;
-  location: { location: string } | null;
+  location: { location: string; timezone: string | null } | null;
 };
 
 /** What the attendee list shows for one event: the same numbers as `GET /v1/irl/events/:uid`. */
@@ -94,6 +95,7 @@ export function toEventFields(event: EventCardRow, roles: ProfileRole[], summary
     accessOption: event.accessOption ?? null,
     startDate: new Date(event.startDate).toISOString(),
     endDate: new Date(event.endDate).toISOString(),
+    timezone: event.timezone ?? event.location?.timezone ?? null,
     logo: event.logo?.url ?? null,
     locationUid: event.locationUid ?? null,
     location,
