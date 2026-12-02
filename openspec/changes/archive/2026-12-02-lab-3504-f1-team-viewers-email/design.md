@@ -68,7 +68,7 @@ Each viewer gets one category, first match wins:
 
 `roleMix` holds only categories with a count, sorted by count desc, then in the order investor, founder, engineer, designer, product, operations, other.
 
-Label text (email; the FE uses the same words): `{n} investor(s)`, `{n} founder(s)`, `{n} engineer(s)`, `{n} designer(s)`, `{n} in product`, `{n} in operations`, `{n} other`, joined by `·`. Example: "1 investor · 1 founder · 1 engineer".
+Label text (email; the FE uses the same words): `{n} investor(s)`, `{n} founder(s)`, `{n} engineer(s)`, `{n} designer(s)`, `{n} in product`, `{n} in operations`, `{n} other`, joined by " · " (space, middle dot, space). Example: "1 investor · 1 founder · 1 engineer". One function, `roleMixLabel(roleMix)`, builds it; the email and the API's `roleMixLabel` both use it, so the FE has no formatter of its own (agreed with FE, Dec 2). It is `''` when there are no viewers.
 
 ### D4. Missing fields
 
@@ -108,6 +108,7 @@ export const TeamViewersResponseSchema = z.object({
   windowDays: z.literal(30),
   total: z.number().int(), // distinct viewers = viewers.length
   roleMix: z.array(z.object({ role: z.enum(TEAM_VIEWER_ROLES), count: z.number().int() })),
+  roleMixLabel: z.string(), // the email's label, e.g. "1 investor · 1 founder · 1 engineer"; '' when total is 0
   viewers: z.array(
     z.object({
       memberUid: z.string(),
@@ -132,7 +133,7 @@ Errors: 401 no session; 403 not a lead of the team and not a directory admin (al
 
 1. Teams: D1 step 1 + 2 for all teams (or `teamUids`), counted per team in memory. A team qualifies with `>= 3` viewers (`F1_MIN_VIEWERS`). `ACTIVATION_F1_TEAM_UIDS` (comma list, trimmed, empty entries ignored), when set, keeps only those teams; the service route ignores it.
 2. Leads: `teamMemberRole.findMany` for the qualifying teams with `teamLead: true`, `endDate` null or in the future, member not deleted, `accessLevel` null or not `Rejected` (`OR [{ accessLevel: null }, { accessLevel: { not: 'Rejected' } }]`, since `not` alone drops nulls).
-3. With `ACTIVATION_F1_INACTIVE_DAYS = N` (a positive integer): only leads with no `MemberActivity`, a null `lastSeenAt`, or `lastSeenAt < now - N days`; `notSeenSince = now - N days`, so `send` skips a lead who came back before the send. Unset (or not a positive integer, logged once): every lead, `notSeenSince: null`.
+3. With `ACTIVATION_F1_INACTIVE_DAYS = N` (a positive integer; set it only after `lastSeenAt` has been collected for at least N days, see Risks): only leads with no `MemberActivity`, a null `lastSeenAt`, or `lastSeenAt < now - N days`; `notSeenSince = now - N days`, so `send` skips a lead who came back before the send. Unset (or not a positive integer, logged once): every lead, `notSeenSince: null`.
 4. Per lead, the qualifying teams they lead, by viewers desc, then team name. For each in order: build the summary (D1–D4) and the email, call `send`. Stop at the first result that is not `skipped: profile-updated` (that skip is about the team; any other skip, a send or a failure is about the person). So one F1 per lead per run, about their most viewed team whose profile was not updated in 90 days.
 5. Leads run one at a time (the claim takes a per-member lock; volume is small). A thrown error for one lead is logged and the run goes on. The run logs counts by result.
 
@@ -154,14 +155,15 @@ Errors: 401 no session; 403 not a lead of the team and not a directory admin (al
     viewerCount: number;
     investorCount: number;
     roleMix: { role: TeamViewerRole; count: number }[];
+    roleMixLabel: string;
     missing: TeamProfileMissingField[];
-    recipients: { memberUid: string; status: 'sent' | 'skipped' | 'failed' | 'dry-run' | 'preview' | 'not-sent'; reason?: string }[];
+    recipients: { memberUid: string; status: 'sent' | 'skipped' | 'failed' | 'dry-run' | 'preview' | 'not-sent' | 'rendered'; reason?: string }[];
     email?: { subject: string; preheader: string; html: string; text: string };
   }[]
 }
 ```
 
-`not-sent` marks a lead whose turn went to another of their teams in the same call.
+`not-sent` marks a lead whose turn went to another of their teams in the same call. With `renderOnly`, the lead the email was rendered for is `rendered` and the other leads are `not-sent`.
 
 Env vars: `ACTIVATION_F1_ENABLED` (default off), `ACTIVATION_F1_CRON` (default `0 9 * * 1`), `ACTIVATION_F1_TEAM_UIDS` (default all), `ACTIVATION_F1_INACTIVE_DAYS` (default unset = every lead), `TEAM_VIEWERS_PAGE_ENABLED` (default off). Existing: `ACTIVATION_EMAIL_DRY_RUN` (default on), `IS_EMAIL_ENABLED`, `ACTIVATION_EMAIL_TOKEN_SECRET`, `WEB_UI_BASE_URL`, `WEB_API_BASE_URL`.
 
@@ -171,19 +173,30 @@ Built from the `email-layout.ts` helpers in `team-viewers/team-viewers-email.ts`
 
 - Subject: `{N} people viewed {Team} this month`.
 - Preheader: X = 0: `Make sure what they see is current.`; X = 1: `One of them is an investor. Make sure what they see is current.`; X ≥ 2: `{X} of them are investors. Make sure what they see is current.`
-- Body column: padding 16px 60px 32px (24px sides on a phone, `email-pad`), blocks 24px apart.
+- Body column: padding 16px 60px 32px (24px sides on a phone, `email-pad-wide`), blocks 24px apart.
   1. Pill "Your team this month": `#e8edff` background, radius 100px, padding 3px 8px, Inter 12/16 500 `#1b4dff`, centred.
   2. 8px, "Hi {first name}," Inter 16/24 500, -0.3px, black, centred. A blank name gives "Hi there,".
-  3. 8px, paragraph Inter 15/24 400 black, centred: **`{N} people`** (bold) ` viewed {Team}’s profile this month` + investor clause + `. Make sure what they see is up to date: company description, ` + link `events` + `you’re going to, and any` + link `deal` + ` for network teams.` Investor clause: X = 0 none; X = 1 `, and one of them is an investor`; X ≥ 2 `, and {X} of them are investors`. Curly ’ as in Figma. Desktop Figma says "company description" and links "events" and "deal"; mobile says "your description" with no links: we follow the ticket and desktop ("company description", links) on both. Links: `events` → `${WEB_UI_BASE_URL}/events/irl`, `deal` → `${WEB_UI_BASE_URL}/deals` (open question), underlined `#1b4dff`.
+  3. 8px, paragraph Inter 15/24 400 black, centred: **`{N} people`** (bold) ` viewed {Team}’s profile this month` + investor clause + `. Make sure what they see is up to date: company description, ` + link "events" + " you’re going to, and any " + link "deal" + ` for network teams.` Investor clause: X = 0 none; X = 1 `, and one of them is an investor`; X ≥ 2 `, and {X} of them are investors`. Curly ’ as in Figma. Desktop Figma says "company description" and links "events" and "deal"; mobile says "your description" with no links: we follow the desktop frame on both widths (decided Dec 2). Links, underlined `#1b4dff`, with the F1 UTM parameters: "events" → `${WEB_UI_BASE_URL}/events/all`, "deal" → `${WEB_UI_BASE_URL}/deals`.
   4. Cards, 12px apart, each `#f9fafb`, radius 10px, padding 20px (16px on a phone): title Inter 16/24 500 -0.3px black, 2px, line Inter 14/22 400 -0.2px `#455468`.
      - `{N} viewers this month` / the role-mix label (D3).
      - `Missing from your team profile` / `Focus areas · Events · Deals`, only the missing ones; no card when none.
   5. CTA block, centred, 12px apart: primary button "Keep your team profile up to date" (`button(..., { fullOnPhone: true })`) → `${WEB_UI_BASE_URL}/teams/{uid}?edit=profile&utm_source=activation_email&utm_medium=email&utm_campaign=f1`; link "See who viewed {Team}" Inter 14/20 500 `#1b4dff` with a 1px bottom rule → `${WEB_UI_BASE_URL}/teams/{uid}/viewers?utm_…`; note "Who they are is on LabOS, not in this email." Inter 12/18 `#667085`.
-  6. Footer: the shared activation footer from `emailShell` (LAB-3506), unchanged by this change.
+  6. Footer: the shared activation footer from `emailShell`, changed by this change (D10).
 - While `TEAM_VIEWERS_PAGE_ENABLED` is off, the "See who viewed {Team}" link and the note are left out (the note points at a page the lead cannot open). **Beyond the brief:** the brief hides only the link.
 - No viewer name, photo or uid is in the email, the subject or the preheader.
 - Text version: the same lines in order, URLs after the link texts, then the service's footer text.
-- All links carry `utm_source=activation_email&utm_medium=email&utm_campaign=f1` (`ACTIVATION_EMAIL_UTM` + `&utm_campaign=f1`). The stop link keeps the LAB-3506 parameters.
+- All links carry `utm_source=activation_email&utm_medium=email&utm_campaign=f1` (`ACTIVATION_EMAIL_UTM` + `&utm_campaign=f1`). The footer links keep the shared `utm_source=activation_email&utm_medium=email`.
+
+### D10. Shared activation footer (Figma instance 13367:2203 desktop, 13367:2247 mobile)
+
+After LAB-3506 the shared footer changed in Figma: the "Stop these emails" line (`I13367:2203;13322:1507`) is hidden and a new row (`I13367:2203;13415:2256`, "Footer Unsubscribe") shows the reason and two links. `emailShell`'s activation footer becomes, under the unchanged "Cheers," / "The LabOS Team" and divider:
+
+- "You received this email because you are a member of the Protocol Labs network." Inter 11px, normal line height (14px), `#8897ae`, centred.
+- 8px, then "Manage preferences" and "Unsubscribe", Inter 12px 400 `#8897ae`, underlined, 8px apart, centred.
+  - "Manage preferences" → `${WEB_UI_BASE_URL}/settings/email?utm_source=activation_email&utm_medium=email`.
+  - "Unsubscribe" → the stop link of today (`/settings/email/stop?token=…`, same token).
+- The text footer: the reason, then `Manage preferences: <url>` and `Unsubscribe: <url>`.
+- `List-Unsubscribe` and `List-Unsubscribe-Post` do not change. J3 (LAB-3505) gets the same footer.
 
 ### D9. Goal metric
 
@@ -203,7 +216,7 @@ Built from the `email-layout.ts` helpers in `team-viewers/team-viewers-email.ts`
 
 ## Risks
 
-- `MemberActivity.lastSeenAt` is new (LAB-3506); right after release every lead looks inactive. With `ACTIVATION_F1_INACTIVE_DAYS` set, the first run reaches leads who use LabOS daily. Keep it unset or wait N days after the LAB-3506 release.
+- `MemberActivity.lastSeenAt` is new (LAB-3506); right after release every lead looks inactive. `ACTIVATION_F1_INACTIVE_DAYS` MUST NOT be set until `lastSeenAt` has been collected for at least that many days; before that, the "inactive" run reaches leads who use LabOS daily. Keep it unset or wait N days after the LAB-3506 release.
 - `TeamPageViewDay` starts from the LAB-3507 release plus the PostHog backfill; run the backfill before the first F1.
 - Counting only directory-visible viewers can make the email count lower than the raw rows suggest; intended.
 - The role mapping reads free-text titles; "other" will be large. The mapping is one table in code and can be tuned.

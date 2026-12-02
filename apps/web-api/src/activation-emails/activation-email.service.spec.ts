@@ -4,6 +4,7 @@ import { ActivationEmailService, type ActivationEmailInput } from './activation-
 import { activationEmailHash, verifyActivationEmailStopToken } from './activation-email-token.util';
 
 const DAY = 24 * 60 * 60 * 1000;
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const NOW = new Date('2026-12-02T12:00:00Z');
 const daysAgo = (days: number) => new Date(NOW.getTime() - days * DAY);
 
@@ -104,8 +105,9 @@ function setup(opts: { emailEnabled?: boolean } = {}) {
     isEmailServiceEnabled: jest.fn(() => opts.emailEnabled ?? true),
     sendHtmlEmail: jest.fn().mockResolvedValue({ MessageId: 'm-1' }),
   };
-  const service = new ActivationEmailService(db.prisma as never, aws as never);
-  return { ...db, aws, service };
+  const analytics = { trackEvent: jest.fn().mockResolvedValue(undefined) };
+  const service = new ActivationEmailService(db.prisma as never, aws as never, analytics as never);
+  return { ...db, aws, analytics, service };
 }
 
 const input = (over: Partial<ActivationEmailInput> = {}): ActivationEmailInput => ({
@@ -224,12 +226,20 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       expect(sent.html).toContain(
         '>You received this email because you are a member of the Protocol Labs network.</p>'
       );
-      expect(sent.html).toContain(`<a href="${stopUrl.replace(/&/g, '&amp;')}"`);
-      expect(sent.html).toContain('>Stop these emails</a>');
+      // LAB-3504: the footer redrawn after LAB-3506: "Manage preferences" and "Unsubscribe" (the same stop link).
+      const preferencesUrl = 'https://ui.example.com/settings/email?utm_source=activation_email&utm_medium=email';
+      expect(sent.html).toMatch(
+        new RegExp(`<a href="${escapeRegExp(preferencesUrl.replace(/&/g, '&amp;'))}"[^>]*>Manage preferences</a>`)
+      );
+      expect(sent.html).toMatch(
+        new RegExp(`<a href="${escapeRegExp(stopUrl.replace(/&/g, '&amp;'))}"[^>]*>Unsubscribe</a>`)
+      );
+      expect(sent.html).not.toContain('Stop these emails');
       expect(sent.html).not.toContain('email preferences');
+      expect(sent.html).toContain('font-size: 11px');
       expect(sent.html).toContain('Three roles match your profile');
       expect(sent.text).toBe(
-        `Three roles\n\nCheers,\nThe LabOS Team\n\nYou received this email because you are a member of the Protocol Labs network.\nStop these emails: ${stopUrl}\n`
+        `Three roles\n\nCheers,\nThe LabOS Team\n\nYou received this email because you are a member of the Protocol Labs network.\nManage preferences: ${preferencesUrl}\nUnsubscribe: ${stopUrl}\n`
       );
     });
 
@@ -240,6 +250,56 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       expect(sends).toEqual([
         expect.objectContaining({ memberUid: 'm1', kind: 'team-viewers', teamUid: 't1', sentAt: NOW }),
       ]);
+    });
+  });
+
+  describe('activation-email-sent (LAB-3504)', () => {
+    const f1 = () =>
+      input({
+        kind: 'team-viewers',
+        teamUid: 't1',
+        trackProperties: { viewerCount: 3, investorCount: 1, missing: ['focusAreas'] },
+      });
+
+    it('is tracked once after SES accepts the email, with kind, team and the caller properties', async () => {
+      const { service, analytics, addMember } = setup();
+      addMember('m1');
+      await expect(service.send(f1(), NOW)).resolves.toEqual({ status: 'sent' });
+      expect(analytics.trackEvent).toHaveBeenCalledTimes(1);
+      expect(analytics.trackEvent).toHaveBeenCalledWith({
+        name: 'activation-email-sent',
+        distinctId: 'm1',
+        properties: { kind: 'team-viewers', teamUid: 't1', viewerCount: 3, investorCount: 1, missing: ['focusAreas'] },
+      });
+    });
+
+    it.each([
+      ['a dry run', { dryRun: true }],
+      ['a preview', { emailEnabled: false }],
+      ['an SES failure', { sesFails: true }],
+      ['a skip', { optedOut: true }],
+    ])(
+      'is not tracked for %s',
+      async (_label, opts: { dryRun?: boolean; emailEnabled?: boolean; sesFails?: boolean; optedOut?: boolean }) => {
+        if (opts.dryRun) process.env.ACTIVATION_EMAIL_DRY_RUN = 'true';
+        const { service, analytics, aws, addMember } = setup({ emailEnabled: opts.emailEnabled });
+        addMember('m1', opts.optedOut ? { notificationSetting: { activationEmailsEnabled: false } } : {});
+        if (opts.sesFails) aws.sendHtmlEmail.mockRejectedValueOnce(new Error('ses down'));
+        await service.send(f1(), NOW);
+        expect(analytics.trackEvent).not.toHaveBeenCalled();
+      }
+    );
+
+    it('a tracking failure does not change the result', async () => {
+      const { service, analytics, addMember } = setup();
+      addMember('m1');
+      analytics.trackEvent.mockRejectedValueOnce(new Error('posthog down'));
+      await expect(service.send(f1(), NOW)).resolves.toEqual({ status: 'sent' });
+      analytics.trackEvent.mockImplementationOnce(() => {
+        throw new Error('sync throw');
+      });
+      addMember('m2');
+      await expect(service.send({ ...f1(), memberUid: 'm2' }, NOW)).resolves.toEqual({ status: 'sent' });
     });
   });
 
@@ -284,6 +344,13 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
         reason: 'came-back',
       });
       expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
+    });
+
+    it('never skips came-back when the caller gives no cut-off (F1 with ACTIVATION_F1_INACTIVE_DAYS unset)', async () => {
+      const { service, aws, addMember } = setup();
+      addMember('m1', { lastSeenAt: NOW });
+      await expect(service.send(input({ notSeenSince: null }), NOW)).resolves.toEqual({ status: 'sent' });
+      expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(1);
     });
 
     it('counts a visit exactly at the cut-off as came-back, and one before it as still inactive', async () => {

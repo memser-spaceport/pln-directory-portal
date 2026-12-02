@@ -17,6 +17,7 @@ Decisions (Dec 2, 2026, shared FE/BE brief):
   - a weekly cron and a service route that runs F1 for given teams and can return the rendered email without sending (QA).
 - `ActivationEmailService.send`: `notSeenSince` may be null (no came-back check), and every real send tracks `activation-email-sent` in PostHog with the caller's properties.
 - Two small extractions so F1 uses the same rules as the directory: the "Show all Investors" member filter (`members/`) and the team upcoming-events guest filter (`pl-events/profile-events.ts`). Both are moves, not behaviour changes.
+- The shared activation footer follows the Figma footer changed after LAB-3506: "Manage preferences" and "Unsubscribe" instead of "Stop these emails" (same stop token, same List-Unsubscribe headers).
 - `libs/contracts`: a leaf zod schema for the viewers response and the service route.
 
 ## Capabilities
@@ -27,7 +28,7 @@ Decisions (Dec 2, 2026, shared FE/BE brief):
 
 ### Modified Capabilities
 
-- `activation-emails`: the came-back check is optional per call, and a sent activation email is tracked.
+- `activation-emails`: the came-back check is optional per call, a sent activation email is tracked, and the footer has "Manage preferences" and "Unsubscribe".
 
 ## Impact
 
