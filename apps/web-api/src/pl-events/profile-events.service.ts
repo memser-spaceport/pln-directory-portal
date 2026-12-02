@@ -42,9 +42,10 @@ const EVENT_CARD_SELECT = {
   accessOption: true,
   startDate: true,
   endDate: true,
+  timezone: true,
   locationUid: true,
   logo: { select: { url: true } },
-  location: { select: { location: true } },
+  location: { select: { location: true, timezone: true } },
 } as const;
 
 /** Above this many rows, a team's in-memory grouping should move to SQL (design, Risks). */
