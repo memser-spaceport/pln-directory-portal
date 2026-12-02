@@ -1,0 +1,112 @@
+# activation-emails Specification
+
+## Purpose
+
+TBD - created by archiving change lab-3506-activation-email-rules. Update Purpose after archive.
+
+## Requirements
+
+### Requirement: Activation emails share one send path
+
+Every activation email (LAB-3399: F1, J3 and any later one) SHALL be sent through `ActivationEmailService.send`, which applies the send rules below, renders the shared footer and adds the stop headers (LAB-3506). The service SHALL return `sent`, `skipped` with a reason (`no-email`, `opted-out`, `came-back`, `profile-updated`, `cap`), `failed`, or the dry-run / preview result. With `ACTIVATION_EMAIL_DRY_RUN` on (the default) or `IS_EMAIL_ENABLED` off, nothing SHALL be sent or recorded. A real send without `ACTIVATION_EMAIL_TOKEN_SECRET` SHALL throw before any email goes out.
+
+#### Scenario: Dry run by default
+
+- **GIVEN** `ACTIVATION_EMAIL_DRY_RUN` is unset
+- **WHEN** an activation email is sent for an eligible member
+- **THEN** the email is logged, SES is not called and no send is recorded
+
+### Requirement: One activation email per person per 90 days
+
+A member SHALL get at most one activation email, of any kind, in any 90 days. Each sent email SHALL be recorded as an `ActivationEmailSend` row (`memberUid`, `kind`, optional `teamUid`, `sentAt`). The check and the record SHALL happen in one transaction under a per-member lock, before SES is called, so two senders cannot both send. If SES fails, the row SHALL be deleted. There SHALL be no per-email 30-day or same-week rule.
+
+#### Scenario: A second kind within 90 days
+
+- **GIVEN** a member got F1 40 days ago
+- **WHEN** J3 is sent for that member
+- **THEN** it is skipped with reason `cap`
+
+#### Scenario: After 90 days
+
+- **GIVEN** a member's last activation email was 91 days ago
+- **WHEN** an activation email is sent for that member
+- **THEN** it is sent and recorded
+
+#### Scenario: SES fails
+
+- **WHEN** SES rejects an activation email
+- **THEN** the result is `failed` and no send row is left for it
+
+### Requirement: 90-day pause after a profile update
+
+For a profile-prompt email, a member whose `profileUpdatedAt` is within 90 days SHALL be skipped with reason `profile-updated`. For an email about a team (F1, `teamUid` given), the team's `profileUpdatedAt` within 90 days SHALL also skip it. `MemberActivity.profileUpdatedAt` SHALL be set when the signed-in member edits their own profile through the app: `PUT v1/member/:uid`, `PATCH v1/members/:uid`, `PATCH members/:uid/self-role`, `DELETE members/:uid/image`, `PUT members/:uid/investor-profile`, the `v1/member-experiences` create, update and delete routes, and `POST members/:uid/cv-imports/apply`. `TeamActivity.profileUpdatedAt` SHALL be set when a signed-in member edits the team through the app: `PUT v1/teams/:uid`, `PATCH v1/teams/:uid/profile-update`, the team asks route, a deal submission for the team, and an IRL guest add or edit that carries the team. Background jobs, the back office, MCP tools and an admin editing another member's profile SHALL NOT set them.
+
+#### Scenario: Team updated last month
+
+- **GIVEN** a team lead's team has `profileUpdatedAt` 30 days ago
+- **WHEN** F1 is sent for that team
+- **THEN** it is skipped with reason `profile-updated`
+
+#### Scenario: Enrichment is not an update
+
+- **WHEN** member enrichment rewrites a member's bio
+- **THEN** `profileUpdatedAt` does not change
+
+### Requirement: Skip members who came back or opted out
+
+Right before each send, a member SHALL be skipped with reason `came-back` when `lastSeenAt` is at or after the caller's `notSeenSince`, and with reason `opted-out` when `NotificationSetting.activationEmailsEnabled` is false. A member without a setting row has activation emails on. `MemberActivity.lastSeenAt` SHALL be set for the signed-in member of any request that a member token guard validated, at most once an hour per member, without delaying or failing the request. Routes under `/mcp` and service-to-service routes SHALL NOT set it.
+
+#### Scenario: Came back yesterday
+
+- **GIVEN** a member was picked as inactive since 30 days ago and visited LabOS yesterday
+- **WHEN** the activation email is sent
+- **THEN** it is skipped with reason `came-back`
+
+#### Scenario: Throttled
+
+- **GIVEN** a member's `lastSeenAt` was set 10 minutes ago
+- **WHEN** the member makes another signed-in request
+- **THEN** no database write happens for `lastSeenAt`
+
+### Requirement: Activity timestamps are not in member or team reads
+
+`lastSeenAt` and `profileUpdatedAt` SHALL be stored in `MemberActivity` and `TeamActivity`, not as Member or Team columns, and no member or team read route SHALL return them.
+
+#### Scenario: Member profile read
+
+- **GIVEN** a member with a `lastSeenAt`
+- **WHEN** anyone reads `GET v1/members/:uid`
+- **THEN** the response has no `lastSeenAt`, `profileUpdatedAt` or `activity`
+
+### Requirement: Stop these emails
+
+Every activation email SHALL end with the footer "Cheers, The LabOS Team", "You received this email because you are a member of the Protocol Labs network." and the link "Stop these emails" to `${WEB_UI_BASE_URL}/settings/email/stop?token=<token>`. The token SHALL be signed with `ACTIVATION_EMAIL_TOKEN_SECRET`, carry purpose `activation-emails-stop` and the member uid, and be valid for 365 days. The email SHALL carry `List-Unsubscribe: <${WEB_API_BASE_URL}/v1/activation-emails/stop?token=<token>>` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`.
+
+`POST v1/activation-emails/stop` SHALL take the token from the JSON body or the `token` query, set `activationEmailsEnabled` to false and return `{ email, activationEmailsEnabled: false }`, without sign-in. `POST v1/activation-emails/resume` SHALL do the same with true. A bad, expired or wrong-purpose token SHALL get 401; an unknown member 404. Repeating either call SHALL succeed. Stopping SHALL change no other email setting. PostHog SHALL get `activation-emails-stopped` / `activation-emails-resumed` with `via` (`link`, `list-unsubscribe`, `settings`) when the value changes.
+
+#### Scenario: One click stops them
+
+- **GIVEN** a valid stop token
+- **WHEN** the page posts it to `v1/activation-emails/stop`
+- **THEN** the member's activation emails are off and the response has their email
+- **AND** their digest and other email settings are unchanged
+
+#### Scenario: Gmail one-click unsubscribe
+
+- **WHEN** a mail client posts `List-Unsubscribe=One-Click` to the List-Unsubscribe URL
+- **THEN** the member's activation emails are off
+
+#### Scenario: Turn them back on
+
+- **GIVEN** a member stopped activation emails
+- **WHEN** the page posts the same token to `v1/activation-emails/resume`
+- **THEN** activation emails are on again, still under the 90-day cap
+
+### Requirement: Preference in email settings
+
+`GET` and `PUT v1/notification/settings/:memberUid/activation-emails` SHALL read and set `{ activationEmailsEnabled }` for the signed-in member themself (403 for anyone else), like the suggested-candidates preference.
+
+#### Scenario: Turned off in settings
+
+- **WHEN** a signed-in member sets `activationEmailsEnabled` to false for themself
+- **THEN** activation emails are skipped for them with reason `opted-out`
