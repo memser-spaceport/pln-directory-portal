@@ -32,6 +32,7 @@ The system SHALL serve `GET /v1/members/:uid/events` with an optional user token
 
 Each member event item SHALL include:
 - the event: `uid`, `name`, `type`, `startDate`, `endDate`, `logo`
+- `timezone`: the event's own IANA zone, else its gathering's, else null, as on All Events
 - `locationUid`, `location` (the gathering name) and `city` (the gathering name up to its first comma, or null)
 - the member's `roles` (`Host`, `Speaker`, `Sponsor`; empty for plain attendance)
 - `showOnProfile`
@@ -43,6 +44,12 @@ Each member event item SHALL include:
 - **GIVEN** a member who is a host of event A in gathering "Berlin, Germany"
 - **WHEN** their events are requested
 - **THEN** A's item has `roles` `["Host"]` and `city` "Berlin"
+
+#### Scenario: Card time zone
+
+- **GIVEN** a member going to event A with zone `America/New_York`, event B with no zone in a gathering with zone `Europe/Berlin`, and event C where neither has a zone
+- **WHEN** their events are requested
+- **THEN** A's item has `timezone` `America/New_York`, B's `Europe/Berlin` and C's null
 
 ### Requirement: Profile event attendance counts like the event drawer
 
@@ -158,7 +165,7 @@ Each team upcoming item SHALL include:
 
 ### Requirement: A team's past events are the events it hosted or sponsored
 
-Team past event items SHALL be the past events the team hosted, co-hosted, spoke at or sponsored, through guest rows that name the team or the team's event associations. There SHALL be one item per event, newest first, each with `kind: "event"` and the team's `roles`. An association role of `ATTENDEE` SHALL give no role.
+Team past event items SHALL be the past events the team hosted, co-hosted, spoke at or sponsored, through guest rows that name the team or the team's event associations. There SHALL be one item per event, newest first, each with `kind: "event"`, the team's `roles` and `timezone` as on a member item. An association role of `ATTENDEE` SHALL give no role.
 
 #### Scenario: A hosted past event
 
