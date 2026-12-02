@@ -1,0 +1,45 @@
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { PrismaService } from '../shared/prisma.service';
+
+/**
+ * Records team profile page views for F1 (LAB-3507): one `TeamPageViewDay` row per team, member and UTC day.
+ * Writes never filter the viewer (own team, PL Infra, bots): F1 applies its exclusions when it reads.
+ */
+@Injectable()
+export class TeamPageViewsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Counts one view of the team by the session member. A team that does not exist or is deleted (status INACTIVE)
+   * answers 404 and stores nothing. One statement: the team check and the upsert cannot race, and the team row,
+   * its `updatedAt` and the caches stay untouched.
+   */
+  async recordView(userEmail: string | undefined, teamUid: string): Promise<void> {
+    const memberUid = await this.resolveMemberUid(userEmail);
+    const recorded = await this.prisma.$executeRaw`
+      INSERT INTO "TeamPageViewDay" ("teamUid", "memberUid", "day", "views", "lastViewedAt")
+      SELECT t.uid, ${memberUid}, (now() AT TIME ZONE 'UTC')::date, 1, now() AT TIME ZONE 'UTC'
+      FROM "Team" t
+      WHERE t.uid = ${teamUid} AND t.status <> 'INACTIVE'
+      ON CONFLICT ("teamUid", "memberUid", "day")
+      DO UPDATE SET "views" = "TeamPageViewDay"."views" + 1, "lastViewedAt" = EXCLUDED."lastViewedAt"
+    `;
+    if (recorded === 0) {
+      throw new NotFoundException(`Team not found with uid ${teamUid}.`);
+    }
+  }
+
+  /** The session member. Same rule as the invite link: no member, a deleted member or a `Rejected` member is 403. */
+  private async resolveMemberUid(userEmail: string | undefined): Promise<string> {
+    const member = userEmail
+      ? await this.prisma.member.findUnique({
+          where: { email: userEmail.toLowerCase().trim() },
+          select: { uid: true, deletedAt: true, accessLevel: true },
+        })
+      : null;
+    if (!member || member.deletedAt || member.accessLevel === 'Rejected') {
+      throw new ForbiddenException('Member not found');
+    }
+    return member.uid;
+  }
+}
