@@ -708,19 +708,21 @@ feedback, adapt behavior). `GET /v1/ai-apps/me` returns the signed-in member's
     "location": { "city": "London", "country": "United Kingdom", "continent": "Europe" },
     "skills": ["Engineering"],
     "teams": [{ "uid": "…", "name": "Protocol Labs", "role": "Engineer", "mainTeam": true, "teamLead": false }],
-    "roles": [{ "code": "directory_admin_pl_internal", "name": "Directory Admin / PL Internal" }],
-    "permissions": ["ai_apps.read", "ai_apps.write"]
+    "roles": [{ "uid": "…", "code": "directory_admin_pl_internal", "name": "Directory Admin / PL Internal", "description": "…" }],
+    "permissions": ["ai_apps.read", "ai_apps.write"],
+    "permissionItems": [{ "uid": "…", "code": "ai_apps.read", "description": "…" }, { "uid": "…", "code": "ai_apps.write", "description": "…" }]
   }
 }
 ```
 
 `roles` and `permissions` let an app show a different view to each role (LAB-3509):
 
-- `roles` are the member's Access Control V2 policies, the ones the Back Office Access Control pages assign. Each item is `{ code, name }`, in assignment order. The old `MemberRole` table and access levels L0-L6 are not shared.
+- `roles` are the member's Access Control V2 policies, the ones the Back Office Access Control pages assign. Each item is `{ uid, code, name, description }`, in assignment order. `uid` is the policy uid, not the assignment uid that `/v2/access-control-v2/me/access` returns. The old `MemberRole` table and access levels L0-L6 are not shared.
 - `permissions` is the sorted list of the member's effective permission codes: from policies and from direct grants. It comes from `AccessControlV2Service.getMemberAccess`, so `mcp.connect` is absent for a member who is not approved.
-- Both are `[]` when the member has none, never missing. A testing user gets `[]` for both. An agent session gets the member's lists.
+- `permissionItems` is the same list in the same order, each item `{ uid, code, description }`. It covers implied permissions too; `uid` and `description` are `null` for a code with no `Permission` row.
+- All three are `[]` when the member has none, never missing. A testing user gets `[]` for each. An agent session gets the member's lists.
 - Nothing is cached: a policy change in the Back Office shows the next time the app calls `/me`. If the access lookup fails, `/me` fails; it does not answer with empty lists, because an app would then show an admin the default view.
-- Policy uids, groups, permission descriptions and modules are not shared.
+- Policy groups and permission modules are not shared.
 - Apps read these to choose a view. LabOS does not enforce them inside the app.
 
 An app picks the view like this (the same example ships in the kit's `pln-member-context` skill):

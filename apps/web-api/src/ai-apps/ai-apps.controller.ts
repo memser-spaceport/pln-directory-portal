@@ -93,8 +93,9 @@ export function testingUserMemberContext(user: { uid: string; name: string }) {
       location: null,
       skills: [] as string[],
       teams: [] as { uid: string; name: string; role: string | null; mainTeam: boolean; teamLead: boolean }[],
-      roles: [] as { code: string; name: string }[],
+      roles: [] as { uid: string | null; code: string; name: string; description: string | null }[],
       permissions: [] as string[],
+      permissionItems: [] as { uid: string | null; code: string; description: string | null }[],
     },
   };
 }

@@ -1321,8 +1321,14 @@ Response shape (\`member\`):
   "teams": [
     { "uid": "…", "name": "Protocol Labs", "role": "Engineer", "mainTeam": true, "teamLead": false }
   ],
-  "roles": [{ "code": "directory_admin_pl_internal", "name": "Directory Admin / PL Internal" }],
-  "permissions": ["ai_apps.read", "ai_apps.write"]
+  "roles": [
+    { "uid": "…", "code": "directory_admin_pl_internal", "name": "Directory Admin / PL Internal", "description": "…" }
+  ],
+  "permissions": ["ai_apps.read", "ai_apps.write"],
+  "permissionItems": [
+    { "uid": "…", "code": "ai_apps.read", "description": "View AI Apps" },
+    { "uid": "…", "code": "ai_apps.write", "description": "Create and deploy AI Apps" }
+  ]
 }
 \`\`\`
 
@@ -1333,7 +1339,10 @@ anything you don't recognize.
 
 \`roles\` are the LabOS roles an admin assigned to the member (\`code\` is stable,
 \`name\` is for display). \`permissions\` is the sorted list of every permission
-code the member has, from their roles and from direct grants. Both are always
+code the member has, from their roles and from direct grants.
+\`permissionItems\` is the same list, in the same order, with each permission's
+\`uid\` and \`description\` (either may be \`null\`) — use it when the app shows
+permissions to a person; use \`permissions\` for checks. All three are always
 present and are \`[]\` when the member has none. They are read fresh on every
 call, so a role change in LabOS shows the next time the member opens the app.
 
