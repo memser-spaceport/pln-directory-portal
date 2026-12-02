@@ -84,7 +84,7 @@ The system SHALL include `member.roles` and `member.permissions` in every `GET /
 
 - **GIVEN** a member with the policy `directory_admin_pl_internal`
 - **WHEN** an AI app calls `GET /v1/ai-apps/me` for that member
-- **THEN** `member.roles` has `{ code: "directory_admin_pl_internal", name: "Directory Admin" }`
+- **THEN** `member.roles` has `{ code: "directory_admin_pl_internal", name: "Directory Admin / PL Internal" }`
 - **AND** `member.permissions` has the permission codes of that policy
 
 #### Scenario: A member with no roles gets empty lists

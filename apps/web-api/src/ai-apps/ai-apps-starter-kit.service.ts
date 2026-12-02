@@ -1321,7 +1321,7 @@ Response shape (\`member\`):
   "teams": [
     { "uid": "…", "name": "Protocol Labs", "role": "Engineer", "mainTeam": true, "teamLead": false }
   ],
-  "roles": [{ "code": "directory_admin_pl_internal", "name": "Directory Admin" }],
+  "roles": [{ "code": "directory_admin_pl_internal", "name": "Directory Admin / PL Internal" }],
   "permissions": ["ai_apps.read", "ai_apps.write"]
 }
 \`\`\`
