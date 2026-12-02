@@ -1,4 +1,5 @@
 import type { ActivationEmailInput, ActivationEmailResult } from '../activation-emails/activation-email.service';
+import { activationEmailHash, verifyActivationEmailStopToken } from '../activation-emails/activation-email-token.util';
 import { TeamViewersEmailRunner } from './team-viewers-email.runner';
 import type { TeamViewerRow, TeamViewersSummary, TeamViewersTeam } from './team-viewers.service';
 
@@ -37,6 +38,9 @@ function setup(opts: {
     ),
   };
   const prisma = {
+    member: {
+      findUnique: jest.fn(async ({ where }) => ({ email: `${where.uid}@example.com` })),
+    },
     team: {
       findMany: jest.fn(async ({ where }) =>
         (where.uid.in as string[]).filter((uid) => uid in teams).map((uid) => ({ uid, name: teams[uid], logo: null }))
@@ -284,6 +288,43 @@ describe('TeamViewersEmailRunner (LAB-3504)', () => {
         { memberUid: 'ann', status: 'rendered' },
         { memberUid: 'zed', status: 'not-sent' },
       ]);
+    });
+
+    describe('with a token secret', () => {
+      const saved = process.env.ACTIVATION_EMAIL_TOKEN_SECRET;
+      beforeEach(() => {
+        process.env.ACTIVATION_EMAIL_TOKEN_SECRET = 'render-secret';
+      });
+      afterEach(() => {
+        if (saved === undefined) delete process.env.ACTIVATION_EMAIL_TOKEN_SECRET;
+        else process.env.ACTIVATION_EMAIL_TOKEN_SECRET = saved;
+      });
+
+      it('renderOnly puts a real stop token for the rendered lead in the Unsubscribe link', async () => {
+        const { runner, prisma } = setup({
+          viewers: { small: 2 },
+          teams: { small: 'Small Co' },
+          leads: [
+            { teamUid: 'small', memberUid: 'zed', name: 'Zed' },
+            { teamUid: 'small', memberUid: 'ann', name: 'Ann' },
+          ],
+        });
+        const result = await runner.run({ teamUids: ['small'], renderOnly: true }, NOW);
+        const text = result.teams[0].email?.text ?? '';
+        const token = decodeURIComponent(/stop\?token=([^&\s]+)/.exec(text)?.[1] ?? '');
+        expect(token).not.toBe('preview');
+        const payload = verifyActivationEmailStopToken(token, Number.MAX_SAFE_INTEGER);
+        expect(payload.memberUid).toBe('ann');
+        expect(payload.emailHash).toBe(activationEmailHash('ann@example.com'));
+        expect(result.teams[0].email?.html).toContain(encodeURIComponent(token));
+        expect(prisma.member.findUnique).toHaveBeenCalledWith({ where: { uid: 'ann' }, select: { email: true } });
+      });
+
+      it('renderOnly for a team with no lead keeps the placeholder', async () => {
+        const { runner } = setup({ viewers: { small: 2 }, teams: { small: 'Small Co' }, leads: [] });
+        const result = await runner.run({ teamUids: ['small'], renderOnly: true }, NOW);
+        expect(result.teams[0].email?.text).toContain('/settings/email/stop?token=preview');
+      });
     });
   });
 });

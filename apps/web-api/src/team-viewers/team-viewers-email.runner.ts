@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import type { TeamViewersEmailRunResponse } from 'libs/contracts/src/schema/team-viewers';
 import {
   ActivationEmailService,
+  activationStopUrl,
   renderActivationEmail,
   type ActivationEmailInput,
   type ActivationEmailResult,
@@ -12,6 +13,7 @@ import {
   DAY_MS,
   isActivationEmailDryRun,
 } from '../activation-emails/activation-emails.constants';
+import { hasActivationEmailTokenSecret } from '../activation-emails/activation-email-token.util';
 import { webUiBase } from '../job-openings/job-openings-url';
 import { PrismaService } from '../shared/prisma.service';
 import { AwsService } from '../utils/aws/aws.service';
@@ -115,7 +117,7 @@ export class TeamViewersEmailRunner {
         const summary = await summaryOf(team);
         const teamLeads = leads.filter((lead) => lead.teamUid === uid).sort((a, b) => a.name.localeCompare(b.name));
         const input = this.input(teamLeads[0] ?? { teamUid: uid, memberUid: '', name: '' }, summary, notSeenSince);
-        const rendered = renderActivationEmail(input, previewStopUrl());
+        const rendered = renderActivationEmail(input, await this.renderStopUrl(teamLeads[0], now));
         const entry = report.get(uid);
         if (entry) {
           entry.email = {
@@ -269,13 +271,24 @@ export class TeamViewersEmailRunner {
     return rows.map((row) => ({ teamUid: row.teamUid, memberUid: row.memberUid, name: row.member.name }));
   }
 
+  /**
+   * The Unsubscribe link of a rendered email: a real stop token for the lead it would go to, so QA can follow it.
+   * It acts only on that member's activation emails, and only the service-secret caller sees it. Without a lead or a
+   * token secret the link carries the placeholder `preview`.
+   */
+  private async renderStopUrl(lead: Lead | undefined, now: Date): Promise<string> {
+    if (!lead?.memberUid || !hasActivationEmailTokenSecret()) return previewStopUrl();
+    const member = await this.prisma.member.findUnique({ where: { uid: lead.memberUid }, select: { email: true } });
+    return activationStopUrl(lead.memberUid, member?.email ?? null, now.getTime());
+  }
+
   private mode(): TeamViewersEmailRunResponse['mode'] {
     if (isActivationEmailDryRun(process.env.ACTIVATION_EMAIL_DRY_RUN)) return 'dry-run';
     return this.awsService.isEmailServiceEnabled() ? 'send' : 'preview';
   }
 }
 
-/** The footer's Unsubscribe link in a rendered preview: no real token. */
+/** The footer's Unsubscribe link in a rendered preview with no lead or no token secret: no real token. */
 function previewStopUrl(): string {
   return `${webUiBase()}/settings/email/stop?token=preview&${ACTIVATION_EMAIL_UTM}`;
 }

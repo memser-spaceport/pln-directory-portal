@@ -140,7 +140,7 @@ The subject SHALL be "{N} people viewed {Team} this month". The preheader SHALL 
 
 ### Requirement: TV-7. F1 schedule and on-demand run
 
-F1 SHALL run from a cron (`ACTIVATION_F1_CRON`, default Monday 09:00 UTC) only when `ACTIVATION_F1_ENABLED` is `true`. `POST v1/service/activation-emails/team-viewers/run` (service auth) SHALL run F1 for 1 to 20 given teams, ignoring `ACTIVATION_F1_ENABLED` and `ACTIVATION_F1_TEAM_UIDS` and keeping every send rule. With `renderOnly: true` it SHALL send and record nothing and return each team's rendered email. A bad body SHALL get 400.
+F1 SHALL run from a cron (`ACTIVATION_F1_CRON`, default Monday 09:00 UTC) only when `ACTIVATION_F1_ENABLED` is `true`. `POST v1/service/activation-emails/team-viewers/run` (service auth) SHALL run F1 for 1 to 20 given teams, ignoring `ACTIVATION_F1_ENABLED` and `ACTIVATION_F1_TEAM_UIDS` and keeping every send rule. With `renderOnly: true` it SHALL send and record nothing and return each team's rendered email. The rendered email's Unsubscribe link SHALL carry a real stop token for the lead it is rendered for (the placeholder `preview` only when the team has no lead or no token secret is set). A bad body SHALL get 400.
 
 #### Scenario: Cron off by default
 
@@ -152,3 +152,4 @@ F1 SHALL run from a cron (`ACTIVATION_F1_CRON`, default Monday 09:00 UTC) only w
 
 - **WHEN** the service route is called with Acme's uid and `renderOnly: true`
 - **THEN** the response has Acme's counts, role mix, missing fields and the rendered subject, preheader, HTML and text, and no `ActivationEmailSend` row is written
+- **AND** its Unsubscribe link opens the stop page with a token that stops that lead's activation emails
