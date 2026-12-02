@@ -2,7 +2,7 @@
 
 ### Requirement: TPV-1. A signed-in member's team page view is recorded
 
-`POST /v1/teams/:uid/views` SHALL use the existing `UserTokenValidation` guard, take no body and answer 204. It SHALL count one view of the team by the session member in `TeamPageViewDay` (one row per team, member and UTC day) with one atomic upsert. It SHALL not change the team row or its `updatedAt`, and SHALL not be cached. The frontend calls it once per load of a team profile page.
+`POST /v1/teams/:uid/views` SHALL use the existing `UserTokenValidation` guard, take no body and answer 204. It SHALL count one view of the team by the session member in `TeamPageViewDay` (one row per team, member and UTC day) with one atomic upsert. A call less than 10 seconds after the row's `lastViewedAt` SHALL add no view, still answer 204 and still set `lastViewedAt` to the call, so a member cannot inflate the count by repeating the call; this is the same 10 seconds as the backfill (TPV-4). It SHALL not change the team row or its `updatedAt`, and SHALL not be cached. The frontend calls it once per load of a team profile page.
 
 #### Scenario: First view of the day
 
@@ -12,9 +12,15 @@
 
 #### Scenario: Another view on the same day
 
-- **GIVEN** a row for the team, the member and today (UTC)
+- **GIVEN** a row for the team, the member and today (UTC) whose `lastViewedAt` is at least 10 seconds old
 - **WHEN** the member calls `POST /v1/teams/<uid>/views` again
 - **THEN** the same row holds one more view and the new `lastViewedAt`
+
+#### Scenario: A repeated call within 10 seconds
+
+- **GIVEN** a row for the team, the member and today (UTC) whose `lastViewedAt` is less than 10 seconds old
+- **WHEN** the member calls `POST /v1/teams/<uid>/views` again, once or in a loop
+- **THEN** each response is 204, the row keeps the same number of views and `lastViewedAt` is the time of the last call
 
 #### Scenario: A view on a new UTC day
 

@@ -13,6 +13,10 @@ export class TeamPageViewsService {
    * Counts one view of the team by the session member. A team that does not exist or is deleted (status INACTIVE)
    * answers 404 and stores nothing. One statement: the team check and the upsert cannot race, and the team row,
    * its `updatedAt` and the caches stay untouched.
+   *
+   * A call less than 10 seconds after the row's `lastViewedAt` adds no view but still moves `lastViewedAt`, so a
+   * member cannot inflate the count by looping the call. It is the same 10 seconds as the backfill's
+   * `DUPLICATE_WINDOW_SECONDS`. The upsert always touches the row, so 0 rows still means only "no live team".
    */
   async recordView(userEmail: string | undefined, teamUid: string): Promise<void> {
     const memberUid = await this.resolveMemberUid(userEmail);
@@ -22,7 +26,13 @@ export class TeamPageViewsService {
       FROM "Team" t
       WHERE t.uid = ${teamUid} AND t.status <> 'INACTIVE'
       ON CONFLICT ("teamUid", "memberUid", "day")
-      DO UPDATE SET "views" = "TeamPageViewDay"."views" + 1, "lastViewedAt" = EXCLUDED."lastViewedAt"
+      DO UPDATE SET
+        "views" = CASE
+          WHEN "TeamPageViewDay"."lastViewedAt" <= EXCLUDED."lastViewedAt" - interval '10 seconds'
+          THEN "TeamPageViewDay"."views" + 1
+          ELSE "TeamPageViewDay"."views"
+        END,
+        "lastViewedAt" = EXCLUDED."lastViewedAt"
     `;
     if (recorded === 0) {
       throw new NotFoundException(`Team not found with uid ${teamUid}.`);

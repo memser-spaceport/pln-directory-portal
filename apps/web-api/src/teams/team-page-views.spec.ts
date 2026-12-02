@@ -8,6 +8,7 @@ import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import { UserTokenValidation } from '../guards/user-token-validation.guard';
 import { ContentTypeMiddleware } from '../middlewares/content-type.middleware';
+import { DUPLICATE_WINDOW_SECONDS } from '../scripts/backfill-team-page-views.util';
 import { TeamPageViewsController } from './team-page-views.controller';
 import { TeamPageViewsService } from './team-page-views.service';
 
@@ -93,8 +94,19 @@ describe('POST /v1/teams/:uid/views (LAB-3507)', () => {
     expect(sql).toContain(`(now() AT TIME ZONE 'UTC')::date, 1, now() AT TIME ZONE 'UTC'`);
     expect(sql).toContain(`FROM "Team" t WHERE t.uid = ? AND t.status <> 'INACTIVE'`);
     expect(sql).toContain('ON CONFLICT ("teamUid", "memberUid", "day")');
-    expect(sql).toContain('"views" = "TeamPageViewDay"."views" + 1');
     expect(sql).toContain('"lastViewedAt" = EXCLUDED."lastViewedAt"');
+  });
+
+  it('adds a view only when the row was last viewed at least 10 seconds ago, so a loop cannot inflate it', async () => {
+    signIn('ada@example.com');
+    await post().set('Authorization', 'Bearer t').expect(204);
+
+    const { sql } = lastRaw();
+    expect(sql).toContain(
+      `DO UPDATE SET "views" = CASE WHEN "TeamPageViewDay"."lastViewedAt" <= EXCLUDED."lastViewedAt" - interval '${DUPLICATE_WINDOW_SECONDS} seconds' THEN "TeamPageViewDay"."views" + 1 ELSE "TeamPageViewDay"."views" END, "lastViewedAt" = EXCLUDED."lastViewedAt"`
+    );
+    // The same window as the PostHog backfill.
+    expect(DUPLICATE_WINDOW_SECONDS).toBe(10);
   });
 
   it('never touches the team row', async () => {
@@ -120,7 +132,7 @@ describe('POST /v1/teams/:uid/views (LAB-3507)', () => {
     }
   );
 
-  it('counts each call: the frontend posts once per page load', async () => {
+  it('sends each call to the upsert, which applies the 10-second rule', async () => {
     signIn('ada@example.com');
     await post().set('Authorization', 'Bearer t').expect(204);
     await post().set('Authorization', 'Bearer t').expect(204);

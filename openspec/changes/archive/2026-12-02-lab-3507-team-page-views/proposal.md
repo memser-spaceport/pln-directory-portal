@@ -6,7 +6,7 @@ F1 (LAB-3504) shows a team which members viewed its page. The API stores no team
 
 ## What Changes
 
-- New `POST /v1/teams/:uid/views` (member session, no body, 204): one view of the team by the session member.
+- New `POST /v1/teams/:uid/views` (member session, no body, 204): one view of the team by the session member. A repeat within 10 seconds of the last call adds no view.
 - New table `TeamPageViewDay` (team, member, UTC day, views, last view). Additive migration `20261202130000_team_page_views` only.
 - New one-off script `yarn api:backfill-team-page-views` (dry run unless `--apply`).
 - Out of scope: reading the views, exclusions (own team, PL Infra, bots), UI.
