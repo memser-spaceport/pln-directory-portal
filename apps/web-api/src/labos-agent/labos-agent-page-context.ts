@@ -23,6 +23,16 @@ export const MEMBER_PAGE_SENTENCE =
 export const TEAM_PAGE_SENTENCE = 'The member is on the LabOS page of this team. "This team" means this team.';
 export const JOB_PAGE_SENTENCE = 'The member is on this LabOS job post. "This job" means this role.';
 export const JOB_BOARD_SENTENCE = 'The member is on the LabOS job board. Use getJobOpenings to find roles.';
+/**
+ * LAB-3500: the Events page (`events`, the page and the mention). It names no event, so there is no lookup and no page
+ * row. getIrlEvents is the AI search tool that the agent already has. It covers IRL events and gatherings only, so the
+ * hint does not say that the agent read the full list of the page.
+ */
+export const EVENTS_HINT =
+  'For a question about IRL events or gatherings, call getIrlEvents. ' +
+  'You did not read the full list of the Events page, so do not say that you did.';
+export const EVENTS_PAGE_SENTENCE = `The member is on the LabOS Events page. ${EVENTS_HINT}`;
+export const EVENTS_MENTION_SENTENCE = `The member points at the LabOS Events page. ${EVENTS_HINT}`;
 export const NEWS_SOURCE_HINT = 'Call get_news_item with this uid for its source before you answer about it.';
 
 /** S6 (LAB-3318, contract 10.6): the sentence before the mention lines. */

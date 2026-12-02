@@ -28,6 +28,8 @@ import { LabosAgentController } from './labos-agent.controller';
 import { LabosAgentProposalStore } from './labos-agent-proposals';
 import { LabosAgentService } from './labos-agent.service';
 import {
+  EVENTS_MENTION_SENTENCE,
+  EVENTS_PAGE_SENTENCE,
   HOME_MENTION_SENTENCE,
   JOB_BOARD_SENTENCE,
   JOB_PAGE_SENTENCE,
@@ -481,6 +483,7 @@ describe('LabOS agent page context (LAB-3302)', () => {
       ['job with jobUid', { page: 'job', jobUid: 'j-open' }],
       ['job board', { page: 'job' }],
       ['profile', { page: 'profile' }],
+      ['events (LAB-3500)', { page: 'events' }],
     ])('S5-C1: accepts the %s context', (_name, context) => {
       const result = parse(context);
       expect(result.success).toBe(true);
@@ -650,6 +653,25 @@ describe('LabOS agent page context (LAB-3302)', () => {
       const h = setup();
       const { prompt } = await h.turn({ page: 'job', jobUid });
       expect(promptRow(prompt, 'Job').uid).toBe(jobUid);
+    });
+
+    it.each([
+      ['newsUid', { page: 'events', newsUid: 'news-1' }, 'context.newsUid'],
+      ['memberUid', { page: 'events', memberUid: 'm-grace' }, 'context.memberUid'],
+      ['teamUid', { page: 'events', teamUid: 't-acme' }, 'context.teamUid'],
+      ['jobUid', { page: 'events', jobUid: 'j-open' }, 'context.jobUid'],
+      ['introTarget', { page: 'events', introTarget: { type: 'team', uid: 't-acme' } }, 'context.introTarget'],
+    ])('LAB-3500: the events page with %s gives 400 on that path', (_name, context, path) => {
+      expect(paths(context)).toEqual([path]);
+    });
+
+    it('LAB-3500: the events page makes no lookup and gives the Events page context', async () => {
+      const h = setup();
+      const { prompt } = await h.turn({ page: 'events' });
+      expect(prompt).toBe(EVENTS_PAGE_SENTENCE);
+      expect(prompt).toContain('getIrlEvents');
+      expect(h.spies.getJob).not.toHaveBeenCalled();
+      expect(h.prisma.jobOpening.findMany).not.toHaveBeenCalled();
     });
 
     it('S5-C14: the job board makes no job lookup and gives the job board context', async () => {
@@ -869,6 +891,7 @@ describe('LabOS agent mentions in chat (LAB-3318)', () => {
       ['page home', [{ type: 'page', page: 'home' }]],
       ['page job', [{ type: 'page', page: 'job' }]],
       ['page profile', [{ type: 'page', page: 'profile' }]],
+      ['page events (LAB-3500)', [{ type: 'page', page: 'events' }]],
       [
         '5 items',
         [
@@ -892,6 +915,17 @@ describe('LabOS agent mentions in chat (LAB-3318)', () => {
 
     it('S6-C21: the page value is job, not jobs', () => {
       expect(ok([{ type: 'page', page: 'jobs' }])).toBe(false);
+    });
+
+    it('LAB-3500: the page value is events, not event, and an events item takes no uid', () => {
+      expect(ok([{ type: 'page', page: 'event' }])).toBe(false);
+      expect(ok([{ type: 'page', page: 'events', uid: 'e-1' }])).toBe(false);
+      expect(
+        ok([
+          { type: 'page', page: 'events' },
+          { type: 'page', page: 'events' },
+        ])
+      ).toBe(false);
     });
 
     it('S6-C22: 6 mentions give 400 VALIDATION_ERROR with path mentions', async () => {
@@ -1123,6 +1157,7 @@ describe('LabOS agent mentions in chat (LAB-3318)', () => {
       ],
       ['the job board and the job mention', { page: 'job' }, { type: 'page', page: 'job' }],
       ['the Home page and the home mention', { page: 'home' }, { type: 'page', page: 'home' }],
+      ['the Events page and the events mention (LAB-3500)', { page: 'events' }, { type: 'page', page: 'events' }],
       ['a news page and the same story', { page: 'news-story', newsUid: 'news-1' }, { type: 'news', uid: 'news-1' }],
       [
         'a member page and the same member',
@@ -1179,6 +1214,20 @@ describe('LabOS agent mentions in chat (LAB-3318)', () => {
       });
       expect(prompt).toBe(
         [MENTIONS_SENTENCE, `Item 1 (page): ${HOME_MENTION_SENTENCE}`, `Item 2 (page): ${JOB_BOARD_SENTENCE}`].join(
+          '\n'
+        )
+      );
+      expect(h.spies.getJob).not.toHaveBeenCalled();
+    });
+
+    it('LAB-3500: the events mention gives the Events line with no row and no lookup', async () => {
+      const h = setup();
+      const { prompt } = await h.turnBody({
+        context: { page: 'home' },
+        mentions: [{ type: 'page', page: 'events' }],
+      });
+      expect(prompt).toBe(
+        ['The member is on the LabOS Home page.', MENTIONS_SENTENCE, `Item 1 (page): ${EVENTS_MENTION_SENTENCE}`].join(
           '\n'
         )
       );
