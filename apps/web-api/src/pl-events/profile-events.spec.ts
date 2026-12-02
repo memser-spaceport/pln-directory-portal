@@ -35,8 +35,9 @@ function event(uid: string, days: number, extra: Record<string, unknown> = {}) {
     endDate: at(days + 1),
     isDeleted: false,
     locationUid: 'loc-berlin',
+    timezone: null,
     logo: null,
-    location: { location: 'Berlin, Germany' },
+    location: { location: 'Berlin, Germany', timezone: 'Europe/Berlin' },
     ...extra,
   };
 }
@@ -170,7 +171,7 @@ describe('ProfileEventsService.getMemberEvents', () => {
       event('next-month', 30),
       event('hidden-upcoming', 10),
       event('last-year', -365),
-      event('hosted', -40, { location: { location: 'Berlin, Germany' } }),
+      event('hosted', -40, { timezone: 'America/New_York' }),
       event('deleted', -20, { isDeleted: true }),
     ],
     pLEventGuest: [
@@ -196,6 +197,19 @@ describe('ProfileEventsService.getMemberEvents', () => {
     expect(result.upcoming!.items.map((item) => item.uid)).toEqual(['next-month']);
     expect(result.past!.items.map((item) => item.uid)).toEqual(['hosted', 'last-year']);
     expect(result.past!.total).toBe(2);
+  });
+
+  it("gives each card the event's own zone, else its gathering's, else null", async () => {
+    const t = tables();
+    t.pLEvent!.push(event('no-zone', -50, { location: { location: 'Online', timezone: null } }));
+    t.pLEventGuest!.push(guest('m', 'no-zone'));
+    const { service } = serviceOver(t);
+    const result = await service.getMemberEvents('m', { uid: 'other' }, query());
+    const items = [...result.upcoming!.items, ...result.past!.items];
+    const zoneOf = (uid: string) => items.find((item) => item.uid === uid)!.timezone;
+    expect(zoneOf('hosted')).toBe('America/New_York');
+    expect(zoneOf('next-month')).toBe('Europe/Berlin');
+    expect(zoneOf('no-zone')).toBeNull();
   });
 
   it('gives a signed-out visitor no upcoming events, but past ones', async () => {
@@ -300,7 +314,7 @@ describe('ProfileEventsService.getTeamEvents', () => {
       event('a', 30, { type: 'PUBLIC' }),
       event('hidden', 15),
       event('former-only', 40),
-      event('hosted', -60, { startDate: at(-60), endDate: at(-59) }),
+      event('hosted', -60, { startDate: at(-60), endDate: at(-59), timezone: 'Asia/Tokyo' }),
       event('attended', -90),
     ],
     pLEventGuest: [
@@ -387,7 +401,7 @@ describe('ProfileEventsService.getTeamEvents', () => {
     expect(result.upcoming!.items.map((item) => item.uid)).toEqual(['a']);
     expect(result.upcoming!.total).toBe(1);
     const a = result.upcoming!.items[0];
-    expect(a).toMatchObject({ roles: ['Sponsor'], memberCount: 2, viewerGoing: true });
+    expect(a).toMatchObject({ roles: ['Sponsor'], memberCount: 2, viewerGoing: true, timezone: 'Europe/Berlin' });
     expect(a.members.map((person) => person.uid).sort()).toEqual(['t1', 't2']);
     // Everyone going except the REJECTED member: t1, t2 and the viewer.
     expect(a.goingCount).toBe(3);
@@ -414,7 +428,7 @@ describe('ProfileEventsService.getTeamEvents', () => {
       startDate: at(-40).toISOString(),
       endDate: at(-39).toISOString(),
     });
-    expect(result.past!.items[1]).toMatchObject({ roles: ['Host'] });
+    expect(result.past!.items[1]).toMatchObject({ roles: ['Host'], timezone: 'Asia/Tokyo' });
     expect(result.past!.total).toBe(2);
   });
 

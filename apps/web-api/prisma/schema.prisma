@@ -5268,7 +5268,7 @@ model TeamClosureCandidate {
   /// AffinityCompany.uid the evidence was read from (no FK: the snapshot outlives the sidecar row).
   affinityCompanyUid String?
   state              TeamClosureCandidateState @default(OPEN)
-  /// Matched rules, e.g. [{ type: 'keyword', field: 'dealStatus', value: 'Dead', keyword: 'dead' }, { type: 'exit', exitDate }].
+  /// Matched rules, e.g. [{ type: 'keyword', field: 'dealStatus', value: 'Dead', keyword: 'dead' }].
   signals            Json
   /// Snapshot of the Affinity fields read when the team was flagged.
   evidence           Json
@@ -5284,4 +5284,21 @@ model TeamClosureCandidate {
 
   @@index([state])
   @@index([teamUid])
+}
+
+/// One row per member, team and UTC day the member opened the team's profile
+/// page (LAB-3507, data for F1). Written by `POST /v1/teams/:uid/views`.
+/// No relations, like AiAppActiveMember: readers join on uid and apply their
+/// own exclusions (own team, PL Infra, bots, deleted rows).
+model TeamPageViewDay {
+  teamUid      String
+  memberUid    String
+  /// The UTC day of the view.
+  day          DateTime @db.Date
+  views        Int      @default(1)
+  lastViewedAt DateTime
+
+  @@id([teamUid, memberUid, day])
+  @@index([teamUid, day])
+  @@index([memberUid])
 }
