@@ -35,6 +35,19 @@ describe('team closure signals', () => {
     });
   });
 
+  it('flags Affinity\'s "Portfolio - Inactive" deal status', () => {
+    const match = detectClosureSignals(company({ dealStatus: 'Portfolio - Inactive' }), keywords);
+    expect(match?.signals).toEqual([
+      { type: 'keyword', field: 'dealStatus', value: 'Portfolio - Inactive', keyword: 'inactive' },
+    ]);
+  });
+
+  it('does not flag other portfolio deal statuses', () => {
+    for (const dealStatus of ['Portfolio', 'Portfolio - Raising', 'Portfolio - Acq.', 'Accelerator Team']) {
+      expect(detectClosureSignals(company({ dealStatus }), keywords)).toBeNull();
+    }
+  });
+
   it('flags a closure keyword in the tags', () => {
     const match = detectClosureSignals(company({ tags: ['web3', 'Defunct'] }), keywords);
     expect(match?.signals).toEqual([{ type: 'keyword', field: 'tags', value: 'Defunct', keyword: 'defunct' }]);

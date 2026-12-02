@@ -33,7 +33,7 @@ A linked company matches when any of these is true:
 (a) `dealStatus` contains a keyword (case-insensitive, whole-word match on a normalized string);
 (b) any `tags` entry contains a keyword;
 (c) `exitDate` is not null.
-Default keywords: `dead`, `closed`, `shut down`, `shutdown`, `defunct`, `ceased`, `wound down`, `dissolved`. The `TEAM_CLOSURE_KEYWORDS` env (comma-separated) overrides them. `lastContactAt` and `pulledAt` are evidence only, never triggers, because a stale CRM contact is weak evidence and would flood the queue.
+Default keywords: `dead`, `closed`, `shut down`, `shutdown`, `defunct`, `ceased`, `wound down`, `dissolved`, `inactive`. `inactive` matches Affinity's real closure status "Portfolio - Inactive" (on 42 companies in the dev copy, 24 of them linked to active teams). Affinity tags are industry labels, so in practice the deal status and exit date carry the signal. The `TEAM_CLOSURE_KEYWORDS` env (comma-separated) overrides them. `lastContactAt` and `pulledAt` are evidence only, never triggers, because a stale CRM contact is weak evidence and would flood the queue.
 - An exit can mean an acquisition, not a closure. It is still flagged because the human decides, and the evidence shows it as `exit`, so the admin can tell it apart from a shut-down keyword.
 - Only teams with `status = ACTIVE` and a linked `AffinityCompany` (`teamUid` not null) are considered.
 

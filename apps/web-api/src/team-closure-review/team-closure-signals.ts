@@ -14,6 +14,8 @@ export const DEFAULT_TEAM_CLOSURE_KEYWORDS = [
   'ceased',
   'wound down',
   'dissolved',
+  // Affinity's deal status for portfolio companies that stopped operating is "Portfolio - Inactive".
+  'inactive',
 ];
 
 /** The Affinity company fields the review reads. */
