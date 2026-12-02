@@ -1,0 +1,254 @@
+import { Prisma } from '@prisma/client';
+import { isDeepStrictEqual } from 'util';
+import { investorMemberWhere } from '../members/member-investor-where';
+import { directoryVisibleMemberWhere } from '../members/member-visibility';
+import { TeamViewersService, type TeamViewerRow } from './team-viewers.service';
+
+const NOW = new Date('2026-12-02T12:00:00Z');
+
+type FakeMember = {
+  uid: string;
+  name: string;
+  image: { url: string } | null;
+  teamMemberRoles: Array<{
+    id: number;
+    role: string | null;
+    roleTags: string[];
+    mainTeam: boolean;
+    team: { name: string };
+  }>;
+};
+
+function setup(
+  opts: {
+    rows?: TeamViewerRow[];
+    members?: FakeMember[];
+    hidden?: string[];
+    investors?: string[];
+    focusAreas?: number;
+    currentMembers?: string[];
+    upcomingGuests?: number;
+    activeDeals?: number;
+    openSubmissions?: number;
+    team?: { uid: string; name: string; status: string; logo: { url: string } | null } | null;
+  } = {}
+) {
+  const sql: Prisma.Sql[] = [];
+  const members = opts.members ?? [];
+  const prisma = {
+    $queryRaw: jest.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      sql.push(Prisma.sql(strings, ...values));
+      return opts.rows ?? [];
+    }),
+    member: {
+      findMany: jest.fn(async ({ where }) => {
+        const uids: string[] = where.uid.in;
+        const rule = where.AND?.[0];
+        if (rule && isDeepStrictEqual(rule, directoryVisibleMemberWhere())) {
+          return uids.filter((uid) => !(opts.hidden ?? []).includes(uid)).map((uid) => ({ uid }));
+        }
+        if (rule && isDeepStrictEqual(rule, investorMemberWhere())) {
+          return uids.filter((uid) => (opts.investors ?? []).includes(uid)).map((uid) => ({ uid }));
+        }
+        if (rule) throw new Error('unexpected member filter');
+        return members.filter((member) => uids.includes(member.uid));
+      }),
+    },
+    team: { findUnique: jest.fn(async () => opts.team ?? null) },
+    teamFocusArea: { count: jest.fn(async () => opts.focusAreas ?? 0) },
+    teamMemberRole: {
+      findMany: jest.fn(async () => (opts.currentMembers ?? []).map((memberUid) => ({ memberUid }))),
+    },
+    pLEventGuest: { count: jest.fn(async () => opts.upcomingGuests ?? 0) },
+    deal: { count: jest.fn(async () => opts.activeDeals ?? 0) },
+    dealSubmission: { count: jest.fn(async () => opts.openSubmissions ?? 0) },
+  };
+  return { prisma, sql, service: new TeamViewersService(prisma as never) };
+}
+
+const member = (uid: string, name: string, roles: FakeMember['teamMemberRoles'] = []): FakeMember => ({
+  uid,
+  name,
+  image: { url: `https://img/${uid}.png` },
+  teamMemberRoles: roles,
+});
+const row = (memberUid: string, views: number, lastViewedAt: string): TeamViewerRow => ({
+  teamUid: 'acme',
+  memberUid,
+  views,
+  lastViewedAt: new Date(lastViewedAt),
+});
+const ACME = { uid: 'acme', name: 'Acme', logoUrl: null };
+
+describe('TeamViewersService (LAB-3504)', () => {
+  describe('viewerRows', () => {
+    it('reads the window and the exclusions in one SQL statement, for the given teams', async () => {
+      const { service, sql } = setup();
+      await service.viewerRows(['acme', 'beta'], NOW);
+      expect(sql).toHaveLength(1);
+      const text = sql[0].text.replace(/\s+/g, ' ');
+      expect(text).toContain('FROM "TeamPageViewDay" v');
+      expect(text).toContain(`t."status" <> 'INACTIVE'`);
+      expect(text).toContain(`m."deletedAt" IS NULL AND m."accessLevel" IS DISTINCT FROM 'Rejected'`);
+      expect(text).toContain('v."day" >= $1::date');
+      expect(text).toContain('AND v."teamUid" IN ($2,$3)');
+      expect(text).toContain(
+        'NOT EXISTS ( SELECT 1 FROM "TeamMemberRole" r WHERE r."teamUid" = v."teamUid" AND r."memberUid" = v."memberUid" )'
+      );
+      expect(text).toContain('p."code" = $4');
+      expect(text).toContain('GROUP BY v."teamUid", v."memberUid"');
+      expect(sql[0].values).toEqual(['2026-11-03', 'acme', 'beta', 'pl_infra_team_pl_internal']);
+    });
+
+    it('reads every team without a team filter', async () => {
+      const { service, sql } = setup();
+      await service.viewerRows(null, NOW);
+      expect(sql[0].text).not.toContain('"teamUid" IN');
+      expect(sql[0].values).toEqual(['2026-11-03', 'pl_infra_team_pl_internal']);
+    });
+
+    it('drops viewers the directory does not show', async () => {
+      const { service } = setup({
+        rows: [row('m1', 1, '2026-12-01T10:00:00Z'), row('hidden', 4, '2026-12-01T11:00:00Z')],
+        hidden: ['hidden'],
+      });
+      await expect(service.viewerRows(['acme'], NOW)).resolves.toEqual([row('m1', 1, '2026-12-01T10:00:00Z')]);
+    });
+
+    it('reads nothing for an empty team list', async () => {
+      const { service, prisma } = setup();
+      await expect(service.viewerRows([], NOW)).resolves.toEqual([]);
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('liveTeam', () => {
+    it('returns a live team and null for an INACTIVE or unknown one', async () => {
+      expect(
+        await setup({
+          team: { uid: 'acme', name: 'Acme', status: 'ACTIVE', logo: { url: 'https://logo' } },
+        }).service.liveTeam('acme')
+      ).toEqual({ uid: 'acme', name: 'Acme', logoUrl: 'https://logo' });
+      expect(
+        await setup({ team: { uid: 'acme', name: 'Acme', status: 'INACTIVE', logo: null } }).service.liveTeam('acme')
+      ).toBeNull();
+      expect(await setup({ team: null }).service.liveTeam('acme')).toBeNull();
+    });
+  });
+
+  describe('summary', () => {
+    const viewers = () =>
+      setup({
+        rows: [
+          row('wei', 1, '2026-11-20T10:00:00Z'),
+          row('daniel', 2, '2026-11-30T10:00:00Z'),
+          row('sara', 1, '2026-11-26T10:00:00Z'),
+        ],
+        members: [
+          member('daniel', 'Daniel Okoye', [
+            { id: 1, role: 'Partner', roleTags: [], mainTeam: true, team: { name: 'Placeholder VC' } },
+          ]),
+          member('sara', 'Sara Lindqvist', [
+            { id: 2, role: 'Founder', roleTags: [], mainTeam: false, team: { name: 'Fleek' } },
+          ]),
+          member('wei', 'Wei Zhang', [
+            { id: 3, role: 'Advisor', roleTags: [], mainTeam: false, team: { name: 'Other' } },
+            { id: 4, role: 'Protocol Engineer', roleTags: [], mainTeam: true, team: { name: 'Filecoin Foundation' } },
+          ]),
+        ],
+        investors: ['daniel'],
+        focusAreas: 0,
+        currentMembers: [],
+      });
+
+    it('lists the viewers, latest view first, with the primary role and the investor flag', async () => {
+      const summary = await viewers().service.summary(ACME, NOW);
+      expect(summary.viewers).toEqual([
+        {
+          memberUid: 'daniel',
+          name: 'Daniel Okoye',
+          imageUrl: 'https://img/daniel.png',
+          roleTitle: 'Partner',
+          teamName: 'Placeholder VC',
+          isInvestor: true,
+          views: 2,
+          lastViewedAt: '2026-11-30T10:00:00.000Z',
+        },
+        expect.objectContaining({ memberUid: 'sara', roleTitle: 'Founder', teamName: 'Fleek', isInvestor: false }),
+        expect.objectContaining({ memberUid: 'wei', roleTitle: 'Protocol Engineer', teamName: 'Filecoin Foundation' }),
+      ]);
+      expect(summary.total).toBe(3);
+      expect(summary.investorCount).toBe(1);
+      expect(summary.roleMix).toEqual([
+        { role: 'investor', count: 1 },
+        { role: 'founder', count: 1 },
+        { role: 'engineer', count: 1 },
+      ]);
+      expect(summary.roleMixLabel).toBe('1 investor · 1 founder · 1 engineer');
+      expect(summary.missing).toEqual(['focusAreas', 'events', 'deals']);
+    });
+
+    it('answers the page with windowDays 30 and no investorCount', async () => {
+      const { service } = viewers();
+      const response = service.toResponse(await service.summary(ACME, NOW));
+      expect(response.windowDays).toBe(30);
+      expect(response).not.toHaveProperty('investorCount');
+      expect(Object.keys(response).sort()).toEqual(
+        ['missing', 'roleMix', 'roleMixLabel', 'team', 'total', 'viewers', 'windowDays'].sort()
+      );
+    });
+
+    it('has an empty label and list for a team nobody viewed', async () => {
+      const summary = await setup().service.summary(ACME, NOW);
+      expect(summary).toEqual(expect.objectContaining({ total: 0, roleMix: [], roleMixLabel: '', viewers: [] }));
+    });
+  });
+
+  describe('missingFields', () => {
+    it('is empty when the team has focus areas, an upcoming event and an active deal', async () => {
+      const { service } = setup({ focusAreas: 2, currentMembers: ['m1'], upcomingGuests: 1, activeDeals: 1 });
+      await expect(service.missingFields('acme', NOW)).resolves.toEqual([]);
+    });
+
+    it('counts a deal submission waiting for review as a deal', async () => {
+      const { service, prisma } = setup({
+        focusAreas: 1,
+        currentMembers: ['m1'],
+        upcomingGuests: 1,
+        openSubmissions: 1,
+      });
+      await expect(service.missingFields('acme', NOW)).resolves.toEqual([]);
+      expect(prisma.dealSubmission.count).toHaveBeenCalledWith({
+        where: { status: 'OPEN', OR: [{ vendorTeamUid: 'acme' }, { authorTeamUid: 'acme' }] },
+      });
+      expect(prisma.deal.count).toHaveBeenCalledWith({ where: { vendorTeamUid: 'acme', status: 'ACTIVE' } });
+    });
+
+    it('lists events when no current member is going to an upcoming event', async () => {
+      const { service, prisma } = setup({
+        focusAreas: 1,
+        currentMembers: ['m1', 'm2'],
+        upcomingGuests: 0,
+        activeDeals: 1,
+      });
+      await expect(service.missingFields('acme', NOW)).resolves.toEqual(['events']);
+      expect(prisma.teamMemberRole.findMany).toHaveBeenCalledWith({
+        where: { teamUid: 'acme', OR: [{ endDate: null }, { endDate: { gt: NOW } }] },
+        select: { memberUid: true },
+      });
+      expect(prisma.pLEventGuest.count).toHaveBeenCalledWith({
+        where: expect.objectContaining({
+          memberUid: { in: ['m1', 'm2'] },
+          showOnProfile: true,
+          event: { status: 'APPROVED', isDeleted: false, endDate: { gt: NOW } },
+        }),
+      });
+    });
+
+    it('lists events for a team with no current member without asking for guests', async () => {
+      const { service, prisma } = setup({ focusAreas: 1, currentMembers: [], activeDeals: 1 });
+      await expect(service.missingFields('acme', NOW)).resolves.toEqual(['events']);
+      expect(prisma.pLEventGuest.count).not.toHaveBeenCalled();
+    });
+  });
+});

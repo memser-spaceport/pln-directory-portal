@@ -2,9 +2,11 @@ import { Injectable, Logger } from '@nestjs/common';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { emailShell, FOOTER_REASON, STOP_EMAILS_TEXT } from '../job-match/emails/email-layout';
+import { emailShell, FOOTER_REASON, MANAGE_PREFERENCES_TEXT, UNSUBSCRIBE_TEXT } from '../job-match/emails/email-layout';
 import { webUiBase } from '../job-openings/job-openings-url';
+import { AnalyticsService } from '../analytics/service/analytics.service';
 import { PrismaService } from '../shared/prisma.service';
+import { ANALYTICS_EVENTS } from '../utils/constants';
 import { AwsService } from '../utils/aws/aws.service';
 import { maskEmail } from '../utils/mask-email';
 import { hasActivationEmailTokenSecret, issueActivationEmailStopToken } from './activation-email-token.util';
@@ -31,8 +33,11 @@ export type ActivationEmailResult =
 export interface ActivationEmailInput {
   memberUid: string;
   kind: ActivationEmailKind;
-  /** The caller's inactivity cut-off: a member seen at or after it has come back and is skipped. */
-  notSeenSince: Date;
+  /**
+   * The caller's inactivity cut-off: a member seen at or after it has come back and is skipped. Null: no came-back
+   * check (F1 with `ACTIVATION_F1_INACTIVE_DAYS` unset, LAB-3504).
+   */
+  notSeenSince: Date | null;
   /** The email asks for a profile update: skipped for 90 days after the member's (or `teamUid`'s) last one. */
   profilePrompt: boolean;
   /** The team the email is about (F1). */
@@ -46,6 +51,8 @@ export interface ActivationEmailInput {
   html: (stopUrl: string) => string;
   /** The plain-text body; the service appends the footer text with the stop link. */
   text: (stopUrl: string) => string;
+  /** Extra PostHog properties for `activation-email-sent` (F1: viewerCount, investorCount, missing). */
+  trackProperties?: Record<string, string | number | boolean | string[] | null>;
 }
 
 type Mode = 'dry-run' | 'preview' | 'send';
@@ -66,7 +73,11 @@ type Recipient = { uid: string; email: string };
 export class ActivationEmailService {
   private readonly logger = new Logger(ActivationEmailService.name);
 
-  constructor(private readonly prisma: PrismaService, private readonly awsService: AwsService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly awsService: AwsService,
+    private readonly analytics: AnalyticsService
+  ) {}
 
   async send(input: ActivationEmailInput, now = new Date()): Promise<ActivationEmailResult> {
     const mode = this.mode();
@@ -124,7 +135,25 @@ export class ActivationEmailService {
       });
       return { status: 'failed' };
     }
+    this.trackSent(input);
     return { status: 'sent' };
+  }
+
+  /** `activation-email-sent` in PostHog (LAB-3504 goal metric). Fire-and-forget: a failure is only logged. */
+  private trackSent(input: ActivationEmailInput): void {
+    const fail = (error: unknown) =>
+      this.logger.error(`analytics event ${ANALYTICS_EVENTS.ACTIVATION_EMAILS.SENT} failed: ${errorText(error)}`);
+    try {
+      Promise.resolve(
+        this.analytics.trackEvent({
+          name: ANALYTICS_EVENTS.ACTIVATION_EMAILS.SENT,
+          distinctId: input.memberUid,
+          properties: { ...input.trackProperties, kind: input.kind, teamUid: input.teamUid ?? null },
+        })
+      ).catch(fail);
+    } catch (error) {
+      fail(error);
+    }
   }
 
   private mode(): Mode {
@@ -150,7 +179,9 @@ export class ActivationEmailService {
     if (!member || !member.email || member.hasInactiveEmail || member.deletedAt) return { skip: 'no-email' };
     if (member.notificationSetting?.activationEmailsEnabled === false) return { skip: 'opted-out' };
     const lastSeenAt = member.activity?.lastSeenAt;
-    if (lastSeenAt && lastSeenAt.getTime() >= input.notSeenSince.getTime()) return { skip: 'came-back' };
+    if (input.notSeenSince && lastSeenAt && lastSeenAt.getTime() >= input.notSeenSince.getTime()) {
+      return { skip: 'came-back' };
+    }
     if (input.profilePrompt) {
       const pauseFrom = now.getTime() - PROFILE_UPDATE_PAUSE_DAYS * DAY_MS;
       const memberUpdatedAt = member.activity?.profileUpdatedAt;
@@ -220,13 +251,24 @@ export type RenderedActivationEmail = { subject: string; html: string; text: str
 export function renderActivationEmail(input: ActivationEmailInput, stopUrl: string): RenderedActivationEmail {
   return {
     subject: input.subject,
-    html: emailShell({ title: input.subject, preheader: input.preheader, rawRows: [input.html(stopUrl)], stopUrl }),
+    html: emailShell({
+      title: input.subject,
+      preheader: input.preheader,
+      rawRows: [input.html(stopUrl)],
+      stopUrl,
+      activationPreferencesUrl: activationPreferencesUrl(),
+    }),
     text: `${input.text(stopUrl).trimEnd()}\n\n${activationTextFooter(stopUrl)}\n`,
   };
 }
 
 export function activationTextFooter(stopUrl: string): string {
-  return `Cheers,\nThe LabOS Team\n\n${FOOTER_REASON}\n${STOP_EMAILS_TEXT}: ${stopUrl}`;
+  return `Cheers,\nThe LabOS Team\n\n${FOOTER_REASON}\n${MANAGE_PREFERENCES_TEXT}: ${activationPreferencesUrl()}\n${UNSUBSCRIBE_TEXT}: ${stopUrl}`;
+}
+
+/** The footer's "Manage preferences": the email settings page (LAB-3504). */
+export function activationPreferencesUrl(): string {
+  return `${webUiBase()}/settings/email?${ACTIVATION_EMAIL_UTM}`;
 }
 
 function apiBase(): string {

@@ -402,6 +402,8 @@ export const ANALYTICS_EVENTS = {
     STOPPED: 'activation-emails-stopped',
     /** A member turned activation emails back on (LAB-3506). */
     RESUMED: 'activation-emails-resumed',
+    /** SES accepted an activation email (LAB-3504): kind, teamUid and the email's own properties. */
+    SENT: 'activation-email-sent',
   },
   JOB_BOARD: {
     APPLICATION_RECORDED: 'job-application-recorded',

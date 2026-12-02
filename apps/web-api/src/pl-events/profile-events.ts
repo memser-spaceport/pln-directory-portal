@@ -5,7 +5,9 @@ import type {
   TeamProfileDemoDay,
   TeamProfileEvent,
 } from 'libs/contracts/src/schema/profile-events';
-import { cityOf } from './pl-event-detail';
+import type { Prisma } from '@prisma/client';
+import { cityOf, LISTED_GUEST_MEMBER_WHERE } from './pl-event-detail';
+import { VISIBLE_PL_EVENT_WHERE } from './pl-event-visibility';
 
 /**
  * `GET /v1/members/:uid/events` and `GET /v1/teams/:uid/events` (LAB-3215): pure helpers that turn the rows
@@ -13,6 +15,25 @@ import { cityOf } from './pl-event-detail';
  */
 
 export type ProfileRole = 'Host' | 'Speaker' | 'Sponsor';
+
+/** A team's current members: a role with no end date or one in the future. */
+export function currentTeamMemberRoleWhere(teamUid: string, now: Date): Prisma.TeamMemberRoleWhereInput {
+  return { teamUid, OR: [{ endDate: null }, { endDate: { gt: now } }] };
+}
+
+/**
+ * The guest rows behind a team's upcoming events: the team's current members going to a visible event that has not
+ * ended, shown on their profile, REJECTED members left out. F1 (LAB-3504) counts them for the "Events" missing field.
+ */
+export function teamUpcomingGuestWhere(memberUids: string[], now: Date): Prisma.PLEventGuestWhereInput {
+  return {
+    memberUid: { in: memberUids },
+    eventUid: { not: null },
+    showOnProfile: true,
+    member: LISTED_GUEST_MEMBER_WHERE,
+    event: { ...VISIBLE_PL_EVENT_WHERE, endDate: { gt: now } },
+  };
+}
 
 const ROLE_ORDER: ProfileRole[] = ['Host', 'Speaker', 'Sponsor'];
 
