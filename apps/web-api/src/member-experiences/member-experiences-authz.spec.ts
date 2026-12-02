@@ -41,7 +41,11 @@ describe('member experiences — requester must be the member or a directory adm
       membersService: { findMemberByEmail: jest.fn().mockResolvedValue(requester) },
     });
     // `any`: the same calls must also compile against the pre-fix signatures.
-    return { service, controller: new MemberExperiencesController(service) as any, prisma };
+    return {
+      service,
+      controller: new MemberExperiencesController(service, { memberEdited: jest.fn() } as any) as any,
+      prisma,
+    };
   }
 
   const dto = { memberUid: 'm1', title: 't', company: 'c', startDate: new Date(), isCurrent: true } as any;

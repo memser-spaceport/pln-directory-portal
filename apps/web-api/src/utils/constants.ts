@@ -397,6 +397,12 @@ export const ANALYTICS_EVENTS = {
   HUSKY: {
     INVESTOR_TOOL_INVOKED: 'husky_investor_tool_invoked',
   },
+  ACTIVATION_EMAILS: {
+    /** A member turned activation emails off: stop link, List-Unsubscribe or email settings (LAB-3506). */
+    STOPPED: 'activation-emails-stopped',
+    /** A member turned activation emails back on (LAB-3506). */
+    RESUMED: 'activation-emails-resumed',
+  },
   JOB_BOARD: {
     APPLICATION_RECORDED: 'job-application-recorded',
     INTEREST_RECORDED: 'job-interest-recorded',

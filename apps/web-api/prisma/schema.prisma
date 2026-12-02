@@ -68,6 +68,8 @@ model Team {
   airtableRecId                String?                       @unique
   createdAt                    DateTime                      @default(now())
   updatedAt                    DateTime                      @updatedAt
+  /// Set when a signed-in member edits the team through the app (LAB-3506); never by jobs, MCP or the back office.
+  profileUpdatedAt             DateTime?
   lastModifiedBy               String?
   lastModifier                 Member?                       @relation("LastModification", fields: [lastModifiedBy], references: [uid])
   teamMemberRoles              TeamMemberRole[]
@@ -193,6 +195,10 @@ model Member {
   teamOrProjectURL                   String?
   createdAt                          DateTime                          @default(now())
   updatedAt                          DateTime                          @updatedAt
+  /// Last signed-in use of the site, at most once an hour (LAB-3506). Not set by /mcp or service routes.
+  lastSeenAt                         DateTime?
+  /// Set when the member edits their own profile through the app (LAB-3506); never by jobs, MCP or admins.
+  profileUpdatedAt                   DateTime?
   approvedAt                         DateTime                          @default(now())
   approveOnLogin                     Boolean                           @default(false)
   skills                             Skill[]
@@ -1165,6 +1171,8 @@ model NotificationSetting {
   keywordList            String[]  @default([])
   /// Weekly suggested-candidates email to team leads; on unless turned off (LAB-2850).
   suggestedCandidatesEmailEnabled Boolean @default(true)
+  /// Activation emails (LAB-3399 F1, J3, ...); on unless turned off (LAB-3506).
+  activationEmailsEnabled         Boolean @default(true)
 }
 
 model LinkedInProfile {
@@ -5244,4 +5252,18 @@ model MemberInterestProfileRun {
   error         String?
 
   @@index([status, startedAt])
+}
+
+/// One row per activation email sent (LAB-3506): the 90-day cap, across every kind, reads it.
+/// Written as a claim before SES is called and deleted again when SES fails.
+model ActivationEmailSend {
+  uid       String   @id @default(cuid())
+  memberUid String
+  /// The email: `team-viewers` (F1), `new-roles` (J3), ... (`ACTIVATION_EMAIL_KINDS`).
+  kind      String
+  /// The team an email is about (F1); null otherwise.
+  teamUid   String?
+  sentAt    DateTime @default(now())
+
+  @@index([memberUid, sentAt])
 }

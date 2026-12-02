@@ -57,6 +57,7 @@ const teamsFactory = Factory.define<Omit<Team, 'id'>>(({ sequence, onCreate }) =
     airtableRecId: `airtable-rec-id-${sequence}`,
     createdAt: faker.date.past(),
     updatedAt: faker.date.recent(),
+    profileUpdatedAt: null,
     fundingStageUid: null,
     lastModifiedBy: null,
     investorProfileId: null,
