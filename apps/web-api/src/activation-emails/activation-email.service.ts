@@ -106,7 +106,7 @@ export class ActivationEmailService {
     }
 
     const token = issueActivationEmailStopToken(input.memberUid, recipient.email, now.getTime());
-    const stopUrl = `${webUiBase()}/settings/email/stop?token=${encodeURIComponent(token)}&${ACTIVATION_EMAIL_UTM}`;
+    const stopUrl = activationStopUrlForToken(token);
     const email = renderActivationEmail(input, stopUrl);
 
     if (mode === 'preview') {
@@ -248,6 +248,16 @@ export class ActivationEmailService {
 export type RenderedActivationEmail = { subject: string; html: string; text: string };
 
 /** The full email: the caller's rows in the shell with the activation footer, and the text with its footer. */
+/** The footer's Unsubscribe link for a signed stop token. */
+export function activationStopUrlForToken(token: string): string {
+  return `${webUiBase()}/settings/email/stop?token=${encodeURIComponent(token)}&${ACTIVATION_EMAIL_UTM}`;
+}
+
+/** The footer's Unsubscribe link: a signed stop token for that member and the address the email goes to. */
+export function activationStopUrl(memberUid: string, recipientEmail: string | null, now = Date.now()): string {
+  return activationStopUrlForToken(issueActivationEmailStopToken(memberUid, recipientEmail, now));
+}
+
 export function renderActivationEmail(input: ActivationEmailInput, stopUrl: string): RenderedActivationEmail {
   return {
     subject: input.subject,
