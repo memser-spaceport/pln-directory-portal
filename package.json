@@ -31,6 +31,7 @@
     "api:copy-event-service-logos": "ts-node --transpile-only apps/web-api/src/scripts/copy-event-service-logos.ts",
     "api:events-cutover": "ts-node --transpile-only apps/web-api/src/scripts/events-cutover.ts",
     "api:backfill-ai-app-views": "ts-node --transpile-only apps/web-api/src/scripts/backfill-ai-app-views.ts",
+    "api:backfill-team-page-views": "ts-node --transpile-only apps/web-api/src/scripts/backfill-team-page-views.ts",
     "api:backfill-ai-app-feedback-pins": "ts-node --transpile-only apps/web-api/src/scripts/backfill-ai-app-feedback-pins.ts",
     "api:sanitize-member-html": "ts-node --transpile-only apps/web-api/src/scripts/sanitize-member-html.ts",
     "api:merge-master-profiles": "ts-node --transpile-only apps/web-api/src/scripts/merge-master-profiles.ts",
