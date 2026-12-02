@@ -1258,7 +1258,7 @@ a new primitive, stop and tell the member: \`Missing canonical component: [name]
   private memberContextSkill(): string {
     return `---
 name: pln-member-context
-description: Get the signed-in PLN (or PL) member's identity (name, teams, role, skills) inside a deployed AI App, for personalization and feedback. Use whenever the app should greet the user, tag content with who created it, or adapt to the member using it. Load before writing any code that needs to know who is using the app.
+description: Get the signed-in PLN (or PL) member's identity (name, teams, role, skills) and their LabOS roles and permissions inside a deployed AI App, for personalization, role-based views and feedback. Use whenever the app should greet the user, tag content with who created it, show a different view per role, or adapt to the member using it. Load before writing any code that needs to know who is using the app.
 ---
 
 # PLN Member Context — who is using the app
@@ -1320,12 +1320,45 @@ Response shape (\`member\`):
   "skills": ["Engineering", "Research"],
   "teams": [
     { "uid": "…", "name": "Protocol Labs", "role": "Engineer", "mainTeam": true, "teamLead": false }
-  ]
+  ],
+  "roles": [{ "code": "directory_admin_pl_internal", "name": "Directory Admin" }],
+  "permissions": ["ai_apps.read", "ai_apps.write"]
 }
 \`\`\`
 
 Fields may be \`null\`/empty, and new fields may be added over time — ignore
 anything you don't recognize.
+
+## Roles and permissions
+
+\`roles\` are the LabOS roles an admin assigned to the member (\`code\` is stable,
+\`name\` is for display). \`permissions\` is the sorted list of every permission
+code the member has, from their roles and from direct grants. Both are always
+present and are \`[]\` when the member has none. They are read fresh on every
+call, so a role change in LabOS shows the next time the member opens the app.
+
+Use them to pick the view. Prefer a permission check when one fits, since
+several roles can carry the same permission:
+
+\`\`\`js
+const member = await getMemberContext();
+const roles = member?.roles ?? []; // older responses may lack the fields
+const permissions = member?.permissions ?? [];
+
+if (roles.some((role) => role.code === 'directory_admin_pl_internal')) {
+  renderAdminView(member); // e.g. all submissions, with moderation controls
+} else if (permissions.includes('ai_apps.write')) {
+  renderBuilderView(member);
+} else {
+  renderDefaultView(member); // no special role, or signed out
+}
+\`\`\`
+
+Ask the member which roles or permissions should see which view; don't guess
+codes. This changes what the app **shows**. LabOS does not enforce it inside
+the app, and a browser-side check can be bypassed, so data that only some
+roles may read must be checked on your server too (see "Call it client-side"
+below for how the server learns who the member is).
 
 When the member's own AI agent opens the app for them (through LabOS MCP), the
 response also has \`"isAgent": true\` and \`"agentAccess"\`: \`"read"\` means the

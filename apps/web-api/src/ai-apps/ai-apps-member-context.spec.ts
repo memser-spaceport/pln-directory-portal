@@ -37,19 +37,41 @@ const MEMBER = {
   ],
 };
 
+const ACCESS = {
+  memberUid: 'member-1',
+  policies: [
+    {
+      uid: 'assignment-1',
+      code: 'directory_admin_pl_internal',
+      name: 'Directory Admin',
+      role: 'Directory Admin',
+      group: 'PL Internal',
+      permissions: ['ai_apps.write'],
+      permissionItems: [{ uid: 'perm-1', code: 'ai_apps.write', description: 'Deploy apps', module: 'AI Apps' }],
+    },
+    { uid: 'assignment-2', code: 'founder_plc_other', name: 'Founder', role: 'Founder', group: 'PLC Other' },
+  ],
+  directPermissions: ['plaa.view'],
+  effectivePermissions: ['ai_apps.read', 'ai_apps.write', 'plaa.view'],
+};
+
 function buildService(overrides: Record<string, any> = {}) {
   const prisma = {
     member: { findUnique: jest.fn().mockResolvedValue(MEMBER) },
     ...overrides,
   };
+  const accessControl = { getMemberAccess: jest.fn().mockResolvedValue(ACCESS) };
   return {
     service: new AiAppsService(
       prisma as any,
       {} as any,
       { create: jest.fn() } as any,
-      { trackEvent: jest.fn() } as any
+      { trackEvent: jest.fn() } as any,
+      undefined,
+      accessControl as any
     ),
     prisma,
+    accessControl,
   };
 }
 
@@ -74,8 +96,50 @@ describe('AiAppsService getMemberContext', () => {
           { uid: 'team-1', name: 'Protocol Labs', role: 'Engineer', mainTeam: true, teamLead: false },
           { uid: 'team-2', name: 'Side Project', role: null, mainTeam: false, teamLead: true },
         ],
+        roles: [
+          { code: 'directory_admin_pl_internal', name: 'Directory Admin' },
+          { code: 'founder_plc_other', name: 'Founder' },
+        ],
+        permissions: ['ai_apps.read', 'ai_apps.write', 'plaa.view'],
       },
     });
+  });
+
+  it('gives empty role and permission lists to a member who has none', async () => {
+    const { service, accessControl } = buildService();
+    accessControl.getMemberAccess.mockResolvedValue({ ...ACCESS, policies: [], effectivePermissions: [] });
+    const { member } = await service.getMemberContext('member-1');
+    expect(member.roles).toEqual([]);
+    expect(member.permissions).toEqual([]);
+  });
+
+  it('reads the access on every call, so a role change shows on the next open', async () => {
+    const { service, accessControl } = buildService();
+    await service.getMemberContext('member-1');
+    accessControl.getMemberAccess.mockResolvedValue({
+      ...ACCESS,
+      policies: [ACCESS.policies[1]],
+      effectivePermissions: ['plaa.view'],
+    });
+    const { member } = await service.getMemberContext('member-1');
+    expect(accessControl.getMemberAccess).toHaveBeenCalledTimes(2);
+    expect(accessControl.getMemberAccess).toHaveBeenLastCalledWith('member-1');
+    expect(member.roles).toEqual([{ code: 'founder_plc_other', name: 'Founder' }]);
+    expect(member.permissions).toEqual(['plaa.view']);
+  });
+
+  it('fails when the access lookup fails instead of answering with empty lists', async () => {
+    const { service, accessControl } = buildService();
+    accessControl.getMemberAccess.mockRejectedValue(new Error('db down'));
+    await expect(service.getMemberContext('member-1')).rejects.toThrow('db down');
+  });
+
+  it('shares only the code and name of a role', async () => {
+    const { service } = buildService();
+    const { member } = await service.getMemberContext('member-1');
+    for (const role of member.roles) {
+      expect(Object.keys(role).sort()).toEqual(['code', 'name']);
+    }
   });
 
   it('tolerates a member without image, location, skills, or teams', async () => {
@@ -96,6 +160,11 @@ describe('AiAppsService getMemberContext', () => {
       location: null,
       skills: [],
       teams: [],
+      roles: [
+        { code: 'directory_admin_pl_internal', name: 'Directory Admin' },
+        { code: 'founder_plc_other', name: 'Founder' },
+      ],
+      permissions: ['ai_apps.read', 'ai_apps.write', 'plaa.view'],
     });
   });
 
