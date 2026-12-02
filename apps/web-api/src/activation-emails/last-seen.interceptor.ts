@@ -4,7 +4,7 @@ import { LAST_SEEN_SKIPPED_PATH_PREFIXES } from './activation-emails.constants';
 import { ProfileActivityService } from './profile-activity.service';
 
 /**
- * Global interceptor (LAB-3506): sets `Member.lastSeenAt` for the signed-in member of a request. Interceptors run
+ * Global interceptor (LAB-3506): sets `MemberActivity.lastSeenAt` for the signed-in member of a request. Interceptors run
  * after guards, so `request.userEmail` is set exactly when a member token guard validated the request (the
  * required and the optional variants). Registered before the cache interceptor, which can answer without
  * calling the next one.

@@ -18,7 +18,7 @@ export const ACTIVATION_EMAIL_CAP_DAYS = 90;
 /** A profile-prompt email waits this many days after a member's (or the team's) last profile update. */
 export const PROFILE_UPDATE_PAUSE_DAYS = 90;
 
-/** `Member.lastSeenAt` is written at most this often per member. */
+/** `MemberActivity.lastSeenAt` is written at most this often per member. */
 export const LAST_SEEN_THROTTLE_MS = 60 * 60 * 1000;
 
 /** Largest number of members the in-memory last-seen throttle remembers per pod. */

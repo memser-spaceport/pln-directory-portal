@@ -7,6 +7,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date('2026-12-02T12:00:00Z');
 const daysAgo = (days: number) => new Date(NOW.getTime() - days * DAY);
 
+/** A member plus their `MemberActivity` timestamps (no activity row when both are null). */
 type FakeMember = {
   email: string | null;
   hasInactiveEmail: boolean;
@@ -18,7 +19,7 @@ type FakeMember = {
 type FakeSend = { uid: string; memberUid: string; kind: string; teamUid: string | null; sentAt: Date };
 
 /**
- * In-memory Prisma: enough of member, team and activationEmailSend for the send, and `$transaction` with a real
+ * In-memory Prisma: enough of member (with its `activity` relation), teamActivity and activationEmailSend for the send, and `$transaction` with a real
  * per-key lock behind `pg_advisory_xact_lock`, so overlapping sends interleave like two pods would.
  */
 function fakePrisma() {
@@ -47,8 +48,18 @@ function fakePrisma() {
     }),
   };
   const prisma = {
-    member: { findUnique: jest.fn(async ({ where }) => members.get(where.uid) ?? null) },
-    team: { findUnique: jest.fn(async ({ where }) => teams.get(where.uid) ?? null) },
+    member: {
+      findUnique: jest.fn(async ({ where, select }) => {
+        const member = members.get(where.uid);
+        if (!member) return null;
+        // The send reads the timestamps through the `activity` relation (MemberActivity), never off Member.
+        expect(select).toEqual(expect.objectContaining({ activity: expect.anything() }));
+        expect(select).not.toHaveProperty('lastSeenAt');
+        const { lastSeenAt, profileUpdatedAt, ...row } = member;
+        return { ...row, activity: lastSeenAt || profileUpdatedAt ? { lastSeenAt, profileUpdatedAt } : null };
+      }),
+    },
+    teamActivity: { findUnique: jest.fn(async ({ where }) => teams.get(where.teamUid) ?? null) },
     activationEmailSend,
     $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
       const held: Array<() => void> = [];

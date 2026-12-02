@@ -6,7 +6,7 @@ import { ProfileActivityService } from './profile-activity.service';
 /**
  * Prisma-only part of activation emails (LAB-3506), so the member and team edit modules, the notification settings
  * and the app's `LastSeenInterceptor` can use it without importing the send: the preference and the activity
- * stamps (`lastSeenAt`, `profileUpdatedAt`).
+ * stamps (`MemberActivity`, `TeamActivity`).
  */
 @Module({
   imports: [SharedModule],

@@ -1,6 +1,6 @@
 ## 1. Schema
 
-- [x] 1.1 Add `Member.lastSeenAt`, `Member.profileUpdatedAt`, `Team.profileUpdatedAt`, `NotificationSetting.activationEmailsEnabled`, model `ActivationEmailSend`; one migration
+- [x] 1.1 Add models `MemberActivity` (`lastSeenAt`, `profileUpdatedAt`) and `TeamActivity` (`profileUpdatedAt`), `NotificationSetting.activationEmailsEnabled`, model `ActivationEmailSend`; one migration
 
 ## 2. Activity signals
 
@@ -22,3 +22,4 @@
 
 - [x] 5.1 Rules: each skip reason, the 90-day cap across kinds, release on SES failure, concurrent claims
 - [x] 5.2 Token, routes, interceptor throttle, handler stamps (self vs other member)
+- [x] 5.3 Member and team reads do not return the activity timestamps

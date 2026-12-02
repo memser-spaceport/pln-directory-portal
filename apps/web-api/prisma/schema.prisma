@@ -68,11 +68,11 @@ model Team {
   airtableRecId                String?                       @unique
   createdAt                    DateTime                      @default(now())
   updatedAt                    DateTime                      @updatedAt
-  /// Set when a signed-in member edits the team through the app (LAB-3506); never by jobs, MCP or the back office.
-  profileUpdatedAt             DateTime?
   lastModifiedBy               String?
   lastModifier                 Member?                       @relation("LastModification", fields: [lastModifiedBy], references: [uid])
   teamMemberRoles              TeamMemberRole[]
+  /// Activation-email signals (LAB-3506), kept off Team so no team read returns them.
+  activity                     TeamActivity?
   industryTags                 IndustryTag[]
   membershipSources            MembershipSource[]
   communityAffiliations        CommunityAffiliation[]
@@ -195,10 +195,6 @@ model Member {
   teamOrProjectURL                   String?
   createdAt                          DateTime                          @default(now())
   updatedAt                          DateTime                          @updatedAt
-  /// Last signed-in use of the site, at most once an hour (LAB-3506). Not set by /mcp or service routes.
-  lastSeenAt                         DateTime?
-  /// Set when the member edits their own profile through the app (LAB-3506); never by jobs, MCP or admins.
-  profileUpdatedAt                   DateTime?
   approvedAt                         DateTime                          @default(now())
   approveOnLogin                     Boolean                           @default(false)
   skills                             Skill[]
@@ -236,6 +232,8 @@ model Member {
   recommendationsAsRecommended       Recommendation[]
   recommendationNotifications        RecommendationNotification[]
   notificationSetting                NotificationSetting?
+  /// Activation-email signals (LAB-3506), kept off Member so no member read returns them.
+  activity                           MemberActivity?
   linkedinProfile                    LinkedInProfile?
   accessLevel                        String?
   role                               String?
@@ -5266,4 +5264,23 @@ model ActivationEmailSend {
   sentAt    DateTime @default(now())
 
   @@index([memberUid, sentAt])
+}
+
+/// Activation-email signals for a member (LAB-3506). Its own table, not Member columns, so no member read
+/// (`include` returns every Member scalar) can expose them. A row appears on the first stamp.
+model MemberActivity {
+  memberUid        String    @id
+  member           Member    @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
+  /// Last signed-in use of the site, at most once an hour. Not set by /mcp or service routes.
+  lastSeenAt       DateTime?
+  /// Set when the member edits their own profile through the app; never by jobs, MCP or admins.
+  profileUpdatedAt DateTime?
+}
+
+/// Activation-email signals for a team (LAB-3506), kept off Team for the same reason.
+model TeamActivity {
+  teamUid          String    @id
+  team             Team      @relation(fields: [teamUid], references: [uid], onDelete: Cascade)
+  /// Set when a signed-in member edits the team through the app; never by jobs, MCP or the back office.
+  profileUpdatedAt DateTime?
 }

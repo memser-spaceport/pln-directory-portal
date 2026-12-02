@@ -55,7 +55,7 @@ const MEMBER_ROUTES = [
 ] as const;
 type MemberRoute = typeof MEMBER_ROUTES[number];
 
-describe('member edit routes stamp Member.profileUpdatedAt', () => {
+describe('member edit routes stamp MemberActivity.profileUpdatedAt', () => {
   const SELF = { uid: 'm1', email: 'ada@example.com', isDirectoryAdmin: false };
   const OTHER = { uid: 'm2', email: 'bob@example.com', isDirectoryAdmin: false };
   const ADMIN = { uid: 'admin-1', email: 'admin@example.com', isDirectoryAdmin: true };
@@ -135,7 +135,7 @@ describe('member edit routes stamp Member.profileUpdatedAt', () => {
   });
 });
 
-describe('member experience and CV import routes stamp Member.profileUpdatedAt', () => {
+describe('member experience and CV import routes stamp MemberActivity.profileUpdatedAt', () => {
   it('create, update and delete an experience stamp the experience’s member', async () => {
     const service = {
       assertSelfOrAdmin: jest.fn().mockResolvedValue(undefined),
@@ -179,7 +179,7 @@ describe('member experience and CV import routes stamp Member.profileUpdatedAt',
   });
 });
 
-describe('team edit routes stamp Team.profileUpdatedAt', () => {
+describe('team edit routes stamp TeamActivity.profileUpdatedAt', () => {
   function teams() {
     const teamsService = {
       validateRequestor: jest.fn().mockResolvedValue(undefined),

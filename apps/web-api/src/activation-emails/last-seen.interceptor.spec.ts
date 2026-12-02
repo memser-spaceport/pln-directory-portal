@@ -17,15 +17,19 @@ function setup() {
   return { prisma, activity };
 }
 
-describe('ProfileActivityService.seen: Member.lastSeenAt (LAB-3506)', () => {
+describe('ProfileActivityService.seen: MemberActivity.lastSeenAt (LAB-3506)', () => {
   it('writes lastSeenAt for the member with this email, skipping one seen within the hour', async () => {
     const { prisma, activity } = setup();
     await activity.seen(' Ada@Example.com ');
     expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
     const { sql, values } = sqlOf(prisma.$executeRaw.mock.calls[0]);
-    expect(sql).toContain('UPDATE "Member" SET "lastSeenAt" = now()');
-    expect(sql).toContain('WHERE email = $1 AND "deletedAt" IS NULL');
-    expect(sql).toContain(`("lastSeenAt" IS NULL OR "lastSeenAt" < now() - interval '1 hour')`);
+    expect(sql).toContain('INSERT INTO "MemberActivity" ("memberUid", "lastSeenAt")');
+    expect(sql).toContain('SELECT uid, now() FROM "Member" WHERE email = $1 AND "deletedAt" IS NULL');
+    expect(sql).toContain('ON CONFLICT ("memberUid") DO UPDATE SET "lastSeenAt" = now()');
+    expect(sql).toContain(
+      `WHERE "MemberActivity"."lastSeenAt" IS NULL OR "MemberActivity"."lastSeenAt" < now() - interval '1 hour'`
+    );
+    expect(sql).not.toMatch(/UPDATE "Member"/);
     expect(values).toEqual(['ada@example.com']);
   });
 
@@ -67,12 +71,16 @@ describe('ProfileActivityService.seen: Member.lastSeenAt (LAB-3506)', () => {
 });
 
 describe('ProfileActivityService profile stamps (LAB-3506)', () => {
-  it('stamps Member.profileUpdatedAt only where the editor is the member (self, not an admin on another)', async () => {
+  it('stamps MemberActivity.profileUpdatedAt only where the editor is the member (self, not an admin on another)', async () => {
     const { prisma, activity } = setup();
     await activity.memberEdited('m1', 'Ada@example.com');
     const { sql, values } = sqlOf(prisma.$executeRaw.mock.calls[0]);
-    expect(sql).toContain('UPDATE "Member" SET "profileUpdatedAt" = now()');
+    expect(sql).toContain(
+      'INSERT INTO "MemberActivity" ("memberUid", "profileUpdatedAt") SELECT uid, now() FROM "Member"'
+    );
     expect(sql).toContain('WHERE uid = $1 AND lower(email) = lower($2) AND "deletedAt" IS NULL');
+    expect(sql).toContain('ON CONFLICT ("memberUid") DO UPDATE SET "profileUpdatedAt" = now()');
+    expect(sql).not.toMatch(/UPDATE "Member"/);
     expect(values).toEqual(['m1', 'Ada@example.com']);
     expect(sql).not.toContain('updatedAt" =');
   });
@@ -84,13 +92,15 @@ describe('ProfileActivityService profile stamps (LAB-3506)', () => {
     expect(prisma.$executeRaw).not.toHaveBeenCalled();
   });
 
-  it('stamps Team.profileUpdatedAt, and nothing without a team', async () => {
+  it('stamps TeamActivity.profileUpdatedAt, and nothing without a team', async () => {
     const { prisma, activity } = setup();
     await activity.teamEdited(null);
     expect(prisma.$executeRaw).not.toHaveBeenCalled();
     await activity.teamEdited('t1');
     const { sql, values } = sqlOf(prisma.$executeRaw.mock.calls[0]);
-    expect(sql).toBe('UPDATE "Team" SET "profileUpdatedAt" = now() WHERE uid = $1');
+    expect(sql.trim()).toBe(
+      'INSERT INTO "TeamActivity" ("teamUid", "profileUpdatedAt") SELECT uid, now() FROM "Team" WHERE uid = $1 ON CONFLICT ("teamUid") DO UPDATE SET "profileUpdatedAt" = now()'
+    );
     expect(values).toEqual(['t1']);
   });
 

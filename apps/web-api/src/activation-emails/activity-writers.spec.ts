@@ -19,7 +19,7 @@ const STAMP_CALLERS = [
   'teams/teams.controller.ts',
 ];
 
-/** Files that name the columns: the stamp service itself and the send, which only reads them. */
+/** Files that name the activity tables or columns: the stamp service itself and the send, which only reads them. */
 const COLUMN_NAMERS = [
   'activation-emails/activation-email.service.ts',
   'activation-emails/profile-activity.service.ts',
@@ -52,10 +52,14 @@ describe('who may write lastSeenAt and profileUpdatedAt (LAB-3506)', () => {
     expect(callers).toEqual(STAMP_CALLERS);
   });
 
-  // `AiAppView` has a `lastSeenAt` of its own; the Member column is written only by raw SQL, quoted.
-  it('no other code names the columns, so no job, MCP tool or admin route writes them', () => {
+  // `AiAppView` has a `lastSeenAt` of its own; MemberActivity's is written only by raw SQL, quoted.
+  it('no other code names the activity tables or columns, so no job, MCP tool or admin route writes them', () => {
     const namers = files
-      .filter((file) => /\bprofileUpdatedAt\b|"lastSeenAt"/.test(file.text))
+      .filter((file) =>
+        /\bprofileUpdatedAt\b|"lastSeenAt"|\b(MemberActivity|TeamActivity|memberActivity|teamActivity)\b/.test(
+          file.text
+        )
+      )
       .map((file) => file.rel)
       .sort();
     expect(namers).toEqual(COLUMN_NAMERS);

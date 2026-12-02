@@ -100,8 +100,6 @@ const membersFactory = Factory.define<Omit<Member, 'id'>>(({ sequence, onCreate 
     investorProfileId: null,
     jobSearchStatus: null,
     currentCompany: null,
-    lastSeenAt: null,
-    profileUpdatedAt: null,
   };
 });
 

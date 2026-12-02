@@ -143,20 +143,21 @@ export class ActivationEmailService {
         email: true,
         hasInactiveEmail: true,
         deletedAt: true,
-        lastSeenAt: true,
-        profileUpdatedAt: true,
+        activity: { select: { lastSeenAt: true, profileUpdatedAt: true } },
         notificationSetting: { select: { activationEmailsEnabled: true } },
       },
     });
     if (!member || !member.email || member.hasInactiveEmail || member.deletedAt) return { skip: 'no-email' };
     if (member.notificationSetting?.activationEmailsEnabled === false) return { skip: 'opted-out' };
-    if (member.lastSeenAt && member.lastSeenAt.getTime() >= input.notSeenSince.getTime()) return { skip: 'came-back' };
+    const lastSeenAt = member.activity?.lastSeenAt;
+    if (lastSeenAt && lastSeenAt.getTime() >= input.notSeenSince.getTime()) return { skip: 'came-back' };
     if (input.profilePrompt) {
       const pauseFrom = now.getTime() - PROFILE_UPDATE_PAUSE_DAYS * DAY_MS;
-      if (member.profileUpdatedAt && member.profileUpdatedAt.getTime() > pauseFrom) return { skip: 'profile-updated' };
+      const memberUpdatedAt = member.activity?.profileUpdatedAt;
+      if (memberUpdatedAt && memberUpdatedAt.getTime() > pauseFrom) return { skip: 'profile-updated' };
       if (input.teamUid) {
-        const team = await this.prisma.team.findUnique({
-          where: { uid: input.teamUid },
+        const team = await this.prisma.teamActivity.findUnique({
+          where: { teamUid: input.teamUid },
           select: { profileUpdatedAt: true },
         });
         if (team?.profileUpdatedAt && team.profileUpdatedAt.getTime() > pauseFrom) return { skip: 'profile-updated' };

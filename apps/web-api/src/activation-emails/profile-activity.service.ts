@@ -3,15 +3,16 @@ import { PrismaService } from '../shared/prisma.service';
 import { LAST_SEEN_CACHE_MAX_ENTRIES, LAST_SEEN_THROTTLE_MS } from './activation-emails.constants';
 
 /**
- * The activity signals the activation-email send rules read (LAB-3506):
- * - `Member.lastSeenAt`: a signed-in member used the site (`LastSeenInterceptor`), at most once an hour.
- * - `Member.profileUpdatedAt` / `Team.profileUpdatedAt`: a member edited a profile through the app. Called by the
- *   edit route handlers after a successful write, never by `MembersService.updateMemberByUid` (which IRL RSVP,
- *   an internal route and MCP tools also call) or by background jobs.
+ * The activity signals the activation-email send rules read (LAB-3506), kept in `MemberActivity` / `TeamActivity`
+ * rather than on Member and Team so no member or team read can return them:
+ * - `MemberActivity.lastSeenAt`: a signed-in member used the site (`LastSeenInterceptor`), at most once an hour.
+ * - `MemberActivity.profileUpdatedAt` / `TeamActivity.profileUpdatedAt`: a member edited a profile through the
+ *   app. Called by the edit route handlers after a successful write, never by `MembersService.updateMemberByUid`
+ *   (which IRL RSVP, an internal route and MCP tools also call) or by background jobs.
  *
- * Each write is one targeted SQL UPDATE: `prisma.member.update` would bump `updatedAt`, and `updateMemberByUid`
- * would also reset the members cache. Every method logs a failure and never throws, so a stamp cannot fail the
- * request that caused it.
+ * Each write is one `INSERT ... SELECT ... ON CONFLICT DO UPDATE` (an upsert that resolves the member or team in the
+ * same statement, so an unknown one writes nothing). Every method logs a failure and never throws, so a stamp
+ * cannot fail the request that caused it.
  */
 @Injectable()
 export class ProfileActivityService {
@@ -22,32 +23,37 @@ export class ProfileActivityService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Stamps `Member.profileUpdatedAt` when `editorEmail` is the member's own email: an admin editing another
+   * Stamps `MemberActivity.profileUpdatedAt` when `editorEmail` is the member's own email: an admin editing another
    * member's profile does not count. Call it after the write succeeded.
    */
   async memberEdited(memberUid: string | null | undefined, editorEmail: string | null | undefined): Promise<void> {
     if (!memberUid || !editorEmail) return;
     try {
       await this.prisma.$executeRaw`
-        UPDATE "Member" SET "profileUpdatedAt" = now()
-        WHERE uid = ${memberUid} AND lower(email) = lower(${editorEmail}) AND "deletedAt" IS NULL`;
+        INSERT INTO "MemberActivity" ("memberUid", "profileUpdatedAt")
+        SELECT uid, now() FROM "Member"
+        WHERE uid = ${memberUid} AND lower(email) = lower(${editorEmail}) AND "deletedAt" IS NULL
+        ON CONFLICT ("memberUid") DO UPDATE SET "profileUpdatedAt" = now()`;
     } catch (error) {
       this.logger.error(`profileUpdatedAt for member ${memberUid} failed: ${errorText(error)}`);
     }
   }
 
-  /** Stamps `Team.profileUpdatedAt`: a signed-in member edited the team through the app. */
+  /** Stamps `TeamActivity.profileUpdatedAt`: a signed-in member edited the team through the app. */
   async teamEdited(teamUid: string | null | undefined): Promise<void> {
     if (!teamUid) return;
     try {
-      await this.prisma.$executeRaw`UPDATE "Team" SET "profileUpdatedAt" = now() WHERE uid = ${teamUid}`;
+      await this.prisma.$executeRaw`
+        INSERT INTO "TeamActivity" ("teamUid", "profileUpdatedAt")
+        SELECT uid, now() FROM "Team" WHERE uid = ${teamUid}
+        ON CONFLICT ("teamUid") DO UPDATE SET "profileUpdatedAt" = now()`;
     } catch (error) {
       this.logger.error(`profileUpdatedAt for team ${teamUid} failed: ${errorText(error)}`);
     }
   }
 
   /**
-   * Stamps `Member.lastSeenAt` for the signed-in member with this email, at most once an hour: this pod skips the
+   * Stamps `MemberActivity.lastSeenAt` for the signed-in member with this email, at most once an hour: this pod skips the
    * query for an hour after a write, and the SQL itself skips a member seen within the hour (other pods).
    * Emails are stored lower-cased (`findMemberByEmail` matches the same way), so the unique index serves it.
    */
@@ -59,9 +65,10 @@ export class ProfileActivityService {
     this.remember(key, now);
     try {
       await this.prisma.$executeRaw`
-        UPDATE "Member" SET "lastSeenAt" = now()
-        WHERE email = ${key} AND "deletedAt" IS NULL
-          AND ("lastSeenAt" IS NULL OR "lastSeenAt" < now() - interval '1 hour')`;
+        INSERT INTO "MemberActivity" ("memberUid", "lastSeenAt")
+        SELECT uid, now() FROM "Member" WHERE email = ${key} AND "deletedAt" IS NULL
+        ON CONFLICT ("memberUid") DO UPDATE SET "lastSeenAt" = now()
+        WHERE "MemberActivity"."lastSeenAt" IS NULL OR "MemberActivity"."lastSeenAt" < now() - interval '1 hour'`;
     } catch (error) {
       // Try again on the next request rather than in an hour.
       this.lastSeenWrites.delete(key);
