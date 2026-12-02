@@ -448,11 +448,11 @@ export class AiAppsService {
    * Deliberately NO contact info (email, office-hours link, …): apps
    * personalize with the identity, they never get a channel to the member.
    *
-   * `roles` are the member's Access Control V2 policies (code and name only) and
-   * `permissions` their effective permission codes, so an app can show a
-   * different view per role. Both are read on every call (no cache), and a
-   * failed lookup fails the request: empty lists would show an admin the
-   * default view.
+   * `roles` are the member's Access Control V2 policies and `permissions` their
+   * effective permission codes, so an app can show a different view per role.
+   * `permissionItems` is the same list with each permission's uid and
+   * description. All are read on every call (no cache), and a failed lookup
+   * fails the request: empty lists would show an admin the default view.
    */
   async getMemberContext(memberUid: string) {
     const member = await this.prisma.member.findUnique({
@@ -481,6 +481,20 @@ export class AiAppsService {
       throw new InternalServerErrorException('Member access is not available');
     }
     const access = await this.accessControlV2Service.getMemberAccess(memberUid);
+    // getMemberAccess gives the assignment uid and no policy description, and its
+    // permission items lack the implied permissions, so both are read by code.
+    const [policyRows, permissionRows] = await Promise.all([
+      this.prisma.policy.findMany({
+        where: { code: { in: access.policies.map((policy) => policy.code) } },
+        select: { uid: true, code: true, description: true },
+      }),
+      this.prisma.permission.findMany({
+        where: { code: { in: access.effectivePermissions } },
+        select: { uid: true, code: true, description: true },
+      }),
+    ]);
+    const policyByCode = new Map(policyRows.map((row) => [row.code, row]));
+    const permissionByCode = new Map(permissionRows.map((row) => [row.code, row]));
     const { image, location, skills, teamMemberRoles, ...identity } = member;
     return {
       member: {
@@ -495,8 +509,18 @@ export class AiAppsService {
           mainTeam: tmr.mainTeam,
           teamLead: tmr.teamLead,
         })),
-        roles: access.policies.map((policy) => ({ code: policy.code, name: policy.name })),
+        roles: access.policies.map((policy) => ({
+          uid: policyByCode.get(policy.code)?.uid ?? null,
+          code: policy.code,
+          name: policy.name,
+          description: policyByCode.get(policy.code)?.description ?? null,
+        })),
         permissions: access.effectivePermissions,
+        permissionItems: access.effectivePermissions.map((code) => ({
+          uid: permissionByCode.get(code)?.uid ?? null,
+          code,
+          description: permissionByCode.get(code)?.description ?? null,
+        })),
       },
     };
   }

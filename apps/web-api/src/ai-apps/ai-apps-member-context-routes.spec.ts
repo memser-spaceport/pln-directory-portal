@@ -79,6 +79,7 @@ describe('AiAppsController GET /me wiring', () => {
         teams: [],
         roles: [],
         permissions: [],
+        permissionItems: [],
       },
     });
     expect(aiAppsService.getMemberContext).not.toHaveBeenCalled();

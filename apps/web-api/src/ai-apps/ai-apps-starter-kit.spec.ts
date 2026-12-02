@@ -805,8 +805,11 @@ describe('AiAppsStarterKitService: apps build on Node 22', () => {
     expect(AI_APPS_STARTER_KIT_VERSION).toBe('1.20');
     expect(AI_APPS_STARTER_KIT_WHATS_NEW).toEqual([expect.stringContaining('LabOS roles and permissions')]);
     const skill = entries.get('.claude/skills/pln-member-context/SKILL.md') as string;
-    expect(skill).toContain('"roles": [{ "code": "directory_admin_pl_internal", "name": "Directory Admin / PL Internal" }]');
-    expect(skill).toContain('"permissions": ["ai_apps.read", "ai_apps.write"]');
+    expect(skill).toContain(
+      '{ "uid": "…", "code": "directory_admin_pl_internal", "name": "Directory Admin / PL Internal", "description": "…" }'
+    );
+    expect(skill).toContain('"permissions": ["ai_apps.read", "ai_apps.write"],');
+    expect(skill).toContain('"permissionItems": [');
     expect(skill).toContain('## Roles and permissions');
     expect(skill).toContain("roles.some((role) => role.code === 'directory_admin_pl_internal')");
     expect(skill).toContain('renderDefaultView(member)');

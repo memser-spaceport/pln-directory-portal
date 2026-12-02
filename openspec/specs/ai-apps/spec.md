@@ -78,14 +78,15 @@ The system SHALL send each `ai_app_*` event from `POST /v1/ai-apps/track` to Pos
 
 ### Requirement: Member context carries the member's roles and permissions
 
-The system SHALL include `member.roles` and `member.permissions` in every `GET /v1/ai-apps/me` response. `roles` SHALL be a list of `{ code, name }`, one for each Access Control V2 policy assigned to the member. `permissions` SHALL be the sorted list of the member's effective permission codes, from policies and from direct grants. Each SHALL be an empty list when the member has none. The system SHALL read both on each call and SHALL NOT cache them. The system SHALL NOT share policy uids, groups, permission descriptions or modules. The other fields of the response SHALL stay the same.
+The system SHALL include `member.roles`, `member.permissions` and `member.permissionItems` in every `GET /v1/ai-apps/me` response. `roles` SHALL be a list of `{ uid, code, name, description }`, one for each Access Control V2 policy assigned to the member, where `uid` is the policy uid. `permissions` SHALL be the sorted list of the member's effective permission codes, from policies and from direct grants. `permissionItems` SHALL have one `{ uid, code, description }` for each code in `permissions`, in the same order. Each list SHALL be empty when the member has none. The system SHALL read them on each call and SHALL NOT cache them. The system SHALL NOT share policy groups or permission modules. The other fields of the response SHALL stay the same.
 
 #### Scenario: A member with a policy gets the role and its permissions
 
 - **GIVEN** a member with the policy `directory_admin_pl_internal`
 - **WHEN** an AI app calls `GET /v1/ai-apps/me` for that member
-- **THEN** `member.roles` has `{ code: "directory_admin_pl_internal", name: "Directory Admin / PL Internal" }`
+- **THEN** `member.roles` has an item with `code: "directory_admin_pl_internal"`, `name: "Directory Admin / PL Internal"`, the policy `uid` and its `description`
 - **AND** `member.permissions` has the permission codes of that policy
+- **AND** `member.permissionItems` has the `uid` and `description` of each of those codes
 
 #### Scenario: A member with no roles gets empty lists
 
@@ -93,6 +94,7 @@ The system SHALL include `member.roles` and `member.permissions` in every `GET /
 - **WHEN** an AI app calls `GET /v1/ai-apps/me` for that member
 - **THEN** `member.roles` is `[]`
 - **AND** `member.permissions` is `[]`
+- **AND** `member.permissionItems` is `[]`
 
 #### Scenario: A role change shows on the next call
 
@@ -105,6 +107,7 @@ The system SHALL include `member.roles` and `member.permissions` in every `GET /
 - **WHEN** a Preview testing session calls `GET /v1/ai-apps/me`
 - **THEN** `member.roles` is `[]`
 - **AND** `member.permissions` is `[]`
+- **AND** `member.permissionItems` is `[]`
 
 #### Scenario: A failed access lookup fails the request
 
