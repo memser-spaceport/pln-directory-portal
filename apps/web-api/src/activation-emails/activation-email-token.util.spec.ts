@@ -1,7 +1,9 @@
-import { createHmac } from 'crypto';
+import { createHash, createHmac } from 'crypto';
 import {
   ACTIVATION_EMAILS_STOP_PURPOSE,
   ACTIVATION_EMAIL_TOKEN_MAX_AGE_SECONDS,
+  activationEmailHash,
+  emailShownForToken,
   hasActivationEmailTokenSecret,
   issueActivationEmailStopToken,
   verifyActivationEmailStopToken,
@@ -25,18 +27,49 @@ describe('activation email stop token (LAB-3506)', () => {
   });
 
   it('round-trips the member uid with the stop purpose', () => {
-    const payload = verifyActivationEmailStopToken(issueActivationEmailStopToken('member-1'));
+    const payload = verifyActivationEmailStopToken(issueActivationEmailStopToken('member-1', null));
     expect(payload).toEqual(
       expect.objectContaining({ purpose: ACTIVATION_EMAILS_STOP_PURPOSE, memberUid: 'member-1' })
     );
+    expect(payload.emailHash).toBeUndefined();
+  });
+
+  it('carries a 16-hex hash of the recipient email, never the email itself', () => {
+    const token = issueActivationEmailStopToken('member-1', ' Ada@Example.com ');
+    const payload = verifyActivationEmailStopToken(token);
+    expect(payload.emailHash).toBe(createHash('sha256').update('ada@example.com').digest('hex').slice(0, 16));
+    expect(payload.emailHash).toBe(activationEmailHash('ada@example.com'));
+    const json = Buffer.from(token.split('.')[1], 'base64url').toString('utf-8');
+    expect(json.toLowerCase()).not.toContain('ada@example.com');
+  });
+
+  it('shows the current email only when it hashes to the token recipient', () => {
+    const payload = verifyActivationEmailStopToken(issueActivationEmailStopToken('member-1', 'ada@old.example'));
+    expect(emailShownForToken('ADA@old.example', payload)).toBe('ADA@old.example');
+    expect(emailShownForToken('ada@new.example', payload)).toBeNull();
+    expect(emailShownForToken(null, payload)).toBeNull();
+    expect(emailShownForToken('ada@old.example', {})).toBeNull();
+  });
+
+  it('rejects a non-string emailHash', () => {
+    const bad = forge(
+      {
+        purpose: ACTIVATION_EMAILS_STOP_PURPOSE,
+        memberUid: 'member-1',
+        emailHash: 1,
+        iat: Math.floor(Date.now() / 1000),
+      },
+      'activation-secret'
+    );
+    expect(() => verifyActivationEmailStopToken(bad)).toThrow('Malformed token');
   });
 
   it('is valid for 365 days and expired after', () => {
     expect(ACTIVATION_EMAIL_TOKEN_MAX_AGE_SECONDS).toBe(365 * DAY_SECONDS);
     const now = Date.now();
-    const at364 = issueActivationEmailStopToken('member-1', now - 364 * DAY_SECONDS * 1000);
+    const at364 = issueActivationEmailStopToken('member-1', null, now - 364 * DAY_SECONDS * 1000);
     expect(verifyActivationEmailStopToken(at364).memberUid).toBe('member-1');
-    const at366 = issueActivationEmailStopToken('member-1', now - 366 * DAY_SECONDS * 1000);
+    const at366 = issueActivationEmailStopToken('member-1', null, now - 366 * DAY_SECONDS * 1000);
     expect(() => verifyActivationEmailStopToken(at366)).toThrow('Token expired');
   });
 
@@ -58,7 +91,7 @@ describe('activation email stop token (LAB-3506)', () => {
 
   it('rejects malformed and tampered tokens', () => {
     expect(() => verifyActivationEmailStopToken('nope')).toThrow('Malformed token');
-    const token = issueActivationEmailStopToken('member-1');
+    const token = issueActivationEmailStopToken('member-1', null);
     const [v, body, sig] = token.split('.');
     expect(() => verifyActivationEmailStopToken(`v2.${body}.${sig}`)).toThrow('Unsupported token version');
     expect(() => verifyActivationEmailStopToken(`${v}.${body}x.${sig}`)).toThrow('Invalid token signature');
@@ -67,6 +100,6 @@ describe('activation email stop token (LAB-3506)', () => {
   it('reports a missing secret', () => {
     delete process.env.ACTIVATION_EMAIL_TOKEN_SECRET;
     expect(hasActivationEmailTokenSecret()).toBe(false);
-    expect(() => issueActivationEmailStopToken('member-1')).toThrow('ACTIVATION_EMAIL_TOKEN_SECRET');
+    expect(() => issueActivationEmailStopToken('member-1', null)).toThrow('ACTIVATION_EMAIL_TOKEN_SECRET');
   });
 });

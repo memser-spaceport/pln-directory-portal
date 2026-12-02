@@ -51,7 +51,7 @@ describe('POST v1/activation-emails/stop and /resume (LAB-3506)', () => {
     const { controller, settings, prisma, analytics } = setup([
       { memberUid: 'm1', activationEmailsEnabled: true, suggestedCandidatesEmailEnabled: true, subscribed: true },
     ]);
-    const token = issueActivationEmailStopToken('m1');
+    const token = issueActivationEmailStopToken('m1', 'ada@example.com');
 
     await expect(controller.stop({ token }, undefined)).resolves.toEqual({
       email: 'ada@example.com',
@@ -76,7 +76,9 @@ describe('POST v1/activation-emails/stop and /resume (LAB-3506)', () => {
 
   it('stops a member without a setting row (absent row counts as on)', async () => {
     const { controller, settings, analytics } = setup();
-    await expect(controller.stop({ token: issueActivationEmailStopToken('m1') }, undefined)).resolves.toEqual({
+    await expect(
+      controller.stop({ token: issueActivationEmailStopToken('m1', 'ada@example.com') }, undefined)
+    ).resolves.toEqual({
       email: 'ada@example.com',
       activationEmailsEnabled: false,
     });
@@ -86,7 +88,7 @@ describe('POST v1/activation-emails/stop and /resume (LAB-3506)', () => {
 
   it('Gmail one-click: the token in the query with a List-Unsubscribe=One-Click form body', async () => {
     const { controller, settings, analytics } = setup();
-    const token = issueActivationEmailStopToken('m1');
+    const token = issueActivationEmailStopToken('m1', 'ada@example.com');
     await expect(controller.stop({ 'List-Unsubscribe': 'One-Click' }, token)).resolves.toEqual({
       email: 'ada@example.com',
       activationEmailsEnabled: false,
@@ -99,14 +101,14 @@ describe('POST v1/activation-emails/stop and /resume (LAB-3506)', () => {
 
   it('a multipart one-click POST leaves no parsed body; the query token still works', async () => {
     const { controller } = setup();
-    await expect(controller.stop(undefined, issueActivationEmailStopToken('m1'))).resolves.toEqual(
+    await expect(controller.stop(undefined, issueActivationEmailStopToken('m1', 'ada@example.com'))).resolves.toEqual(
       expect.objectContaining({ activationEmailsEnabled: false })
     );
   });
 
   it('repeating stop succeeds and is tracked once', async () => {
     const { controller, analytics } = setup();
-    const token = issueActivationEmailStopToken('m1');
+    const token = issueActivationEmailStopToken('m1', 'ada@example.com');
     await controller.stop({ token }, undefined);
     await expect(controller.stop({ token }, undefined)).resolves.toEqual({
       email: 'ada@example.com',
@@ -119,7 +121,7 @@ describe('POST v1/activation-emails/stop and /resume (LAB-3506)', () => {
     const { controller, settings, analytics } = setup([
       { memberUid: 'm1', activationEmailsEnabled: false, suggestedCandidatesEmailEnabled: false, subscribed: true },
     ]);
-    const token = issueActivationEmailStopToken('m1');
+    const token = issueActivationEmailStopToken('m1', 'ada@example.com');
     await expect(controller.resume({ token }, undefined)).resolves.toEqual({
       email: 'ada@example.com',
       activationEmailsEnabled: true,
@@ -139,9 +141,33 @@ describe('POST v1/activation-emails/stop and /resume (LAB-3506)', () => {
     expect(analytics.trackEvent).toHaveBeenCalledTimes(1);
   });
 
+  it('a token from an old mailbox does not reveal the member’s current email', async () => {
+    const { controller, settings } = setup();
+    const token = issueActivationEmailStopToken('m1', 'ada@old-employer.example');
+    await expect(controller.stop({ token }, undefined)).resolves.toEqual({
+      email: null,
+      activationEmailsEnabled: false,
+    });
+    expect(settings.get('m1')?.activationEmailsEnabled).toBe(false);
+    await expect(controller.resume({ token }, undefined)).resolves.toEqual({
+      email: null,
+      activationEmailsEnabled: true,
+    });
+  });
+
+  it('a token without an email hash gets a null email', async () => {
+    const { controller } = setup();
+    await expect(controller.stop({ token: issueActivationEmailStopToken('m1', null) }, undefined)).resolves.toEqual({
+      email: null,
+      activationEmailsEnabled: false,
+    });
+  });
+
   it('returns a null email for a member without one', async () => {
     const { controller } = setup();
-    await expect(controller.stop({ token: issueActivationEmailStopToken('m2') }, undefined)).resolves.toEqual({
+    await expect(
+      controller.stop({ token: issueActivationEmailStopToken('m2', 'old@example.com') }, undefined)
+    ).resolves.toEqual({
       email: null,
       activationEmailsEnabled: false,
     });
@@ -155,7 +181,10 @@ describe('POST v1/activation-emails/stop and /resume (LAB-3506)', () => {
 
   it.each([
     ['a malformed token', () => 'not-a-token'],
-    ['an expired token', () => issueActivationEmailStopToken('m1', Date.now() - 366 * 24 * 60 * 60 * 1000)],
+    [
+      'an expired token',
+      () => issueActivationEmailStopToken('m1', 'ada@example.com', Date.now() - 366 * 24 * 60 * 60 * 1000),
+    ],
     [
       'a wrong-purpose token',
       () => {
@@ -179,9 +208,9 @@ describe('POST v1/activation-emails/stop and /resume (LAB-3506)', () => {
 
   it('answers 404 for an unknown member', async () => {
     const { controller, prisma } = setup();
-    await expect(controller.stop({ token: issueActivationEmailStopToken('ghost') }, undefined)).rejects.toBeInstanceOf(
-      NotFoundException
-    );
+    await expect(
+      controller.stop({ token: issueActivationEmailStopToken('ghost', 'ada@example.com') }, undefined)
+    ).rejects.toBeInstanceOf(NotFoundException);
     expect(prisma.notificationSetting.upsert).not.toHaveBeenCalled();
   });
 
@@ -190,9 +219,9 @@ describe('POST v1/activation-emails/stop and /resume (LAB-3506)', () => {
     analytics.trackEvent.mockImplementation(() => {
       throw new Error('posthog down');
     });
-    await expect(controller.stop({ token: issueActivationEmailStopToken('m1') }, undefined)).resolves.toEqual(
-      expect.objectContaining({ activationEmailsEnabled: false })
-    );
+    await expect(
+      controller.stop({ token: issueActivationEmailStopToken('m1', 'ada@example.com') }, undefined)
+    ).resolves.toEqual(expect.objectContaining({ activationEmailsEnabled: false }));
   });
 });
 

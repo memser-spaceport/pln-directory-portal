@@ -1,7 +1,7 @@
 jest.mock('fs', () => ({ ...jest.requireActual('fs'), writeFileSync: jest.fn() }));
 
 import { ActivationEmailService, type ActivationEmailInput } from './activation-email.service';
-import { verifyActivationEmailStopToken } from './activation-email-token.util';
+import { activationEmailHash, verifyActivationEmailStopToken } from './activation-email-token.util';
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date('2026-12-02T12:00:00Z');
@@ -209,7 +209,10 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       const match = /^<https:\/\/api\.example\.com\/v1\/activation-emails\/stop\?token=([^>]+)>$/.exec(unsubscribe);
       expect(match).not.toBeNull();
       const token = decodeURIComponent((match as RegExpExecArray)[1]);
-      expect(verifyActivationEmailStopToken(token).memberUid).toBe('m1');
+      expect(verifyActivationEmailStopToken(token)).toEqual(
+        expect.objectContaining({ memberUid: 'm1', emailHash: activationEmailHash('m1@example.com') })
+      );
+      expect(token).not.toContain('m1@example.com');
       expect(sent.headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
 
       const stopUrl = `https://ui.example.com/settings/email/stop?token=${encodeURIComponent(

@@ -247,7 +247,7 @@ export class TeamsController {
     await this.teamsService.validateRequestor(req.userEmail, teamUid);
     const updated = await this.teamsService.updateTeamFromParticipantsRequest(teamUid, body, req.userEmail);
     // LAB-3506: a signed-in member edited the team through the app.
-    await this.profileActivity.teamEdited(teamUid);
+    await this.profileActivity.teamEdited(teamUid, req.userEmail);
     return updated;
   }
 
@@ -257,7 +257,7 @@ export class TeamsController {
   async addAsk(@Param('uid') teamUid, @Body() body, @Req() req) {
     await this.teamsService.isTeamMemberOrAdmin(req.userEmail, teamUid);
     const res = await this.teamsService.addEditTeamAsk(teamUid, body.teamName, req.userEmail, body.ask);
-    await this.profileActivity.teamEdited(teamUid);
+    await this.profileActivity.teamEdited(teamUid, req.userEmail);
     return res;
   }
 
@@ -269,7 +269,7 @@ export class TeamsController {
   @NoCache()
   async memberSelfUpdate(@Param('uid') teamUid: string, @Body() body: any, @Req() req: Request) {
     const updated = await this.teamsService.updateTeamMemberRoleAndInvestorProfile(teamUid, body, req['userEmail']);
-    await this.profileActivity.teamEdited(teamUid);
+    await this.profileActivity.teamEdited(teamUid, req['userEmail']);
     return updated;
   }
 

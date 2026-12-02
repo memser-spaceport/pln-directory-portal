@@ -39,13 +39,19 @@ A member SHALL get at most one activation email, of any kind, in any 90 days. Ea
 
 ### Requirement: 90-day pause after a profile update
 
-For a profile-prompt email, a member whose `profileUpdatedAt` is within 90 days SHALL be skipped with reason `profile-updated`. For an email about a team (F1, `teamUid` given), the team's `profileUpdatedAt` within 90 days SHALL also skip it. `MemberActivity.profileUpdatedAt` SHALL be set when the signed-in member edits their own profile through the app: `PUT v1/member/:uid`, `PATCH v1/members/:uid`, `PATCH members/:uid/self-role`, `DELETE members/:uid/image`, `PUT members/:uid/investor-profile`, the `v1/member-experiences` create, update and delete routes, and `POST members/:uid/cv-imports/apply`. `TeamActivity.profileUpdatedAt` SHALL be set when a signed-in member edits the team through the app: `PUT v1/teams/:uid`, `PATCH v1/teams/:uid/profile-update`, the team asks route, a deal submission for the team, and an IRL guest add or edit that carries the team. Background jobs, the back office, MCP tools and an admin editing another member's profile SHALL NOT set them.
+For a profile-prompt email, a member whose `profileUpdatedAt` is within 90 days SHALL be skipped with reason `profile-updated`. For an email about a team (F1, `teamUid` given), the team's `profileUpdatedAt` within 90 days SHALL also skip it. `MemberActivity.profileUpdatedAt` SHALL be set when the signed-in member edits their own profile through the app: `PUT v1/member/:uid`, `PATCH v1/members/:uid`, `PATCH members/:uid/self-role`, `DELETE members/:uid/image`, `PUT members/:uid/investor-profile`, the `v1/member-experiences` create, update and delete routes, and `POST members/:uid/cv-imports/apply`. `TeamActivity.profileUpdatedAt` SHALL be set when a signed-in member of the team (any team role) edits the team through the app: `PUT v1/teams/:uid`, `PATCH v1/teams/:uid/profile-update`, the team asks route, a deal submission for the team, and an IRL guest add or edit that carries the team. Background jobs, the back office, MCP tools, an admin editing another member's profile and a directory admin editing a team they are not a member of SHALL NOT set them.
 
 #### Scenario: Team updated last month
 
 - **GIVEN** a team lead's team has `profileUpdatedAt` 30 days ago
 - **WHEN** F1 is sent for that team
 - **THEN** it is skipped with reason `profile-updated`
+
+#### Scenario: An admin edit of someone else's team is not a team update
+
+- **GIVEN** a directory admin who is not a member of a team
+- **WHEN** the admin edits that team with `PUT v1/teams/:uid`
+- **THEN** the team's `profileUpdatedAt` does not change
 
 #### Scenario: Enrichment is not an update
 
@@ -80,9 +86,9 @@ Right before each send, a member SHALL be skipped with reason `came-back` when `
 
 ### Requirement: Stop these emails
 
-Every activation email SHALL end with the footer "Cheers, The LabOS Team", "You received this email because you are a member of the Protocol Labs network." and the link "Stop these emails" to `${WEB_UI_BASE_URL}/settings/email/stop?token=<token>`. The token SHALL be signed with `ACTIVATION_EMAIL_TOKEN_SECRET`, carry purpose `activation-emails-stop` and the member uid, and be valid for 365 days. The email SHALL carry `List-Unsubscribe: <${WEB_API_BASE_URL}/v1/activation-emails/stop?token=<token>>` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`.
+Every activation email SHALL end with the footer "Cheers, The LabOS Team", "You received this email because you are a member of the Protocol Labs network." and the link "Stop these emails" to `${WEB_UI_BASE_URL}/settings/email/stop?token=<token>`. The token SHALL be signed with `ACTIVATION_EMAIL_TOKEN_SECRET`, carry purpose `activation-emails-stop`, the member uid and `emailHash` (the first 16 hex characters of sha256 of the trimmed, lower-cased recipient email; never the email itself), and be valid for 365 days. The email SHALL carry `List-Unsubscribe: <${WEB_API_BASE_URL}/v1/activation-emails/stop?token=<token>>` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`.
 
-`POST v1/activation-emails/stop` SHALL take the token from the JSON body or the `token` query, set `activationEmailsEnabled` to false and return `{ email, activationEmailsEnabled: false }`, without sign-in. `POST v1/activation-emails/resume` SHALL do the same with true. A bad, expired or wrong-purpose token SHALL get 401; an unknown member 404. Repeating either call SHALL succeed. Stopping SHALL change no other email setting. PostHog SHALL get `activation-emails-stopped` / `activation-emails-resumed` with `via` (`link`, `list-unsubscribe`, `settings`) when the value changes.
+`POST v1/activation-emails/stop` SHALL take the token from the JSON body or the `token` query, set `activationEmailsEnabled` to false and return `{ email, activationEmailsEnabled: false }`, without sign-in. `email` SHALL be the member's current email only when it hashes to the token's `emailHash`; otherwise (the member changed email since, or the token has no `emailHash`) it SHALL be null. `POST v1/activation-emails/resume` SHALL do the same with true. A bad, expired or wrong-purpose token SHALL get 401; an unknown member 404. Repeating either call SHALL succeed. Stopping SHALL change no other email setting. PostHog SHALL get `activation-emails-stopped` / `activation-emails-resumed` with `via` (`link`, `list-unsubscribe`, `settings`) when the value changes.
 
 #### Scenario: One click stops them
 
@@ -90,6 +96,12 @@ Every activation email SHALL end with the footer "Cheers, The LabOS Team", "You 
 - **WHEN** the page posts it to `v1/activation-emails/stop`
 - **THEN** the member's activation emails are off and the response has their email
 - **AND** their digest and other email settings are unchanged
+
+#### Scenario: A stop link from an old mailbox does not reveal the new email
+
+- **GIVEN** a stop token issued to the member's old email, and the member has since changed email
+- **WHEN** the page posts it to `v1/activation-emails/stop`
+- **THEN** the member's activation emails are off and the response `email` is null
 
 #### Scenario: Gmail one-click unsubscribe
 

@@ -39,7 +39,8 @@ import { DealsController } from '../deals/deals.controller';
 /**
  * LAB-3506: the edit routes a member uses stamp `profileUpdatedAt` after a successful write. The member stamp is
  * passed the editor's email; `ProfileActivityService.memberEdited` writes only when it is the member's own
- * (last-seen.interceptor.spec.ts checks that SQL), so an admin editing another member stamps nothing.
+ * (last-seen.interceptor.spec.ts checks that SQL), so an admin editing another member stamps nothing. The team stamp
+ * is passed the editor's email too; `teamEdited` writes only when the editor is a member of the team.
  */
 const activity = () => ({
   memberEdited: jest.fn().mockResolvedValue(undefined),
@@ -203,19 +204,19 @@ describe('team edit routes stamp TeamActivity.profileUpdatedAt', () => {
   it('PUT v1/teams/:uid', async () => {
     const { controller, stamps } = teams();
     await controller.updateOne('t1', {}, req);
-    expect(stamps.teamEdited).toHaveBeenCalledWith('t1');
+    expect(stamps.teamEdited).toHaveBeenCalledWith('t1', 'ada@example.com');
   });
 
   it('the team asks route', async () => {
     const { controller, stamps } = teams();
     await controller.addAsk('t1', { teamName: 'T', ask: {} }, req);
-    expect(stamps.teamEdited).toHaveBeenCalledWith('t1');
+    expect(stamps.teamEdited).toHaveBeenCalledWith('t1', 'ada@example.com');
   });
 
   it('PATCH v1/teams/:uid/profile-update', async () => {
     const { controller, stamps } = teams();
     await controller.memberSelfUpdate('t1', {}, req as never);
-    expect(stamps.teamEdited).toHaveBeenCalledWith('t1');
+    expect(stamps.teamEdited).toHaveBeenCalledWith('t1', 'ada@example.com');
   });
 
   it('a refused team edit stamps nothing', async () => {
@@ -235,9 +236,9 @@ describe('team edit routes stamp TeamActivity.profileUpdatedAt', () => {
     const stamps = activity();
     const controller = new DealsController(dealsService as never, stamps as never);
     await controller.submitDeal({ userEmail: 'ada@example.com' } as never, {} as never);
-    expect(stamps.teamEdited).toHaveBeenLastCalledWith('t1');
+    expect(stamps.teamEdited).toHaveBeenLastCalledWith('t1', 'ada@example.com');
     await controller.submitDeal({} as never, {} as never);
-    expect(stamps.teamEdited).toHaveBeenLastCalledWith(undefined);
+    expect(stamps.teamEdited).toHaveBeenLastCalledWith(undefined, undefined);
   });
 
   describe('IRL guest routes', () => {
@@ -271,15 +272,15 @@ describe('team edit routes stamp TeamActivity.profileUpdatedAt', () => {
     it('an add that carries a team stamps it', async () => {
       const { controller, stamps } = irl();
       await controller.createPLEventGuestByLocation('loc-1', { teamUid: 't1', events: [] } as never, request);
-      expect(stamps.teamEdited).toHaveBeenCalledWith('t1');
+      expect(stamps.teamEdited).toHaveBeenCalledWith('t1', 'ada@example.com');
     });
 
     it('an edit of my plans that carries a team stamps it; one without a team stamps nothing', async () => {
       const { controller, stamps } = irl();
       await controller.updateMyGuestPlansByLocation('loc-1', { teamUid: 't1', events: [] }, request);
-      expect(stamps.teamEdited).toHaveBeenLastCalledWith('t1');
+      expect(stamps.teamEdited).toHaveBeenLastCalledWith('t1', 'ada@example.com');
       await controller.updateMyGuestPlansByLocation('loc-1', { events: [] }, request);
-      expect(stamps.teamEdited).toHaveBeenLastCalledWith(undefined);
+      expect(stamps.teamEdited).toHaveBeenLastCalledWith(undefined, 'ada@example.com');
     });
   });
 });

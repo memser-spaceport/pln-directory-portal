@@ -31,7 +31,7 @@ export class DealsController {
   async submitDeal(@Req() req: Request, @Body() body: SubmitDealDto) {
     const submission = await this.dealsService.submitDeal(req['userEmail'] ?? null, body);
     // LAB-3506: the signed-in submitter's team (as the service resolved it) counts as edited.
-    await this.profileActivity.teamEdited(submission?.authorTeam?.uid);
+    await this.profileActivity.teamEdited(submission?.authorTeam?.uid, req['userEmail']);
     return submission;
   }
 

@@ -173,7 +173,7 @@ export class PLEventsController {
       type
     );
     // LAB-3506: an IRL guest add that carries a team counts as a team update (F1's "events you're going to").
-    await this.profileActivity.teamEdited(body.teamUid);
+    await this.profileActivity.teamEdited(body.teamUid, userEmail);
     return created;
   }
 
@@ -252,7 +252,7 @@ export class PLEventsController {
       }
     }
     const updated = await this.eventGuestService.updateMyPlansAtLocation(locationUid, member, body);
-    await this.profileActivity.teamEdited(body.teamUid);
+    await this.profileActivity.teamEdited(body.teamUid, request['userEmail']);
     return updated;
   }
 

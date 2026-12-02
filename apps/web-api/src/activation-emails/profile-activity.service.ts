@@ -39,13 +39,20 @@ export class ProfileActivityService {
     }
   }
 
-  /** Stamps `TeamActivity.profileUpdatedAt`: a signed-in member edited the team through the app. */
-  async teamEdited(teamUid: string | null | undefined): Promise<void> {
-    if (!teamUid) return;
+  /**
+   * Stamps `TeamActivity.profileUpdatedAt` when `editorEmail` belongs to a member of the team (any team role): a
+   * directory admin editing a team they are not on does not count. Call it after the write succeeded.
+   */
+  async teamEdited(teamUid: string | null | undefined, editorEmail: string | null | undefined): Promise<void> {
+    if (!teamUid || !editorEmail) return;
     try {
       await this.prisma.$executeRaw`
         INSERT INTO "TeamActivity" ("teamUid", "profileUpdatedAt")
-        SELECT uid, now() FROM "Team" WHERE uid = ${teamUid}
+        SELECT t.uid, now() FROM "Team" t
+        WHERE t.uid = ${teamUid} AND EXISTS (
+          SELECT 1 FROM "TeamMemberRole" r JOIN "Member" m ON m.uid = r."memberUid"
+          WHERE r."teamUid" = t.uid AND lower(m.email) = lower(${editorEmail}) AND m."deletedAt" IS NULL
+        )
         ON CONFLICT ("teamUid") DO UPDATE SET "profileUpdatedAt" = now()`;
     } catch (error) {
       this.logger.error(`profileUpdatedAt for team ${teamUid} failed: ${errorText(error)}`);

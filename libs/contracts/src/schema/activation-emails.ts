@@ -17,7 +17,10 @@ export const ActivationEmailsTokenRequestSchema = z.object({
 export type ActivationEmailsTokenRequest = z.infer<typeof ActivationEmailsTokenRequestSchema>;
 
 export const ActivationEmailsLinkResponseSchema = z.object({
-  /** The member's email, for the page's "We won't send these to <email>" line; null if the member has none. */
+  /**
+   * The member's email, for the page's "We won't send these to <email>" line. Null if the member has none, or if it
+   * no longer matches the address the email went to (the token's `emailHash`), or the token has no `emailHash`.
+   */
   email: z.string().nullable(),
   activationEmailsEnabled: z.boolean(),
 });

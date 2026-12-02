@@ -92,23 +92,33 @@ describe('ProfileActivityService profile stamps (LAB-3506)', () => {
     expect(prisma.$executeRaw).not.toHaveBeenCalled();
   });
 
-  it('stamps TeamActivity.profileUpdatedAt, and nothing without a team', async () => {
+  it('stamps TeamActivity.profileUpdatedAt only where the editor is a member of the team (not an admin off the team)', async () => {
     const { prisma, activity } = setup();
-    await activity.teamEdited(null);
-    expect(prisma.$executeRaw).not.toHaveBeenCalled();
-    await activity.teamEdited('t1');
+    await activity.teamEdited('t1', 'Ada@example.com');
     const { sql, values } = sqlOf(prisma.$executeRaw.mock.calls[0]);
-    expect(sql.trim()).toBe(
-      'INSERT INTO "TeamActivity" ("teamUid", "profileUpdatedAt") SELECT uid, now() FROM "Team" WHERE uid = $1 ON CONFLICT ("teamUid") DO UPDATE SET "profileUpdatedAt" = now()'
+    expect(sql).toContain(
+      'INSERT INTO "TeamActivity" ("teamUid", "profileUpdatedAt") SELECT t.uid, now() FROM "Team" t'
     );
-    expect(values).toEqual(['t1']);
+    expect(sql).toContain(
+      'WHERE t.uid = $1 AND EXISTS ( SELECT 1 FROM "TeamMemberRole" r JOIN "Member" m ON m.uid = r."memberUid" ' +
+        'WHERE r."teamUid" = t.uid AND lower(m.email) = lower($2) AND m."deletedAt" IS NULL )'
+    );
+    expect(sql).toContain('ON CONFLICT ("teamUid") DO UPDATE SET "profileUpdatedAt" = now()');
+    expect(values).toEqual(['t1', 'Ada@example.com']);
+  });
+
+  it('does nothing without a team or an editor', async () => {
+    const { prisma, activity } = setup();
+    await activity.teamEdited(null, 'ada@example.com');
+    await activity.teamEdited('t1', undefined);
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
   });
 
   it('never fails the edit when the stamp fails', async () => {
     const { prisma, activity } = setup();
     prisma.$executeRaw.mockRejectedValue(new Error('db down'));
     await expect(activity.memberEdited('m1', 'ada@example.com')).resolves.toBeUndefined();
-    await expect(activity.teamEdited('t1')).resolves.toBeUndefined();
+    await expect(activity.teamEdited('t1', 'ada@example.com')).resolves.toBeUndefined();
   });
 });
 

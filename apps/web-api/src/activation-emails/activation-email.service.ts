@@ -94,7 +94,7 @@ export class ActivationEmailService {
       return { status: 'dry-run' };
     }
 
-    const token = issueActivationEmailStopToken(input.memberUid, now.getTime());
+    const token = issueActivationEmailStopToken(input.memberUid, recipient.email, now.getTime());
     const stopUrl = `${webUiBase()}/settings/email/stop?token=${encodeURIComponent(token)}&${ACTIVATION_EMAIL_UTM}`;
     const email = renderActivationEmail(input, stopUrl);
 

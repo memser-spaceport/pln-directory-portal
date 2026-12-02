@@ -16,7 +16,11 @@ import {
 import { AnalyticsService } from '../analytics/service/analytics.service';
 import { NoCache } from '../decorators/no-cache.decorator';
 import { ActivationEmailPreferenceService } from './activation-email-preference.service';
-import { verifyActivationEmailStopToken } from './activation-email-token.util';
+import {
+  emailShownForToken,
+  verifyActivationEmailStopToken,
+  type ActivationEmailTokenPayload,
+} from './activation-email-token.util';
 import { trackActivationEmailsChanged, type ActivationEmailsChangeVia } from './activation-emails-analytics';
 
 /**
@@ -25,7 +29,8 @@ import { trackActivationEmailsChanged, type ActivationEmailsChangeVia } from './
  * `stop` takes the token from the JSON body (the FE stop page, on load) or from the `token` query (a mail client's
  * RFC 8058 List-Unsubscribe one-click POST, form body `List-Unsubscribe=One-Click`; the route is excluded from the
  * JSON-only content-type middleware for that). Bad, expired or wrong-purpose token: 401. Unknown member: 404
- * (from the preference service). Repeating a call succeeds; PostHog hears only a change.
+ * (from the preference service). Repeating a call succeeds; PostHog hears only a change. The response `email` is the
+ * member's current email only when it matches the token's `emailHash` (the address the email went to), else null.
  */
 @ApiTags('Activation emails - Public')
 @Controller('v1/activation-emails')
@@ -58,17 +63,22 @@ export class ActivationEmailsPublicController {
     if (!parsed.success) {
       throw new BadRequestException('token is required');
     }
-    let memberUid: string;
+    let payload: ActivationEmailTokenPayload;
     try {
-      memberUid = verifyActivationEmailStopToken(parsed.data.token).memberUid;
+      payload = verifyActivationEmailStopToken(parsed.data.token);
     } catch (error) {
       throw new UnauthorizedException(error instanceof Error ? error.message : 'Invalid token');
     }
+    const { memberUid } = payload;
     const result = await this.preference.change(memberUid, enabled);
     if (result.changed) {
       const via: ActivationEmailsChangeVia = !enabled && !fromBody ? 'list-unsubscribe' : 'link';
       trackActivationEmailsChanged(this.analytics, this.logger, { memberUid, enabled, via });
     }
-    return { email: result.email, activationEmailsEnabled: result.activationEmailsEnabled };
+    // Only the address the email went to: a token from an old mailbox must not reveal the member's new email.
+    return {
+      email: emailShownForToken(result.email, payload),
+      activationEmailsEnabled: result.activationEmailsEnabled,
+    };
   }
 }
