@@ -8,7 +8,7 @@ Finds teams that may have ceased operations from their linked Affinity company d
 
 ### Requirement: Teams with Affinity closure signals are flagged
 
-The system SHALL flag a team as a closure candidate when the team is active and its linked Affinity company shows a closure signal. A closure signal is a configured closure keyword in the company's deal status or tags (case-insensitive), or a recorded exit date. A team with no linked Affinity company SHALL NOT be flagged.
+The system SHALL flag a team as a closure candidate when the team is active and its linked Affinity company shows a closure signal. A closure signal is a configured closure keyword in the company's deal status or tags (case-insensitive). An exit date alone SHALL NOT flag a team. A team with no linked Affinity company SHALL NOT be flagged.
 
 #### Scenario: A team whose Affinity deal status says it shut down
 
@@ -16,11 +16,17 @@ The system SHALL flag a team as a closure candidate when the team is active and 
 - **WHEN** the closure review runs
 - **THEN** the team has an open closure candidate
 
-#### Scenario: A team with a recorded exit
+#### Scenario: A team whose Affinity deal status is Portfolio - Inactive
 
-- **GIVEN** an active team linked to an Affinity company with an exit date
+- **GIVEN** an active team linked to an Affinity company whose deal status is `Portfolio - Inactive`
 - **WHEN** the closure review runs
 - **THEN** the team has an open closure candidate
+
+#### Scenario: An acquired team with only an exit date
+
+- **GIVEN** an active team linked to an Affinity company whose deal status is `Portfolio - Acq.` and that has an exit date
+- **WHEN** the closure review runs
+- **THEN** the team has no closure candidate
 
 #### Scenario: A team with no Affinity link
 

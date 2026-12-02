@@ -3,6 +3,9 @@ import { createHash } from 'crypto';
 /**
  * Closure signals read from a team's linked Affinity company (LAB-3393).
  * A match only flags the team for human review; it never changes the team's status.
+ *
+ * Only closure keywords in the deal status or tags flag a team. The exit date is evidence, not a signal: it marks the
+ * end of PL's investment, which is often an acquisition of a company that keeps operating.
  */
 
 export const DEFAULT_TEAM_CLOSURE_KEYWORDS = [
@@ -31,9 +34,7 @@ export type AffinityClosureSource = {
   pulledAt: Date;
 };
 
-export type ClosureSignal =
-  | { type: 'keyword'; field: 'dealStatus' | 'tags'; value: string; keyword: string }
-  | { type: 'exit'; exitDate: string };
+export type ClosureSignal = { type: 'keyword'; field: 'dealStatus' | 'tags'; value: string; keyword: string };
 
 export type ClosureEvidence = {
   affinityOrgId: string;
@@ -71,15 +72,9 @@ export function matchKeyword(value: string, keywords: string[]): string | null {
   return keywords.find((keyword) => text.includes(` ${keyword} `)) ?? null;
 }
 
-/** sha256 of the matched signals, independent of order, case and timestamps other than the exit date. */
+/** sha256 of the matched signals, independent of order and case. */
 export function hashSignals(signals: ClosureSignal[]): string {
-  const parts = signals
-    .map((signal) =>
-      signal.type === 'exit'
-        ? `exit:${signal.exitDate.slice(0, 10)}`
-        : `keyword:${signal.field}:${normalize(signal.value)}:${signal.keyword}`
-    )
-    .sort();
+  const parts = signals.map((signal) => `keyword:${signal.field}:${normalize(signal.value)}:${signal.keyword}`).sort();
   return createHash('sha256')
     .update([...new Set(parts)].join('|'))
     .digest('hex');
@@ -96,9 +91,6 @@ export function detectClosureSignals(company: AffinityClosureSource, keywords: s
   for (const tag of company.tags ?? []) {
     const keyword = matchKeyword(tag, keywords);
     if (keyword) signals.push({ type: 'keyword', field: 'tags', value: tag, keyword });
-  }
-  if (company.exitDate) {
-    signals.push({ type: 'exit', exitDate: company.exitDate.toISOString() });
   }
 
   if (signals.length === 0) return null;

@@ -53,9 +53,18 @@ describe('team closure signals', () => {
     expect(match?.signals).toEqual([{ type: 'keyword', field: 'tags', value: 'Defunct', keyword: 'defunct' }]);
   });
 
-  it('flags a recorded exit date', () => {
-    const match = detectClosureSignals(company({ exitDate: new Date('2024-05-01T00:00:00Z') }), keywords);
-    expect(match?.signals).toEqual([{ type: 'exit', exitDate: '2024-05-01T00:00:00.000Z' }]);
+  it('does not flag an exit date alone, e.g. an acquired company', () => {
+    const exitDate = new Date('2024-05-01T00:00:00Z');
+    expect(detectClosureSignals(company({ dealStatus: 'Portfolio - Acq.', exitDate }), keywords)).toBeNull();
+  });
+
+  it('keeps the exit date as evidence when a keyword flags the team', () => {
+    const match = detectClosureSignals(
+      company({ dealStatus: 'Portfolio - Inactive', exitDate: new Date('2024-05-01T00:00:00Z') }),
+      keywords
+    );
+    expect(match?.signals).toHaveLength(1);
+    expect(match?.evidence.exitDate).toBe('2024-05-01T00:00:00.000Z');
   });
 
   it('returns null when nothing matches', () => {

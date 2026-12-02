@@ -6,7 +6,7 @@ Teams that have shut down still look active in LabOS. Nobody finds them except b
 
 ## What Changes
 
-- New closure-candidate review. A weekly job reads linked `AffinityCompany` rows and flags each team whose Affinity data shows a closure signal: closure keywords in the deal status or tags, or a recorded exit date. It stores the evidence it used. A flag never changes the team's status.
+- New closure-candidate review. A weekly job reads linked `AffinityCompany` rows and flags each team whose Affinity data shows a closure signal: a closure keyword in the deal status or tags. The exit date is shown as evidence but does not flag a team, because it also marks acquisitions. It stores the evidence it used. A flag never changes the team's status.
 - New admin endpoints under `/v1/admin/team-closure-candidates`. Admins can list candidates with their evidence, confirm a closure, or dismiss a candidate.
 - Confirming a closure sets the team's status to `INACTIVE`, the same status a deleted team has. Every existing hide rule then applies: lists, global search, autocomplete, member profiles, the team page (404 for non-admins), the job board and the crawl index. Admins can still open the team. The access level is not changed.
 - A dismissed candidate is not flagged again unless its Affinity evidence changes.

@@ -24,17 +24,16 @@
 ## Decisions
 
 ### D1. Separate `TeamClosureCandidate` table, not columns on `Team`
-Columns: `uid`, `teamUid` (FK to Team, cascade), `affinityCompanyUid`, `state` (`OPEN` | `CONFIRMED` | `DISMISSED`), `signals` Json (matched rules, for example `[{ type: 'keyword', field: 'dealStatus', value: 'Dead', keyword: 'dead' }, { type: 'exit', exitDate }]`), `evidence` Json (snapshot of `dealStatus`, `tags`, `exitDate`, `lastContactAt`, `kpiListStatus`, `pulledAt`, Affinity org id and name), `evidenceHash` (sha256 of the normalized matched signals), `detectedAt`, `reviewedAt`, `reviewedByEmail`, `reviewNote`. Indexes: `(state)`, `(teamUid)`, and a partial unique index on `teamUid WHERE state = 'OPEN'` (raw SQL in the migration) so a team has at most one open candidate.
+Columns: `uid`, `teamUid` (FK to Team, cascade), `affinityCompanyUid`, `state` (`OPEN` | `CONFIRMED` | `DISMISSED`), `signals` Json (matched rules, for example `[{ type: 'keyword', field: 'dealStatus', value: 'Dead', keyword: 'dead' }]`), `evidence` Json (snapshot of `dealStatus`, `tags`, `exitDate`, `lastContactAt`, `kpiListStatus`, `pulledAt`, Affinity org id and name), `evidenceHash` (sha256 of the normalized matched signals), `detectedAt`, `reviewedAt`, `reviewedByEmail`, `reviewNote`. Indexes: `(state)`, `(teamUid)`, and a partial unique index on `teamUid WHERE state = 'OPEN'` (raw SQL in the migration) so a team has at most one open candidate.
 - *Why*: the evidence must stay as it was when flagged (AC2), dismissals must be remembered, and review history is an audit trail. Columns on `Team` would hold only the latest state.
 - *Alternative*: a computed view over `AffinityCompany`, with no table. Rejected because it can't remember dismissals and the evidence would drift.
 
 ### D2. Detection rules
-A linked company matches when any of these is true:
+A linked company matches when either is true:
 (a) `dealStatus` contains a keyword (case-insensitive, whole-word match on a normalized string);
-(b) any `tags` entry contains a keyword;
-(c) `exitDate` is not null.
-Default keywords: `dead`, `closed`, `shut down`, `shutdown`, `defunct`, `ceased`, `wound down`, `dissolved`, `inactive`. `inactive` matches Affinity's real closure status "Portfolio - Inactive" (on 42 companies in the dev copy, 24 of them linked to active teams). Affinity tags are industry labels, so in practice the deal status and exit date carry the signal. The `TEAM_CLOSURE_KEYWORDS` env (comma-separated) overrides them. `lastContactAt` and `pulledAt` are evidence only, never triggers, because a stale CRM contact is weak evidence and would flood the queue.
-- An exit can mean an acquisition, not a closure. It is still flagged because the human decides, and the evidence shows it as `exit`, so the admin can tell it apart from a shut-down keyword.
+(b) any `tags` entry contains a keyword.
+Default keywords: `dead`, `closed`, `shut down`, `shutdown`, `defunct`, `ceased`, `wound down`, `dissolved`, `inactive`. `inactive` matches Affinity's real closure status "Portfolio - Inactive" (on 42 companies in the dev copy, 24 of them linked to active teams). Affinity tags are industry labels, so in practice the deal status carries the signal. The `TEAM_CLOSURE_KEYWORDS` env (comma-separated) overrides them. `exitDate`, `lastContactAt` and `pulledAt` are evidence only, never triggers. A stale CRM contact is weak evidence and would flood the queue.
+- The exit date marks the end of PL's investment, not a closure. In the dev copy, 15 active linked teams have one: 9 are "Portfolio - Inactive" (already caught by `inactive`), 5 are "Portfolio - Acq." (acquired, may still operate) and 1 is "Tracking". QA on the feature env flagged the acquired ones as a risk of hiding a team that did not close, so the exit date stays on the card as evidence only.
 - Only teams with `status = ACTIVE` and a linked `AffinityCompany` (`teamUid` not null) are considered.
 
 ### D3. Dedup and re-flag through `evidenceHash`
@@ -43,7 +42,7 @@ For each matching team, a run:
 - skips it if its latest reviewed candidate (`DISMISSED`, or `CONFIRMED` for a team an admin later set back to Active) has the same `evidenceHash`;
 - otherwise creates an `OPEN` candidate.
 
-A team with a `CONFIRMED` candidate is normally `INACTIVE`, so the status filter skips it. The hash covers only the matched signals (keyword, field, value, exit date), not timestamps. A newer `pulledAt` alone therefore does not re-flag a dismissed team.
+A team with a `CONFIRMED` candidate is normally `INACTIVE`, so the status filter skips it. The hash covers only the matched signals (keyword, field, value), not timestamps. A newer `pulledAt` alone therefore does not re-flag a dismissed team.
 
 ### D4. Confirm reuses `INACTIVE` and leaves access level alone
 Confirm runs in one transaction. It checks the candidate is `OPEN` (otherwise 409), then sets `team.status = INACTIVE` and marks the candidate `CONFIRMED` with the reviewer and time. After commit it calls `cacheService.reset({ service: 'teams' })`.

@@ -29,9 +29,7 @@ const formatDate = (value: string | null) =>
   value ? new Date(value).toLocaleDateString(undefined, { timeZone: 'UTC' }) : '—';
 
 const signalLabel = (signal: ClosureSignal) =>
-  signal.type === 'exit'
-    ? `Exit ${formatDate(signal.exitDate)}`
-    : `${signal.field === 'dealStatus' ? 'Deal status' : 'Tag'}: “${signal.keyword}”`;
+  `${signal.field === 'dealStatus' ? 'Deal status' : 'Tag'}: “${signal.keyword}”`;
 
 const ClosureReviewPage: React.FC = () => {
   const router = useRouter();

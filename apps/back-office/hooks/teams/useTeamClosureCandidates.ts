@@ -5,9 +5,7 @@ import { TeamsQueryKeys } from './constants/queryKeys';
 // Mirrors the web-api team closure review response (LAB-3393).
 export type ClosureCandidateState = 'OPEN' | 'CONFIRMED' | 'DISMISSED';
 
-export type ClosureSignal =
-  | { type: 'keyword'; field: 'dealStatus' | 'tags'; value: string; keyword: string }
-  | { type: 'exit'; exitDate: string };
+export type ClosureSignal = { type: 'keyword'; field: 'dealStatus' | 'tags'; value: string; keyword: string };
 
 export type ClosureEvidence = {
   affinityOrgId: string;
