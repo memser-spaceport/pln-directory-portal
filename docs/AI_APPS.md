@@ -708,7 +708,7 @@ feedback, adapt behavior). `GET /v1/ai-apps/me` returns the signed-in member's
     "location": { "city": "London", "country": "United Kingdom", "continent": "Europe" },
     "skills": ["Engineering"],
     "teams": [{ "uid": "…", "name": "Protocol Labs", "role": "Engineer", "mainTeam": true, "teamLead": false }],
-    "roles": [{ "code": "directory_admin_pl_internal", "name": "Directory Admin" }],
+    "roles": [{ "code": "directory_admin_pl_internal", "name": "Directory Admin / PL Internal" }],
     "permissions": ["ai_apps.read", "ai_apps.write"]
   }
 }
