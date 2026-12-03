@@ -1,0 +1,43 @@
+# job-openings-ingest Specification
+
+## Purpose
+
+How the crawler ingest `POST /v1/service/job-openings/ingest` writes structured pay and equity on crawler-owned job openings (LAB-3412). Ownership and the other update fields are in `docs/JOB_BOARD_OWNERSHIP.md`.
+
+## Requirements
+
+### Requirement: JI-1. Crawler pay is all four fields or none
+
+The ingest SHALL accept optional `payMin`, `payMax`, `payCurrency` and `payPeriod` on each item. It SHALL validate them with the integration rules (`PaySchema`): whole non-negative numbers, `payMin <= payMax`, a three-letter uppercase currency, and a period of `year`, `month` or `hour`. An amount above 2,147,483,647 SHALL be invalid. When one field is missing or any field is invalid, the ingest SHALL write `null` to all four. Pay SHALL NOT fail the item.
+
+#### Scenario: Valid pay
+
+- **GIVEN** an item with `payMin 120000`, `payMax 150000`, `payCurrency "USD"`, `payPeriod "year"`
+- **WHEN** the crawler ingests it
+- **THEN** the row stores all four values
+
+#### Scenario: Partial or invalid pay
+
+- **GIVEN** an item with only `payMin` and `payCurrency`, or with `payPeriod "week"`
+- **WHEN** the crawler ingests it
+- **THEN** the item counts as created or updated, and all four pay fields are `null`
+
+### Requirement: JI-2. The source overwrites pay and equity on every write
+
+On create and on update of a crawler-owned row, the ingest SHALL write the resolved pay fields and `equityNote`, including `null`. `equityNote` SHALL be independent of pay: a trimmed value of 1 to 500 characters is stored, and anything else stores `null`. A row owned by `INTEGRATION` or `MANUAL` SHALL stay skipped and unchanged.
+
+#### Scenario: The source removed pay
+
+- **GIVEN** a crawler-owned row with stored pay
+- **WHEN** the crawler ingests the same dedupKey without pay
+- **THEN** all four pay fields and `equityNote` become `null`
+
+#### Scenario: Integration-owned row
+
+- **GIVEN** a row with `managedBy INTEGRATION`
+- **WHEN** the crawler ingests its dedupKey with pay
+- **THEN** the row is skipped and its pay does not change
+
+### Requirement: JI-3. Explicit null clears work mode and seniority
+
+When an item carries `workMode: null` or `seniority: null`, the update SHALL write `null`. An absent field SHALL leave the stored value unchanged. Stored `workMode` values SHALL be `remote`, `hybrid` or `in-office`.

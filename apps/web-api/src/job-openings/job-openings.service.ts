@@ -7,6 +7,42 @@ import { JobOpeningIngestItem, IngestJobOpeningsResponse } from './dto/ingest-jo
 import { JOB_INGEST_COMPLETED, JobIngestCompletedPayload } from '../job-alerts/job-alerts.events';
 import { sanitizeJobDescriptionHtml } from './job-description-html.util';
 import { resolvePublishedAt } from './job-opening-visibility';
+import { PaySchema, PublishableJobSchema } from 'libs/contracts/src/schema/publishable-job';
+
+type IngestPayFields = Pick<Prisma.JobOpeningUncheckedCreateInput, 'payMin' | 'payMax' | 'payCurrency' | 'payPeriod'>;
+
+const NO_PAY: IngestPayFields = { payMin: null, payMax: null, payCurrency: null, payPeriod: null };
+
+/** payMin and payMax are Postgres Int columns. */
+const MAX_STORED_PAY = 2_147_483_647;
+
+const EquityNoteSchema = PublishableJobSchema.shape.equityNote.unwrap();
+
+/**
+ * Crawler pay uses the integration rules (PaySchema): whole non-negative numbers,
+ * min <= max, a 3-letter uppercase currency and a period of year, month or hour.
+ * An amount above the Int column limit is invalid too.
+ * All four or none: a missing or invalid field clears all four. The item still ingests.
+ */
+function resolveIngestPay(item: JobOpeningIngestItem): IngestPayFields {
+  const parsed = PaySchema.safeParse({
+    min: item.payMin,
+    max: item.payMax,
+    currency: item.payCurrency,
+    period: item.payPeriod,
+  });
+  if (!parsed.success || parsed.data.max > MAX_STORED_PAY) {
+    return NO_PAY;
+  }
+  const { min, max, currency, period } = parsed.data;
+  return { payMin: min, payMax: max, payCurrency: currency, payPeriod: period };
+}
+
+/** Same rule as the integration contract: trimmed, 1 to 500 characters. Anything else clears it. */
+function resolveIngestEquityNote(item: JobOpeningIngestItem): string | null {
+  const parsed = EquityNoteSchema.safeParse(item.equityNote);
+  return parsed.success ? parsed.data : null;
+}
 
 type SkipReason = 'owned-by-integration' | 'owned-by-manual';
 
@@ -123,6 +159,8 @@ export class JobOpeningsService {
     const location = this.resolveIngestLocations(item);
     const closedAt = this.resolveClosedAt(item, status, existing);
     const descriptionHtml = sanitizeJobDescriptionHtml(item.descriptionHtml);
+    const pay = resolveIngestPay(item);
+    const equityNote = resolveIngestEquityNote(item);
     const now = new Date();
     // An unknown incoming status keeps the stored one on update, so it is never a transition.
     const resolvedStatus = existing ? mappedStatus ?? existing.status : status;
@@ -162,6 +200,8 @@ export class JobOpeningsService {
       needsReview: item.needsReview ?? null,
       notes: item.notes ?? null,
       portfolio: item.portfolio ?? null,
+      ...pay,
+      equityNote,
       closedAt: closedAt ?? null,
     };
 
@@ -187,6 +227,9 @@ export class JobOpeningsService {
         ...(item.summary !== undefined ? { summary: data.summary } : {}),
         ...(item.workMode !== undefined ? { workMode: data.workMode } : {}),
         ...(descriptionHtml ? { descriptionHtml } : {}),
+        // Pay and equity are the source's current state: always overwrite, including with null.
+        ...pay,
+        equityNote,
         ...(closedAt !== undefined ? { closedAt } : {}),
         updatedAt: now,
       },
