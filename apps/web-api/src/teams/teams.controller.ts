@@ -44,6 +44,7 @@ import { QueryCache } from '../decorators/query-cache.decorator';
 import { UpdateTeamAccessLevelDto } from './dto/teams.dto';
 import { ParticipantsRequest } from './dto/members.dto';
 import { sanitizeMemberContactsForViewer } from '../members/member-contact-sanitizer';
+import { ProfileActivityService } from '../activation-emails/profile-activity.service';
 
 const server = initNestServer(apiTeam);
 type RouteShape = typeof server.routeShapes;
@@ -53,7 +54,8 @@ export class TeamsController {
     private readonly teamsService: TeamsService,
     private readonly membersService: MembersService,
     private readonly teamEnrichmentService: TeamEnrichmentService,
-    private readonly followsService: FollowsService
+    private readonly followsService: FollowsService,
+    private readonly profileActivity: ProfileActivityService
   ) {}
 
   @Api(server.route.teamFilters)
@@ -243,7 +245,10 @@ export class TeamsController {
   @UsePipes(new ParticipantsReqValidationPipe())
   async updateOne(@Param('uid') teamUid, @Body() body, @Req() req) {
     await this.teamsService.validateRequestor(req.userEmail, teamUid);
-    return await this.teamsService.updateTeamFromParticipantsRequest(teamUid, body, req.userEmail);
+    const updated = await this.teamsService.updateTeamFromParticipantsRequest(teamUid, body, req.userEmail);
+    // LAB-3506: a signed-in member edited the team through the app.
+    await this.profileActivity.teamEdited(teamUid, req.userEmail);
+    return updated;
   }
 
   // TODO: Remove this endpoint after frontend integration with new ask api
@@ -252,6 +257,7 @@ export class TeamsController {
   async addAsk(@Param('uid') teamUid, @Body() body, @Req() req) {
     await this.teamsService.isTeamMemberOrAdmin(req.userEmail, teamUid);
     const res = await this.teamsService.addEditTeamAsk(teamUid, body.teamName, req.userEmail, body.ask);
+    await this.profileActivity.teamEdited(teamUid, req.userEmail);
     return res;
   }
 
@@ -262,7 +268,9 @@ export class TeamsController {
   @UseGuards(UserTokenValidation)
   @NoCache()
   async memberSelfUpdate(@Param('uid') teamUid: string, @Body() body: any, @Req() req: Request) {
-    return this.teamsService.updateTeamMemberRoleAndInvestorProfile(teamUid, body, req['userEmail']);
+    const updated = await this.teamsService.updateTeamMemberRoleAndInvestorProfile(teamUid, body, req['userEmail']);
+    await this.profileActivity.teamEdited(teamUid, req['userEmail']);
+    return updated;
   }
 
   /**

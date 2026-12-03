@@ -165,7 +165,17 @@ function makeService(prisma: any, overrides: { isAdmin?: boolean; locationEvents
 }
 
 function makeController(service: PLEventGuestsService, memberService: any, eventService: any = {}) {
-  return new PLEventsController(memberService, eventService, {} as any, service, {} as any, {} as any);
+  return new PLEventsController(
+    memberService,
+    eventService,
+    {} as any,
+    service,
+    {} as any,
+    {} as any,
+    {
+      teamEdited: jest.fn(),
+    } as any
+  );
 }
 
 const request = { userEmail: ME.email, query: {} };

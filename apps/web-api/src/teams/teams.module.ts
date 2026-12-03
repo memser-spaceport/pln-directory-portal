@@ -2,6 +2,8 @@ import { Module, forwardRef } from '@nestjs/common';
 import { TeamsController } from './teams.controller';
 import { TeamsService } from './teams.service';
 import { TeamsHooksService } from './teams.hooks.service';
+import { TeamPageViewsController } from './team-page-views.controller';
+import { TeamPageViewsService } from './team-page-views.service';
 import { SharedModule } from '../shared/shared.module';
 import { MembersModule } from '../members/members.module';
 import { AskModule } from '../asks/asks.module';
@@ -12,9 +14,11 @@ import { OpenSearchModule } from '../opensearch/opensearch.module';
 import { TeamEnrichmentModule } from '../team-enrichment/team-enrichment.module';
 import { FollowsModule } from '../follows/follows.module';
 import { JwtService } from '../utils/jwt/jwt.service';
+import { ActivationEmailsCoreModule } from '../activation-emails/activation-emails-core.module';
 
 @Module({
   imports: [
+    ActivationEmailsCoreModule,
     forwardRef(() => ParticipantsRequestModule),
     forwardRef(() => MembersModule),
     forwardRef(() => AdminModule),
@@ -25,8 +29,8 @@ import { JwtService } from '../utils/jwt/jwt.service';
     forwardRef(() => TeamEnrichmentModule),
     FollowsModule,
   ],
-  controllers: [TeamsController],
-  providers: [TeamsService, TeamsHooksService, JwtService],
+  controllers: [TeamsController, TeamPageViewsController],
+  providers: [TeamsService, TeamsHooksService, TeamPageViewsService, JwtService],
   exports: [TeamsService, TeamsHooksService],
 })
 export class TeamsModule {}

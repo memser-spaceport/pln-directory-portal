@@ -1,0 +1,225 @@
+# activation-emails Specification
+
+## Purpose
+
+TBD - created by archiving change lab-3506-activation-email-rules. Update Purpose after archive.
+
+## Requirements
+
+### Requirement: Activation emails share one send path
+
+Every activation email (LAB-3399: F1, J3 and any later one) SHALL be sent through `ActivationEmailService.send`, which applies the send rules below, renders the shared footer and adds the stop headers (LAB-3506). The service SHALL return `sent`, `skipped` with a reason (`no-email`, `opted-out`, `came-back`, `profile-updated`, `cap`), `failed`, or the dry-run / preview result. With `ACTIVATION_EMAIL_DRY_RUN` on (the default) or `IS_EMAIL_ENABLED` off, nothing SHALL be sent or recorded. A real send without `ACTIVATION_EMAIL_TOKEN_SECRET` SHALL throw before any email goes out.
+
+#### Scenario: Dry run by default
+
+- **GIVEN** `ACTIVATION_EMAIL_DRY_RUN` is unset
+- **WHEN** an activation email is sent for an eligible member
+- **THEN** the email is logged, SES is not called and no send is recorded
+
+### Requirement: One activation email per person per 90 days
+
+A member SHALL get at most one activation email, of any kind, in any 90 days. Each sent email SHALL be recorded as an `ActivationEmailSend` row (`memberUid`, `kind`, optional `teamUid`, `sentAt`). The check and the record SHALL happen in one transaction under a per-member lock, before SES is called, so two senders cannot both send. If SES fails, the row SHALL be deleted. There SHALL be no per-email 30-day or same-week rule.
+
+#### Scenario: A second kind within 90 days
+
+- **GIVEN** a member got F1 40 days ago
+- **WHEN** J3 is sent for that member
+- **THEN** it is skipped with reason `cap`
+
+#### Scenario: After 90 days
+
+- **GIVEN** a member's last activation email was 91 days ago
+- **WHEN** an activation email is sent for that member
+- **THEN** it is sent and recorded
+
+#### Scenario: SES fails
+
+- **WHEN** SES rejects an activation email
+- **THEN** the result is `failed` and no send row is left for it
+
+### Requirement: 90-day pause after a profile update
+
+For a profile-prompt email, a member whose `profileUpdatedAt` is within 90 days SHALL be skipped with reason `profile-updated`. For an email about a team (F1, `teamUid` given), the team's `profileUpdatedAt` within 90 days SHALL also skip it. `MemberActivity.profileUpdatedAt` SHALL be set when the signed-in member edits their own profile through the app: `PUT v1/member/:uid`, `PATCH v1/members/:uid`, `PATCH members/:uid/self-role`, `DELETE members/:uid/image`, `PUT members/:uid/investor-profile`, the `v1/member-experiences` create, update and delete routes, and `POST members/:uid/cv-imports/apply`. `TeamActivity.profileUpdatedAt` SHALL be set when a signed-in member of the team (any team role) edits the team through the app: `PUT v1/teams/:uid`, `PATCH v1/teams/:uid/profile-update`, the team asks route, a deal submission for the team, and an IRL guest add or edit that carries the team. Background jobs, the back office, MCP tools, an admin editing another member's profile and a directory admin editing a team they are not a member of SHALL NOT set them.
+
+#### Scenario: Team updated last month
+
+- **GIVEN** a team lead's team has `profileUpdatedAt` 30 days ago
+- **WHEN** F1 is sent for that team
+- **THEN** it is skipped with reason `profile-updated`
+
+#### Scenario: An admin edit of someone else's team is not a team update
+
+- **GIVEN** a directory admin who is not a member of a team
+- **WHEN** the admin edits that team with `PUT v1/teams/:uid`
+- **THEN** the team's `profileUpdatedAt` does not change
+
+#### Scenario: Enrichment is not an update
+
+- **WHEN** member enrichment rewrites a member's bio
+- **THEN** `profileUpdatedAt` does not change
+
+### Requirement: Skip members who came back or opted out
+
+Right before each send, a member SHALL be skipped with reason `came-back` when the caller gives a `notSeenSince` and `lastSeenAt` is at or after it, and with reason `opted-out` when `NotificationSetting.activationEmailsEnabled` is false. A caller that gives `notSeenSince: null` SHALL get no came-back check. A member without a setting row has activation emails on. `MemberActivity.lastSeenAt` SHALL be set for the signed-in member of any request that a member token guard validated, at most once an hour per member, without delaying or failing the request. Routes under `/mcp` and service-to-service routes SHALL NOT set it.
+
+#### Scenario: Came back yesterday
+
+- **GIVEN** a member was picked as inactive since 30 days ago and visited LabOS yesterday
+- **WHEN** the activation email is sent
+- **THEN** it is skipped with reason `came-back`
+
+#### Scenario: No came-back check
+
+- **GIVEN** a member who visited LabOS yesterday
+- **WHEN** an activation email is sent for them with `notSeenSince: null`
+- **THEN** it is not skipped with reason `came-back`
+
+#### Scenario: Throttled
+
+- **GIVEN** a member's `lastSeenAt` was set 10 minutes ago
+- **WHEN** the member makes another signed-in request
+- **THEN** no database write happens for `lastSeenAt`
+
+### Requirement: Activity timestamps are not in member or team reads
+
+`lastSeenAt` and `profileUpdatedAt` SHALL be stored in `MemberActivity` and `TeamActivity`, not as Member or Team columns, and no member or team read route SHALL return them.
+
+#### Scenario: Member profile read
+
+- **GIVEN** a member with a `lastSeenAt`
+- **WHEN** anyone reads `GET v1/members/:uid`
+- **THEN** the response has no `lastSeenAt`, `profileUpdatedAt` or `activity`
+
+### Requirement: Stop these emails
+
+Every activation email SHALL end with the footer "Cheers, The LabOS Team", "You received this email because you are a member of the Protocol Labs network." and the links "Manage preferences" to `${WEB_UI_BASE_URL}/settings/email` and "Unsubscribe" to `${WEB_UI_BASE_URL}/settings/email/stop?token=<token>` (Figma "Activation email / Footer", changed after LAB-3506; LAB-3504). The token SHALL be signed with `ACTIVATION_EMAIL_TOKEN_SECRET`, carry purpose `activation-emails-stop`, the member uid and `emailHash` (the first 16 hex characters of sha256 of the trimmed, lower-cased recipient email; never the email itself), and be valid for 365 days. The email SHALL carry `List-Unsubscribe: <${WEB_API_BASE_URL}/v1/activation-emails/stop?token=<token>>` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`.
+
+`POST v1/activation-emails/stop` SHALL take the token from the JSON body or the `token` query, set `activationEmailsEnabled` to false and return `{ email, activationEmailsEnabled: false }`, without sign-in. `email` SHALL be the member's current email only when it hashes to the token's `emailHash`; otherwise (the member changed email since, or the token has no `emailHash`) it SHALL be null. `POST v1/activation-emails/resume` SHALL do the same with true. A bad, expired or wrong-purpose token SHALL get 401; an unknown member 404. Repeating either call SHALL succeed. Stopping SHALL change no other email setting. PostHog SHALL get `activation-emails-stopped` / `activation-emails-resumed` with `via` (`link`, `list-unsubscribe`, `settings`) when the value changes.
+
+#### Scenario: The footer links
+
+- **WHEN** any activation email is rendered
+- **THEN** its footer has "Manage preferences" to the email settings page and "Unsubscribe" to the stop page with the member's token, and no "Stop these emails" line
+
+#### Scenario: One click stops them
+
+- **GIVEN** a valid stop token
+- **WHEN** the page posts it to `v1/activation-emails/stop`
+- **THEN** the member's activation emails are off and the response has their email
+- **AND** their digest and other email settings are unchanged
+
+#### Scenario: A stop link from an old mailbox does not reveal the new email
+
+- **GIVEN** a stop token issued to the member's old email, and the member has since changed email
+- **WHEN** the page posts it to `v1/activation-emails/stop`
+- **THEN** the member's activation emails are off and the response `email` is null
+
+#### Scenario: Gmail one-click unsubscribe
+
+- **WHEN** a mail client posts `List-Unsubscribe=One-Click` to the List-Unsubscribe URL
+- **THEN** the member's activation emails are off
+
+#### Scenario: Turn them back on
+
+- **GIVEN** a member stopped activation emails
+- **WHEN** the page posts the same token to `v1/activation-emails/resume`
+- **THEN** activation emails are on again, still under the 90-day cap
+
+### Requirement: Preference in email settings
+
+`GET` and `PUT v1/notification/settings/:memberUid/activation-emails` SHALL read and set `{ activationEmailsEnabled }` for the signed-in member themself (403 for anyone else), like the suggested-candidates preference.
+
+#### Scenario: Turned off in settings
+
+- **WHEN** a signed-in member sets `activationEmailsEnabled` to false for themself
+- **THEN** activation emails are skipped for them with reason `opted-out`
+
+### Requirement: A sent activation email is tracked
+
+After SES accepts an activation email, PostHog SHALL get `activation-email-sent` with the recipient's member uid as the distinct id and the properties `kind`, `teamUid` and the caller's `trackProperties` (for F1: `viewerCount`, `investorCount`, `missing`; for J3, `kind: new-roles`: `roleCount`, the count of all new matching roles, and `shownCount`, the role cards in the email). A dry run, a preview, a skip or an SES failure SHALL track nothing. A tracking failure SHALL be logged and SHALL not change the send result.
+
+#### Scenario: F1 sent
+
+- **WHEN** F1 is sent to a team lead about Acme with 3 viewers, 1 investor and missing focus areas
+- **THEN** PostHog gets `activation-email-sent` with `kind: team-viewers`, Acme's uid, `viewerCount: 3`, `investorCount: 1` and `missing: ["focusAreas"]`
+
+#### Scenario: J3 sent
+
+- **WHEN** J3 is sent to a Job Aspirant with 5 new matching roles
+- **THEN** PostHog gets `activation-email-sent` with `kind: new-roles`, `teamUid: null`, `roleCount: 5` and `shownCount: 3`
+
+#### Scenario: Dry run
+
+- **GIVEN** `ACTIVATION_EMAIL_DRY_RUN` is unset
+- **WHEN** F1 runs
+- **THEN** no `activation-email-sent` event is tracked
+
+### Requirement: J3 New roles for you
+
+J3 SHALL go, through `ActivationEmailService.send` with kind `new-roles`, `profilePrompt: true`, no team and `notSeenSince` 30 days before the run, to a member who: has the `job_aspirant` policy; is not deleted; is not `Rejected` (access level) or `REJECTED` (approval); was not seen in the last 30 days (`MemberActivity.lastSeenAt` older, or none) and made no signal in that time (a signal is made on a visit, and `lastSeenAt` is collected only since LAB-3506); saved a role, marked interest in a role or applied to a role in the last 90 days (the signals); has no job alert with `deletedAt` null; and has at least one new matching role. A member SHALL get at most one J3 per run.
+
+A new matching role is a role visible on the Job Board (`JobOpeningsQueryService.findNewMatchesSince`) that has a team, was published after the later of the member's `lastSeenAt` and their newest signal, is not a signal role, a role the member applied to (at any time) or a role of a team the member currently belongs to, and: (1) has a `roleCategory` equal (trimmed, case-blind) to the category of a signal role, a gate skipped when no signal role has a category; (2) has a title score of at least 1. The title score is the number of distinct signal title words that agree with a word of the role's title (`tokenizeJobMatchText`, with its stoplist, and the `hasJobTextMatch` rule: equal, or one a prefix of the other when both have 4 letters or more). The signal title words are, for each distinct signal role, the words of its title that are not generic job nouns, or all of them when every word is one; a generic job noun is a word that starts with a stem of `J3_GENERIC_TITLE_STEMS` (engineer, develop, manage, specialist, associate, analyst, director, coordinator, consultant, officer, representative). Category, department and seniority words SHALL NOT count on either side. The matched roles SHALL be ordered by title score (highest first), then `publishedAt` (newest first), then uid.
+
+The subject SHALL be "{N} new roles like the ones you viewed" ("1 new role like the ones you viewed" for one), with N the count of all new matching roles. The preheader SHALL be "Posted since you last visited. Keep your profile up to date so teams find you." The body SHALL have, in order: the label "New roles for you"; "Hi {first name}," ("Hi there," without a name); "Last month you looked at {topics} roles. {N} new ones were posted since. Keep your profile up to date so you don’t miss the next one." ("1 new one was posted since." for one), where {topics} is the 1 or 2 most frequent role categories of the signal roles joined with " and ", and the first sentence is "Last month you looked at a few roles." when no signal role has a category; up to 3 cards for the first 3 matched roles in that order, each with the team logo (or the team's initials), the role title, "{Team} · {locations}" (the team alone without a location), a "New" badge when the role was published at most 7 days ago, and "View role" to `/jobs/openings/<uid>`; the button "See all new roles" to `/jobs?roleCategory=<A>|<B>&sort=newest` with every category of the matched roles that is also a signal category, most roles first (no `roleCategory` when a matched role has none or no signal role has a category); the link "Keep your profile up to date" to `/settings/profile`; then the shared activation footer. Every link SHALL carry `utm_source=activation_email&utm_medium=email&utm_campaign=j3`.
+
+J3 SHALL run from a cron (`ACTIVATION_J3_CRON`, default Tuesday 09:00 UTC) only when `ACTIVATION_J3_ENABLED` is `true`. `POST v1/service/activation-emails/new-roles/run` (service auth) SHALL run J3 for 1 to 20 given members, or for the cron's selection without `memberUids`, ignoring `ACTIVATION_J3_ENABLED` and keeping every J3 check and send rule. It SHALL report each member's status (`unknown-member`, `rejected`, `not-job-aspirant`, `has-job-alert`, `seen-recently`, `no-signals`, `no-new-roles` or `ran`), signal count, topics, role count, shown roles and recipient result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each member with a new matching role, whatever the status, with a real stop token for that member. A bad body SHALL get 400.
+
+#### Scenario: New Rust roles
+
+- **GIVEN** a Job Aspirant saved a Rust Engineer role 45 days ago, was last seen 40 days ago, and 3 Rust roles were published since
+- **WHEN** J3 runs with sending on
+- **THEN** they get "3 new roles like the ones you viewed" with 3 role cards
+
+#### Scenario: More than 3 roles
+
+- **GIVEN** 5 new matching roles
+- **WHEN** J3 is rendered
+- **THEN** the subject says 5, the email shows the 3 with the highest title score (the newest first among equal scores), and "See all new roles" opens the board filtered by the signal categories of those roles
+
+#### Scenario: Other category
+
+- **GIVEN** a Job Aspirant whose signal roles are all GTM/Marketing roles, and a new Engineering role "Senior Software Engineer - Go & Rust, Blockchain Infrastructure"
+- **WHEN** J3 runs
+- **THEN** that role is not a matching role, whatever its title
+
+#### Scenario: Generic title word
+
+- **GIVEN** a Job Aspirant who saved a "Product Engineer" role in Engineering, and new Engineering roles "Backend Engineer" and "Product Engineering Lead"
+- **WHEN** J3 runs
+- **THEN** only "Product Engineering Lead" is a matching role, because "engineer" counts only for a title with no other word
+
+#### Scenario: Stronger match first
+
+- **GIVEN** a Job Aspirant who saved a "Rust Protocol Engineer" role, a new "Protocol Engineer (Rust)" role published 6 days ago and a new "Rust Engineer" role published yesterday
+- **WHEN** J3 is rendered
+- **THEN** "Protocol Engineer (Rust)" (score 2) is the first card, before the newer "Rust Engineer" (score 1)
+
+#### Scenario: Saved job alert
+
+- **GIVEN** the aspirant has a job alert that is not deleted
+- **WHEN** J3 runs
+- **THEN** they get no J3
+
+#### Scenario: No new matching roles
+
+- **GIVEN** no matching role was published since the aspirant's last visit, or the only ones are at their own team or roles they applied to
+- **WHEN** J3 runs
+- **THEN** they get no J3
+
+#### Scenario: Came back
+
+- **GIVEN** the aspirant used LabOS 10 days ago
+- **WHEN** J3 runs
+- **THEN** they get no J3
+
+#### Scenario: Recent signal without lastSeenAt
+
+- **GIVEN** the aspirant has no `lastSeenAt` and saved a role 5 days ago
+- **WHEN** J3 runs
+- **THEN** they get no J3
+
+#### Scenario: Cron off by default
+
+- **GIVEN** `ACTIVATION_J3_ENABLED` is unset
+- **WHEN** the cron fires
+- **THEN** no member is read and no email is sent

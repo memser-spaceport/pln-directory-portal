@@ -76,6 +76,8 @@ import {
 import { searchMentions } from './labos-agent-mentions';
 import { mcpToolsAsAgentTools, newsLinkFields } from './labos-agent-news.tools';
 import {
+  EVENTS_MENTION_SENTENCE,
+  EVENTS_PAGE_SENTENCE,
   HOME_MENTION_SENTENCE,
   JOB_BOARD_SENTENCE,
   jobPagePrompt,
@@ -811,6 +813,8 @@ export class LabosAgentService {
       if (!context.jobUid) return { promptContext: JOB_BOARD_SENTENCE };
       return { promptContext: await jobPagePrompt(this.jobs, context.jobUid, email) };
     }
+    // LAB-3500: the Events page names no event, so there is no lookup.
+    if (context.page === 'events') return { promptContext: EVENTS_PAGE_SENTENCE };
     if (context.page !== 'news-story' || !context.newsUid) {
       return { promptContext: 'The member is on the LabOS Home page.' };
     }
@@ -886,6 +890,7 @@ export class LabosAgentService {
       const page = mention.type === 'page' ? mention.page : 'profile';
       if (page === 'profile') return `Item ${n} (page): ${JSON.stringify({ uid: memberUid })} ${PROFILE_HINT}`;
       if (page === 'job') return `Item ${n} (page): ${JOB_BOARD_SENTENCE}`;
+      if (page === 'events') return `Item ${n} (page): ${EVENTS_MENTION_SENTENCE}`;
       return `Item ${n} (page): ${HOME_MENTION_SENTENCE}`;
     }
     if (mention.type === 'member') {
@@ -1060,6 +1065,7 @@ function pageItemKey(context: LabosAgentChatRequest['context'], memberUid: strin
   if (context.page === 'news-story') return `news:${context.newsUid}`;
   if (context.page === 'job') return context.jobUid ? undefined : 'job';
   if (context.page === 'home') return 'home';
+  if (context.page === 'events') return 'events';
   return undefined;
 }
 

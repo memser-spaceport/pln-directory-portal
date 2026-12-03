@@ -69,17 +69,24 @@ export function font(args: {
   };${args.tracking ? ` letter-spacing: ${args.tracking}px;` : ''} color: ${args.color};`;
 }
 
+/** The footer's last line: email preferences (job-match and time-request emails) or the activation footer links. */
+export type EmailFooterLinks =
+  | { preferencesUrl: string; unsubscribeUrl?: string; stopUrl?: undefined; activationPreferencesUrl?: undefined }
+  /** Activation emails (LAB-3506, footer redrawn in LAB-3504): "Manage preferences" and "Unsubscribe" (the stop link). */
+  | { stopUrl: string; activationPreferencesUrl: string; preferencesUrl?: undefined; unsubscribeUrl?: undefined };
+
 /**
  * The page: a 640px white column on #f6f7fb (full width on a phone) with the logo masthead, `rawRows`, and the
- * sign-off footer. `unsubscribeUrl` adds "· Unsubscribe" to the preferences line (founder email only).
+ * sign-off footer. `unsubscribeUrl` adds "· Unsubscribe" to the preferences line (founder email only); `stopUrl`
+ * with `activationPreferencesUrl` gives the activation footer instead (LAB-3506, LAB-3504).
  */
-export function emailShell(args: {
-  title: string;
-  preheader: string;
-  rawRows: string[];
-  preferencesUrl: string;
-  unsubscribeUrl?: string;
-}): string {
+export function emailShell(
+  args: {
+    title: string;
+    preheader: string;
+    rawRows: string[];
+  } & EmailFooterLinks
+): string {
   return `<!DOCTYPE html>
 <html lang="en">
   <head>
@@ -94,6 +101,8 @@ export function emailShell(args: {
         .email-container { width: 100% !important; max-width: 100% !important; }
         .email-fluid { width: 100% !important; max-width: 100% !important; }
         .email-pad { padding-left: 16px !important; padding-right: 16px !important; }
+        .email-pad-wide { padding-left: 24px !important; padding-right: 24px !important; }
+        .email-card { padding: 16px !important; }
         .email-button-full { width: 100% !important; }
         .email-button-full a { display: block !important; }
       }
@@ -115,7 +124,11 @@ export function emailShell(args: {
               </td>
             </tr>
 ${args.rawRows.join('\n')}
-${footer(args.preferencesUrl, args.unsubscribeUrl)}
+${
+  args.stopUrl !== undefined
+    ? activationFooter(args.stopUrl, args.activationPreferencesUrl)
+    : footer(args.preferencesUrl, args.unsubscribeUrl)
+}
           </table>
         </td>
       </tr>
@@ -139,6 +152,43 @@ function footer(preferencesUrl: string, unsubscribeUrl: string | undefined): str
   const preferences = `${footerLink(preferencesUrl, 'Manage')} your email preferences${
     unsubscribeUrl ? ` &middot; ${footerLink(unsubscribeUrl, 'Unsubscribe')}` : '.'
   }`;
+  return signOff(caption, [
+    `<p style="margin: 0; text-align: center; ${caption}">${escapeHtml(FOOTER_REASON)}</p>`,
+    `<p style="margin: 0; text-align: center; ${caption}">${preferences}</p>`,
+  ]);
+}
+
+/** The activation footer's link texts (Figma "Activation email / Footer", "Footer Unsubscribe" row; LAB-3504). */
+export const MANAGE_PREFERENCES_TEXT = 'Manage preferences';
+export const UNSUBSCRIBE_TEXT = 'Unsubscribe';
+
+/**
+ * The activation footer (Figma "Activation email / Footer" as changed after LAB-3506, instance 13367:2203): the same
+ * sign-off and divider, then the reason in 11px and, 8px below, "Manage preferences" and "Unsubscribe" in 12px, 8px
+ * apart. "Unsubscribe" is the stop link. The two links sit in their own cells so Outlook keeps the gap.
+ */
+function activationFooter(stopUrl: string, preferencesUrl: string): string {
+  const reason = `font-family: ${INTER}; font-size: 11px; line-height: 14px; font-weight: 400; color: ${COLORS.caption};`;
+  const footerLink = (href: string, text: string) =>
+    `<a href="${escapeHtml(href)}" style="${font({
+      size: 12,
+      line: 16,
+      color: COLORS.caption,
+    })} text-decoration: underline;">${escapeHtml(text)}</a>`;
+  const links = `<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin: 8px auto 0 auto;">
+                        <tr>
+                          <td style="padding: 0 4px;">${footerLink(preferencesUrl, MANAGE_PREFERENCES_TEXT)}</td>
+                          <td style="padding: 0 4px;">${footerLink(stopUrl, UNSUBSCRIBE_TEXT)}</td>
+                        </tr>
+                      </table>`;
+  return signOff(reason, [
+    `<p style="margin: 0; text-align: center; ${reason}">${escapeHtml(FOOTER_REASON)}</p>`,
+    links,
+  ]);
+}
+
+/** "Cheers," / "The LabOS Team", a divider, then the caption paragraphs (already-built HTML). */
+function signOff(caption: string, rawCaptionLines: string[]): string {
   return `            <tr>
               <td class="email-pad" align="center" style="padding: 16px 24px;">
                 <p style="margin: 0; text-align: center; ${font({
@@ -160,8 +210,7 @@ function footer(preferencesUrl: string, unsubscribeUrl: string | undefined): str
                     <td align="center" style="border-top: 1px solid ${
                       COLORS.divider
                     }; padding-top: 10px; text-align: center; ${caption}">
-                      <p style="margin: 0; text-align: center; ${caption}">${escapeHtml(FOOTER_REASON)}</p>
-                      <p style="margin: 0; text-align: center; ${caption}">${preferences}</p>
+                      ${rawCaptionLines.join('\n                      ')}
                     </td>
                   </tr>
                 </table>
@@ -169,8 +218,14 @@ function footer(preferencesUrl: string, unsubscribeUrl: string | undefined): str
             </tr>`;
 }
 
-/** One full-width row of the column; `rawContent` sits in a centered `width`px block (fluid on a phone). */
-export function row(rawContent: string, args: { padding: string; width?: number; align?: 'left' | 'center' }): string {
+/**
+ * One full-width row of the column; `rawContent` sits in a centered `width`px block (fluid on a phone). On a phone the
+ * row's sides are 16px (`email-pad`), or 24px with `phonePadding: 'wide'` (the activation emails, LAB-3504).
+ */
+export function row(
+  rawContent: string,
+  args: { padding: string; width?: number; align?: 'left' | 'center'; phonePadding?: 'default' | 'wide' }
+): string {
   const align = args.align ?? 'left';
   const inner = args.width
     ? `<table class="email-fluid" role="presentation" width="${args.width}" align="center" cellpadding="0" cellspacing="0" border="0" style="width: ${args.width}px; max-width: ${args.width}px; margin: 0 auto;">
@@ -182,7 +237,9 @@ ${rawContent}
                 </table>`
     : rawContent;
   return `            <tr>
-              <td class="email-pad" align="${align}" style="padding: ${args.padding};">
+              <td class="${
+                args.phonePadding === 'wide' ? 'email-pad-wide' : 'email-pad'
+              }" align="${align}" style="padding: ${args.padding};">
                 ${inner}
               </td>
             </tr>`;

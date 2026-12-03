@@ -67,6 +67,7 @@ import { TeamPitchesModule } from './team-pitches/team-pitches.module';
 import { SpvSpotlightsModule } from './spv-spotlights/spv-spotlights.module';
 import { ContactSupportModule } from './contact-support/contact-support.module';
 import { IntroRequestsModule } from './intro-requests/intro-requests.module';
+import { TimeRequestsModule } from './time-requests/time-requests.module';
 import { PushNotificationsModule } from './push-notifications/push-notifications.module';
 import { WebSocketModule } from './websocket/websocket.module';
 import { TeamEnrichmentModule } from './team-enrichment/team-enrichment.module';
@@ -85,6 +86,7 @@ import { FeedModule } from './feed/feed.module';
 import { FollowsModule } from './follows/follows.module';
 import { MemberSignalsModule } from './member-signals/member-signals.module';
 import { MemberInterestProfileModule } from './member-interest-profile/member-interest-profile.module';
+import { TeamClosureReviewModule } from './team-closure-review/team-closure-review.module';
 import { InvestorOutreachModule } from './investor-outreach/investor-outreach.module';
 import { PathfinderModule } from './pathfinder/pathfinder.module';
 import { MasterProfileModule } from './master-profile/master-profile.module';
@@ -98,6 +100,10 @@ import { IntegrationKeysModule } from './integration-keys/integration-keys.modul
 import { AgentSessionsModule } from './agent-sessions/agent-sessions.module';
 import { McpModule } from './mcp/mcp.module';
 import { MemberInvitesModule } from './member-invites/member-invites.module';
+import { ActivationEmailsModule } from './activation-emails/activation-emails.module';
+import { TeamViewersModule } from './team-viewers/team-viewers.module';
+import { NewRolesEmailModule } from './new-roles-email/new-roles-email.module';
+import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
 
 @Module({
   controllers: [AppController, MetricsController],
@@ -184,6 +190,7 @@ import { MemberInvitesModule } from './member-invites/member-invites.module';
     SpvSpotlightsModule,
     ContactSupportModule,
     IntroRequestsModule,
+    TimeRequestsModule,
     PushNotificationsModule,
     WebSocketModule,
     TeamEnrichmentModule,
@@ -202,6 +209,7 @@ import { MemberInvitesModule } from './member-invites/member-invites.module';
     FollowsModule,
     MemberSignalsModule,
     MemberInterestProfileModule,
+    TeamClosureReviewModule,
     InvestorOutreachModule,
     PathfinderModule,
     MasterProfileModule,
@@ -215,11 +223,19 @@ import { MemberInvitesModule } from './member-invites/member-invites.module';
     AgentSessionsModule,
     McpModule,
     MemberInvitesModule,
+    ActivationEmailsModule,
+    TeamViewersModule,
+    NewRolesEmailModule,
   ],
   providers: [
     {
       provide: APP_GUARD,
       useClass: InternalServiceThrottlerGuard,
+    },
+    // Before the cache interceptor, which can answer a request without calling the next interceptor (LAB-3506).
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: LastSeenInterceptor,
     },
     {
       provide: APP_INTERCEPTOR,
@@ -280,7 +296,9 @@ export class AppModule {
         { path: 'oauth/token', method: RequestMethod.POST },
         { path: 'oauth/revoke', method: RequestMethod.POST },
         { path: 'register', method: RequestMethod.POST },
-        { path: 'mcp', method: RequestMethod.ALL }
+        { path: 'mcp', method: RequestMethod.ALL },
+        // A mail client's List-Unsubscribe one-click POST is form-encoded (RFC 8058, LAB-3506).
+        { path: 'v1/activation-emails/stop', method: RequestMethod.POST }
       )
       .forRoutes(
         { path: '*', method: RequestMethod.POST },

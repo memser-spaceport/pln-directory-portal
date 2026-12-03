@@ -103,6 +103,8 @@ export class AwsService {
     cc?: string[];
     bcc?: string[];
     replyTo?: string;
+    /** Extra MIME headers, e.g. `List-Unsubscribe` (LAB-3506). Left out when not given, so other mail is unchanged. */
+    headers?: Record<string, string>;
   }) {
     if (!this.isEmailServiceEnabled()) return null;
     const cc = args.cc ?? [];
@@ -116,6 +118,7 @@ export class AwsService {
       html: args.html,
       text: args.text,
       replyTo: args.replyTo,
+      ...(args.headers ? { headers: args.headers } : {}),
     });
     const rawMessage = await new Promise<Buffer>((resolve, reject) => {
       mail.compile().build((err, message) => (err ? reject(err) : resolve(message)));
