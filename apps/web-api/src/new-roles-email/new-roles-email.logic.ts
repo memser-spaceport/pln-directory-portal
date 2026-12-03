@@ -39,6 +39,20 @@ export function newSince(lastSeenAt: Date | null, signals: J3Signal[]): Date | n
 }
 
 /**
+ * A candidate's words, worked out once per row: a run matches the same rows against every member. Keyed by the row
+ * object, so the cache goes with the run's role list.
+ */
+const candidateTokenCache = new WeakMap<J3CandidateRole, Set<string>>();
+function candidateTokens(role: J3CandidateRole): Set<string> {
+  let tokens = candidateTokenCache.get(role);
+  if (!tokens) {
+    tokens = tokenizeJobMatchText([role.roleTitle, role.roleCategory, role.department, role.seniority]);
+    candidateTokenCache.set(role, tokens);
+  }
+  return tokens;
+}
+
+/**
  * The new roles like the signal roles, newest first: published after `since`, matching the words of a signal role,
  * and not a role the member applied to or already has as a signal, nor a role of one of the member's own teams.
  */
@@ -59,8 +73,7 @@ export function matchNewRoles<T extends J3CandidateRole>(args: {
       if (!role.publishedAt || role.publishedAt.getTime() <= args.since.getTime()) return false;
       if (!role.team || !role.teamUid || args.ownTeamUids.has(role.teamUid)) return false;
       if (args.appliedRoleUids.has(role.uid) || signalRoleUids.has(role.uid)) return false;
-      const roleTokens = tokenizeJobMatchText([role.roleTitle, role.roleCategory, role.department, role.seniority]);
-      return hasJobTextMatch(signalTokens, roleTokens);
+      return hasJobTextMatch(signalTokens, candidateTokens(role));
     })
     .sort((a, b) => (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0) || a.uid.localeCompare(b.uid));
 }

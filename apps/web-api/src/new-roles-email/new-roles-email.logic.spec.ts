@@ -1,3 +1,4 @@
+import * as forYouMatch from '../job-openings/job-openings-for-you-match';
 import {
   boardCategories,
   matchNewRoles,
@@ -93,6 +94,19 @@ describe('J3 matching (LAB-3505)', () => {
 
     it('drops roles without a team', () => {
       expect(match([role('orphan', day(3), { teamUid: null, team: null })])).toEqual([]);
+    });
+
+    it('works out each candidate’s words once, however many members it is matched against', () => {
+      const candidates = [role('a', day(3)), role('b', day(4))];
+      const spy = jest.spyOn(forYouMatch, 'tokenizeJobMatchText');
+      try {
+        expect(match(candidates)).toEqual(['b', 'a']);
+        expect(match(candidates)).toEqual(['b', 'a']);
+        // 2 signal tokenizations + 2 candidates, not 2 × (1 + 2).
+        expect(spy).toHaveBeenCalledTimes(4);
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it('matches nothing when the signal roles carry only non-discriminating words', () => {

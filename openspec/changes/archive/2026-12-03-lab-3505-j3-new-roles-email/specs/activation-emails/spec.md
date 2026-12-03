@@ -2,7 +2,7 @@
 
 ### Requirement: J3 New roles for you
 
-J3 SHALL go, through `ActivationEmailService.send` with kind `new-roles`, `profilePrompt: true`, no team and `notSeenSince` 30 days before the run, to a member who: has the `job_aspirant` policy; is not deleted; is not `Rejected` (access level) or `REJECTED` (approval); was not seen in the last 30 days (`MemberActivity.lastSeenAt` older, or none); saved a role, marked interest in a role or applied to a role in the last 90 days (the signals); has no job alert with `deletedAt` null; and has at least one new matching role. A member SHALL get at most one J3 per run.
+J3 SHALL go, through `ActivationEmailService.send` with kind `new-roles`, `profilePrompt: true`, no team and `notSeenSince` 30 days before the run, to a member who: has the `job_aspirant` policy; is not deleted; is not `Rejected` (access level) or `REJECTED` (approval); was not seen in the last 30 days (`MemberActivity.lastSeenAt` older, or none) and made no signal in that time (a signal is made on a visit, and `lastSeenAt` is collected only since LAB-3506); saved a role, marked interest in a role or applied to a role in the last 90 days (the signals); has no job alert with `deletedAt` null; and has at least one new matching role. A member SHALL get at most one J3 per run.
 
 A new matching role is a role visible on the Job Board (`JobOpeningsQueryService.findNewMatchesSince`) that has a team, was published after the later of the member's `lastSeenAt` and their newest signal, shares a word with the title, category or department of a signal role (`tokenizeJobMatchText` and `hasJobTextMatch` against the role's title, category, department and seniority), and is not a signal role, a role the member applied to (at any time) or a role of a team the member currently belongs to.
 
@@ -37,6 +37,12 @@ J3 SHALL run from a cron (`ACTIVATION_J3_CRON`, default Tuesday 09:00 UTC) only 
 #### Scenario: Came back
 
 - **GIVEN** the aspirant used LabOS 10 days ago
+- **WHEN** J3 runs
+- **THEN** they get no J3
+
+#### Scenario: Recent signal without lastSeenAt
+
+- **GIVEN** the aspirant has no `lastSeenAt` and saved a role 5 days ago
 - **WHEN** J3 runs
 - **THEN** they get no J3
 
