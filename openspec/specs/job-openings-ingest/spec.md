@@ -38,6 +38,6 @@ On create and on update of a crawler-owned row, the ingest SHALL write the resol
 - **WHEN** the crawler ingests its dedupKey with pay
 - **THEN** the row is skipped and its pay does not change
 
-### Requirement: JI-3. Explicit null clears work mode and seniority
+### Requirement: JI-3. Explicit null clears optional source facts
 
-When an item carries `workMode: null` or `seniority: null`, the update SHALL write `null`. An absent field SHALL leave the stored value unchanged. Stored `workMode` values SHALL be `remote`, `hybrid` or `in-office`.
+When an item carries `workMode: null`, `seniority: null`, or `postedDate: null`, the update SHALL write `null`. An absent field SHALL leave the stored value unchanged. Stored `workMode` values SHALL be `remote`, `hybrid` or `in-office`.

@@ -56,7 +56,7 @@ Pay and equity (LAB-3412) are the exception: the source is the truth, so every c
 - `payMin`, `payMax`, `payCurrency` and `payPeriod` use the integration rules (`PaySchema` in `libs/contracts/src/schema/publishable-job.ts`): whole non-negative numbers up to the Int column limit, `payMin <= payMax`, a three-letter uppercase currency, and a period of `year`, `month` or `hour`.
 - Send all four or none. A missing or invalid field writes `null` to all four. The item still ingests; pay never fails an item.
 - `equityNote` is independent of pay. A trimmed value of 1 to 500 characters is written; anything else writes `null`.
-- `workMode` and `seniority` accept explicit `null`, which clears the stored value. Stored `workMode` values are `remote`, `hybrid` and `in-office`.
+- `workMode`, `seniority` and `postedDate` accept explicit `null`, which clears the stored value. Stored `workMode` values are `remote`, `hybrid` and `in-office`.
 - A row owned by `INTEGRATION` or `MANUAL` is still skipped, so its pay never changes.
 
 ## Ingest response

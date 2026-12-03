@@ -23,7 +23,8 @@ export interface JobOpeningIngestItem {
   subFocusAreas?: string;
   teamNotified?: string;
   sourceDate?: string;
-  postedDate?: string;
+  /** `null` clears a stored date. Omit the field to leave it unchanged. */
+  postedDate?: string | null;
   lastSeenLive?: string;
   closedAt?: string;
   signalId?: string;

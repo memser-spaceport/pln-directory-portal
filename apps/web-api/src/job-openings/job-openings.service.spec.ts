@@ -365,11 +365,11 @@ describe('JobOpeningsService ownership and publication', () => {
       expect(create).toMatchObject({ ...cleared, equityNote: 'Equity offered' });
     });
 
-    it('clears stored workMode and seniority when the item sends explicit null', async () => {
+    it('clears stored workMode, seniority and postedDate when the item sends explicit null', async () => {
       prisma.jobOpening.findUnique.mockResolvedValue(existingRow({ managedBy: 'ENRICHMENT' }));
-      await service.ingestJobOpenings([baseItem({ workMode: null, seniority: null })]);
+      await service.ingestJobOpenings([baseItem({ workMode: null, seniority: null, postedDate: null })]);
       const { update } = prisma.jobOpening.upsert.mock.calls[0][0];
-      expect(update).toMatchObject({ workMode: null, seniority: null });
+      expect(update).toMatchObject({ workMode: null, seniority: null, postedDate: null });
     });
 
     it('does not write pay on an integration-owned row', async () => {
