@@ -34,6 +34,7 @@ import { PrismaService } from '../shared/prisma.service';
 import { isDirectoryAdmin } from '../utils/constants';
 import { AwsService } from '../utils/aws/aws.service';
 import { AI_APPS_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
+import { AccessControlV2Service } from '../access-control-v2/services/access-control-v2.service';
 import { PushNotificationsService } from '../push-notifications/push-notifications.service';
 import { AnalyticsService } from '../analytics/service/analytics.service';
 import { DeployAppDto } from './dto/deploy-app.dto';
@@ -407,7 +408,8 @@ export class AiAppsService {
     private readonly awsService: AwsService,
     private readonly pushNotifications: PushNotificationsService,
     private readonly analyticsService: AnalyticsService,
-    @Optional() @InjectQueue(AI_APPS_DEPLOY_QUEUE) private readonly deployQueue?: Queue<AiAppDeployJobData>
+    @Optional() @InjectQueue(AI_APPS_DEPLOY_QUEUE) private readonly deployQueue?: Queue<AiAppDeployJobData>,
+    @Optional() private readonly accessControlV2Service?: AccessControlV2Service
   ) {}
 
   private async withMember<T extends { memberUid: string }>(records: T[]): Promise<Array<WithMember<T>>> {
@@ -445,6 +447,12 @@ export class AiAppsService {
    * later (add fields/sections here rather than exposing internal endpoints).
    * Deliberately NO contact info (email, office-hours link, …): apps
    * personalize with the identity, they never get a channel to the member.
+   *
+   * `roles` are the member's Access Control V2 policies and `permissions` their
+   * effective permission codes, so an app can show a different view per role.
+   * `permissionItems` is the same list with each permission's uid and
+   * description. All are read on every call (no cache), and a failed lookup
+   * fails the request: empty lists would show an admin the default view.
    */
   async getMemberContext(memberUid: string) {
     const member = await this.prisma.member.findUnique({
@@ -469,6 +477,24 @@ export class AiAppsService {
     if (!member) {
       throw new NotFoundException(`Member not found: ${memberUid}`);
     }
+    if (!this.accessControlV2Service) {
+      throw new InternalServerErrorException('Member access is not available');
+    }
+    const access = await this.accessControlV2Service.getMemberAccess(memberUid);
+    // getMemberAccess gives the assignment uid and no policy description, and its
+    // permission items lack the implied permissions, so both are read by code.
+    const [policyRows, permissionRows] = await Promise.all([
+      this.prisma.policy.findMany({
+        where: { code: { in: access.policies.map((policy) => policy.code) } },
+        select: { uid: true, code: true, description: true },
+      }),
+      this.prisma.permission.findMany({
+        where: { code: { in: access.effectivePermissions } },
+        select: { uid: true, code: true, description: true },
+      }),
+    ]);
+    const policyByCode = new Map(policyRows.map((row) => [row.code, row]));
+    const permissionByCode = new Map(permissionRows.map((row) => [row.code, row]));
     const { image, location, skills, teamMemberRoles, ...identity } = member;
     return {
       member: {
@@ -482,6 +508,18 @@ export class AiAppsService {
           role: tmr.role,
           mainTeam: tmr.mainTeam,
           teamLead: tmr.teamLead,
+        })),
+        roles: access.policies.map((policy) => ({
+          uid: policyByCode.get(policy.code)?.uid ?? null,
+          code: policy.code,
+          name: policy.name,
+          description: policyByCode.get(policy.code)?.description ?? null,
+        })),
+        permissions: access.effectivePermissions,
+        permissionItems: access.effectivePermissions.map((code) => ({
+          uid: permissionByCode.get(code)?.uid ?? null,
+          code,
+          description: permissionByCode.get(code)?.description ?? null,
         })),
       },
     };
