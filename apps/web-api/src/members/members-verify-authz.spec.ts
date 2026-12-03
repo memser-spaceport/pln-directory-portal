@@ -26,7 +26,13 @@ describe('MemberController — isVerified authorization', () => {
     const logger = { info: jest.fn(), error: jest.fn() };
     return {
       membersService,
-      controller: new MemberController(membersService as any, {} as any, logger as any, {} as any),
+      controller: new MemberController(
+        membersService as any,
+        {} as any,
+        logger as any,
+        {} as any,
+        { memberEdited: jest.fn() } as any
+      ),
     };
   }
 

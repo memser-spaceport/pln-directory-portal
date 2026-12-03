@@ -37,7 +37,9 @@ describe('NotificationSettingsController suggested-candidates email routes', () 
     { findMemberFromEmail, checkIfAdminUser } as never,
     {} as never,
     {} as never,
-    preference
+    preference,
+    {} as never,
+    {} as never
   );
   const request = (email: string) => ({ userEmail: email } as never);
 

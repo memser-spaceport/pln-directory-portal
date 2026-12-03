@@ -63,6 +63,7 @@ import {
   UpdateMyEventVisibilitySchema,
   UpdateMyGuestPlansSchema,
 } from 'libs/contracts/src/schema/pl-event-attendance';
+import { ProfileActivityService } from '../activation-emails/profile-activity.service';
 
 /** `@Api` and the zod DTOs don't validate bodies here, so the LAB-3213 routes parse their own (400 before any write). */
 function parseBody<T>(schema: { safeParse: (input: unknown) => any }, body: unknown): T {
@@ -84,7 +85,8 @@ export class PLEventsController {
     private readonly eventLocationService: PLEventLocationsService,
     private readonly eventGuestService: PLEventGuestsService,
     private readonly eventSyncService: PLEventSyncService,
-    private readonly teamService: TeamsService
+    private readonly teamService: TeamsService,
+    private readonly profileActivity: ProfileActivityService
   ) {}
 
   /**
@@ -160,7 +162,7 @@ export class PLEventsController {
     ) {
       throw new ForbiddenException(`Member with email ${userEmail} isn't admin to access past events or future events`);
     }
-    return await this.eventGuestService.createPLEventGuestByLocation(
+    const created = await this.eventGuestService.createPLEventGuestByLocation(
       body,
       member,
       locationUid,
@@ -170,6 +172,9 @@ export class PLEventsController {
       undefined,
       type
     );
+    // LAB-3506: an IRL guest add that carries a team counts as a team update (F1's "events you're going to").
+    await this.profileActivity.teamEdited(body.teamUid, userEmail);
+    return created;
   }
 
   @Api(server.route.modifyPLEventGuestByLocation)
@@ -246,7 +251,9 @@ export class PLEventsController {
         throw new ForbiddenException(`Member is not part of team with uid ${body.teamUid}`);
       }
     }
-    return await this.eventGuestService.updateMyPlansAtLocation(locationUid, member, body);
+    const updated = await this.eventGuestService.updateMyPlansAtLocation(locationUid, member, body);
+    await this.profileActivity.teamEdited(body.teamUid, request['userEmail']);
+    return updated;
   }
 
   @Api(server.route.getPLEventsByLoggedInMember)

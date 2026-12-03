@@ -8,15 +8,10 @@ import type {
 import { LogService } from '../shared/log.service';
 import { PrismaService } from '../shared/prisma.service';
 import { TeamsService } from '../teams/teams.service';
-import {
-  facesFindArgs,
-  GUEST_PERSON_SELECT,
-  hidesEventAttendance,
-  LISTED_GUEST_MEMBER_WHERE,
-  listedGuestsWhereIn,
-} from './pl-event-detail';
+import { facesFindArgs, GUEST_PERSON_SELECT, hidesEventAttendance, listedGuestsWhereIn } from './pl-event-detail';
 import {
   applySummaries,
+  currentTeamMemberRoleWhere,
   AttendanceSummary,
   emptyGroup,
   groupTeamUpcoming,
@@ -29,6 +24,7 @@ import {
   rolesOfGuest,
   TeamMemberGuestRow,
   TeamPastSource,
+  teamUpcomingGuestWhere,
   toDemoDayItems,
   toMemberEventCards,
 } from './profile-events';
@@ -141,7 +137,7 @@ export class ProfileEventsService {
 
   private async teamUpcoming(uid: string, now: Date, query: ProfileEventsQuery, viewer: Viewer) {
     const roles = await this.prisma.teamMemberRole.findMany({
-      where: { teamUid: uid, OR: [{ endDate: null }, { endDate: { gt: now } }] },
+      where: currentTeamMemberRoleWhere(uid, now),
       select: { memberUid: true },
     });
     const memberUids = roles.map((role) => role.memberUid);
@@ -149,13 +145,7 @@ export class ProfileEventsService {
       return emptyGroup<never>(query.limit);
     }
     const rows = await this.prisma.pLEventGuest.findMany({
-      where: {
-        memberUid: { in: memberUids },
-        eventUid: { not: null },
-        showOnProfile: true,
-        member: LISTED_GUEST_MEMBER_WHERE,
-        event: { ...VISIBLE_PL_EVENT_WHERE, endDate: { gt: now } },
-      },
+      where: teamUpcomingGuestWhere(memberUids, now),
       select: { eventUid: true, createdAt: true, ...GUEST_PERSON_SELECT, event: { select: EVENT_CARD_SELECT } },
     });
     if (rows.length > TEAM_ROWS_WARN_AT) {

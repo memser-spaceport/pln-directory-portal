@@ -77,6 +77,20 @@ describe('AwsService.sendHtmlEmail', () => {
     expect(raw).not.toMatch(/^Bcc:/m);
   });
 
+  it('adds extra headers such as List-Unsubscribe to the message (LAB-3506)', async () => {
+    process.env.IS_EMAIL_ENABLED = 'true';
+    const url = `https://api.example.com/v1/activation-emails/stop?token=v1.${'a'.repeat(120)}.${'b'.repeat(43)}`;
+    await new AwsService().sendHtmlEmail({
+      ...args,
+      headers: { 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
+    });
+    // A long header is folded (RFC 5322); unfolding gives the value back unchanged.
+    const raw: string = sendRawEmail.mock.calls[0][0].RawMessage.Data.replace(/\r?\n(?=[ \t])/g, '');
+    const headers = raw.split(/\r?\n\r?\n/)[0].split(/\r?\n/);
+    expect(headers).toContain(`List-Unsubscribe: <${url}>`);
+    expect(headers).toContain('List-Unsubscribe-Post: List-Unsubscribe=One-Click');
+  });
+
   it('rejects when SES fails', async () => {
     process.env.IS_EMAIL_ENABLED = 'true';
     sendRawEmail.mockReturnValue({ promise: () => Promise.reject(new Error('ses down')) });

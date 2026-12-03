@@ -31,6 +31,7 @@ import { PLEventGuestsService } from './pl-event-guests.service';
 import { PLEventLocationsService } from './pl-event-locations.service';
 import { PLEventSyncService } from './pl-event-sync.service';
 import { PLEventsController } from './pl-events.controller';
+import { ProfileActivityService } from '../activation-emails/profile-activity.service';
 import { PLEventsService } from './pl-events.service';
 
 /**
@@ -63,6 +64,10 @@ describe('/v1/irl/events routes (LAB-3213)', () => {
         { provide: PLEventGuestsService, useValue: {} },
         { provide: PLEventSyncService, useValue: {} },
         { provide: TeamsService, useValue: teamService },
+        {
+          provide: ProfileActivityService,
+          useValue: { memberEdited: jest.fn(), teamEdited: jest.fn(), seen: jest.fn() },
+        },
       ],
     })
     class RoutesTestModule {}
