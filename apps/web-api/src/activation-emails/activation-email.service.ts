@@ -253,6 +253,11 @@ export function activationStopUrlForToken(token: string): string {
   return `${webUiBase()}/settings/email/stop?token=${encodeURIComponent(token)}&${ACTIVATION_EMAIL_UTM}`;
 }
 
+/** The footer's Unsubscribe link in a rendered QA preview with no recipient or no token secret: no real token. */
+export function activationPreviewStopUrl(): string {
+  return `${webUiBase()}/settings/email/stop?token=preview&${ACTIVATION_EMAIL_UTM}`;
+}
+
 /** The footer's Unsubscribe link: a signed stop token for that member and the address the email goes to. */
 export function activationStopUrl(memberUid: string, recipientEmail: string | null, now = Date.now()): string {
   return activationStopUrlForToken(issueActivationEmailStopToken(memberUid, recipientEmail, now));
