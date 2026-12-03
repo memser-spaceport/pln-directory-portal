@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   HttpException,
   Injectable,
   NotFoundException,
@@ -68,6 +69,22 @@ type CurationRow = Prisma.PLEventGetPayload<{ select: typeof CURATION_SELECT }>;
 
 type RawQuery = Record<string, unknown> | undefined;
 
+/** Options of a partner push. `allowDuplicate` skips the duplicate check on create. */
+export type PLEventUpsertOptions = { allowDuplicate?: boolean };
+
+/** Two events starting less than this apart, with the same name, are the same event. */
+const DUPLICATE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** The name as the duplicate check compares it: lower case, trimmed, inner whitespace collapsed. */
+export function duplicateNameKey(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/** `allowDuplicate` is on only for the exact text `true`. */
+export function readAllowDuplicate(raw: unknown): boolean {
+  return raw === 'true';
+}
+
 /** 422 with the problems as one line of text (the API's error filter returns `message` only when it is text). */
 function unprocessable(problems: string | Array<{ path: Array<string | number>; message: string }>): never {
   throw new UnprocessableEntityException(typeof problems === 'string' ? problems : eventIssuesMessage(problems));
@@ -132,9 +149,15 @@ export class PLEventCurationService {
   /**
    * Creates the event when the key's team has none with this `externalId`, updates it otherwise, and restores a
    * deleted one. A new and a restored event are `APPROVED`; an update keeps the status. Fields the body leaves out
-   * keep their values on an update.
+   * keep their values on an update. A create answers 409 when LabOS already has the event (see `assertNoDuplicate`),
+   * unless `allowDuplicate` is on.
    */
-  async upsert(teamUid: string, rawExternalId: unknown, rawBody: unknown): Promise<PLEventUpsertResult> {
+  async upsert(
+    teamUid: string,
+    rawExternalId: unknown,
+    rawBody: unknown,
+    options: PLEventUpsertOptions = {}
+  ): Promise<PLEventUpsertResult> {
     const externalId = PLEventExternalIdSchema.safeParse(rawExternalId);
     if (!externalId.success)
       unprocessable([{ path: ['externalId'], message: 'externalId must be 1 to 200 characters' }]);
@@ -149,6 +172,7 @@ export class PLEventCurationService {
 
     return await this.as422(async () => {
       if (!existing) {
+        if (!options.allowDuplicate) await this.assertNoDuplicate(parsed.data.name, parsed.data.startDate);
         const created = await this.eventWriteService.createEvent(parsed.data, actor, { externalId: externalId.data });
         return { ...created, externalId: externalId.data, result: 'created' as const };
       }
@@ -159,12 +183,16 @@ export class PLEventCurationService {
   }
 
   /** The single-event rules for each item, each in its own transaction. One bad item never stops the others. */
-  async upsertBatch(teamUid: string, events: unknown[]): Promise<PLEventBatchItemResult[]> {
+  async upsertBatch(
+    teamUid: string,
+    events: unknown[],
+    options: PLEventUpsertOptions = {}
+  ): Promise<PLEventBatchItemResult[]> {
     const results: PLEventBatchItemResult[] = [];
     for (const item of events) {
       const { externalId, ...body } = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
       try {
-        results.push(await this.upsert(teamUid, externalId, body));
+        results.push(await this.upsert(teamUid, externalId, body, options));
       } catch (error) {
         results.push({
           externalId: typeof externalId === 'string' ? externalId : null,
@@ -191,6 +219,36 @@ export class PLEventCurationService {
     const event = await this.curatable(uid);
     this.eventWriteService.assertCanDelete(event, { kind: 'integration', teamUid });
     await this.eventWriteService.deleteEvent(event);
+  }
+
+  /**
+   * 409 when a live event (not deleted, `PENDING` or `APPROVED`, any source) has the same name and starts less than
+   * 24 hours from `rawStart`. The message names the existing event's uid (the earliest created one), because the
+   * error filter returns only a text `message`.
+   */
+  private async assertNoDuplicate(name: string, rawStart: string): Promise<void> {
+    const start = new Date(rawStart);
+    if (Number.isNaN(start.getTime())) return;
+    // pl-event-visibility: the duplicate check reads live events in every status but draft and rejected.
+    const candidates = await this.prisma.pLEvent.findMany({
+      where: {
+        isDeleted: false,
+        status: { in: [PLEventStatus.PENDING, PLEventStatus.APPROVED] },
+        startDate: {
+          gt: new Date(start.getTime() - DUPLICATE_WINDOW_MS),
+          lt: new Date(start.getTime() + DUPLICATE_WINDOW_MS),
+        },
+      },
+      orderBy: { createdAt: 'asc' },
+      select: { uid: true, name: true },
+    });
+    const key = duplicateNameKey(name);
+    const match = candidates.find((candidate) => duplicateNameKey(candidate.name) === key);
+    if (!match) return;
+    throw new ConflictException(
+      `An event named "${match.name}" already starts within a day of this one: uid ${match.uid}. ` +
+        `Correct it with PATCH /v1/integrations/events/${match.uid}, or send allowDuplicate=true if it is a different event.`
+    );
   }
 
   /** A non-deleted event a curator may act on. A draft does not exist for a curator. */
