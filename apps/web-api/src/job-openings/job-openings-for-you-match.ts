@@ -88,13 +88,35 @@ export function tokenizeJobMatchText(values: Array<string | null | undefined>): 
   return tokens;
 }
 
+/** Do two tokens agree: equal, or one a prefix of the other when both are at least `MIN_PREFIX_LENGTH` long. */
+export function jobTokensMatch(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < MIN_PREFIX_LENGTH) return false;
+  return a.startsWith(b) || b.startsWith(a);
+}
+
 export function hasJobTextMatch(memberTokens: ReadonlySet<string>, jobTokens: ReadonlySet<string>): boolean {
   for (const memberToken of memberTokens) {
     for (const jobToken of jobTokens) {
-      if (memberToken === jobToken) return true;
-      if (Math.min(memberToken.length, jobToken.length) < MIN_PREFIX_LENGTH) continue;
-      if (memberToken.startsWith(jobToken) || jobToken.startsWith(memberToken)) return true;
+      if (jobTokensMatch(memberToken, jobToken)) return true;
     }
   }
   return false;
+}
+
+/**
+ * How many of `wanted` agree with some token of `jobTokens` (same rule as `hasJobTextMatch`). Not used by For You;
+ * J3 (LAB-3505) ranks new roles by it.
+ */
+export function countJobTextMatches(wanted: ReadonlySet<string>, jobTokens: ReadonlySet<string>): number {
+  let count = 0;
+  for (const token of wanted) {
+    for (const jobToken of jobTokens) {
+      if (jobTokensMatch(token, jobToken)) {
+        count += 1;
+        break;
+      }
+    }
+  }
+  return count;
 }

@@ -143,6 +143,8 @@ describe('NewRolesEmailRunner (LAB-3505)', () => {
       })
     );
     expect(sent[0].text('stop')).toContain('Last month you looked at Engineering roles. 2 new ones were posted since.');
+    // "See all new roles" filters on the signal categories of the matched roles.
+    expect(sent[0].text('stop')).toContain('/jobs?roleCategory=Engineering&sort=newest');
     expect(result.mode).toBe('send');
     expect(result.members).toEqual([
       expect.objectContaining({

@@ -9,7 +9,7 @@ export const J3_INACTIVE_DAYS = 30;
 /** Saved roles, marked interest and applications of the last this many days are the J3 signals. */
 export const J3_SIGNAL_DAYS = 90;
 
-/** Role cards in the email: the newest matching roles. */
+/** Role cards in the email: the best-ranked matching roles (title score, then newest). */
 export const J3_MAX_CARDS = 3;
 
 /** A card gets the "New" badge when its role was published at most this many days ago. */
@@ -31,3 +31,25 @@ export const J3_DEFAULT_CRON = '0 9 * * 2';
 
 /** Members read per query in a cron run. */
 export const J3_MEMBER_BATCH = 200;
+
+/**
+ * Job nouns that say what kind of job it is, not what it is about: within one category ("Engineering") almost every
+ * title has one, so "Engineer" against "Engineer" is no evidence that two roles are alike. A J3 signal title scores
+ * with these words only when it has no other word (a member who saved just "Engineer" still gets engineer roles).
+ * Stems, lower case as `tokenizeJobMatchText` returns words: a word is generic when it starts with one ("engineer"
+ * covers "engineers" and "engineering", "manage" covers "manager" and "management"). Seniority words never get here:
+ * the For You stoplist drops them first.
+ */
+export const J3_GENERIC_TITLE_STEMS: readonly string[] = [
+  'engineer',
+  'develop',
+  'manage',
+  'specialist',
+  'associate',
+  'analyst',
+  'director',
+  'coordinator',
+  'consultant',
+  'officer',
+  'representative',
+];

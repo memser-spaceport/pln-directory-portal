@@ -20,6 +20,7 @@ import { isNewRole, j3Email, type J3Role } from './new-roles-email';
 import { J3_INACTIVE_DAYS, J3_MAX_CARDS, J3_MEMBER_BATCH, J3_SIGNAL_DAYS } from './new-roles-email.constants';
 import {
   matchNewRoles,
+  signalCategories,
   newSince,
   topRoleCategories,
   type J3CandidateRole,
@@ -252,7 +253,13 @@ export class NewRolesEmailRunner {
   }
 
   private input(evaluated: Evaluated, notSeenSince: Date, now: Date): ActivationEmailInput {
-    const email = j3Email({ memberName: evaluated.member.name, topics: evaluated.topics, roles: evaluated.roles, now });
+    const email = j3Email({
+      memberName: evaluated.member.name,
+      topics: evaluated.topics,
+      signalCategories: signalCategories(evaluated.signals),
+      roles: evaluated.roles,
+      now,
+    });
     return {
       memberUid: evaluated.member.uid,
       kind: 'new-roles',
