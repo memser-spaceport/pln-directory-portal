@@ -38,7 +38,9 @@ export type J3EmailArgs = {
   memberName: string | null;
   /** At most 2 role categories of the roles the member saved, marked interest in or applied to. */
   topics: string[];
-  /** Every matching new role, newest first: {N} counts them all, the cards show the first 3. */
+  /** Every distinct category of the signal roles: the "See all new roles" filter keeps only these. */
+  signalCategories: string[];
+  /** Every matching new role, best first (`matchNewRoles`): {N} counts them all, the cards show the first 3. */
   roles: J3Role[];
   now: Date;
 };
@@ -48,10 +50,10 @@ export type J3EmailContent = { subject: string; preheader: string; html: string;
 const J3_UTM = `${ACTIVATION_EMAIL_UTM}&${J3_UTM_CAMPAIGN}`;
 
 /** The J3 links, with the J3 UTM parameters. */
-export function j3Links(roles: Array<Pick<J3Role, 'roleCategory'>>) {
+export function j3Links(roles: Array<Pick<J3Role, 'roleCategory'>>, signalCategories: readonly string[]) {
   const base = webUiBase();
   // The board's own multi-value form (`roleCategory=A|B`), as the job-alert digest builds its "View all" link.
-  const categories = boardCategories(roles);
+  const categories = boardCategories(roles, signalCategories);
   const filter = new URLSearchParams();
   if (categories?.length) filter.set('roleCategory', categories.join('|'));
   filter.set('sort', 'newest');
@@ -89,7 +91,7 @@ export function j3Email(args: J3EmailArgs): J3EmailContent {
   const count = args.roles.length;
   if (count === 0) throw new Error('J3 needs at least one role');
   const name = firstName(args.memberName) || 'there';
-  const links = j3Links(args.roles);
+  const links = j3Links(args.roles, args.signalCategories);
   const cards = args.roles.slice(0, J3_MAX_CARDS);
   const one = count === 1;
 

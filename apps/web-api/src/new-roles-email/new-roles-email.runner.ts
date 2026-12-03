@@ -20,6 +20,7 @@ import { isNewRole, j3Email, type J3Role } from './new-roles-email';
 import { J3_INACTIVE_DAYS, J3_MAX_CARDS, J3_MEMBER_BATCH, J3_SIGNAL_DAYS } from './new-roles-email.constants';
 import {
   matchNewRoles,
+  signalCategories,
   newSince,
   topRoleCategories,
   type J3CandidateRole,
@@ -138,11 +139,14 @@ export class NewRolesEmailRunner {
       let cursor: string | undefined;
       do {
         const batch = await this.prisma.member.findMany({
-          where: selectionWhere(notSeenSince, signalSince),
+          // `uid > cursor` rather than a Prisma cursor: a cursor row that left the selection (or the table) between
+          // two batches would make `skip: 1` drop the next member or end the run.
+          where: cursor
+            ? { AND: [selectionWhere(notSeenSince, signalSince), { uid: { gt: cursor } }] }
+            : selectionWhere(notSeenSince, signalSince),
           select: memberSelect(signalSince, now),
           orderBy: { uid: 'asc' },
           take: J3_MEMBER_BATCH,
-          ...(cursor ? { cursor: { uid: cursor }, skip: 1 } : {}),
         });
         await handle(batch);
         cursor = batch.length === J3_MEMBER_BATCH ? batch[batch.length - 1].uid : undefined;
@@ -183,7 +187,10 @@ export class NewRolesEmailRunner {
     const topics = topRoleCategories(signals);
     const lastSeenAt = member.activity?.lastSeenAt ?? null;
 
+    // The last visit: a signal is made on a visit, so it counts as one too (`lastSeenAt` is collected only since
+    // LAB-3506, and a member with a save from last week has not stopped coming back).
     const since = newSince(lastSeenAt, signals);
+    const lastVisit = since ?? lastSeenAt;
     const matched = since
       ? matchNewRoles({
           signals,
@@ -216,7 +223,7 @@ export class NewRolesEmailRunner {
       ? 'not-job-aspirant'
       : member.jobAlerts.length
       ? 'has-job-alert'
-      : lastSeenAt && lastSeenAt.getTime() >= notSeenSince.getTime()
+      : lastVisit && lastVisit.getTime() >= notSeenSince.getTime()
       ? 'seen-recently'
       : !signals.length
       ? 'no-signals'
@@ -246,7 +253,13 @@ export class NewRolesEmailRunner {
   }
 
   private input(evaluated: Evaluated, notSeenSince: Date, now: Date): ActivationEmailInput {
-    const email = j3Email({ memberName: evaluated.member.name, topics: evaluated.topics, roles: evaluated.roles, now });
+    const email = j3Email({
+      memberName: evaluated.member.name,
+      topics: evaluated.topics,
+      signalCategories: signalCategories(evaluated.signals),
+      roles: evaluated.roles,
+      now,
+    });
     return {
       memberUid: evaluated.member.uid,
       kind: 'new-roles',
@@ -295,10 +308,11 @@ export class NewRolesEmailRunner {
 
 /**
  * The cron's members, as far as SQL can tell: live Job Aspirants with an email, not rejected, not seen since
- * `notSeenSince`, without a live job alert, with a signal since `signalSince`. `evaluate` checks the same again.
+ * `notSeenSince` and with no signal since then, without a live job alert, with a signal since `signalSince`. `evaluate` checks the same again.
  */
 export function selectionWhere(notSeenSince: Date, signalSince: Date): Prisma.MemberWhereInput {
   const recent = { some: { createdAt: { gte: signalSince } } };
+  const noneSinceCutoff = { none: { createdAt: { gte: notSeenSince } } };
   return {
     deletedAt: null,
     email: { not: null },
@@ -316,6 +330,8 @@ export function selectionWhere(notSeenSince: Date, signalSince: Date): Prisma.Me
         ],
       },
       { OR: [{ savedJobOpenings: recent }, { jobOpeningInterests: recent }, { jobApplications: recent }] },
+      // A signal is a visit: none since the cut-off either.
+      { savedJobOpenings: noneSinceCutoff, jobOpeningInterests: noneSinceCutoff, jobApplications: noneSinceCutoff },
     ],
   };
 }

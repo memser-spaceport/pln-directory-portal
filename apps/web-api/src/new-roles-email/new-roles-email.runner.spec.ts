@@ -66,10 +66,20 @@ function setup(opts: {
   const prisma = {
     member: {
       findMany: jest.fn(
-        async (query: { where: { uid?: { in: string[] } }; take?: number; cursor?: { uid: string } }) => {
+        async (query: {
+          where: { uid?: { in: string[] }; AND?: Array<{ uid?: { gt: string } }> };
+          take?: number;
+          cursor?: { uid: string };
+          skip?: number;
+        }) => {
           if (query.where.uid) return opts.members.filter((m) => query.where.uid?.in.includes(m.uid));
-          const sorted = [...opts.members].sort((a, b) => a.uid.localeCompare(b.uid));
-          const start = query.cursor ? sorted.findIndex((m) => m.uid === query.cursor?.uid) + 1 : 0;
+          const after = query.where.AND?.find((part) => part.uid)?.uid?.gt;
+          const sorted = [...opts.members]
+            .sort((a, b) => a.uid.localeCompare(b.uid))
+            .filter((m) => after === undefined || m.uid > after);
+          // Prisma cursor paging too, so a regression to it ends instead of looping.
+          const index = query.cursor ? sorted.findIndex((m) => m.uid === query.cursor?.uid) : 0;
+          const start = index < 0 ? sorted.length : index + (query.skip ?? 0);
           return sorted.slice(start, start + (query.take ?? sorted.length));
         }
       ),
@@ -133,6 +143,8 @@ describe('NewRolesEmailRunner (LAB-3505)', () => {
       })
     );
     expect(sent[0].text('stop')).toContain('Last month you looked at Engineering roles. 2 new ones were posted since.');
+    // "See all new roles" filters on the signal categories of the matched roles.
+    expect(sent[0].text('stop')).toContain('/jobs?roleCategory=Engineering&sort=newest');
     expect(result.mode).toBe('send');
     expect(result.members).toEqual([
       expect.objectContaining({
@@ -159,6 +171,25 @@ describe('NewRolesEmailRunner (LAB-3505)', () => {
     });
     await runner.run({}, NOW);
     expect(sent[0].trackProperties).toEqual({ roleCount: 1, shownCount: 1 });
+  });
+
+  it.each([
+    [
+      'no lastSeenAt and saved a role 5 days ago',
+      { activity: null, savedJobOpenings: [{ createdAt: ago(5), jobOpening: fields('s') }] },
+    ],
+    [
+      'an old lastSeenAt and applied 10 days ago',
+      { activity: { lastSeenAt: ago(40) }, jobApplications: [{ createdAt: ago(10), jobOpening: fields('a') }] },
+    ],
+  ])('counts a signal as a visit: no J3 for a member with %s', async (_label, over) => {
+    const { runner, activationEmails } = setup({
+      members: [aspirant('ada', over as Partial<Member>)],
+      roles: [opening('r1', ago(2))],
+    });
+    const result = await runner.run({ memberUids: ['ada'] }, NOW);
+    expect(activationEmails.send).not.toHaveBeenCalled();
+    expect(result.members[0].status).toBe('seen-recently');
   });
 
   it('uses the newest signal when the member has no lastSeenAt', async () => {
@@ -257,9 +288,11 @@ describe('NewRolesEmailRunner (LAB-3505)', () => {
     expect(prisma.member.findMany.mock.calls[0][0]).toEqual(
       expect.objectContaining({ where: selectionWhere(ago(30), ago(90)), take: 200, orderBy: { uid: 'asc' } })
     );
-    expect(prisma.member.findMany.mock.calls[1][0]).toEqual(
-      expect.objectContaining({ cursor: { uid: 'm199' }, skip: 1 })
-    );
+    // `uid > last uid`, not a Prisma cursor with `skip: 1`, which drops a member when the cursor row left the selection.
+    const second = prisma.member.findMany.mock.calls[1][0] as unknown as Record<string, unknown>;
+    expect(second.where).toEqual({ AND: [selectionWhere(ago(30), ago(90)), { uid: { gt: 'm199' } }] });
+    expect(second).not.toHaveProperty('cursor');
+    expect(second).not.toHaveProperty('skip');
     expect(jobOpeningsQuery.findNewMatchesSince).toHaveBeenCalledTimes(1);
     expect(sent).toHaveLength(201);
     expect(new Set(sent.map((input) => input.memberUid)).size).toBe(201);
@@ -297,6 +330,11 @@ describe('NewRolesEmailRunner (LAB-3505)', () => {
             { activity: { is: { lastSeenAt: null } } },
             { activity: { is: { lastSeenAt: { lt: ago(30) } } } },
           ],
+        },
+        {
+          savedJobOpenings: { none: { createdAt: { gte: ago(30) } } },
+          jobOpeningInterests: { none: { createdAt: { gte: ago(30) } } },
+          jobApplications: { none: { createdAt: { gte: ago(30) } } },
         },
         {
           OR: [

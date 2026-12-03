@@ -1,7 +1,10 @@
+import * as forYouMatch from '../job-openings/job-openings-for-you-match';
 import {
   boardCategories,
   matchNewRoles,
   newSince,
+  signalCategories,
+  signalTitleTokens,
   topRoleCategories,
   type J3CandidateRole,
   type J3Signal,
@@ -58,20 +61,89 @@ describe('J3 matching (LAB-3505)', () => {
   });
 
   describe('matchNewRoles', () => {
-    it('keeps roles that share a word with a signal role, newest first', () => {
-      const candidates = [
-        role('older', day(3), { roleTitle: 'Backend Engineer', roleCategory: 'Engineering' }),
-        role('newer', day(6), { roleTitle: 'Rust Developer', roleCategory: null }),
-        role('design', day(7), { roleTitle: 'Product Designer', roleCategory: 'Design' }),
+    it('keeps only roles in a signal category: a GTM/Marketing signal never matches an engineering role', () => {
+      const signals = [
+        signal('seen', day(1), { roleTitle: 'Growth Marketing Manager', roleCategory: 'GTM/Marketing' }),
       ];
-      expect(match(candidates)).toEqual(['newer', 'older']);
+      const candidates = [
+        role('eng', day(9), {
+          roleTitle: 'Senior Software Engineer - Go & Rust, Blockchain Infrastructure',
+          roleCategory: 'Engineering',
+        }),
+        // Shares "marketing" with the signal title, but is not in a signal category.
+        role('eng-marketing', day(8), { roleTitle: 'Marketing Engineer', roleCategory: 'Engineering' }),
+        role('no-category', day(7), { roleTitle: 'Growth Marketer', roleCategory: null }),
+        role('gtm', day(3), { roleTitle: 'Product Marketing Lead', roleCategory: 'GTM/Marketing' }),
+      ];
+      expect(match(candidates, { signals })).toEqual(['gtm']);
     });
 
-    it('matches on the signal department too, by word prefix', () => {
-      const signals = [signal('seen', day(1), { roleTitle: 'Analyst', roleCategory: null, department: 'Marketing' })];
-      expect(match([role('m', day(4), { roleTitle: 'Marketing Manager', roleCategory: null })], { signals })).toEqual([
-        'm',
-      ]);
+    it('compares categories trimmed and case-blind', () => {
+      const signals = [signal('seen', day(1), { roleCategory: ' engineering ' })];
+      expect(match([role('r', day(3), { roleCategory: 'Engineering' })], { signals })).toEqual(['r']);
+    });
+
+    it('needs a shared title word within the category: no "Staff Scientist" for a "Product Engineer"', () => {
+      const signals = [
+        signal('eng', day(1), { roleTitle: 'Product Engineer', roleCategory: 'Engineering' }),
+        signal('design', day(1), { roleTitle: 'Product Designer', roleCategory: 'Design' }),
+      ];
+      const candidates = [
+        role('scientist', day(9), { roleTitle: 'Staff Scientist, Modeling Applications', roleCategory: 'Engineering' }),
+        // Shares only the generic "engineer" with "Product Engineer", which has a specific word.
+        role('backend', day(8), { roleTitle: 'Backend Engineer', roleCategory: 'Engineering' }),
+        // Shares "product", but Product is not a signal category.
+        role('pm', day(7), { roleTitle: 'Senior Product Manager', roleCategory: 'Product' }),
+        role('product-eng', day(3), { roleTitle: 'Product Engineering Lead', roleCategory: 'Engineering' }),
+        role('ux', day(2), { roleTitle: 'UX Designer', roleCategory: 'Design' }),
+      ];
+      expect(match(candidates, { signals })).toEqual(['product-eng', 'ux']);
+    });
+
+    it('ranks more shared title words above a newer weaker match, then newest, then uid', () => {
+      const signals = [signal('seen', day(1), { roleTitle: 'Rust Protocol Engineer' })];
+      const candidates = [
+        role('weak-new', day(9), { roleTitle: 'Rust Engineer' }),
+        role('strong-old', day(3), { roleTitle: 'Protocol Engineer (Rust)' }),
+        role('weak-old', day(5), { roleTitle: 'Protocol Researcher' }),
+        role('b-tie', day(6), { roleTitle: 'Rust Developer' }),
+        role('a-tie', day(6), { roleTitle: 'Rust Developer' }),
+      ];
+      expect(match(candidates, { signals })).toEqual(['strong-old', 'weak-new', 'a-tie', 'b-tie', 'weak-old']);
+    });
+
+    it('counts generic job nouns only for a signal title that has no other word', () => {
+      const generic = [signal('seen', day(1), { roleTitle: 'Engineer' })];
+      const specific = [signal('seen', day(1), { roleTitle: 'Software Engineer' })];
+      const candidates = [
+        role('backend', day(5), { roleTitle: 'Backend Engineer' }),
+        role('eng-manager', day(4), { roleTitle: 'Engineering Manager' }),
+        role('software', day(3), { roleTitle: 'Software Developer' }),
+        role('designer', day(2), { roleTitle: 'Designer' }),
+      ];
+      expect(match(candidates, { signals: generic })).toEqual(['backend', 'eng-manager']);
+      expect(match(candidates, { signals: specific })).toEqual(['software']);
+    });
+
+    it('scores on titles only: category, department and seniority words do not count', () => {
+      const signals = [
+        signal('seen', day(1), { roleTitle: 'Rust Engineer', department: 'Protocol', seniority: 'Senior' }),
+      ];
+      const candidates = [
+        role('dept', day(4), { roleTitle: 'Solidity Developer', department: 'Rust Team', seniority: 'Senior' }),
+        role('category-word', day(3), { roleTitle: 'Engineering Program Lead', department: 'Protocol' }),
+      ];
+      expect(match(candidates, { signals })).toEqual([]);
+    });
+
+    it('skips the category gate when no signal role has a category', () => {
+      const signals = [signal('seen', day(1), { roleCategory: null })];
+      const candidates = [
+        role('infra', day(4), { roleCategory: 'Protocol/Infra' }),
+        role('none', day(3), { roleCategory: null }),
+        role('other-title', day(5), { roleTitle: 'Go Engineer', roleCategory: 'Engineering' }),
+      ];
+      expect(match(candidates, { signals })).toEqual(['infra', 'none']);
     });
 
     it('drops roles published at or before `since` and roles never published', () => {
@@ -95,9 +167,46 @@ describe('J3 matching (LAB-3505)', () => {
       expect(match([role('orphan', day(3), { teamUid: null, team: null })])).toEqual([]);
     });
 
+    it('works out each candidate’s words once, however many members it is matched against', () => {
+      const candidates = [role('a', day(3)), role('b', day(4))];
+      const spy = jest.spyOn(forYouMatch, 'tokenizeJobMatchText');
+      try {
+        expect(match(candidates)).toEqual(['b', 'a']);
+        expect(match(candidates)).toEqual(['b', 'a']);
+        // 1 signal title per match × 2 + 2 candidates, not 2 × (1 + 2).
+        expect(spy).toHaveBeenCalledTimes(4);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it('matches nothing when the signal roles carry only non-discriminating words', () => {
       const signals = [signal('seen', day(1), { roleTitle: 'Senior Lead', roleCategory: null })];
       expect(match([role('any', day(3), { roleTitle: 'Senior Lead Engineer' })], { signals })).toEqual([]);
+    });
+  });
+
+  describe('signalTitleTokens', () => {
+    it('drops generic job nouns from a title that has another word, keeps them in a title that has none', () => {
+      const signals = [
+        signal('a', day(1), { roleTitle: 'Senior Engineering Manager, Payments' }),
+        signal('b', day(1), { roleTitle: 'Developer' }),
+        signal('c', day(1), { roleTitle: 'Product Analysts' }),
+      ];
+      expect([...signalTitleTokens(signals)].sort()).toEqual(['developer', 'payments', 'product']);
+    });
+  });
+
+  describe('signalCategories', () => {
+    it('lists each signal category once, trimmed, ignoring empty ones', () => {
+      const signals = [
+        signal('a', day(1), { roleCategory: 'Engineering ' }),
+        signal('b', day(1), { roleCategory: 'engineering' }),
+        signal('c', day(1), { roleCategory: 'Design' }),
+        signal('d', day(1), { roleCategory: ' ' }),
+        signal('e', day(1), { roleCategory: null }),
+      ];
+      expect(signalCategories(signals)).toEqual(['Engineering', 'Design']);
     });
   });
 
@@ -124,14 +233,26 @@ describe('J3 matching (LAB-3505)', () => {
   });
 
   describe('boardCategories', () => {
-    it('lists every category of the matched roles, most roles first', () => {
+    it('lists the matched roles’ categories that are signal categories, most roles first', () => {
       expect(
-        boardCategories([{ roleCategory: 'Design' }, { roleCategory: 'Engineering' }, { roleCategory: 'Engineering' }])
+        boardCategories(
+          [
+            { roleCategory: 'Design' },
+            { roleCategory: 'Engineering' },
+            { roleCategory: 'Engineering' },
+            { roleCategory: 'ML/AI' },
+          ],
+          ['engineering', 'Design', 'GTM/Marketing']
+        )
       ).toEqual(['Engineering', 'Design']);
     });
 
     it('is null when a matched role has no category, so the board link is not filtered', () => {
-      expect(boardCategories([{ roleCategory: 'Engineering' }, { roleCategory: null }])).toBeNull();
+      expect(boardCategories([{ roleCategory: 'Engineering' }, { roleCategory: null }], ['Engineering'])).toBeNull();
+    });
+
+    it('is empty when no signal role has a category', () => {
+      expect(boardCategories([{ roleCategory: 'Engineering' }], [])).toEqual([]);
     });
   });
 });

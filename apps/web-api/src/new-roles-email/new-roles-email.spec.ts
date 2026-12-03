@@ -17,6 +17,7 @@ const role = (uid: string, over: Partial<J3Role> = {}): J3Role => ({
 const args = (over: Partial<J3EmailArgs> = {}): J3EmailArgs => ({
   memberName: 'Ada Lovelace',
   topics: ['Engineering', 'Design'],
+  signalCategories: ['Engineering', 'Design', 'Operations'],
   roles: [role('r1'), role('r2', { roleCategory: 'Design' })],
   now: NOW,
   ...over,
@@ -143,6 +144,17 @@ describe('J3 email (LAB-3505)', () => {
   it('filters "See all new roles" by the categories of all matched roles, not only the shown ones', () => {
     const roles = [role('r1'), role('r2'), role('r3'), role('r4', { roleCategory: 'Operations' })];
     expect(j3Email(args({ roles })).text).toContain('jobs?roleCategory=Engineering%7COperations&sort=newest');
+  });
+
+  it('keeps only the signal categories in the "See all new roles" filter', () => {
+    const roles = [role('r1'), role('r2', { roleCategory: 'Design' }), role('r3', { roleCategory: 'Protocol/Infra' })];
+    const email = j3Email(args({ roles, signalCategories: ['Engineering', 'Design'] }));
+    expect(email.text).toContain('jobs?roleCategory=Design%7CEngineering&sort=newest');
+  });
+
+  it('does not filter the board when no signal role has a category', () => {
+    const email = j3Email(args({ signalCategories: [] }));
+    expect(email.text).toContain(`See all new roles: https://ui.example.com/jobs?sort=newest&${TEXT_UTM}`);
   });
 
   it('does not filter the board when a matched role has no category', () => {
