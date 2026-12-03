@@ -86,6 +86,7 @@ import { FeedModule } from './feed/feed.module';
 import { FollowsModule } from './follows/follows.module';
 import { MemberSignalsModule } from './member-signals/member-signals.module';
 import { MemberInterestProfileModule } from './member-interest-profile/member-interest-profile.module';
+import { TeamClosureReviewModule } from './team-closure-review/team-closure-review.module';
 import { InvestorOutreachModule } from './investor-outreach/investor-outreach.module';
 import { PathfinderModule } from './pathfinder/pathfinder.module';
 import { MasterProfileModule } from './master-profile/master-profile.module';
@@ -207,6 +208,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     FollowsModule,
     MemberSignalsModule,
     MemberInterestProfileModule,
+    TeamClosureReviewModule,
     InvestorOutreachModule,
     PathfinderModule,
     MasterProfileModule,

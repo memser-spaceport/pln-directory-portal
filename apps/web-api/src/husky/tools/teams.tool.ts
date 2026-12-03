@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, TeamStatus } from '@prisma/client';
 import { LogService } from '../../shared/log.service';
 import { PrismaService } from '../../shared/prisma.service';
 import { tool, CoreTool } from 'ai';
@@ -37,7 +37,8 @@ export class TeamsTool {
   }) {
     this.logger.info(`Getting teams for args: ${JSON.stringify(args)}`);
 
-    const where: Prisma.TeamWhereInput = {};
+    // Deleted or closed teams (INACTIVE) stay out of AI Search for every caller.
+    const where: Prisma.TeamWhereInput = { status: { not: TeamStatus.INACTIVE } };
 
     if (args.search) {
       where.OR = [

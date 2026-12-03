@@ -125,6 +125,9 @@ model Team {
 
   /// Read-only Affinity CRM sidecar (task 02). Optional 1:1 when linked.
   affinityCompany AffinityCompany?
+
+  /// Closure review candidates flagged from Affinity evidence (LAB-3393).
+  closureCandidates TeamClosureCandidate[]
 }
 
 enum AskStatus {
@@ -5283,6 +5286,43 @@ model TeamActivity {
   team             Team      @relation(fields: [teamUid], references: [uid], onDelete: Cascade)
   /// Set when a signed-in member edits the team through the app; never by jobs, MCP or the back office.
   profileUpdatedAt DateTime?
+}
+
+// ---------------------------------------------------------------------------
+// Team closure review (LAB-3393): teams that may have closed, flagged from
+// Affinity evidence. A flag never changes Team.status; an admin confirms or dismisses.
+// ---------------------------------------------------------------------------
+
+enum TeamClosureCandidateState {
+  OPEN
+  CONFIRMED
+  DISMISSED
+}
+
+model TeamClosureCandidate {
+  id                 Int                       @id @default(autoincrement())
+  uid                String                    @unique @default(cuid())
+  teamUid            String
+  team               Team                      @relation(fields: [teamUid], references: [uid], onDelete: Cascade)
+  /// AffinityCompany.uid the evidence was read from (no FK: the snapshot outlives the sidecar row).
+  affinityCompanyUid String?
+  state              TeamClosureCandidateState @default(OPEN)
+  /// Matched rules, e.g. [{ type: 'keyword', field: 'dealStatus', value: 'Dead', keyword: 'dead' }].
+  signals            Json
+  /// Snapshot of the Affinity fields read when the team was flagged.
+  evidence           Json
+  /// sha256 of the normalized matched signals; a dismissed team is flagged again only when this changes.
+  evidenceHash       String                    @db.VarChar(64)
+  detectedAt         DateTime                  @default(now())
+  reviewedAt         DateTime?
+  reviewedByEmail    String?
+  /// Optional admin note on review (max 500 chars).
+  reviewNote         String?                   @db.VarChar(500)
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+
+  @@index([state])
+  @@index([teamUid])
 }
 
 /// One row per member, team and UTC day the member opened the team's profile
