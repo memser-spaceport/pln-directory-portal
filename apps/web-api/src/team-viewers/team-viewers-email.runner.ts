@@ -3,18 +3,14 @@ import { Prisma } from '@prisma/client';
 import type { TeamViewersEmailRunResponse } from 'libs/contracts/src/schema/team-viewers';
 import {
   ActivationEmailService,
+  activationPreviewStopUrl,
   activationStopUrl,
   renderActivationEmail,
   type ActivationEmailInput,
   type ActivationEmailResult,
 } from '../activation-emails/activation-email.service';
-import {
-  ACTIVATION_EMAIL_UTM,
-  DAY_MS,
-  isActivationEmailDryRun,
-} from '../activation-emails/activation-emails.constants';
+import { DAY_MS, isActivationEmailDryRun } from '../activation-emails/activation-emails.constants';
 import { hasActivationEmailTokenSecret } from '../activation-emails/activation-email-token.util';
-import { webUiBase } from '../job-openings/job-openings-url';
 import { PrismaService } from '../shared/prisma.service';
 import { AwsService } from '../utils/aws/aws.service';
 import { f1Email } from './team-viewers-email';
@@ -277,7 +273,7 @@ export class TeamViewersEmailRunner {
    * token secret the link carries the placeholder `preview`.
    */
   private async renderStopUrl(lead: Lead | undefined, now: Date): Promise<string> {
-    if (!lead?.memberUid || !hasActivationEmailTokenSecret()) return previewStopUrl();
+    if (!lead?.memberUid || !hasActivationEmailTokenSecret()) return activationPreviewStopUrl();
     const member = await this.prisma.member.findUnique({ where: { uid: lead.memberUid }, select: { email: true } });
     return activationStopUrl(lead.memberUid, member?.email ?? null, now.getTime());
   }
@@ -286,9 +282,4 @@ export class TeamViewersEmailRunner {
     if (isActivationEmailDryRun(process.env.ACTIVATION_EMAIL_DRY_RUN)) return 'dry-run';
     return this.awsService.isEmailServiceEnabled() ? 'send' : 'preview';
   }
-}
-
-/** The footer's Unsubscribe link in a rendered preview with no lead or no token secret: no real token. */
-function previewStopUrl(): string {
-  return `${webUiBase()}/settings/email/stop?token=preview&${ACTIVATION_EMAIL_UTM}`;
 }
