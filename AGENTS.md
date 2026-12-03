@@ -17,6 +17,7 @@
 
 - `apps/web-api`: NestJS API service
 - `apps/web-api/src`: domain modules (`members`, `teams`, `projects`, `deals`, etc.), controllers, services, guards, interceptors
+- `apps/web-api/src/job-openings`: The crawler ingest writes pay and equity only for crawler-owned rows. See `openspec/specs/job-openings-ingest/spec.md`.
 - `apps/web-api/src/app.module.ts`: central Nest module composition and global middleware/interceptor/filter wiring
 - `apps/web-api/prisma`: Prisma schema (`schema.prisma`), migrations, seeds, fixtures
 - `apps/web-api/src/team-viewers`: F1 "Who viewed your team" (LAB-3504): the viewers API for team leads and admins, the F1 email, its cron and its service route.
