@@ -25,6 +25,7 @@ jest.mock('../integration-keys/integration-keys.service', () => ({ IntegrationKe
 
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   HttpException,
   NotFoundException,
@@ -35,7 +36,7 @@ import { INTEGRATION_SCOPES_KEY } from '../decorators/require-integration-scopes
 import { IntegrationKeyGuard } from '../guards/integration-key.guard';
 import { InMemoryPrisma, InMemoryTables } from './fixtures/in-memory-prisma';
 import { PLEventCurationController } from './pl-event-curation.controller';
-import { PLEventCurationService } from './pl-event-curation.service';
+import { PLEventCurationService, readAllowDuplicate } from './pl-event-curation.service';
 import { eventListWhere } from './pl-event-list';
 import { PLEventWriteService } from './pl-event-write.service';
 
@@ -107,7 +108,7 @@ describe('reading events in every status', () => {
     const { curation, memberSubmits } = setup();
     const a = await memberSubmits();
     const b = await memberSubmits({ name: 'Second Meetup' });
-    for (let i = 0; i < 5; i += 1) await curation.upsert(TEAM, `approved-${i}`, EVENT);
+    for (let i = 0; i < 5; i += 1) await curation.upsert(TEAM, `approved-${i}`, { ...EVENT, name: `ETHDenver ${i}` });
 
     const page = await curation.list(TEAM, { status: 'PENDING' });
     expect(PLEventCurationListSchema.safeParse(page).success).toBe(true);
@@ -128,7 +129,7 @@ describe('reading events in every status', () => {
       logoUid: 'img-1',
       locationUrl: 'https://maps.example.org/x',
     });
-    const theirs = await curation.upsert(OTHER_TEAM, 'evt-1', EVENT);
+    const theirs = await curation.upsert(OTHER_TEAM, 'evt-1', { ...EVENT, name: 'Their Event' });
 
     const { items } = await curation.list(TEAM, {});
     const item = items.find((row) => row.uid === mine.uid)!;
@@ -165,7 +166,7 @@ describe('reading events in every status', () => {
         { draft: true }
       )
     ).uid;
-    const deleted = (await curation.upsert(TEAM, 'evt-2', EVENT)).uid;
+    const deleted = (await curation.upsert(TEAM, 'evt-2', { ...EVENT, name: 'Deleted Event' })).uid;
     await curation.delete(TEAM, deleted);
 
     const all = (await curation.list(TEAM, {})).items.map((item) => item.uid).sort();
@@ -181,7 +182,7 @@ describe('reading events in every status', () => {
   it('returns only what changed since a time', async () => {
     const { curation, db } = setup();
     const older = (await curation.upsert(TEAM, 'old', EVENT)).uid;
-    const newer = (await curation.upsert(TEAM, 'new', EVENT)).uid;
+    const newer = (await curation.upsert(TEAM, 'new', { ...EVENT, name: 'Newer Event' })).uid;
     db.all('pLEvent').find((row) => row.uid === older)!.updatedAt = new Date('2026-01-01T00:00:00Z');
     db.all('pLEvent').find((row) => row.uid === newer)!.updatedAt = new Date('2026-06-01T00:00:00Z');
 
@@ -312,7 +313,7 @@ describe('publishing by external id', () => {
   it('keeps two teams with the same external id apart', async () => {
     const { curation, db } = setup();
     const a = await curation.upsert(TEAM, 'evt-1', EVENT);
-    const b = await curation.upsert(OTHER_TEAM, 'evt-1', EVENT);
+    const b = await curation.upsert(OTHER_TEAM, 'evt-1', { ...EVENT, name: 'Their Event' });
     expect(b.result).toBe('created');
     expect(b.uid).not.toBe(a.uid);
     expect(db.all('pLEvent')).toHaveLength(2);
@@ -400,6 +401,133 @@ describe('publishing by external id', () => {
   });
 });
 
+/** LAB-3533: a partner create never copies an event LabOS already has. */
+describe('no duplicate on create', () => {
+  const SYNCED = {
+    uid: 'ev-synced',
+    name: 'Proof of Talk',
+    slugURL: 'proof-of-talk',
+    startDate: new Date('2026-12-02T20:00:00.000Z'),
+    endDate: new Date('2026-12-03T20:00:00.000Z'),
+    status: 'APPROVED',
+    isDeleted: false,
+    externalId: '3oaNj7SFIiV9',
+    sourceTeamUid: null,
+    createdAt: new Date('2026-08-28T19:19:40.000Z'),
+    updatedAt: new Date('2026-08-28T19:19:40.000Z'),
+  };
+  const PUSH = { name: 'Proof of Talk', startDate: '2026-12-02T20:00:00Z', format: 'VIRTUAL' };
+  const conflict = async (run: Promise<unknown>) => {
+    try {
+      await run;
+    } catch (error) {
+      return error;
+    }
+    throw new Error('expected a 409');
+  };
+
+  it('answers 409 naming the existing uid and creates nothing', async () => {
+    const { curation, db } = setup({ pLEvent: [SYNCED] });
+    const error = (await conflict(curation.upsert(TEAM, 'form-proof-of-talk-1', PUSH))) as HttpException;
+    expect(error).toBeInstanceOf(ConflictException);
+    expect(error.getStatus()).toBe(409);
+    expect(error.message).toContain('uid ev-synced');
+    expect(error.message).toContain('PATCH /v1/integrations/events/ev-synced');
+    expect(error.message).toContain('allowDuplicate=true');
+    expect(db.all('pLEvent')).toHaveLength(1);
+  });
+
+  it('ignores case and spaces in the name and a time zone in the start', async () => {
+    const { curation } = setup({ pLEvent: [SYNCED] });
+    const error = await conflict(
+      curation.upsert(TEAM, 'form-proof-of-talk-1', {
+        ...PUSH,
+        name: '  proof   of TALK ',
+        startDate: '2026-12-03T05:00:00+04:00',
+      })
+    );
+    expect(error).toBeInstanceOf(ConflictException);
+  });
+
+  it('creates the same name on another day, and a longer name on the same day', async () => {
+    const { curation } = setup({ pLEvent: [SYNCED] });
+    expect((await curation.upsert(TEAM, 'june', { ...PUSH, startDate: '2026-06-01T22:00:00Z' })).result).toBe(
+      'created'
+    );
+    expect((await curation.upsert(TEAM, 'next-day', { ...PUSH, startDate: '2026-12-03T20:00:00Z' })).result).toBe(
+      'created'
+    );
+    expect((await curation.upsert(TEAM, 'ad', { ...PUSH, name: 'Proof of Talk Abu Dhabi' })).result).toBe('created');
+  });
+
+  it('a deleted or rejected event does not block', async () => {
+    for (const row of [
+      { ...SYNCED, isDeleted: true },
+      { ...SYNCED, status: 'REJECTED' },
+    ]) {
+      const { curation } = setup({ pLEvent: [row] });
+      expect((await curation.upsert(TEAM, 'form-proof-of-talk-1', PUSH)).result).toBe('created');
+    }
+  });
+
+  it("a pending member submission and the team's own event block", async () => {
+    const { curation, memberSubmits } = setup();
+    const pending = await memberSubmits({
+      name: 'Proof of Talk',
+      startDate: '2026-12-02T20:00:00Z',
+      endDate: '2026-12-02T22:00:00Z',
+    });
+    expect(((await conflict(curation.upsert(TEAM, 'evt-1', PUSH))) as Error).message).toContain(`uid ${pending}`);
+
+    const other = setup();
+    const own = await other.curation.upsert(TEAM, 'evt-1', PUSH);
+    expect(((await conflict(other.curation.upsert(TEAM, 'evt-2', PUSH))) as Error).message).toContain(`uid ${own.uid}`);
+  });
+
+  it("never checks an update or a restore of the team's own event", async () => {
+    const { curation, memberSubmits } = setup();
+    const { uid } = await curation.upsert(TEAM, 'evt-1', PUSH);
+    await memberSubmits({ name: 'Proof of Talk', startDate: '2026-12-02T20:00:00Z', endDate: '2026-12-02T22:00:00Z' });
+
+    expect(await curation.upsert(TEAM, 'evt-1', { ...PUSH, description: 'New text' })).toMatchObject({
+      uid,
+      result: 'updated',
+    });
+    await curation.delete(TEAM, uid);
+    expect(await curation.upsert(TEAM, 'evt-1', PUSH)).toMatchObject({ uid, result: 'updated' });
+  });
+
+  it('allowDuplicate creates a different event with the same name', async () => {
+    const { curation, db } = setup({ pLEvent: [SYNCED] });
+    const created = await curation.upsert(TEAM, 'evt-1', PUSH, { allowDuplicate: true });
+    expect(created.result).toBe('created');
+    expect(db.all('pLEvent')).toHaveLength(2);
+  });
+
+  it('a batch reports the duplicate as an error and stores the rest', async () => {
+    const { curation, db } = setup({ pLEvent: [SYNCED] });
+    const results = await curation.upsertBatch(TEAM, [
+      { externalId: 'a', ...PUSH },
+      { externalId: 'b', ...PUSH, name: 'Neuro Ball NYC', startDate: '2026-12-13T20:00:00Z' },
+    ]);
+    expect(results).toEqual([
+      { externalId: 'a', result: 'error', error: expect.stringContaining('uid ev-synced') },
+      { uid: expect.any(String), externalId: 'b', result: 'created', status: 'APPROVED' },
+    ]);
+    expect(db.all('pLEvent')).toHaveLength(2);
+
+    const forced = await curation.upsertBatch(TEAM, [{ externalId: 'a', ...PUSH }], { allowDuplicate: true });
+    expect(forced[0]).toMatchObject({ result: 'created' });
+  });
+
+  it('reads allowDuplicate only as the exact text "true"', () => {
+    expect(readAllowDuplicate('true')).toBe(true);
+    for (const raw of [undefined, '', '1', 'TRUE', 'yes', ['true']]) {
+      expect(readAllowDuplicate(raw)).toBe(false);
+    }
+  });
+});
+
 describe('correcting any event, deleting its own', () => {
   it("patches a member's pending submission and keeps its status and submitter", async () => {
     const { curation, memberSubmits, event } = setup();
@@ -428,7 +556,7 @@ describe('correcting any event, deleting its own', () => {
   it("refuses to delete a member's event and another team's event, and deletes its own", async () => {
     const { curation, memberSubmits, event, listed } = setup();
     const members = await memberSubmits();
-    const theirs = (await curation.upsert(OTHER_TEAM, 'evt-1', EVENT)).uid;
+    const theirs = (await curation.upsert(OTHER_TEAM, 'evt-1', { ...EVENT, name: 'Their Event' })).uid;
     const own = (await curation.upsert(TEAM, 'evt-1', EVENT)).uid;
 
     await expect(curation.delete(TEAM, members)).rejects.toBeInstanceOf(ForbiddenException);
@@ -510,6 +638,18 @@ describe('the curation controller', () => {
       (await api.batch({ events: Array.from({ length: 100 }, (_, i) => ({ externalId: `e${i}`, ...EVENT })) }, req))
         .results
     ).toHaveLength(100);
+  });
+
+  it('passes allowDuplicate from the query to a single push and a batch', async () => {
+    const { api } = controller();
+    await api.upsert('evt-1', EVENT, req);
+    expect(await status(api.upsert('evt-2', EVENT, req))).toBe(409);
+    expect(await status(api.upsert('evt-2', EVENT, req, '1'))).toBe(409);
+    expect((await api.upsert('evt-2', EVENT, req, 'true')).result).toBe('created');
+    expect((await api.batch({ events: [{ externalId: 'evt-3', ...EVENT }] }, req)).results[0].result).toBe('error');
+    expect((await api.batch({ events: [{ externalId: 'evt-3', ...EVENT }] }, req, 'true')).results[0].result).toBe(
+      'created'
+    );
   });
 
   it('a decision answers the event as the curator reads it', async () => {

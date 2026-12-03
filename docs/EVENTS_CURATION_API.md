@@ -35,7 +35,8 @@ Check a key: `GET /v1/integrations/me` returns `{ uid, name, teamUid, teamName, 
 | `POST /v1/integrations/events/images`                    | `events:write` | Upload an event image                      |
 
 Status codes: 200 success; 401 bad key; 403 missing scope, or delete of an event that is not yours; 404 unknown or
-deleted event; 422 invalid body; 400 invalid query value or file type.
+deleted event; 409 the event you create is already in LabOS (see "Don't create an event LabOS already has"); 422
+invalid body; 400 invalid query value or file type.
 
 The examples use these shell variables:
 
@@ -191,6 +192,37 @@ curl -X PUT "$API/v1/integrations/events/by-external-id/evt-1" \
 - Your ids are your own: another team's events with the same id are separate events.
 - Keep the returned `uid`. You need it for a decision, a correction or a delete.
 
+### Don't create an event LabOS already has
+
+LabOS may already have the event: from a member's submission, from another app, or from before LabOS ran events.
+A call that would **create** an event answers **409** and stores nothing when a LabOS event matches it:
+
+- same name, ignoring upper/lower case and extra spaces, and
+- a start less than 24 hours apart, and
+- the event is not deleted, and is approved or waiting for review (`APPROVED` or `PENDING`).
+
+The message names the existing event:
+
+```json
+{
+  "statusCode": 409,
+  "message": "An event named \"Proof of Talk\" already starts within a day of this one: uid cmabc123. Correct it with PATCH /v1/integrations/events/cmabc123, or send allowDuplicate=true if it is a different event."
+}
+```
+
+Then correct the existing event with `PATCH /v1/integrations/events/cmabc123` (see "Correct any event"). If it
+really is a different event with the same name, for example two community calls on one day, send the call again
+with `?allowDuplicate=true`:
+
+```bash
+curl -X PUT "$API/v1/integrations/events/by-external-id/evt-5?allowDuplicate=true" \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{ "name": "Community Call", "startDate": "2026-12-10T22:00:00Z", "format": "VIRTUAL" }'
+```
+
+Only a create is checked. An update of your own event (an id you already sent), or bringing back an event you
+deleted, is never refused.
+
 ### Event fields
 
 Only `name`, `startDate` and `format` are required.
@@ -252,6 +284,10 @@ The answer has one result for each event, in the same order. One invalid event d
 ```
 
 More than 100 events, or no events, answers 422 and stores nothing.
+
+An event that LabOS already has (see "Don't create an event LabOS already has") gets `"result": "error"`, with the
+409 message as `error`. The other events are stored. `POST /v1/integrations/events/batch?allowDuplicate=true` turns
+the check off for every event in the call.
 
 ## Correct any event
 
