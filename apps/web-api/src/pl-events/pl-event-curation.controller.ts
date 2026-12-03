@@ -25,7 +25,7 @@ import { RequireIntegrationScopes } from '../decorators/require-integration-scop
 import { IntegrationKeyGuard } from '../guards/integration-key.guard';
 import { ImagesService } from '../images/images.service';
 import type { IntegrationKeyRequestContext } from '../integration-keys/integration-keys.service';
-import { PLEventCurationService } from './pl-event-curation.service';
+import { PLEventCurationService, readAllowDuplicate } from './pl-event-curation.service';
 
 type IntegrationRequest = { integrationKey: IntegrationKeyRequestContext };
 
@@ -51,16 +51,23 @@ export class PLEventCurationController {
     return await this.curation.list(req.integrationKey.teamUid, query);
   }
 
-  /** Publish up to 100 events by the app's own ids. One result per event, in order. */
+  /**
+   * Publish up to 100 events by the app's own ids. One result per event, in order. `allowDuplicate=true` skips the
+   * duplicate check for every event in the call.
+   */
   @Post('batch')
   @HttpCode(200)
   @RequireIntegrationScopes('events:write')
-  async batch(@Body() body: unknown, @Req() req: IntegrationRequest) {
+  async batch(@Body() body: unknown, @Req() req: IntegrationRequest, @Query('allowDuplicate') allowDuplicate?: string) {
     const parsed = PLEventBatchBodySchema.safeParse(body ?? {});
     if (!parsed.success) {
       throw new UnprocessableEntityException(eventIssuesMessage(parsed.error.issues));
     }
-    return { results: await this.curation.upsertBatch(req.integrationKey.teamUid, parsed.data.events) };
+    return {
+      results: await this.curation.upsertBatch(req.integrationKey.teamUid, parsed.data.events, {
+        allowDuplicate: readAllowDuplicate(allowDuplicate),
+      }),
+    };
   }
 
   /** Upload one event image; use the returned `uid` as `logoUid`. */
@@ -78,11 +85,21 @@ export class PLEventCurationController {
     return { uid: image.uid, url: image.url };
   }
 
-  /** Create or update the event the app knows as `externalId`. */
+  /**
+   * Create or update the event the app knows as `externalId`. A create answers 409 when LabOS already has an event
+   * with the same name starting within a day, unless `allowDuplicate=true`.
+   */
   @Put('by-external-id/:externalId')
   @RequireIntegrationScopes('events:write')
-  async upsert(@Param('externalId') externalId: string, @Body() body: unknown, @Req() req: IntegrationRequest) {
-    return await this.curation.upsert(req.integrationKey.teamUid, externalId, body);
+  async upsert(
+    @Param('externalId') externalId: string,
+    @Body() body: unknown,
+    @Req() req: IntegrationRequest,
+    @Query('allowDuplicate') allowDuplicate?: string
+  ) {
+    return await this.curation.upsert(req.integrationKey.teamUid, externalId, body, {
+      allowDuplicate: readAllowDuplicate(allowDuplicate),
+    });
   }
 
   /** Approve or reject any event. Rejecting an approved event hides it. */
