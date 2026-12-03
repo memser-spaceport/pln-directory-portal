@@ -100,7 +100,7 @@ The `pollToken` and `deployToken` are held in agent memory only and never writte
 | GET    | `/v1/ai-apps`                     | `UserTokenCheckGuard`+`RbacGuard` | `ai_apps.read`/`write` | List apps with owner + status (excludes `DELETED`, and private apps the requester may not view — see "Per-app access") |
 | GET    | `/v1/ai-apps/events`             | `UserTokenCheckGuard`+`RbacGuard` | `ai_apps.read`/`write` | Event log (audit feed); `?appUid=` to scope (403 for a private app the requester may not view), `?limit=` (default 100, max 500). The unscoped feed leaves out events of private apps the requester may not view |
 | GET    | `/v1/ai-apps/access-check`       | none on the route — a matching public `path` is served first; otherwise the handler validates the session like `UserAccessTokenValidateGuard` (Bearer **or** `authToken` cookie) | checked in service | Per-app decision for a deployed app's auth sidecar: `?appId=&method=&path=` → 200 (`reason: 'public'` for a public path) / 401 / 403 `{ reason: 'permission' \| 'private' }` (see "Per-app access" and "Public endpoints") |
-| GET    | `/v1/ai-apps/me`                 | `UserAccessTokenValidateGuard`+`RbacGuard` (Bearer **or** `authToken` cookie) | `ai_apps.read`/`write` | Member context for deployed apps: the signed-in member's public identity (see below) |
+| GET    | `/v1/ai-apps/me`                 | `UserAccessTokenValidateGuard`+`RbacGuard` (Bearer **or** `authToken` cookie) | `ai_apps.read`/`write` | Member context for deployed apps: the signed-in member's public identity, roles and permissions (see below) |
 | GET    | `/v1/ai-apps/:uid`               | `UserTokenCheckGuard`+`RbacGuard` | `ai_apps.read`/`write` | Single app detail (403 for a private app the requester may not view) |
 | GET    | `/v1/ai-apps/:uid/access`        | `UserTokenCheckGuard`+`RbacGuard` | `ai_apps.read`/`write` + creator/directory-admin (checked in service) | Access mode + whitelist: `{ access, directLinkGateReady, members: [{ uid, name, image, addedAt }] }` |
 | PUT    | `/v1/ai-apps/:uid/access`        | `UserTokenCheckGuard`+`RbacGuard` | `ai_apps.read`/`write` + creator/directory-admin (checked in service) | Replace the access mode and whole whitelist: `{ access: 'OPEN' \| 'PRIVATE', memberUids: string[] }` (max 200); 400 names uids that aren't members with AI Apps access |
@@ -707,8 +707,37 @@ feedback, adapt behavior). `GET /v1/ai-apps/me` returns the signed-in member's
     "uid": "…", "name": "Ada Lovelace", "image": "https://…/ada.png",
     "location": { "city": "London", "country": "United Kingdom", "continent": "Europe" },
     "skills": ["Engineering"],
-    "teams": [{ "uid": "…", "name": "Protocol Labs", "role": "Engineer", "mainTeam": true, "teamLead": false }]
+    "teams": [{ "uid": "…", "name": "Protocol Labs", "role": "Engineer", "mainTeam": true, "teamLead": false }],
+    "roles": [{ "uid": "…", "code": "directory_admin_pl_internal", "name": "Directory Admin / PL Internal", "description": "…" }],
+    "permissions": ["ai_apps.read", "ai_apps.write"],
+    "permissionItems": [{ "uid": "…", "code": "ai_apps.read", "description": "…" }, { "uid": "…", "code": "ai_apps.write", "description": "…" }]
   }
+}
+```
+
+`roles` and `permissions` let an app show a different view to each role (LAB-3509):
+
+- `roles` are the member's Access Control V2 policies, the ones the Back Office Access Control pages assign. Each item is `{ uid, code, name, description }`, in assignment order. `uid` is the policy uid, not the assignment uid that `/v2/access-control-v2/me/access` returns. The old `MemberRole` table and access levels L0-L6 are not shared.
+- `permissions` is the sorted list of the member's effective permission codes: from policies and from direct grants. It comes from `AccessControlV2Service.getMemberAccess`, so `mcp.connect` is absent for a member who is not approved.
+- `permissionItems` is the same list in the same order, each item `{ uid, code, description }`. It covers implied permissions too; `uid` and `description` are `null` for a code with no `Permission` row.
+- All three are `[]` when the member has none, never missing. A testing user gets `[]` for each. An agent session gets the member's lists.
+- Nothing is cached: a policy change in the Back Office shows the next time the app calls `/me`. If the access lookup fails, `/me` fails; it does not answer with empty lists, because an app would then show an admin the default view.
+- Policy groups and permission modules are not shared.
+- Apps read these to choose a view. LabOS does not enforce them inside the app.
+
+An app picks the view like this (the same example ships in the kit's `pln-member-context` skill):
+
+```js
+const member = await getMemberContext();
+const roles = member?.roles ?? [];
+const permissions = member?.permissions ?? [];
+
+if (roles.some((role) => role.code === 'directory_admin_pl_internal')) {
+  renderAdminView(member);
+} else if (permissions.includes('ai_apps.write')) {
+  renderBuilderView(member);
+} else {
+  renderDefaultView(member);
 }
 ```
 
