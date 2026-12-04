@@ -19,13 +19,13 @@ export function isInAppApplyAvailable(team: {
   return Boolean(team.jobReferEmail?.trim());
 }
 
-/** Pins Protocol Labs first when present, then slices the page. */
-export function pinProtocolLabsThenPage<T extends { teamUid: string; name?: string }>(
+/** Pins Protocol Labs first when present, then slices the page. A board group is never pinned. */
+export function pinProtocolLabsThenPage<T extends { teamUid: string; name?: string; isBoardGroup?: boolean }>(
   ordered: T[],
   page: number,
   limit: number
 ): T[] {
-  const pinnedIndex = ordered.findIndex(isProtocolLabsTeam);
+  const pinnedIndex = ordered.findIndex((entry) => !entry.isBoardGroup && isProtocolLabsTeam(entry));
   const withPin =
     pinnedIndex > 0
       ? [ordered[pinnedIndex], ...ordered.slice(0, pinnedIndex), ...ordered.slice(pinnedIndex + 1)]
