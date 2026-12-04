@@ -1,9 +1,16 @@
 import { JobOpeningStatus } from '@prisma/client';
-import { JobTeamSchema, JobsListQueryParams } from 'libs/contracts/src/schema/job-opening';
+import {
+  JobTeamGroupSchema,
+  JobTeamSchema,
+  JobsListQueryParams,
+  JobsListResponseSchema,
+  JobsListTeamGroupSchema,
+} from 'libs/contracts/src/schema/job-opening';
 import type { PrismaService } from '../shared/prisma.service';
 import { resolveLiveMemberUidByEmail } from '../shared/resolve-live-member-uid.util';
 import { PROTOCOL_LABS_TEAM_UID } from '../team-news/team-news-public-list.config';
-import { HIDDEN_JOB_OPENING_STATUSES, JobOpeningsQueryService } from './job-openings-query.service';
+import { PL_PORTFOLIO_COMMUNITY_AFFILIATION } from '../teams/team-affiliation.constants';
+import { buildTeamTypeWhere, HIDDEN_JOB_OPENING_STATUSES, JobOpeningsQueryService } from './job-openings-query.service';
 import { isInAppApplyAvailable } from './pin-protocol-labs-team';
 
 /**
@@ -255,5 +262,408 @@ describe('JobOpeningsQueryService.findNewMatchesSince', () => {
     const args = await call(null);
 
     expect(args.where.AND).toContainEqual({ publishedAt: { not: null } });
+  });
+});
+
+/**
+ * LAB-3514: the team type and pay filters. Queries go through
+ * `JobsListQueryParams.parse`, so these also cover the contract half.
+ */
+describe('JobOpeningsQueryService.buildWhere team type and pay (LAB-3514)', () => {
+  const service = new JobOpeningsQueryService({} as PrismaService);
+  type Where = { status: unknown; teamUid: unknown; AND?: Record<string, unknown>[] };
+  const buildWhere = (raw: Record<string, unknown>, overrides = {}) =>
+    service['buildWhere'](JobsListQueryParams.parse(raw), overrides) as Where;
+
+  const PORTFOLIO = { team: { communityAffiliations: { some: { title: PL_PORTFOLIO_COMMUNITY_AFFILIATION } } } };
+  const NETWORK = { team: { communityAffiliations: { none: { title: PL_PORTFOLIO_COMMUNITY_AFFILIATION } } } };
+  const PAY_180K_USD_YEAR = { payMin: { not: null }, payMax: { gte: 180000 }, payCurrency: 'USD', payPeriod: 'year' };
+
+  it('narrows to portfolio teams by the PL Portfolio affiliation', () => {
+    expect(PL_PORTFOLIO_COMMUNITY_AFFILIATION).toBe('PL Portfolio');
+    expect(buildWhere({ teamType: 'portfolio' }).AND).toEqual([PORTFOLIO]);
+    expect(buildTeamTypeWhere('portfolio')).toEqual(PORTFOLIO);
+  });
+
+  it('narrows to network teams: every team without the affiliation', () => {
+    expect(buildWhere({ teamType: 'network' }).AND).toEqual([NETWORK]);
+  });
+
+  it('adds no team type or pay clause when they are absent', () => {
+    expect(buildWhere({}).AND).toBeUndefined();
+  });
+
+  it('matches pay on payMax >= payMin in the same currency and period, with no conversion', () => {
+    const where = buildWhere({ payMin: '180000', payCurrency: 'USD', payPeriod: 'year' });
+
+    expect(where.AND).toEqual([PAY_180K_USD_YEAR]);
+    expect(where.status).toEqual({ notIn: HIDDEN_JOB_OPENING_STATUSES });
+    expect(where.teamUid).toEqual({ not: null });
+  });
+
+  it('drops each new filter only for its own override', () => {
+    const raw = { teamType: 'portfolio', payMin: '180000', payCurrency: 'USD', payPeriod: 'year', seniority: 'Senior' };
+
+    const teamTypeDropped = buildWhere(raw, { dropTeamType: true }).AND;
+    expect(teamTypeDropped).not.toContainEqual(PORTFOLIO);
+    expect(teamTypeDropped).toContainEqual(PAY_180K_USD_YEAR);
+
+    const payDropped = buildWhere(raw, { dropPay: true }).AND;
+    expect(payDropped).not.toContainEqual(PAY_180K_USD_YEAR);
+    expect(payDropped).toContainEqual(PORTFOLIO);
+    expect(payDropped).toContainEqual({ seniority: { in: ['Senior'] } });
+  });
+
+  it('combines pay, team type and windowDays with the other filters, the team scope and the date', () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-04T00:00:00.000Z'));
+    try {
+      const where = buildWhere({
+        teamType: 'portfolio',
+        payMin: '180000',
+        payCurrency: 'USD',
+        payPeriod: 'year',
+        windowDays: '7',
+        teamUid: 'team-1',
+        q: 'engineer',
+        roleCategory: 'Engineering',
+        sort: 'company_az',
+      });
+      const cutoff = new Date('2026-11-27T00:00:00.000Z');
+
+      expect(where.AND).toEqual([
+        { teamUid: 'team-1' },
+        expect.objectContaining({ OR: expect.any(Array) }),
+        { roleCategory: { in: ['Engineering'] } },
+        PORTFOLIO,
+        PAY_180K_USD_YEAR,
+        // The date stays postedDate ?? detectionDate.
+        { OR: [{ postedDate: { gte: cutoff } }, { AND: [{ postedDate: null }, { detectionDate: { gte: cutoff } }] }] },
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
+/**
+ * The pay rule applied to rows, the way Postgres applies the where above. This
+ * proves the matrix of roles that match and roles that do not.
+ */
+describe('the pay filter on rows (LAB-3514)', () => {
+  const service = new JobOpeningsQueryService({} as PrismaService);
+  type Row = { payMin: number | null; payMax: number | null; payCurrency: string | null; payPeriod: string | null };
+  type PayClause = { payMin: { not: null }; payMax: { gte: number }; payCurrency: string; payPeriod: string };
+  const clause = (): PayClause =>
+    (
+      service['buildWhere'](JobsListQueryParams.parse({ payMin: '180000', payCurrency: 'USD', payPeriod: 'year' })) as {
+        AND: PayClause[];
+      }
+    ).AND[0];
+  const matches = (row: Row, where = clause()) =>
+    row.payMin !== null &&
+    row.payMax !== null &&
+    row.payMax >= where.payMax.gte &&
+    row.payCurrency === where.payCurrency &&
+    row.payPeriod === where.payPeriod;
+  const usdYear = { payMin: 150000, payMax: 200000, payCurrency: 'USD', payPeriod: 'year' };
+
+  it('matches 150k-200k USD/year for a 180k USD/year minimum', () => {
+    expect(matches(usdYear)).toBe(true);
+    expect(matches({ ...usdYear, payMax: 180000 })).toBe(true);
+  });
+
+  it.each([
+    ['another currency', { ...usdYear, payCurrency: 'EUR' }],
+    ['another period', { ...usdYear, payPeriod: 'month' }],
+    ['no pay', { payMin: null, payMax: null, payCurrency: null, payPeriod: null }],
+    ['payMax below the minimum', { ...usdYear, payMax: 179999 }],
+    ['a half-written range with no payMin', { ...usdYear, payMin: null }],
+  ])('does not match %s', (_label, row) => {
+    expect(matches(row as Row)).toBe(false);
+  });
+});
+
+describe('JobsListQueryParams team type and pay (LAB-3514)', () => {
+  it('accepts all three pay parameters together and coerces payMin', () => {
+    expect(JobsListQueryParams.parse({ payMin: '0', payCurrency: 'USD', payPeriod: 'hour' })).toMatchObject({
+      payMin: 0,
+      payCurrency: 'USD',
+      payPeriod: 'hour',
+    });
+  });
+
+  it.each([
+    [{ payMin: '1' }, ['payCurrency', 'payPeriod']],
+    [{ payCurrency: 'USD' }, ['payMin', 'payPeriod']],
+    [{ payMin: '1', payPeriod: 'year' }, ['payCurrency']],
+  ])('refuses a partial pay filter %j and names %j', (raw, missing) => {
+    const result = JobsListQueryParams.safeParse(raw);
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.map((issue) => issue.path.join('.'))).toEqual(missing);
+    }
+  });
+
+  const PAY = { payMin: '1', payCurrency: 'USD', payPeriod: 'year' };
+  it.each([
+    ['a negative payMin', { ...PAY, payMin: '-1' }, 'payMin'],
+    ['a decimal payMin', { ...PAY, payMin: '1.5' }, 'payMin'],
+    ['a word payMin', { ...PAY, payMin: 'abc' }, 'payMin'],
+    ['a blank payMin', { ...PAY, payMin: '' }, 'payMin'],
+    ['a whitespace payMin', { ...PAY, payMin: ' ' }, 'payMin'],
+    ['a repeated payMin', { ...PAY, payMin: ['1', '2'] }, 'payMin'],
+    ['a lowercase currency', { ...PAY, payCurrency: 'usd' }, 'payCurrency'],
+    ['a four-letter currency', { ...PAY, payCurrency: 'USDT' }, 'payCurrency'],
+    ['a blank currency', { ...PAY, payCurrency: '' }, 'payCurrency'],
+    ['an unknown period', { ...PAY, payPeriod: 'week' }, 'payPeriod'],
+    ['a blank period', { ...PAY, payPeriod: '' }, 'payPeriod'],
+    ['an unknown team type', { teamType: 'partner' }, 'teamType'],
+    ['a blank team type', { teamType: '' }, 'teamType'],
+    ['a repeated team type', { teamType: ['portfolio', 'network'] }, 'teamType'],
+  ])('refuses %s', (_label, raw, path) => {
+    const result = JobsListQueryParams.safeParse(raw);
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.map((issue) => issue.path.join('.'))).toContain(path);
+    }
+  });
+
+  it('keeps a zero payMin', () => {
+    expect(JobsListQueryParams.parse({ ...PAY, payMin: '0' }).payMin).toBe(0);
+    expect(JobsListQueryParams.parse({ ...PAY, payMin: 0 }).payMin).toBe(0);
+  });
+});
+
+describe('JobOpeningsQueryService.getFilters team type and pay facets (LAB-3514)', () => {
+  const jobOpeningGroupBy = jest.fn();
+  const jobOpeningFindMany = jest.fn();
+  const service = new JobOpeningsQueryService({
+    member: { findUnique: jest.fn() },
+    jobOpening: { groupBy: jobOpeningGroupBy, findMany: jobOpeningFindMany, count: jest.fn() },
+    teamFocusArea: { findMany: jest.fn().mockResolvedValue([]) },
+    focusArea: { findMany: jest.fn().mockResolvedValue([]) },
+  } as unknown as PrismaService);
+
+  type GroupByArgs = { by: string[]; where: Record<string, unknown> & { AND?: unknown[] } };
+  const calls = () => jobOpeningGroupBy.mock.calls.map((call) => call[0] as GroupByArgs);
+  const callFor = (field: string) => {
+    const args = calls().find((call) => call.by[0] === field);
+    if (!args) throw new Error(`no groupBy for ${field}`);
+    return args;
+  };
+  const PORTFOLIO = buildTeamTypeWhere('portfolio');
+  const NETWORK = buildTeamTypeWhere('network');
+  const PAY = { payMin: { not: null }, payMax: { gte: 180000 }, payCurrency: 'USD', payPeriod: 'year' };
+  const ALL = { teamType: 'portfolio', payMin: '180000', payCurrency: 'USD', payPeriod: 'year', seniority: 'Senior' };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jobOpeningFindMany.mockResolvedValue([]);
+    jobOpeningGroupBy.mockImplementation(async (args: GroupByArgs) => {
+      const { by, where } = args;
+      if (by[0] === 'payCurrency') {
+        return [
+          { payCurrency: 'USD', payPeriod: 'year', _count: { _all: 10 } },
+          { payCurrency: 'EUR', payPeriod: 'year', _count: { _all: 2 } },
+          { payCurrency: 'EUR', payPeriod: 'month', _count: { _all: 1 } },
+          // Not three uppercase letters: the filter would refuse it, so the facet hides it.
+          { payCurrency: 'usd', payPeriod: 'hour', _count: { _all: 4 } },
+          { payCurrency: 'US$', payPeriod: 'year', _count: { _all: 3 } },
+        ];
+      }
+      if (by[0] === 'teamUid' && where.AND?.some((c) => JSON.stringify(c) === JSON.stringify(PORTFOLIO))) {
+        return [
+          { teamUid: 't1', _count: { _all: 100 } },
+          { teamUid: 't2', _count: { _all: 48 } },
+        ];
+      }
+      return [];
+    });
+  });
+
+  const filters = (raw: Record<string, unknown>) => service.getFilters(JobsListQueryParams.parse(raw));
+
+  it('returns both team types with zero counts included', async () => {
+    const result = await filters({});
+
+    expect(result.teamType).toEqual([
+      { value: 'portfolio', count: 148 },
+      { value: 'network', count: 0 },
+    ]);
+  });
+
+  it('counts team types without the teamType filter but with every other filter', async () => {
+    await filters(ALL);
+
+    const teamTypeCalls = calls().filter(
+      (args) =>
+        args.by[0] === 'teamUid' &&
+        // The facet appends its own value last. The focus tree also groups by
+        // teamUid, but it keeps the caller's teamType in its original place.
+        [PORTFOLIO, NETWORK].some(
+          (t) => JSON.stringify(args.where.AND?.[args.where.AND.length - 1]) === JSON.stringify(t)
+        )
+    );
+    expect(teamTypeCalls).toHaveLength(2);
+    const [portfolio, network] = teamTypeCalls.map((args) => args.where.AND);
+    expect(portfolio).toContainEqual(PORTFOLIO);
+    expect(portfolio).not.toContainEqual(NETWORK);
+    expect(network).toContainEqual(NETWORK);
+    // Only the facet's own value: the caller's `portfolio` is dropped.
+    expect(network).not.toContainEqual(PORTFOLIO);
+    for (const and of [portfolio, network]) {
+      expect(and).toContainEqual(PAY);
+      expect(and).toContainEqual({ seniority: { in: ['Senior'] } });
+    }
+  });
+
+  it('counts pay currencies and periods without the pay filter, on public pay ranges only', async () => {
+    const result = await filters(ALL);
+
+    expect(result.payCurrency).toEqual([
+      { value: 'EUR', count: 3 },
+      { value: 'USD', count: 10 },
+    ]);
+    expect(result.payPeriod).toEqual([
+      { value: 'month', count: 1 },
+      { value: 'year', count: 12 },
+    ]);
+
+    // One groupBy over currency and period pairs.
+    const payCalls = calls().filter((call) => call.by.includes('payCurrency') || call.by.includes('payPeriod'));
+    expect(payCalls.map((call) => call.by)).toEqual([['payCurrency', 'payPeriod']]);
+    const [args] = payCalls;
+    expect(args.where.AND).not.toContainEqual(PAY);
+    expect(args.where.AND).toContainEqual(PORTFOLIO);
+    expect(args.where.AND).toContainEqual({ seniority: { in: ['Senior'] } });
+    // The same four parts toPublicPay needs before it shows a range.
+    expect(args.where).toMatchObject({
+      payMin: { not: null },
+      payMax: { not: null },
+      payCurrency: { not: null, notIn: [''] },
+      payPeriod: { in: ['year', 'month', 'hour'] },
+    });
+  });
+
+  it('keeps both new filters on the other facets', async () => {
+    await filters(ALL);
+
+    const seniority = callFor('seniority');
+    expect(seniority.where.AND).toContainEqual(PORTFOLIO);
+    expect(seniority.where.AND).toContainEqual(PAY);
+    expect(seniority.where.AND).not.toContainEqual({ seniority: { in: ['Senior'] } });
+  });
+});
+
+describe('JobOpeningsQueryService.listJobOpenings team type (LAB-3514)', () => {
+  const role = {
+    uid: 'job-1',
+    teamUid: 'team-1',
+    roleTitle: 'Engineer',
+    roleCategory: 'Engineering',
+    seniority: 'Senior',
+    location: ['Remote'],
+    workMode: 'remote',
+    sourceLink: null,
+    descriptionHtml: null,
+    postedDate: new Date('2026-12-01T00:00:00.000Z'),
+    detectionDate: new Date('2026-12-01T00:00:00.000Z'),
+    updatedAt: new Date('2026-12-01T00:00:00.000Z'),
+    department: null,
+    payMin: 150000,
+    payMax: 200000,
+    payCurrency: 'USD',
+    payPeriod: 'year',
+    equityNote: null,
+  };
+  const team = (uid: string, portfolio: boolean) => ({
+    uid,
+    name: uid,
+    jobReferEmail: null,
+    hasInactiveLeadEmails: false,
+    logo: null,
+    communityAffiliations: portfolio ? [{ uid: 'aff-1' }] : [],
+    jobOpenings: [{ ...role, uid: `${uid}-job`, teamUid: uid }],
+  });
+
+  const teamFindMany = jest.fn();
+  const jobOpeningFindMany = jest.fn();
+  const jobOpeningCount = jest.fn();
+  const service = new JobOpeningsQueryService({
+    member: { findUnique: jest.fn() },
+    team: { count: jest.fn().mockResolvedValue(2), findMany: teamFindMany },
+    jobOpening: { count: jobOpeningCount, findMany: jobOpeningFindMany, groupBy: jest.fn() },
+    teamFocusArea: { findMany: jest.fn().mockResolvedValue([]) },
+    jobOpeningInterest: { groupBy: jest.fn().mockResolvedValue([]), findMany: jest.fn().mockResolvedValue([]) },
+    teamInterest: { groupBy: jest.fn().mockResolvedValue([]), findMany: jest.fn().mockResolvedValue([]) },
+  } as unknown as PrismaService);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jobOpeningCount.mockResolvedValue(2);
+    jobOpeningFindMany.mockResolvedValue([
+      { ...role, uid: 'a-job', teamUid: 'a', team: { name: 'a' } },
+      { ...role, uid: 'b-job', teamUid: 'b', team: { name: 'b' } },
+    ]);
+    teamFindMany.mockResolvedValue([team('a', true), team('b', false)]);
+  });
+
+  it('stamps each group team with its team type and matches the list schema', async () => {
+    const result = await service.listJobOpenings(JobsListQueryParams.parse({}));
+
+    expect(result.groups.map((group) => [group.team.uid, group.team.teamType])).toEqual([
+      ['a', 'portfolio'],
+      ['b', 'network'],
+    ]);
+    expect(JobsListResponseSchema.safeParse(result).success).toBe(true);
+    const select = teamFindMany.mock.calls[0][0].select;
+    expect(select.communityAffiliations).toEqual({
+      where: { title: PL_PORTFOLIO_COMMUNITY_AFFILIATION },
+      select: { uid: true },
+      take: 1,
+    });
+    const detail = await service.getJobOpening('a-job');
+    expect(detail.team).not.toHaveProperty('teamType');
+  });
+
+  it('applies the same team type and pay where to the counts, the paging and the roles', async () => {
+    await service.listJobOpenings(
+      JobsListQueryParams.parse({ teamType: 'network', payMin: '180000', payCurrency: 'USD', payPeriod: 'year' })
+    );
+
+    const wheres = [
+      jobOpeningCount.mock.calls[0][0].where,
+      jobOpeningFindMany.mock.calls[0][0].where,
+      teamFindMany.mock.calls[0][0].select.jobOpenings.where,
+    ];
+    for (const where of wheres) {
+      expect(where.AND).toContainEqual(buildTeamTypeWhere('network'));
+      expect(where.AND).toContainEqual({
+        payMin: { not: null },
+        payMax: { gte: 180000 },
+        payCurrency: 'USD',
+        payPeriod: 'year',
+      });
+    }
+  });
+
+  it('requires teamType on the list group only, so /for-you keeps the shared group schema', () => {
+    const sharedTeam = {
+      uid: 'a',
+      name: 'a',
+      logoUrl: null,
+      focusAreas: [],
+      subFocusAreas: [],
+      jobReferEmail: null,
+      inAppApplyAvailable: true,
+      interestedInTeamCount: 0,
+      viewerIsInterestedInTeam: false,
+    };
+    expect(JobTeamGroupSchema.safeParse({ team: sharedTeam, totalRoles: 0, roles: [] }).success).toBe(true);
+    expect(JobsListTeamGroupSchema.safeParse({ team: sharedTeam, totalRoles: 0, roles: [] }).success).toBe(false);
+    expect(
+      JobsListTeamGroupSchema.safeParse({ team: { ...sharedTeam, teamType: 'portfolio' }, totalRoles: 0, roles: [] })
+        .success
+    ).toBe(true);
   });
 });

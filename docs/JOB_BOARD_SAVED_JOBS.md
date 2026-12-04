@@ -80,6 +80,8 @@ Declared before `getJob` in both the contract router and the controller — Nest
 
 `GET /v1/job-openings?saved=true&…` and `GET /v1/job-openings/filters?saved=true` narrow to the caller's saved roles. The Saved tab is the board with one more predicate, so the rail, the search box, the sort, the paging and the facet counts all keep working inside it.
 
+The saved filter combines with `teamType` and the three pay fields. For query values and facet rules, see the [job board filters spec](../openspec/specs/job-board-filters/spec.md).
+
 - The predicate is `{ savedBy: { some: { memberUid } } }`, pushed into `buildWhere`'s `AND` with every other filter, so the narrowing happens in Postgres and the totals describe the saved set.
 - It is not a facet: it survives the count-overrides, exactly like `teamUid`.
 - `saved=true` with no live member's session → `401`. Never the whole board, never an empty list — a signed-out Saved tab must not look like an empty one.

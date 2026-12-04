@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PaySchema } from './publishable-job';
+import { PAY_PERIODS, PaySchema } from './publishable-job';
 
 const toStringArray = (value: unknown): string[] => {
   if (Array.isArray(value)) {
@@ -16,7 +16,22 @@ const ListParam = z
   .optional()
   .transform((v) => toStringArray(v));
 
-export const JobsListQueryParams = z.object({
+/** `portfolio`: the team has the "PL Portfolio" community affiliation. `network`: every other team. */
+export const JOB_TEAM_TYPES = ['portfolio', 'network'] as const;
+export const JobTeamTypeSchema = z.enum(JOB_TEAM_TYPES);
+export type JobTeamType = z.infer<typeof JobTeamTypeSchema>;
+
+/** The shape of a pay currency the filter accepts and the facet offers. */
+export const PAY_CURRENCY_PATTERN = /^[A-Z]{3}$/;
+
+/** The pay filter's three parameters. A caller gives all three or none. */
+export const JOB_PAY_FILTER_PARAMS = ['payMin', 'payCurrency', 'payPeriod'] as const;
+
+// Digits only. A blank, a space, a sign, a decimal or a repeated parameter
+// stays as given, so the number check rejects it (never a silent 0 or absent).
+const toWholeNumber = (v: unknown) => (typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : v);
+
+const JobsListQueryObject = z.object({
   // Scopes the list to a single team. Used by the team profile's "Open roles"
   // section, which needs one team's postings rather than the whole board — and
   // reuses this endpoint so the two surfaces can't disagree about what "open"
@@ -58,6 +73,27 @@ export const JobsListQueryParams = z.object({
     .preprocess((v) => (v === undefined || v === '' ? undefined : Number(v)), z.number().int().min(1).max(100))
     .optional()
     .default(50),
+  // Narrows to roles of portfolio teams or of network teams.
+  teamType: JobTeamTypeSchema.optional(),
+  // The pay filter. A role matches when its payMax >= payMin in the same
+  // currency and period. No currency conversion. Roles without pay never match.
+  payMin: z.preprocess(toWholeNumber, z.number().int().min(0).optional()),
+  payCurrency: z.string().regex(PAY_CURRENCY_PATTERN, 'payCurrency must be three uppercase letters').optional(),
+  payPeriod: z.enum(PAY_PERIODS).optional(),
+});
+
+export const JobsListQueryParams = JobsListQueryObject.superRefine((query, ctx) => {
+  const missing = JOB_PAY_FILTER_PARAMS.filter((key) => query[key] === undefined);
+  if (missing.length === 0 || missing.length === JOB_PAY_FILTER_PARAMS.length) {
+    return;
+  }
+  for (const key of missing) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [key],
+      message: `${key} is required when any of payMin, payCurrency or payPeriod is given`,
+    });
+  }
 });
 
 export type JobsListQuery = z.infer<typeof JobsListQueryParams>;
@@ -106,11 +142,23 @@ export const JobTeamGroupSchema = z.object({
   roles: z.array(JobRoleSchema),
 });
 
+/**
+ * The board list's team: the shared team shape plus its team type, so the card
+ * can show a label. List-specific, so `GET /for-you` keeps the shared shape.
+ */
+export const JobsListTeamSchema = JobTeamSchema.extend({
+  teamType: JobTeamTypeSchema,
+});
+
+export const JobsListTeamGroupSchema = JobTeamGroupSchema.extend({
+  team: JobsListTeamSchema,
+});
+
 export const JobsListResponseSchema = z.object({
   page: z.number().int(),
   limit: z.number().int(),
   total: z.number().int(),
-  groups: z.array(JobTeamGroupSchema),
+  groups: z.array(JobsListTeamGroupSchema),
   totalGroups: z.number().int(),
   totalRoles: z.number().int(),
 });
@@ -144,6 +192,12 @@ export const JobsFiltersResponseSchema = z.object({
   focus: z.array(JobFacetTreeItemSchema),
   location: z.array(JobFacetItemSchema),
   workMode: z.array(JobFacetItemSchema),
+  // Always both values, `portfolio` then `network`, with zero counts included.
+  // Counted without the teamType filter.
+  teamType: z.array(JobFacetItemSchema.extend({ value: JobTeamTypeSchema })),
+  // Values present on roles with a public pay range. Counted without the pay filter.
+  payCurrency: z.array(JobFacetItemSchema),
+  payPeriod: z.array(JobFacetItemSchema),
   // number of jobs saved for member
   saved: z.number().optional(),
 });
