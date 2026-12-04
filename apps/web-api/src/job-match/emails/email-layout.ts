@@ -273,6 +273,30 @@ export function link(
   })} ${decoration}">${rawInner}</a>`;
 }
 
+/** The button kinds: `primary` (blue fill, white text) and `outlined` (white fill, blue border and text, LAB-3534). */
+export type ButtonVariant = 'primary' | 'outlined';
+
+const BUTTON_STYLES: Record<ButtonVariant, { fill: string; border: string; color: string; tracking?: number }> = {
+  primary: { fill: COLORS.link, border: '1px solid rgba(14, 15, 17, 0.12)', color: '#ffffff' },
+  outlined: { fill: '#ffffff', border: `1px solid ${COLORS.link}`, color: COLORS.link, tracking: -0.2 },
+};
+
+/** One button cell: the cell paints the fill and the border, the link carries the padding. */
+function buttonCell(href: string, text: string, variant: ButtonVariant, display: 'inline-block' | 'block'): string {
+  const style = BUTTON_STYLES[variant];
+  return `<td align="center" bgcolor="${style.fill}" style="background-color: ${style.fill}; border: ${
+    style.border
+  }; border-radius: 8px;">
+      <a href="${escapeHtml(href)}" style="display: ${display}; padding: 10px 20px; ${font({
+    size: 14,
+    line: 20,
+    weight: 500,
+    color: style.color,
+    tracking: style.tracking,
+  })} text-decoration: none; border-radius: 8px;">${escapeHtml(text)}</a>
+    </td>`;
+}
+
 /**
  * The design's primary button, bulletproof: the cell paints the colour where a client drops the link's padding.
  * `fullOnPhone` stretches it to the column on a phone (LAB-3139 mobile design).
@@ -282,17 +306,36 @@ export function button(href: string, text: string, args: { fullOnPhone?: boolean
     args.fullOnPhone ? ' class="email-button-full"' : ''
   } align="center" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
   <tr>
-    <td align="center" bgcolor="${COLORS.link}" style="background-color: ${
-    COLORS.link
-  }; border: 1px solid rgba(14, 15, 17, 0.12); border-radius: 8px;">
-      <a href="${escapeHtml(href)}" style="display: inline-block; padding: 10px 20px; ${font({
-    size: 14,
-    line: 20,
-    weight: 500,
-    color: '#ffffff',
-  })} text-decoration: none; border-radius: 8px;">${escapeHtml(text)}</a>
-    </td>
+    ${buttonCell(href, text, 'primary', 'inline-block')}
   </tr>
+</table>`;
+}
+
+/**
+ * Buttons stacked in one centred column, `gap` px apart: the column is as wide as the widest button and every button
+ * fills it (LAB-3534: the primary button with an outlined one under it). `fullOnPhone` stretches the column to the
+ * page on a phone, like `button`.
+ */
+export function buttonStack(
+  buttons: { href: string; text: string; variant: ButtonVariant }[],
+  args: { gap: number; fullOnPhone?: boolean }
+): string {
+  const rows = buttons.map(
+    (item) => `<tr>
+    <td>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%;">
+        <tr>
+          ${buttonCell(item.href, item.text, item.variant, 'block')}
+        </tr>
+      </table>
+    </td>
+  </tr>`
+  );
+  const gap = `<tr><td height="${args.gap}" style="height: ${args.gap}px; font-size: 0; line-height: 0;">&nbsp;</td></tr>`;
+  return `<table role="presentation"${
+    args.fullOnPhone ? ' class="email-button-full"' : ''
+  } align="center" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+  ${rows.join(`\n  ${gap}\n  `)}
 </table>`;
 }
 

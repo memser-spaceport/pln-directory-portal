@@ -58,8 +58,8 @@ describe('F1 email (LAB-3504)', () => {
       '5 viewers in the last 2 weeks',
       'Missing from your team profile',
       'Keep your team profile up to date',
-      'Post team updates',
       'See who viewed Acme',
+      'Post team updates',
       'Who they are is on LabOS',
     ].map((part) => text.indexOf(part));
     expect(order.every((index) => index >= 0)).toBe(true);
@@ -117,7 +117,7 @@ describe('F1 email (LAB-3504)', () => {
     expect(events.indexOf('?')).toBeLessThan(events.indexOf('#'));
   });
 
-  it('offers "Post team updates" under the button, above "See who viewed", in html and text (LAB-3534 R6)', () => {
+  it('offers "Post team updates" as a link under the buttons, in html and text (LAB-3534 R6)', () => {
     const { html, text } = f1Email(args());
     const href = `https://ui.example.com/teams/team-acme?post=news&amp;${UTM}`;
     expect(html).toMatch(
@@ -126,8 +126,40 @@ describe('F1 email (LAB-3504)', () => {
     expect(text).toContain(`Post team updates: https://ui.example.com/teams/team-acme?post=news&${TEXT_UTM}`);
     const lines = text.split('\n');
     const at = (start: string) => lines.findIndex((line) => line.startsWith(start));
-    expect(at('Keep your team profile up to date:')).toBeLessThan(at('Post team updates:'));
-    expect(at('Post team updates:')).toBeLessThan(at('See who viewed Acme:'));
+    expect(lines.slice(at('Keep your team profile up to date:'))).toEqual([
+      `Keep your team profile up to date: https://ui.example.com/teams/team-acme?edit=profile&${TEXT_UTM}`,
+      `See who viewed Acme: https://ui.example.com/teams/team-acme/viewers?${TEXT_UTM}`,
+      `Post team updates: https://ui.example.com/teams/team-acme?post=news&${TEXT_UTM}`,
+      'Who they are is on LabOS, not in this email.',
+    ]);
+  });
+
+  it('makes "See who viewed" an outlined button under the primary one, at its width (Figma 13367:2144)', () => {
+    const { html } = f1Email(args());
+    const viewers = `https://ui.example.com/teams/team-acme/viewers?${UTM}`;
+    const esc = (value: string) => value.replace(/[?.]/g, '\\$&');
+    // the outlined cell: white fill, 1px #1b4dff border, 8px radius; its link fills it, blue 14/20 medium text
+    const cell = new RegExp(
+      `<td align="center" bgcolor="#ffffff" style="background-color: #ffffff; border: 1px solid #1b4dff; border-radius: 8px;">\\s*` +
+        `<a href="${esc(
+          viewers
+        )}" style="display: block; padding: 10px 20px; [^"]*font-size: 14px; line-height: 20px; ` +
+        `font-weight: 500; letter-spacing: -0.2px; color: #1b4dff;[^"]*">See who viewed Acme</a>`
+    );
+    expect(html).toMatch(cell);
+    expect(html).not.toMatch(/<a [^>]*border-bottom[^>]*>See who viewed/);
+    // one column: the primary and the outlined button are rows of the same centred table, 8px apart, both full width
+    const stack =
+      /<table role="presentation" class="email-button-full" align="center"[^>]*>([\s\S]*?)\n<\/table>/.exec(
+        html
+      )?.[1] ?? '';
+    expect(stack.indexOf('Keep your team profile up to date')).toBeGreaterThan(-1);
+    expect(stack.indexOf('Keep your team profile up to date')).toBeLessThan(stack.indexOf('See who viewed Acme'));
+    expect(stack).toContain('<td height="8" style="height: 8px;');
+    expect(stack.match(/<table role="presentation" width="100%"/g)).toHaveLength(2);
+    expect(stack.match(/display: block;/g)).toHaveLength(2);
+    // "Post team updates" stays a link, after the buttons
+    expect(html.indexOf('>Post team updates</a>')).toBeGreaterThan(html.indexOf('See who viewed Acme</a>'));
   });
 
   it('keeps "Post team updates" while the viewers page is off', () => {
@@ -154,6 +186,11 @@ describe('F1 email (LAB-3504)', () => {
     expect(text).not.toContain('See who viewed');
     expect(text).not.toContain('Who they are is on LabOS');
     expect(html).toContain('Keep your team profile up to date');
+    expect(html).not.toContain('bgcolor="#ffffff"');
+    expect(text.split('\n').slice(-2)).toEqual([
+      `Keep your team profile up to date: https://ui.example.com/teams/team-acme?edit=profile&${TEXT_UTM}`,
+      `Post team updates: https://ui.example.com/teams/team-acme?post=news&${TEXT_UTM}`,
+    ]);
   });
 
   it('escapes the team name and keeps it on one line', () => {
