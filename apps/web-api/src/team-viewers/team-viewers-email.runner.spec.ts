@@ -1,4 +1,8 @@
-import type { ActivationEmailInput, ActivationEmailResult } from '../activation-emails/activation-email.service';
+import {
+  ActivationEmailService,
+  type ActivationEmailInput,
+  type ActivationEmailResult,
+} from '../activation-emails/activation-email.service';
 import { activationEmailHash, verifyActivationEmailStopToken } from '../activation-emails/activation-email-token.util';
 import { TeamViewersEmailRunner } from './team-viewers-email.runner';
 import type { TeamViewerRow, TeamViewersSummary, TeamViewersTeam } from './team-viewers.service';
@@ -112,7 +116,7 @@ describe('TeamViewersEmailRunner (LAB-3504)', () => {
       expect.objectContaining({
         kind: 'team-viewers',
         teamUid: 'acme',
-        profilePrompt: true,
+        profilePrompt: false,
         notSeenSince: null,
         subject: '3 people viewed Acme this month',
         trackProperties: { viewerCount: 3, investorCount: 0, missing: ['focusAreas'] },
@@ -143,10 +147,76 @@ describe('TeamViewersEmailRunner (LAB-3504)', () => {
           teamUid: { in: ['acme'] },
           teamLead: true,
           OR: [{ endDate: null }, { endDate: { gt: NOW } }],
-          member: { deletedAt: null, AND: [{ OR: [{ accessLevel: null }, { accessLevel: { not: 'Rejected' } }] }] },
+          member: {
+            deletedAt: null,
+            AND: [
+              { OR: [{ accessLevel: null }, { accessLevel: { not: 'Rejected' } }] },
+              { NOT: { memberApproval: { state: 'REJECTED' } } },
+            ],
+          },
         },
       })
     );
+  });
+
+  it('asks only live teams for leads, so a lead of an INACTIVE team gets nothing (LAB-3534 R1)', async () => {
+    const { runner, prisma, sent } = setup({
+      viewers: { acme: 3, gone: 4 },
+      teams: { acme: 'Acme' },
+      leads: [
+        { teamUid: 'acme', memberUid: 'lead', name: 'Maria' },
+        { teamUid: 'gone', memberUid: 'old', name: 'Old' },
+      ],
+    });
+    await runner.run({}, NOW);
+    expect(prisma.team.findMany.mock.calls[0][0].where).toEqual({
+      uid: { in: ['acme', 'gone'] },
+      status: { not: 'INACTIVE' },
+    });
+    expect(prisma.teamMemberRole.findMany.mock.calls[0][0].where.teamUid).toEqual({ in: ['acme'] });
+    expect(sent.map((input) => input.memberUid)).toEqual(['lead']);
+  });
+
+  it('sends F1 to a lead whose own and team profile were updated yesterday (LAB-3534 R2)', async () => {
+    const { runner, sent } = setup({
+      viewers: { acme: 3 },
+      teams: { acme: 'Acme' },
+      leads: [{ teamUid: 'acme', memberUid: 'lead', name: 'Maria' }],
+    });
+    await runner.run({}, NOW);
+    // The runner's input through the real send rules, with both profiles updated a day ago.
+    const yesterday = new Date(NOW.getTime() - DAY);
+    const tx = {
+      $queryRaw: jest.fn(async () => []),
+      activationEmailSend: {
+        findFirst: jest.fn(async () => null),
+        create: jest.fn(async () => ({ uid: 'send-1' })),
+      },
+    };
+    const prisma = {
+      member: {
+        findUnique: jest.fn(async () => ({
+          email: 'lead@example.com',
+          hasInactiveEmail: false,
+          deletedAt: null,
+          activity: { lastSeenAt: null, profileUpdatedAt: yesterday },
+          notificationSetting: null,
+        })),
+      },
+      teamActivity: { findUnique: jest.fn(async () => ({ profileUpdatedAt: yesterday })) },
+      activationEmailSend: tx.activationEmailSend,
+      $transaction: jest.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
+    };
+    const aws = {
+      isEmailServiceEnabled: jest.fn(() => true),
+      sendHtmlEmail: jest.fn(async () => ({ MessageId: 'm-1' })),
+    };
+    const analytics = { trackEvent: jest.fn(async () => undefined) };
+    process.env.ACTIVATION_EMAIL_TOKEN_SECRET = 'r2-secret';
+    process.env.WEB_API_BASE_URL = 'https://api.example.com';
+    const service = new ActivationEmailService(prisma as never, aws as never, analytics as never);
+    await expect(service.send(sent[0], NOW)).resolves.toEqual({ status: 'sent' });
+    expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(1);
   });
 
   it('with ACTIVATION_F1_INACTIVE_DAYS picks only leads not seen since and passes the cut-off to the send', async () => {
@@ -197,25 +267,21 @@ describe('TeamViewersEmailRunner (LAB-3504)', () => {
       ]);
     });
 
-    it('gets the next team when the first was skipped for a recent team profile update', async () => {
-      const { runner, sent } = setup({
-        viewers: { acme: 5, beta: 3 },
-        leads,
-        results: { 'lead:acme': { status: 'skipped', reason: 'profile-updated' } },
-      });
-      await runner.run({}, NOW);
-      expect(sent.map((input) => input.teamUid)).toEqual(['acme', 'beta']);
-    });
-
-    it.each(['cap', 'came-back', 'opted-out'] as const)('stops after a %s skip', async (reason) => {
-      const { runner, sent } = setup({
-        viewers: { acme: 5, beta: 3 },
-        leads,
-        results: { 'lead:acme': { status: 'skipped', reason } },
-      });
-      await runner.run({}, NOW);
-      expect(sent.map((input) => input.teamUid)).toEqual(['acme']);
-    });
+    it.each(['cap', 'came-back', 'opted-out', 'no-email', 'profile-updated'] as const)(
+      'stops after a %s skip and tries no other team',
+      async (reason) => {
+        const { runner, sent } = setup({
+          viewers: { acme: 5, beta: 3 },
+          leads,
+          results: { 'lead:acme': { status: 'skipped', reason } },
+        });
+        const result = await runner.run({}, NOW);
+        expect(sent.map((input) => input.teamUid)).toEqual(['acme']);
+        expect(result.teams.find((team) => team.teamUid === 'beta')?.recipients).toEqual([
+          { memberUid: 'lead', status: 'not-sent' },
+        ]);
+      }
+    );
 
     it('breaks a tie in viewers by team name', async () => {
       const { runner, sent } = setup({

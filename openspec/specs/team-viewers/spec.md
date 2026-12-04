@@ -2,13 +2,13 @@
 
 ## Purpose
 
-F1 "Who viewed your team" (LAB-3504): which members count as viewers of a team, the viewers page API for team leads and directory admins, and the monthly F1 email to team leads built on the same viewers.
+F1 "Who viewed your team" (LAB-3504): which members count as viewers of a team, the viewers page API for the team's members and directory admins, and the monthly F1 email to the current team leads built on the same viewers.
 
 ## Requirements
 
 ### Requirement: TV-1. Who counts as a viewer of a team
 
-A viewer of a team SHALL be a member with at least one `TeamPageViewDay` row for the team in the last 30 UTC days, today included. The team SHALL exist and not be `INACTIVE`. The member SHALL be excluded when they are deleted, have access level `Rejected`, have any `TeamMemberRole` on the team (with or without an end date), hold the PL Infra policy (`pl_infra_team_pl_internal`), or are not visible in the directory (`directoryVisibleMemberWhere`, which also excludes a `REJECTED` approval). A viewer SHALL count once; their `views` SHALL be the sum of the rows' views and their `lastViewedAt` the latest one. The viewers page and the F1 email SHALL use the same viewer set.
+A viewer of a team SHALL be a member with at least one `TeamPageViewDay` row for the team in the last 30 UTC days, today included. The team SHALL exist and not be `INACTIVE`. The member SHALL be excluded when they are deleted, have access level `Rejected`, have any `TeamMemberRole` on the team (lead or not, with or without an end date), hold the PL Infra policy (`pl_infra_team_pl_internal`), are a directory admin (`directoryAdminMemberWhere`: the `DIRECTORYADMIN` member role, or the `directory.admin.full` permission held directly, through a policy or through an active role assignment, as `isDirectoryAdmin` reads it), or are not visible in the directory (`directoryVisibleMemberWhere`, which also excludes a `REJECTED` approval). A viewer SHALL count once; their `views` SHALL be the sum of the rows' views and their `lastViewedAt` the latest one. The viewers page and the F1 email (the count, the role mix, the investor count and the list) SHALL use the same viewer set.
 
 #### Scenario: A repeat viewer counts once
 
@@ -21,6 +21,12 @@ A viewer of a team SHALL be a member with at least one `TeamPageViewDay` row for
 - **GIVEN** views of Acme by an Acme member, a former Acme member, a PL Infra member, a deleted member and a member whose approval is `REJECTED`
 - **WHEN** Acme's viewers are read
 - **THEN** none of them is a viewer
+
+#### Scenario: Same-team members and admins add nothing
+
+- **GIVEN** Acme was viewed by an Acme lead, another Acme member, a directory admin and two other members
+- **WHEN** Acme's viewers are read
+- **THEN** Acme has 2 viewers, and the role mix and the investor count count only those 2
 
 #### Scenario: Outside the window
 
@@ -62,7 +68,7 @@ The missing fields SHALL be, in this order and only when empty: `focusAreas` whe
 
 ### Requirement: TV-4. The viewers page API
 
-`GET v1/teams/:uid/viewers` SHALL require a session (401 without one) and SHALL not be cached. It SHALL answer 404 while `TEAM_VIEWERS_PAGE_ENABLED` is not `true`, and for an unknown or `INACTIVE` team. It SHALL answer 403 unless the caller is a team lead of that team or a directory admin. Otherwise it SHALL answer 200 with `team` (`uid`, `name`, `logoUrl`), `windowDays: 30`, `total`, `roleMix`, `roleMixLabel` (the email's label), `viewers` (`memberUid`, `name`, `imageUrl`, `roleTitle`, `teamName` of the primary role, `isInvestor`, `views`, `lastViewedAt` ISO) sorted by `lastViewedAt` descending, and `missing`.
+`GET v1/teams/:uid/viewers` SHALL require a session (401 without one) and SHALL not be cached. It SHALL answer 404 while `TEAM_VIEWERS_PAGE_ENABLED` is not `true`, and for an unknown or `INACTIVE` team. It SHALL answer 403 ("Only the team members and directory admins can see who viewed this team") unless the caller is a directory admin or a current member of that team: any `TeamMemberRole` on the team, lead or not, with no end date or one in the future (`currentTeamMemberRoleWhere`). Otherwise it SHALL answer 200 with `team` (`uid`, `name`, `logoUrl`), `windowDays: 30`, `total`, `roleMix`, `roleMixLabel` (the email's label), `viewers` (`memberUid`, `name`, `imageUrl`, `roleTitle`, `teamName` of the primary role, `isInvestor`, `views`, `lastViewedAt` ISO) sorted by `lastViewedAt` descending, and `missing`.
 
 #### Scenario: A team lead opens the page
 
@@ -70,11 +76,23 @@ The missing fields SHALL be, in this order and only when empty: `focusAreas` whe
 - **WHEN** an Acme team lead calls `GET v1/teams/<acme uid>/viewers`
 - **THEN** the response is 200 with `total = 3`, the three viewers by name, latest view first, and the `roleMixLabel` the email would show
 
-#### Scenario: Not a lead
+#### Scenario: A team member who is not a lead
 
 - **GIVEN** the page flag is on
-- **WHEN** a member of Acme who is not a lead, and not a directory admin, calls `GET v1/teams/<acme uid>/viewers`
+- **WHEN** a current Acme member who is not a lead calls `GET v1/teams/<acme uid>/viewers`
+- **THEN** the response is 200 with the named viewers
+
+#### Scenario: Not on the team
+
+- **GIVEN** the page flag is on
+- **WHEN** a member who has no current role on Acme, and is not a directory admin, calls `GET v1/teams/<acme uid>/viewers`
 - **THEN** the response is 403
+
+#### Scenario: A directory admin
+
+- **GIVEN** the page flag is on
+- **WHEN** a directory admin with no role on Acme calls `GET v1/teams/<acme uid>/viewers`
+- **THEN** the response is 200
 
 #### Scenario: Page flag off
 
@@ -84,7 +102,7 @@ The missing fields SHALL be, in this order and only when empty: `focusAreas` whe
 
 ### Requirement: TV-5. Who gets F1
 
-F1 SHALL go to the team leads (a `teamLead` role with no end date or a future one, not deleted, not `Rejected`) of each non-`INACTIVE` team with 3 or more viewers, through `ActivationEmailService.send` with kind `team-viewers`, `profilePrompt: true` and the team's uid. When `ACTIVATION_F1_TEAM_UIDS` is set, only those teams SHALL be considered. When `ACTIVATION_F1_INACTIVE_DAYS` is a positive number N, only leads not seen in the last N days SHALL be picked and the send SHALL skip a lead seen since; when it is unset, every lead SHALL be picked and no came-back check SHALL apply. It SHALL NOT be set until `lastSeenAt` has been collected for at least N days. A lead SHALL get at most one F1 per run: their teams are tried from most to fewest viewers, and the next team is tried only when the send skipped the previous one with `profile-updated`.
+F1 SHALL go only to the current team leads (a `teamLead` role with no end date or a future one; a member who is not deleted, not access level `Rejected` and not approval `REJECTED`) of each non-`INACTIVE` team with 3 or more viewers, through `ActivationEmailService.send` with kind `team-viewers`, `profilePrompt: false` and the team's uid. A recent update of the lead's profile or of the team profile SHALL NOT skip F1 (LAB-3534); the 90-day cap, the came-back check and the opt-out still apply. When `ACTIVATION_F1_TEAM_UIDS` is set, only those teams SHALL be considered. When `ACTIVATION_F1_INACTIVE_DAYS` is a positive number N, only leads not seen in the last N days SHALL be picked and the send SHALL skip a lead seen since; when it is unset, every lead SHALL be picked and no came-back check SHALL apply. It SHALL NOT be set until `lastSeenAt` has been collected for at least N days. A lead SHALL get at most one F1 per run, about their team with the most viewers (ties by team name); when that send is skipped, no other team is tried.
 
 #### Scenario: Two viewers
 
@@ -100,9 +118,21 @@ F1 SHALL go to the team leads (a `teamLead` role with no end date or a future on
 
 #### Scenario: A lead of two qualifying teams
 
-- **GIVEN** a member leads Acme (5 viewers) and Beta (3 viewers), and Acme's profile was updated 10 days ago
+- **GIVEN** a member leads Acme (5 viewers) and Beta (3 viewers)
 - **WHEN** F1 runs
-- **THEN** the Acme send is skipped with `profile-updated` and the member gets F1 about Beta
+- **THEN** the member gets F1 about Acme only
+
+#### Scenario: A team profile updated yesterday
+
+- **GIVEN** Acme has 3 viewers and its lead updated the team profile yesterday
+- **WHEN** F1 runs with sending on
+- **THEN** the lead gets F1 about Acme
+
+#### Scenario: Not a current lead of an active team
+
+- **GIVEN** Acme and the `INACTIVE` team Old each have 3 viewers; Acme has a non-lead member and a lead whose lead role ended last month
+- **WHEN** F1 runs
+- **THEN** none of them gets F1, and no lead of Old gets F1
 
 #### Scenario: Only inactive leads
 
@@ -112,7 +142,7 @@ F1 SHALL go to the team leads (a `teamLead` role with no end date or a future on
 
 ### Requirement: TV-6. The F1 email
 
-The subject SHALL be "{N} people viewed {Team} this month". The preheader SHALL be "One of them is an investor. Make sure what they see is current." for one investor, "{X} of them are investors. Make sure what they see is current." for more, and "Make sure what they see is current." for none. The body SHALL have, in order: the label "Your team this month"; "Hi {first name},"; "{N} people viewed {Team}’s profile this month, and one of them is an investor. Make sure what they see is up to date: company description, events you’re going to, and any deal for network teams." with the investor clause dropped when there is no investor; the card "{N} viewers this month" with the role mix label; the card "Missing from your team profile" with only the missing fields ("Focus areas · Events · Deals"), absent when none is missing; the words "events" and "deal" in the paragraph link to `/events/all` and `/deals`; the button "Keep your team profile up to date" to `/teams/{uid}?edit=profile`; the link "See who viewed {Team}" to `/teams/{uid}/viewers` and the note "Who they are is on LabOS, not in this email.", both only while `TEAM_VIEWERS_PAGE_ENABLED` is `true`; then the shared activation footer. Every link SHALL carry `utm_source=activation_email&utm_medium=email&utm_campaign=f1`. The email SHALL name no viewer.
+The subject SHALL be "{N} people viewed {Team} this month". The preheader SHALL be "One of them is an investor. Make sure what they see is current." for one investor, "{X} of them are investors. Make sure what they see is current." for more, and "Make sure what they see is current." for none. The body SHALL have, in order: the label "Your team this month"; "Hi {first name},"; "{N} people viewed {Team}’s profile this month, and one of them is an investor. Make sure what they see is up to date: company description, events you’re going to, and any deal for network teams." with the investor clause dropped when there is no investor; the card "{N} viewers this month" with the role mix label; the card "Missing from your team profile" with only the missing fields ("Focus areas · Events · Deals"), absent when none is missing; "events" in the paragraph links to the Events section of the team profile, `/teams/{uid}?<UTM>#events` (the query before the hash), and "deal" links to `/deals`; the button "Keep your team profile up to date" to `/teams/{uid}?edit=profile`; the secondary link "Post team updates" to `/teams/{uid}?post=news`, always shown; the secondary link "See who viewed {Team}" to `/teams/{uid}/viewers` and the note "Who they are is on LabOS, not in this email.", both only while `TEAM_VIEWERS_PAGE_ENABLED` is `true`; then the shared activation footer. Every link SHALL carry `utm_source=activation_email&utm_medium=email&utm_campaign=f1`. The email SHALL name no viewer.
 
 #### Scenario: Acme with one investor and nothing filled in
 
@@ -131,6 +161,12 @@ The subject SHALL be "{N} people viewed {Team} this month". The preheader SHALL 
 - **GIVEN** Acme has focus areas, an upcoming event and a deal
 - **WHEN** F1 is rendered
 - **THEN** there is no "Missing from your team profile" card
+
+#### Scenario: Events and Post team updates links
+
+- **GIVEN** Acme qualifies for F1
+- **WHEN** its lead's F1 is rendered
+- **THEN** "events" opens `/teams/<acme uid>?utm_source=activation_email&utm_medium=email&utm_campaign=f1#events`, "Post team updates" sits under the button and above "See who viewed Acme" and opens `/teams/<acme uid>?post=news&utm_source=activation_email&utm_medium=email&utm_campaign=f1`, the text version has the same links, and no viewer is named
 
 #### Scenario: Page not released
 
