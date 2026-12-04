@@ -34,10 +34,18 @@ export const HIDDEN_JOB_OPENING_STATUSES: JobOpeningStatus[] = [
   JobOpeningStatus.CLOSED_ROLE_FILLED,
 ];
 
+/**
+ * One board group: a team's own roles (`boardGroup` null), or a source board listed under the
+ * team as its own group (e.g. MetaMask under Consensys).
+ */
 type PagedTeamGroupRow = {
   teamUid: string;
+  boardGroup: string | null;
   roleCount: number;
 };
+
+const groupKey = (teamUid: string, boardGroup: string | null) =>
+  boardGroup === null ? teamUid : `${teamUid}\u0000${boardGroup}`;
 
 type FacetOverrides = {
   dropFunction?: boolean;
@@ -57,10 +65,13 @@ type FacetOverrides = {
  */
 const PORTFOLIO_AFFILIATION_WHERE = { title: PL_PORTFOLIO_COMMUNITY_AFFILIATION };
 
+/** A board group (a role with `boardGroup`) is always network, whatever its host team is. */
 export function buildTeamTypeWhere(teamType: JobTeamType): Prisma.JobOpeningWhereInput {
   return teamType === 'portfolio'
-    ? { team: { communityAffiliations: { some: PORTFOLIO_AFFILIATION_WHERE } } }
-    : { team: { communityAffiliations: { none: PORTFOLIO_AFFILIATION_WHERE } } };
+    ? { boardGroup: null, team: { communityAffiliations: { some: PORTFOLIO_AFFILIATION_WHERE } } }
+    : {
+        OR: [{ boardGroup: { not: null } }, { team: { communityAffiliations: { none: PORTFOLIO_AFFILIATION_WHERE } } }],
+      };
 }
 
 /**
@@ -98,7 +109,8 @@ export class JobOpeningsQueryService {
     // which a second top-level key would overwrite. Not subject to a FacetOverride: the
     // team scope isn't a facet, so it must survive even when counting facets.
     if (query.teamUid) {
-      and.push({ teamUid: query.teamUid });
+      // A team page lists the team's own roles; a board group under it has no team page.
+      and.push({ teamUid: query.teamUid, boardGroup: null });
     }
 
     // Same as teamUid: not a facet, so it survives count-overrides. Used by
@@ -234,16 +246,22 @@ export class JobOpeningsQueryService {
     const page = query.page;
     const limit = query.limit;
     const where = this.buildWhere(query, {}, savedByMemberUid);
-    const [totalGroups, totalRoles] = await Promise.all([
-      this.prisma.team.count({
-        where: {
-          jobOpenings: {
-            some: where,
-          },
-        },
-      }),
+    const groupByTeamAndBoard = this.prisma.jobOpening.groupBy as unknown as (args: {
+      by: ['teamUid', 'boardGroup'];
+      where: Prisma.JobOpeningWhereInput;
+      _count: { _all: true };
+    }) => Promise<{ teamUid: string | null; boardGroup: string | null; _count: { _all: number } }[]>;
+
+    const [groupRows, totalRoles] = await Promise.all([
+      groupByTeamAndBoard({ by: ['teamUid', 'boardGroup'], where, _count: { _all: true } }),
       this.prisma.jobOpening.count({ where }),
     ]);
+    const groups = (groupRows ?? [])
+      .filter((row): row is { teamUid: string; boardGroup: string | null; _count: { _all: number } } =>
+        Boolean(row.teamUid)
+      )
+      .map((row) => ({ teamUid: row.teamUid, boardGroup: row.boardGroup ?? null, roleCount: row._count._all }));
+    const totalGroups = groups.length;
 
     if (totalGroups === 0) {
       return {
@@ -253,60 +271,37 @@ export class JobOpeningsQueryService {
       };
     }
 
-    const groupByTeamUid = this.prisma.jobOpening.groupBy as unknown as (args: {
-      by: ['teamUid'];
-      where: Prisma.JobOpeningWhereInput;
-      _count: { _all: true };
-    }) => Promise<{ teamUid: string | null; _count: { _all: number } }[]>;
-
     const { sort } = query;
     let pageRows: PagedTeamGroupRow[] = [];
     if (['company_az', 'company_za'].includes(sort)) {
-      const orderBy = sort === 'company_az' ? 'asc' : 'desc';
-
+      const direction = sort === 'company_az' ? 1 : -1;
       const teams = await this.prisma.team.findMany({
-        where: {
-          jobOpenings: {
-            some: where,
-          },
-        },
+        where: { uid: { in: [...new Set(groups.map((group) => group.teamUid))] } },
         select: { uid: true, name: true },
-        orderBy: [{ name: orderBy }, { uid: 'asc' }],
       });
-      const pagedTeams = pinProtocolLabsThenPage(
-        teams.map((team) => ({ teamUid: team.uid, name: team.name })),
+      const teamNameByUid = new Map(teams.map((team) => [team.uid, team.name]));
+      // A board group sorts by its own name, not the host team's.
+      const named = groups
+        .map((group) => ({ ...group, name: group.boardGroup ?? teamNameByUid.get(group.teamUid) ?? '' }))
+        .sort((a, b) => {
+          const byName = a.name.localeCompare(b.name) * direction;
+          return byName !== 0
+            ? byName
+            : groupKey(a.teamUid, a.boardGroup).localeCompare(groupKey(b.teamUid, b.boardGroup));
+        });
+      pageRows = pinProtocolLabsThenPage(
+        named.map((group) => ({ ...group, isBoardGroup: group.boardGroup !== null })),
         page,
         limit
-      );
-      const pageTeamUids = pagedTeams.map((team) => team.teamUid);
-
-      if (pageTeamUids.length > 0) {
-        const counts = await groupByTeamUid({
-          by: ['teamUid'],
-          where: {
-            ...where,
-            teamUid: { in: pageTeamUids },
-          },
-          _count: { _all: true },
-        });
-        const countByTeamUid = new Map(
-          counts
-            .filter((row): row is { teamUid: string; _count: { _all: number } } => Boolean(row.teamUid))
-            .map((row) => [row.teamUid, row._count._all])
-        );
-
-        pageRows = pageTeamUids.map((teamUid) => ({
-          teamUid,
-          roleCount: countByTeamUid.get(teamUid) ?? 0,
-        }));
-      }
+      ).map(({ teamUid, boardGroup, roleCount }) => ({ teamUid, boardGroup, roleCount }));
     } else {
-      // "newest": order teams by the recency of their job openings, using the SAME date
+      // "newest": order groups by the recency of their job openings, using the SAME date
       // the UI displays for each role.
       const jobs = await this.prisma.jobOpening.findMany({
         where,
         select: {
           teamUid: true,
+          boardGroup: true,
           postedDate: true,
           detectionDate: true,
           updatedAt: true,
@@ -314,21 +309,30 @@ export class JobOpeningsQueryService {
         },
       });
 
-      const datesByTeam = new Map<string, Date[]>();
-      const nameByTeam = new Map<string, string>();
+      const entriesByKey = new Map<
+        string,
+        { teamUid: string; boardGroup: string | null; name: string; dates: Date[] }
+      >();
       for (const job of jobs) {
         if (!job.teamUid) continue;
+        const boardGroup = job.boardGroup ?? null;
+        const key = groupKey(job.teamUid, boardGroup);
         const displayDate = job.postedDate ?? job.detectionDate ?? job.updatedAt;
-        const existing = datesByTeam.get(job.teamUid);
-        if (existing) existing.push(displayDate);
-        else datesByTeam.set(job.teamUid, [displayDate]);
-        if (job.team?.name) nameByTeam.set(job.teamUid, job.team.name);
+        const existing = entriesByKey.get(key);
+        if (existing) existing.dates.push(displayDate);
+        else
+          entriesByKey.set(key, {
+            teamUid: job.teamUid,
+            boardGroup,
+            name: boardGroup ?? job.team?.name ?? '',
+            dates: [displayDate],
+          });
       }
 
-      const teamEntries = [...datesByTeam.entries()].map(([teamUid, dates]) => ({
-        teamUid,
-        name: nameByTeam.get(teamUid) ?? '',
-        dates: dates.sort((a, b) => b.getTime() - a.getTime()),
+      const teamEntries = [...entriesByKey.values()].map((entry) => ({
+        ...entry,
+        isBoardGroup: entry.boardGroup !== null,
+        dates: entry.dates.sort((a, b) => b.getTime() - a.getTime()),
       }));
 
       teamEntries.sort((a, b) => {
@@ -339,11 +343,14 @@ export class JobOpeningsQueryService {
         }
         if (a.dates.length !== b.dates.length) return b.dates.length - a.dates.length;
         const byName = a.name.localeCompare(b.name);
-        return byName !== 0 ? byName : a.teamUid.localeCompare(b.teamUid);
+        return byName !== 0
+          ? byName
+          : groupKey(a.teamUid, a.boardGroup).localeCompare(groupKey(b.teamUid, b.boardGroup));
       });
 
       pageRows = pinProtocolLabsThenPage(teamEntries, page, limit).map((entry) => ({
         teamUid: entry.teamUid,
+        boardGroup: entry.boardGroup,
         roleCount: entry.dates.length,
       }));
     }
@@ -376,8 +383,7 @@ export class JobOpeningsQueryService {
       };
     }
 
-    const pageTeamUids = pageRows.map((group) => group.teamUid);
-    const roleCountByTeamUid = new Map(pageRows.map((group) => [group.teamUid, group.roleCount]));
+    const pageTeamUids = [...new Set(pageRows.map((group) => group.teamUid))];
 
     if (pageTeamUids.length === 0) {
       return {
@@ -406,6 +412,7 @@ export class JobOpeningsQueryService {
             select: {
               uid: true,
               teamUid: true,
+              boardGroup: true,
               roleTitle: true,
               roleCategory: true,
               seniority: true,
@@ -464,34 +471,42 @@ export class JobOpeningsQueryService {
 
         // Newest role first, by the SAME date the UI shows (postedDate ?? detectionDate
         // ?? updatedAt); uid asc is the stable tiebreak for equal dates.
-        const teamRoles = [...team.jobOpenings].sort((a, b) => {
-          const diff =
-            (b.postedDate ?? b.detectionDate ?? b.updatedAt).getTime() -
-            (a.postedDate ?? a.detectionDate ?? a.updatedAt).getTime();
-          return diff !== 0 ? diff : a.uid.localeCompare(b.uid);
-        });
+        const teamRoles = team.jobOpenings
+          .filter((role) => (role.boardGroup ?? null) === group.boardGroup)
+          .sort((a, b) => {
+            const diff =
+              (b.postedDate ?? b.detectionDate ?? b.updatedAt).getTime() -
+              (a.postedDate ?? a.detectionDate ?? a.updatedAt).getTime();
+            return diff !== 0 ? diff : a.uid.localeCompare(b.uid);
+          });
         const focusAreas = [...(ancestorByTeam.get(group.teamUid)?.values() ?? [])].sort((a, b) => a.localeCompare(b));
         const subFocusAreas = [...(leafByTeam.get(group.teamUid)?.values() ?? [])].sort((a, b) => a.localeCompare(b));
+        const isBoardGroup = group.boardGroup !== null;
 
         return {
+          // A board group keeps the host team's uid (refer and save still work) but has its own name,
+          // no team-page data, Network type, no in-app apply and no team-level interest.
           team: {
             uid: team.uid,
-            name: team.name,
-            logoUrl: team.logo?.url ?? null,
-            teamType: (team.communityAffiliations?.length ? 'portfolio' : 'network') as JobTeamType,
-            focusAreas,
-            subFocusAreas,
+            name: group.boardGroup ?? team.name,
+            logoUrl: isBoardGroup ? null : team.logo?.url ?? null,
+            teamType: (isBoardGroup || !team.communityAffiliations?.length ? 'network' : 'portfolio') as JobTeamType,
+            boardGroup: group.boardGroup,
+            focusAreas: isBoardGroup ? [] : focusAreas,
+            subFocusAreas: isBoardGroup ? [] : subFocusAreas,
             jobReferEmail: team.jobReferEmail?.trim() || null,
-            inAppApplyAvailable: isInAppApplyAvailable({
-              teamUid: team.uid,
-              name: team.name,
-              jobReferEmail: team.jobReferEmail,
-              hasInactiveLeadEmails: team.hasInactiveLeadEmails,
-            }),
-            interestedInTeamCount: teamStamps.counts.get(team.uid) ?? 0,
-            viewerIsInterestedInTeam: teamStamps.viewerInterested.has(team.uid),
+            inAppApplyAvailable:
+              !isBoardGroup &&
+              isInAppApplyAvailable({
+                teamUid: team.uid,
+                name: team.name,
+                jobReferEmail: team.jobReferEmail,
+                hasInactiveLeadEmails: team.hasInactiveLeadEmails,
+              }),
+            interestedInTeamCount: isBoardGroup ? 0 : teamStamps.counts.get(team.uid) ?? 0,
+            viewerIsInterestedInTeam: !isBoardGroup && teamStamps.viewerInterested.has(team.uid),
           },
-          totalRoles: roleCountByTeamUid.get(group.teamUid) ?? teamRoles.length,
+          totalRoles: group.roleCount || teamRoles.length,
           roles: teamRoles.map((role) => ({
             uid: role.uid,
             roleTitle: role.roleTitle,

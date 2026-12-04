@@ -31,9 +31,7 @@ describe('the saved scope in buildWhere', () => {
 
     expect(where.AND).toContainEqual(SAVED_BY_MEMBER_1);
     expect(where.AND).toContainEqual({ seniority: { in: ['senior'] } });
-    expect(where.AND).toEqual(
-      expect.arrayContaining([expect.objectContaining({ OR: expect.any(Array) })])
-    );
+    expect(where.AND).toEqual(expect.arrayContaining([expect.objectContaining({ OR: expect.any(Array) })]));
   });
 
   it('survives facet overrides, because the scope is not a facet', () => {
@@ -50,7 +48,6 @@ describe('the saved scope in buildWhere', () => {
 
 describe('the saved scope on the board list', () => {
   const memberFindUnique = jest.fn();
-  const teamCount = jest.fn();
   const jobOpeningCount = jest.fn();
   const jobOpeningFindMany = jest.fn();
   const jobOpeningGroupBy = jest.fn();
@@ -63,7 +60,7 @@ describe('the saved scope on the board list', () => {
 
   const prismaMock = {
     member: { findUnique: memberFindUnique },
-    team: { count: teamCount, findMany: teamFindMany },
+    team: { findMany: teamFindMany },
     jobOpening: { count: jobOpeningCount, findMany: jobOpeningFindMany, groupBy: jobOpeningGroupBy },
     teamFocusArea: { findMany: teamFocusAreaFindMany },
     jobOpeningInterest: { groupBy: interestGroupBy, findMany: interestFindMany },
@@ -96,7 +93,6 @@ describe('the saved scope on the board list', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     memberFindUnique.mockResolvedValue({ uid: 'member-1', deletedAt: null });
-    teamCount.mockResolvedValue(1);
     jobOpeningCount.mockResolvedValue(1);
     jobOpeningFindMany.mockResolvedValue([{ ...role, team: { name: 'Acme' } }]);
     jobOpeningGroupBy.mockResolvedValue([{ teamUid: 'team-1', _count: { _all: 1 } }]);
@@ -121,15 +117,15 @@ describe('the saved scope on the board list', () => {
     service.listJobOpenings(JobsListQueryParams.parse(raw), email);
 
   /**
-   * Every where the list was built from: the role count, the role select inside
-   * the team read, and — on an alphabetical sort — the team read that pages
-   * teams by name, which carries the same where under `jobOpenings.some`.
+   * Every where the list was built from: the role count, the board-group count
+   * that pages the groups, and the role select inside the team read.
    */
   const wheres = (): Where[] => [
     ...jobOpeningCount.mock.calls.map((call) => call[0].where),
-    ...teamFindMany.mock.calls.map(
-      (call) => call[0].select?.jobOpenings?.where ?? call[0].where?.jobOpenings?.some
-    ),
+    ...jobOpeningGroupBy.mock.calls.map((call) => call[0].where),
+    ...teamFindMany.mock.calls
+      .filter((call) => call[0].select?.jobOpenings)
+      .map((call) => call[0].select.jobOpenings.where),
   ];
 
   it('refuses an anonymous caller instead of widening to the whole board', async () => {
@@ -183,7 +179,7 @@ describe('the saved scope on the board list', () => {
   });
 
   it('reports totals for the narrowed set', async () => {
-    teamCount.mockResolvedValue(1);
+    jobOpeningGroupBy.mockResolvedValue([{ teamUid: 'team-1', boardGroup: null, _count: { _all: 2 } }]);
     jobOpeningCount.mockResolvedValue(2);
 
     const result = await list({ saved: 'true' }, 'me@example.com');
@@ -192,11 +188,11 @@ describe('the saved scope on the board list', () => {
     expect(result.totalGroups).toBe(1);
     // The counts came from the scoped where, not from a second unscoped read.
     expect(jobOpeningCount.mock.calls[0][0].where.AND).toContainEqual(SAVED_BY_MEMBER_1);
-    expect(teamCount.mock.calls[0][0].where.jobOpenings.some.AND).toContainEqual(SAVED_BY_MEMBER_1);
+    expect(jobOpeningGroupBy.mock.calls[0][0].where.AND).toContainEqual(SAVED_BY_MEMBER_1);
   });
 
   it('answers an empty board when nothing saved survives the filters', async () => {
-    teamCount.mockResolvedValue(0);
+    jobOpeningGroupBy.mockResolvedValue([]);
     jobOpeningCount.mockResolvedValue(0);
 
     const result = await list({ saved: 'true', q: 'nothing' }, 'me@example.com');
@@ -230,7 +226,7 @@ describe('the saved scope on the board list', () => {
     await list({ teamUid: 'team-1' }, 'me@example.com');
 
     for (const where of wheres()) {
-      expect(where.AND).toContainEqual({ teamUid: 'team-1' });
+      expect(where.AND).toContainEqual({ teamUid: 'team-1', boardGroup: null });
       expect(JSON.stringify(where)).not.toContain('savedBy');
     }
   });

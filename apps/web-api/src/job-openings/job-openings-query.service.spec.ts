@@ -33,7 +33,7 @@ describe('JobOpeningsQueryService.buildWhere', () => {
 
     // Both must survive: the base excludes unlinked postings, the AND narrows to one team.
     expect(where.teamUid).toEqual({ not: null });
-    expect(where.AND).toContainEqual({ teamUid: 'team-1' });
+    expect(where.AND).toContainEqual({ teamUid: 'team-1', boardGroup: null });
   });
 
   it('still excludes closed and stale postings when scoped to a team', () => {
@@ -53,7 +53,7 @@ describe('JobOpeningsQueryService.buildWhere', () => {
   it('composes with the other filters rather than replacing them', () => {
     const where = buildWhere({ teamUid: 'team-1', seniority: 'senior' });
 
-    expect(where.AND).toContainEqual({ teamUid: 'team-1' });
+    expect(where.AND).toContainEqual({ teamUid: 'team-1', boardGroup: null });
     expect(where.AND).toContainEqual({ seniority: { in: ['senior'] } });
   });
 
@@ -67,7 +67,7 @@ describe('JobOpeningsQueryService.buildWhere', () => {
   it('composes jobUid with a team scope', () => {
     const where = buildWhere({ teamUid: 'team-1', jobUid: 'role-1' });
 
-    expect(where.AND).toContainEqual({ teamUid: 'team-1' });
+    expect(where.AND).toContainEqual({ teamUid: 'team-1', boardGroup: null });
     expect(where.AND).toContainEqual({ uid: 'role-1' });
   });
 
@@ -76,7 +76,7 @@ describe('JobOpeningsQueryService.buildWhere', () => {
       dropSeniority: true,
     }) as { AND?: Record<string, unknown>[] };
 
-    expect(where.AND).toContainEqual({ teamUid: 'team-1' });
+    expect(where.AND).toContainEqual({ teamUid: 'team-1', boardGroup: null });
     expect(where.AND).not.toContainEqual({ seniority: { in: ['senior'] } });
   });
 });
@@ -275,8 +275,17 @@ describe('JobOpeningsQueryService.buildWhere team type and pay (LAB-3514)', () =
   const buildWhere = (raw: Record<string, unknown>, overrides = {}) =>
     service['buildWhere'](JobsListQueryParams.parse(raw), overrides) as Where;
 
-  const PORTFOLIO = { team: { communityAffiliations: { some: { title: PL_PORTFOLIO_COMMUNITY_AFFILIATION } } } };
-  const NETWORK = { team: { communityAffiliations: { none: { title: PL_PORTFOLIO_COMMUNITY_AFFILIATION } } } };
+  // A board group (boardGroup set) is always network.
+  const PORTFOLIO = {
+    boardGroup: null,
+    team: { communityAffiliations: { some: { title: PL_PORTFOLIO_COMMUNITY_AFFILIATION } } },
+  };
+  const NETWORK = {
+    OR: [
+      { boardGroup: { not: null } },
+      { team: { communityAffiliations: { none: { title: PL_PORTFOLIO_COMMUNITY_AFFILIATION } } } },
+    ],
+  };
   const PAY_180K_USD_YEAR = { payMin: { not: null }, payMax: { gte: 180000 }, payCurrency: 'USD', payPeriod: 'year' };
 
   it('narrows to portfolio teams by the PL Portfolio affiliation', () => {
@@ -331,7 +340,7 @@ describe('JobOpeningsQueryService.buildWhere team type and pay (LAB-3514)', () =
       const cutoff = new Date('2026-11-27T00:00:00.000Z');
 
       expect(where.AND).toEqual([
-        { teamUid: 'team-1' },
+        { teamUid: 'team-1', boardGroup: null },
         expect.objectContaining({ OR: expect.any(Array) }),
         { roleCategory: { in: ['Engineering'] } },
         PORTFOLIO,
@@ -596,10 +605,11 @@ describe('JobOpeningsQueryService.listJobOpenings team type (LAB-3514)', () => {
   const teamFindMany = jest.fn();
   const jobOpeningFindMany = jest.fn();
   const jobOpeningCount = jest.fn();
+  const jobOpeningGroupBy = jest.fn();
   const service = new JobOpeningsQueryService({
     member: { findUnique: jest.fn() },
-    team: { count: jest.fn().mockResolvedValue(2), findMany: teamFindMany },
-    jobOpening: { count: jobOpeningCount, findMany: jobOpeningFindMany, groupBy: jest.fn() },
+    team: { findMany: teamFindMany },
+    jobOpening: { count: jobOpeningCount, findMany: jobOpeningFindMany, groupBy: jobOpeningGroupBy },
     teamFocusArea: { findMany: jest.fn().mockResolvedValue([]) },
     jobOpeningInterest: { groupBy: jest.fn().mockResolvedValue([]), findMany: jest.fn().mockResolvedValue([]) },
     teamInterest: { groupBy: jest.fn().mockResolvedValue([]), findMany: jest.fn().mockResolvedValue([]) },
@@ -608,6 +618,10 @@ describe('JobOpeningsQueryService.listJobOpenings team type (LAB-3514)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jobOpeningCount.mockResolvedValue(2);
+    jobOpeningGroupBy.mockResolvedValue([
+      { teamUid: 'a', boardGroup: null, _count: { _all: 1 } },
+      { teamUid: 'b', boardGroup: null, _count: { _all: 1 } },
+    ]);
     jobOpeningFindMany.mockResolvedValue([
       { ...role, uid: 'a-job', teamUid: 'a', team: { name: 'a' } },
       { ...role, uid: 'b-job', teamUid: 'b', team: { name: 'b' } },
@@ -640,6 +654,7 @@ describe('JobOpeningsQueryService.listJobOpenings team type (LAB-3514)', () => {
 
     const wheres = [
       jobOpeningCount.mock.calls[0][0].where,
+      jobOpeningGroupBy.mock.calls[0][0].where,
       jobOpeningFindMany.mock.calls[0][0].where,
       teamFindMany.mock.calls[0][0].select.jobOpenings.where,
     ];
@@ -669,8 +684,11 @@ describe('JobOpeningsQueryService.listJobOpenings team type (LAB-3514)', () => {
     expect(JobTeamGroupSchema.safeParse({ team: sharedTeam, totalRoles: 0, roles: [] }).success).toBe(true);
     expect(JobsListTeamGroupSchema.safeParse({ team: sharedTeam, totalRoles: 0, roles: [] }).success).toBe(false);
     expect(
-      JobsListTeamGroupSchema.safeParse({ team: { ...sharedTeam, teamType: 'portfolio' }, totalRoles: 0, roles: [] })
-        .success
+      JobsListTeamGroupSchema.safeParse({
+        team: { ...sharedTeam, teamType: 'portfolio', boardGroup: null },
+        totalRoles: 0,
+        roles: [],
+      }).success
     ).toBe(true);
   });
 });

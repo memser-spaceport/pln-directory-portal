@@ -2584,6 +2584,9 @@ model JobOpening {
   payCurrency String?
   payPeriod   String?
   equityNote  String?
+  /// The name of a source board listed as its own group under the host team (e.g. "MetaMask" under
+  /// Consensys). Null for the team's own roles. A group with a boardGroup has no team page and is Network.
+  boardGroup  String?
   /// Set the first time the row enters a board-visible status, and again on
   /// each hidden -> visible transition. Job alert dispatch matches on this.
   publishedAt     DateTime?

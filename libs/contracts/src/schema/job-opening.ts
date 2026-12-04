@@ -137,6 +137,10 @@ export const JobTeamSchema = z.object({
   // present (0 / false when none, and false for anonymous requests).
   interestedInTeamCount: z.number().int().min(0),
   viewerIsInterestedInTeam: z.boolean(),
+  // Set when the group is a source board listed under the host team (e.g. "MetaMask" under
+  // Consensys): `name` is the board's, there is no team page, and `uid` is the host team's.
+  // Absent on responses that don't group by board (GET /for-you).
+  boardGroup: z.string().nullable().optional(),
 });
 
 export const JobTeamGroupSchema = z.object({
@@ -151,6 +155,7 @@ export const JobTeamGroupSchema = z.object({
  */
 export const JobsListTeamSchema = JobTeamSchema.extend({
   teamType: JobTeamTypeSchema,
+  boardGroup: z.string().nullable(),
 });
 
 export const JobsListTeamGroupSchema = JobTeamGroupSchema.extend({

@@ -44,6 +44,14 @@ function resolveIngestEquityNote(item: JobOpeningIngestItem): string | null {
   return parsed.success ? parsed.data : null;
 }
 
+const MAX_BOARD_GROUP_LENGTH = 100;
+
+/** Trimmed, 1 to 100 characters. Anything else is null: the role stays in its team's own group. */
+export function resolveIngestBoardGroup(item: JobOpeningIngestItem): string | null {
+  const value = typeof item.boardGroup === 'string' ? item.boardGroup.trim() : '';
+  return value.length > 0 && value.length <= MAX_BOARD_GROUP_LENGTH ? value : null;
+}
+
 type SkipReason = 'owned-by-integration' | 'owned-by-manual';
 
 type UpsertOutcome = { outcome: 'created' | 'updated' } | { outcome: 'skipped'; reason: SkipReason };
@@ -202,6 +210,7 @@ export class JobOpeningsService {
       portfolio: item.portfolio ?? null,
       ...pay,
       equityNote,
+      boardGroup: resolveIngestBoardGroup(item),
       closedAt: closedAt ?? null,
     };
 
@@ -226,6 +235,7 @@ export class JobOpeningsService {
         ...(item.sourceType !== undefined ? { sourceType: data.sourceType } : {}),
         ...(item.summary !== undefined ? { summary: data.summary } : {}),
         ...(item.workMode !== undefined ? { workMode: data.workMode } : {}),
+        ...(item.boardGroup !== undefined ? { boardGroup: data.boardGroup } : {}),
         ...(descriptionHtml ? { descriptionHtml } : {}),
         // Pay and equity are the source's current state: always overwrite, including with null.
         ...pay,
