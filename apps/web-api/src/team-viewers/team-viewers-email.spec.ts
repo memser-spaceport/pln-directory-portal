@@ -95,13 +95,11 @@ describe('F1 email (LAB-3504)', () => {
 
   it('links the button, the viewers page, events and deals with the F1 UTM parameters', () => {
     const { html, text } = f1Email(args());
-    expect(html).toContain(`href="https://ui.example.com/teams/team-acme?edit=profile&amp;${UTM}"`);
+    expect(html).toContain(`href="https://ui.example.com/teams/team-acme?${UTM}"`);
     expect(html).toContain(`href="https://ui.example.com/teams/team-acme/viewers?${UTM}"`);
     expect(html).toMatch(new RegExp(`href="https://ui.example.com/teams/team-acme\\?${UTM}#events"[^>]*>events</a>`));
     expect(html).toMatch(new RegExp(`href="https://ui.example.com/deals\\?${UTM}"[^>]*>deal</a>`));
-    expect(text).toContain(
-      `Keep your team profile up to date: https://ui.example.com/teams/team-acme?edit=profile&${TEXT_UTM}`
-    );
+    expect(text).toContain(`Keep your team profile up to date: https://ui.example.com/teams/team-acme?${TEXT_UTM}`);
     expect(text).toContain(`See who viewed Acme: https://ui.example.com/teams/team-acme/viewers?${TEXT_UTM}`);
     expect(text).toContain(`Events: https://ui.example.com/teams/team-acme?${TEXT_UTM}#events`);
     expect(text).toContain(`Deals: https://ui.example.com/deals?${TEXT_UTM}`);
@@ -127,7 +125,7 @@ describe('F1 email (LAB-3504)', () => {
     const lines = text.split('\n');
     const at = (start: string) => lines.findIndex((line) => line.startsWith(start));
     expect(lines.slice(at('Keep your team profile up to date:'))).toEqual([
-      `Keep your team profile up to date: https://ui.example.com/teams/team-acme?edit=profile&${TEXT_UTM}`,
+      `Keep your team profile up to date: https://ui.example.com/teams/team-acme?${TEXT_UTM}`,
       `See who viewed Acme: https://ui.example.com/teams/team-acme/viewers?${TEXT_UTM}`,
       `Post team updates: https://ui.example.com/teams/team-acme?post=news&${TEXT_UTM}`,
       'Who they are is on LabOS, not in this email.',
@@ -188,7 +186,7 @@ describe('F1 email (LAB-3504)', () => {
     expect(html).toContain('Keep your team profile up to date');
     expect(html).not.toContain('bgcolor="#ffffff"');
     expect(text.split('\n').slice(-2)).toEqual([
-      `Keep your team profile up to date: https://ui.example.com/teams/team-acme?edit=profile&${TEXT_UTM}`,
+      `Keep your team profile up to date: https://ui.example.com/teams/team-acme?${TEXT_UTM}`,
       `Post team updates: https://ui.example.com/teams/team-acme?post=news&${TEXT_UTM}`,
     ]);
   });
