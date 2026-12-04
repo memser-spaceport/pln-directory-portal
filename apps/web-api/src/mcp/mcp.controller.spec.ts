@@ -80,6 +80,8 @@ jest.mock('@modelcontextprotocol/sdk/server/streamableHttp.js', () => ({
   })),
 }));
 
+import { z } from 'zod';
+import zodToJsonSchema from 'zod-to-json-schema';
 import { McpController } from './mcp.controller';
 import { McpToolCatalog } from './mcp-tool-catalog';
 import { McpScopesService } from './mcp-scopes.service';
@@ -376,6 +378,20 @@ describe('McpController scope enforcement', () => {
     const schema = tools.get('update_my_profile')?.inputSchema as { parse: (v: unknown) => unknown };
     expect(schema.parse({ bio: 'ok', email: 'evil@example.com' })).toEqual({ bio: 'ok', email: 'evil@example.com' });
     expect(tools.get('search_teams')?.inputSchema).not.toHaveProperty('parse');
+  });
+
+  it('publishes a closed empty input schema for tools with no arguments (LAB-3523)', async () => {
+    const tools = await build({ scopeLevels: { profile: 'write' } }).handle();
+    for (const name of ['whoami', 'delete_job_alert', 'delete_my_image']) {
+      const schema = tools.get(name)?.inputSchema as z.ZodTypeAny;
+      expect(schema.parse({})).toEqual({});
+      expect(() => schema.parse({ extra: 1 })).toThrow('extra');
+      expect(zodToJsonSchema(schema, { strictUnions: true })).toMatchObject({
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      });
+    }
   });
 
   it('registers nothing for a tool outside the registry, so the SDK answers "not found"', async () => {

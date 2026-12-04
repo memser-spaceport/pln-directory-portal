@@ -97,7 +97,7 @@ export class McpController {
       withSchema = true
     ) => {
       const config: { description: string; inputSchema?: unknown } = { description };
-      if (withSchema && tool.inputSchema) {
+      if (withSchema) {
         config.inputSchema = toolInputSchema(tool);
       }
       // MCP SDK registerTool generics blow up TS2589 when passed a union config.

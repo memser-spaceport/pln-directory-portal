@@ -31,9 +31,16 @@ export type McpToolDef = {
   execute: (ctx: McpActorContext, args?: Record<string, unknown>) => Promise<Record<string, unknown>>;
 };
 
-/** The schema the SDK validates arguments against: the raw shape, or an object keeping unknown keys. */
-export function toolInputSchema(tool: McpToolDef): Record<string, z.ZodTypeAny> | z.ZodTypeAny | undefined {
-  if (!tool.inputSchema) return undefined;
+/** Closed empty object. Passthrough would publish an open schema; strip would drop unknown keys before execute. */
+const closedEmptyInputSchema = z.object({}).strict();
+
+/**
+ * The schema the SDK validates arguments against and publishes.
+ * A tool with no arguments gets a closed empty object (LAB-3523). A tool that must refuse undeclared fields keeps
+ * those keys (LAB-3020).
+ */
+export function toolInputSchema(tool: McpToolDef): Record<string, z.ZodTypeAny> | z.ZodTypeAny {
+  if (!tool.inputSchema || Object.keys(tool.inputSchema).length === 0) return closedEmptyInputSchema;
   return tool.keepUnknownArgs ? z.object(tool.inputSchema).passthrough() : tool.inputSchema;
 }
 

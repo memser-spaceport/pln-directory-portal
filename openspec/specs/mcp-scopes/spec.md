@@ -84,6 +84,20 @@ For each request the server SHALL list a tool only when its scope's effective le
 - **WHEN** scope settings can't be read for a request
 - **THEN** the request fails closed: only `whoami` is listed and every other call is refused
 
+### Requirement: Tools with no arguments publish a closed input schema
+
+A listed tool that accepts no arguments SHALL publish an object input schema with no properties and `additionalProperties: false`. This includes `delete_job_alert`, `delete_my_image`, `mark_all_notifications_read`, and every tool that omits arguments, such as `whoami`. An authorized call SHALL keep its current result when the argument object is omitted or is `{}`. An unexpected field SHALL be rejected before any data change. A tool that declares arguments SHALL keep its current schema. A hidden tool, registered only to refuse a call, SHALL stay without an input schema so the refusal still receives the arguments.
+
+#### Scenario: Empty call deletes the job alert
+
+- **WHEN** an authorized agent calls `delete_job_alert` with no arguments or with `{}`
+- **THEN** the member's job alert is deleted, the same as a call with no extra fields
+
+#### Scenario: Unexpected field does not delete the photo
+
+- **WHEN** an authorized agent calls `delete_my_image` with an unexpected field
+- **THEN** the call is rejected and the profile photo is unchanged
+
 ### Requirement: Refusals explain themselves and link to the fix
 A call refused for a member-fixable reason (`needs_write` or `scope_none`) SHALL return `isError` with text naming the scope and level needed, plus a link `<WEB_UI_BASE_URL>/settings/mcp?request=<id>`. A call refused because of the admin maximum SHALL say the feature is turned off by LabOS admins and SHALL have no link. Every refusal SHALL emit PostHog `mcp-tool-refused` with `toolName`, `scope`, `reason` (`needs_write`, `scope_none`, `admin_off`) and `authorizationUid`. Every refusal SHALL also send the tool's per-tool event with `result: refused` and the `reason`. The agent SHALL NOT be able to change levels through MCP.
 

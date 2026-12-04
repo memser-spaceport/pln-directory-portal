@@ -30,6 +30,7 @@ import {
   jobAlertTools,
   savedJobTools,
 } from './mcp-member-action-tools';
+import { profileCoverageTools } from './mcp-profile-coverage-tools';
 
 const CTX: McpActorContext = {
   memberUid: 'member-1',
@@ -270,6 +271,14 @@ describe('job alert tools', () => {
     expect(without.alerts.delete).not.toHaveBeenCalled();
   });
 
+  it('refuses an unexpected field before deleting the alert', async () => {
+    const { tools, alerts } = build({ uid: 'a1' });
+    const del = tool(tools, 'delete_job_alert');
+    expect(() => sdkArgs(del, { memberUid: 'x' })).toThrow('memberUid');
+    await expect(del.execute(CTX, { memberUid: 'x' })).rejects.toThrow('memberUid');
+    expect(alerts.delete).not.toHaveBeenCalled();
+  });
+
   it('returns the alert with the values set_job_alert accepts', async () => {
     const { tools } = build({ uid: 'a1' });
     const result: any = await tool(tools, 'get_my_job_alert').execute(CTX, {});
@@ -442,5 +451,31 @@ describe('Demo Day save tools', () => {
       save.execute(CTX, sdkArgs(save, { demoDay: 'plf25', teamUid: 't1', isPrepDemoDay: true }))
     ).rejects.toThrow('isPrepDemoDay');
     expect(engagement.updateSaveInterest).not.toHaveBeenCalled();
+  });
+});
+
+describe('delete_my_image', () => {
+  function build() {
+    const members = { deleteMemberImage: jest.fn().mockResolvedValue({}) };
+    const tools = profileCoverageTools({
+      members: members as any,
+      investorProfiles: {} as any,
+      notificationSettings: {} as any,
+    });
+    return { members, tools };
+  }
+
+  it('deletes the photo with an empty argument object', async () => {
+    const { members, tools } = build();
+    expect(await tool(tools, 'delete_my_image').execute(CTX, {})).toEqual({ deleted: true });
+    expect(members.deleteMemberImage).toHaveBeenCalledWith('member-1');
+  });
+
+  it('refuses an unexpected field before deleting the photo', async () => {
+    const { members, tools } = build();
+    const del = tool(tools, 'delete_my_image');
+    expect(() => sdkArgs(del, { url: 'x' })).toThrow('url');
+    await expect(del.execute(CTX, { url: 'x' })).rejects.toThrow('url');
+    expect(members.deleteMemberImage).not.toHaveBeenCalled();
   });
 });

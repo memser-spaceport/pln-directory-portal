@@ -73,7 +73,9 @@ describe('notification tools', () => {
     await tool('mark_all_notifications_read').execute(CTX, {});
     expect(service.markAllAsRead).toHaveBeenCalledWith('member-1');
     const t = tool('mark_all_notifications_read');
-    await expect(t.execute(CTX, sdkArgs(t, { memberUid: 'other' }))).rejects.toThrow('memberUid');
+    expect(() => sdkArgs(t, { memberUid: 'other' })).toThrow('memberUid');
+    await expect(t.execute(CTX, { memberUid: 'other' })).rejects.toThrow('memberUid');
+    expect(service.markAllAsRead).toHaveBeenCalledTimes(1);
   });
 });
 
