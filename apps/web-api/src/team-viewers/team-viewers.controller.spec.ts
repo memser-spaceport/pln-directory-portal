@@ -41,13 +41,18 @@ const SUMMARY: TeamViewersSummary = {
   investorCount: 1,
 };
 
-function setup(caller: Record<string, unknown> | null, team: typeof ACME | null = ACME) {
+function setup(
+  caller: Record<string, unknown> | null,
+  team: typeof ACME | null = ACME,
+  currentMembers: string[] = ['lead', 'member']
+) {
   const teamViewers = {
     liveTeam: jest.fn(async () => team),
+    isCurrentTeamMember: jest.fn(async (_teamUid: string, memberUid: string) => currentMembers.includes(memberUid)),
     summary: jest.fn(async () => SUMMARY),
     toResponse: jest.fn((summary: TeamViewersSummary) => ({
       team: summary.team,
-      windowDays: 30 as const,
+      windowDays: 14 as const,
       total: summary.total,
       roleMix: summary.roleMix,
       roleMixLabel: summary.roleMixLabel,
@@ -61,6 +66,8 @@ function setup(caller: Record<string, unknown> | null, team: typeof ACME | null 
 
 const req = { userEmail: 'lead@example.com' } as never;
 const lead = { uid: 'lead', deletedAt: null, isDirectoryAdmin: false, leadingTeams: ['acme'] };
+const member = { uid: 'member', deletedAt: null, isDirectoryAdmin: false, leadingTeams: [] };
+const outsider = { uid: 'outsider', deletedAt: null, isDirectoryAdmin: false, leadingTeams: [] };
 
 describe('GET v1/teams/:uid/viewers (LAB-3504)', () => {
   const env = { ...process.env };
@@ -84,18 +91,28 @@ describe('GET v1/teams/:uid/viewers (LAB-3504)', () => {
     expect(response.roleMixLabel).toBe('1 investor');
   });
 
-  it('answers a directory admin who does not lead the team', async () => {
-    const { controller } = setup({ ...lead, isDirectoryAdmin: true, leadingTeams: [] });
+  it('answers a current team member who is not a lead (LAB-3534 R4)', async () => {
+    const { controller, teamViewers } = setup(member);
     await expect(controller.getViewers('acme', req)).resolves.toEqual(expect.objectContaining({ total: 1 }));
+    expect(teamViewers.isCurrentTeamMember).toHaveBeenCalledWith('acme', 'member');
+  });
+
+  it('answers a directory admin who is not on the team', async () => {
+    const { controller, teamViewers } = setup({ ...outsider, isDirectoryAdmin: true });
+    await expect(controller.getViewers('acme', req)).resolves.toEqual(expect.objectContaining({ total: 1 }));
+    expect(teamViewers.isCurrentTeamMember).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['a member who does not lead the team', { ...lead, leadingTeams: ['other'] }],
-    ['a deleted lead', { ...lead, deletedAt: new Date() }],
+    ['a member of another team', outsider],
+    ['a former lead whose role on the team ended', { ...lead, uid: 'former' }],
+    ['a deleted member', { ...member, deletedAt: new Date() }],
     ['an unknown caller', null],
   ])('refuses %s with 403', async (_label, caller) => {
     const { controller, teamViewers } = setup(caller);
-    await expect(controller.getViewers('acme', req)).rejects.toBeInstanceOf(ForbiddenException);
+    const call = controller.getViewers('acme', req);
+    await expect(call).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(call).rejects.toThrow('Only the team members and directory admins can see who viewed this team');
     expect(teamViewers.summary).not.toHaveBeenCalled();
   });
 

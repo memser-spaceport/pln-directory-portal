@@ -8,6 +8,12 @@ import {
   viewerRole,
   windowStartDay,
 } from './team-viewers.logic';
+import {
+  F1_MIN_VIEWERS,
+  TEAM_VIEWERS_WINDOW_DAYS,
+  TEAM_VIEWERS_WINDOW_PHRASE,
+  windowPhrase,
+} from './team-viewers.constants';
 
 const role = (over: Partial<{ id: number; role: string | null; roleTags: string[]; mainTeam: boolean }> = {}) => ({
   id: 1,
@@ -19,10 +25,29 @@ const role = (over: Partial<{ id: number; role: string | null; roleTags: string[
 
 describe('team viewers logic (LAB-3504)', () => {
   describe('windowStartDay', () => {
-    it('is 29 UTC days before today, so the window holds 30 UTC days', () => {
-      expect(windowStartDay(new Date('2026-12-02T12:00:00Z'))).toBe('2026-11-03');
-      expect(windowStartDay(new Date('2026-12-02T00:00:00Z'))).toBe('2026-11-03');
-      expect(windowStartDay(new Date('2026-12-02T23:59:59Z'))).toBe('2026-11-03');
+    it('is 13 UTC days before today, so the window holds 14 UTC days (LAB-3534 R8)', () => {
+      expect(windowStartDay(new Date('2026-12-02T12:00:00Z'))).toBe('2026-11-19');
+      expect(windowStartDay(new Date('2026-12-02T00:00:00Z'))).toBe('2026-11-19');
+      expect(windowStartDay(new Date('2026-12-02T23:59:59Z'))).toBe('2026-11-19');
+    });
+  });
+
+  describe('the F1 window and threshold (LAB-3534 R8)', () => {
+    it('reads the last 14 days and needs 5 viewers', () => {
+      expect(TEAM_VIEWERS_WINDOW_DAYS).toBe(14);
+      expect(F1_MIN_VIEWERS).toBe(5);
+      expect(TEAM_VIEWERS_WINDOW_PHRASE).toBe('the last 2 weeks');
+    });
+
+    it.each([
+      [14, 'the last 2 weeks'],
+      [7, 'the last week'],
+      [28, 'the last 4 weeks'],
+      [30, 'the last 30 days'],
+      [10, 'the last 10 days'],
+      [1, 'the last day'],
+    ])('words %i days as "%s"', (days, phrase) => {
+      expect(windowPhrase(days)).toBe(phrase);
     });
   });
 

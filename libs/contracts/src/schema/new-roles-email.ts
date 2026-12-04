@@ -69,6 +69,20 @@ export const NewRolesEmailRunResponseSchema = z.object({
         .object({ status: z.enum(NEW_ROLES_RUN_RECIPIENT_STATUSES), reason: z.string().optional() })
         .nullable(),
       email: z.object({ subject: z.string(), preheader: z.string(), html: z.string(), text: z.string() }).optional(),
+      /**
+       * `renderOnly` only, for each member found (LAB-3535): the location filter. It applies when at least 2 distinct
+       * signal roles with a place share one; `locations` are those shared places, normalized. `matchesBefore` and
+       * `matchesAfter` count the matching roles without and with it (`matchesAfter` is `roleCount`).
+       */
+      locationFilter: z
+        .object({
+          applied: z.boolean(),
+          locations: z.array(z.string()),
+          locatedSignalRoleCount: z.number().int(),
+          matchesBefore: z.number().int(),
+          matchesAfter: z.number().int(),
+        })
+        .optional(),
     })
   ),
 });

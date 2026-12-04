@@ -1,8 +1,9 @@
 import { Prisma } from '@prisma/client';
 import { isDeepStrictEqual } from 'util';
+import { directoryAdminMemberWhere } from '../members/member-directory-admin-where';
 import { investorMemberWhere } from '../members/member-investor-where';
 import { directoryVisibleMemberWhere } from '../members/member-visibility';
-import { TeamViewersService, type TeamViewerRow } from './team-viewers.service';
+import { countedViewerWhere, TeamViewersService, type TeamViewerRow } from './team-viewers.service';
 
 const NOW = new Date('2026-12-02T12:00:00Z');
 
@@ -24,7 +25,9 @@ function setup(
     rows?: TeamViewerRow[];
     members?: FakeMember[];
     hidden?: string[];
+    admins?: string[];
     investors?: string[];
+    currentRoles?: Array<{ teamUid: string; memberUid: string }>;
     focusAreas?: number;
     currentMembers?: string[];
     upcomingGuests?: number;
@@ -44,8 +47,9 @@ function setup(
       findMany: jest.fn(async ({ where }) => {
         const uids: string[] = where.uid.in;
         const rule = where.AND?.[0];
-        if (rule && isDeepStrictEqual(rule, directoryVisibleMemberWhere())) {
-          return uids.filter((uid) => !(opts.hidden ?? []).includes(uid)).map((uid) => ({ uid }));
+        if (rule && isDeepStrictEqual(rule, countedViewerWhere())) {
+          const left = [...(opts.hidden ?? []), ...(opts.admins ?? [])];
+          return uids.filter((uid) => !left.includes(uid)).map((uid) => ({ uid }));
         }
         if (rule && isDeepStrictEqual(rule, investorMemberWhere())) {
           return uids.filter((uid) => (opts.investors ?? []).includes(uid)).map((uid) => ({ uid }));
@@ -58,6 +62,11 @@ function setup(
     teamFocusArea: { count: jest.fn(async () => opts.focusAreas ?? 0) },
     teamMemberRole: {
       findMany: jest.fn(async () => (opts.currentMembers ?? []).map((memberUid) => ({ memberUid }))),
+      findFirst: jest.fn(async ({ where }) =>
+        (opts.currentRoles ?? []).some((r) => r.teamUid === where.teamUid && r.memberUid === where.memberUid)
+          ? { id: 1 }
+          : null
+      ),
     },
     pLEventGuest: { count: jest.fn(async () => opts.upcomingGuests ?? 0) },
     deal: { count: jest.fn(async () => opts.activeDeals ?? 0) },
@@ -97,14 +106,14 @@ describe('TeamViewersService (LAB-3504)', () => {
       );
       expect(text).toContain('p."code" = $4');
       expect(text).toContain('GROUP BY v."teamUid", v."memberUid"');
-      expect(sql[0].values).toEqual(['2026-11-03', 'acme', 'beta', 'pl_infra_team_pl_internal']);
+      expect(sql[0].values).toEqual(['2026-11-19', 'acme', 'beta', 'pl_infra_team_pl_internal']);
     });
 
     it('reads every team without a team filter', async () => {
       const { service, sql } = setup();
       await service.viewerRows(null, NOW);
       expect(sql[0].text).not.toContain('"teamUid" IN');
-      expect(sql[0].values).toEqual(['2026-11-03', 'pl_infra_team_pl_internal']);
+      expect(sql[0].values).toEqual(['2026-11-19', 'pl_infra_team_pl_internal']);
     });
 
     it('drops viewers the directory does not show', async () => {
@@ -115,10 +124,62 @@ describe('TeamViewersService (LAB-3504)', () => {
       await expect(service.viewerRows(['acme'], NOW)).resolves.toEqual([row('m1', 1, '2026-12-01T10:00:00Z')]);
     });
 
+    it('counts only directory-visible members who are not directory admins (LAB-3534 R3)', () => {
+      expect(countedViewerWhere()).toEqual({
+        AND: [directoryVisibleMemberWhere(), { NOT: directoryAdminMemberWhere() }],
+      });
+    });
+
+    it('drops directory admins, so they add nothing to the count, the role mix or the investor count', async () => {
+      const { service } = setup({
+        rows: [
+          row('m1', 1, '2026-12-01T10:00:00Z'),
+          row('admin', 3, '2026-12-01T11:00:00Z'),
+          row('m2', 1, '2026-12-01T12:00:00Z'),
+        ],
+        admins: ['admin'],
+        investors: ['admin'],
+        members: [member('m1', 'One'), member('m2', 'Two'), member('admin', 'Admin')],
+      });
+      await expect(service.viewerRows(['acme'], NOW)).resolves.toEqual([
+        row('m1', 1, '2026-12-01T10:00:00Z'),
+        row('m2', 1, '2026-12-01T12:00:00Z'),
+      ]);
+      const summary = await service.summary(ACME, NOW);
+      expect(summary.total).toBe(2);
+      expect(summary.investorCount).toBe(0);
+      expect(summary.viewers.map((viewer) => viewer.memberUid)).toEqual(['m2', 'm1']);
+      expect(summary.roleMix.reduce((sum, entry) => sum + entry.count, 0)).toBe(2);
+    });
+
+    it('leaves out every member with any role row on the team, leads and ended roles included', async () => {
+      const { service, sql } = setup();
+      await service.viewerRows(['acme'], NOW);
+      const text = sql[0].text.replace(/\s+/g, ' ');
+      const sameTeam = /NOT EXISTS \( SELECT 1 FROM "TeamMemberRole" r WHERE ([^)]*) \)/.exec(text)?.[1] ?? '';
+      expect(sameTeam).toBe('r."teamUid" = v."teamUid" AND r."memberUid" = v."memberUid"');
+    });
+
     it('reads nothing for an empty team list', async () => {
       const { service, prisma } = setup();
       await expect(service.viewerRows([], NOW)).resolves.toEqual([]);
       expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('isCurrentTeamMember (LAB-3534 R4)', () => {
+    it('is true for a current role on the team, lead or not, by the team profile rule', async () => {
+      const { service, prisma } = setup({ currentRoles: [{ teamUid: 'acme', memberUid: 'm1' }] });
+      await expect(service.isCurrentTeamMember('acme', 'm1', NOW)).resolves.toBe(true);
+      expect(prisma.teamMemberRole.findFirst).toHaveBeenCalledWith({
+        where: { teamUid: 'acme', OR: [{ endDate: null }, { endDate: { gt: NOW } }], memberUid: 'm1' },
+        select: { id: true },
+      });
+    });
+
+    it('is false with no current role on that team', async () => {
+      const { service } = setup({ currentRoles: [{ teamUid: 'other', memberUid: 'm1' }] });
+      await expect(service.isCurrentTeamMember('acme', 'm1', NOW)).resolves.toBe(false);
     });
   });
 
@@ -188,10 +249,10 @@ describe('TeamViewersService (LAB-3504)', () => {
       expect(summary.missing).toEqual(['focusAreas', 'events', 'deals']);
     });
 
-    it('answers the page with windowDays 30 and no investorCount', async () => {
+    it('answers the page with windowDays 14 and no investorCount (LAB-3534 R8)', async () => {
       const { service } = viewers();
       const response = service.toResponse(await service.summary(ACME, NOW));
-      expect(response.windowDays).toBe(30);
+      expect(response.windowDays).toBe(14);
       expect(response).not.toHaveProperty('investorCount');
       expect(Object.keys(response).sort()).toEqual(
         ['missing', 'roleMix', 'roleMixLabel', 'team', 'total', 'viewers', 'windowDays'].sort()

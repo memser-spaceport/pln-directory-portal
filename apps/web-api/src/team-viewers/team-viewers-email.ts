@@ -2,6 +2,7 @@ import type { TeamProfileMissingField } from 'libs/contracts/src/schema/team-vie
 import { ACTIVATION_EMAIL_UTM } from '../activation-emails/activation-emails.constants';
 import {
   button,
+  buttonStack,
   COLORS,
   escapeHtml,
   firstName,
@@ -14,12 +15,14 @@ import {
   spacer,
 } from '../job-match/emails/email-layout';
 import { webUiBase } from '../job-openings/job-openings-url';
-import { F1_UTM_CAMPAIGN } from './team-viewers.constants';
+import { F1_UTM_CAMPAIGN, TEAM_VIEWERS_WINDOW_PHRASE } from './team-viewers.constants';
 
 /**
  * F1 "Who viewed your team" (LAB-3504), from the Figma frames F1 / Desktop (13367:2162) and F1 / Mobile (13367:2206).
  * Only the email's own rows: `ActivationEmailService.send` wraps them in the shell with the shared activation footer.
- * The email names no viewer: it gets counts and labels only.
+ * The email names no viewer: it gets counts and labels only. Under the cards (Figma 13367:2144, LAB-3534): the primary
+ * button, the outlined "See who viewed" button under it at the same width, then the "Post team updates" link and the
+ * note.
  */
 
 export type F1EmailArgs = {
@@ -43,16 +46,36 @@ const MISSING_LABELS: Record<TeamProfileMissingField, string> = {
 
 const F1_UTM = `${ACTIVATION_EMAIL_UTM}&${F1_UTM_CAMPAIGN}`;
 
-/** The F1 links, with the F1 UTM parameters. */
+/**
+ * The F1 links, with the F1 UTM parameters. `events` opens the Events section of the team profile (LAB-3534 R5): the
+ * query goes before the `#events` hash. `postNews` opens the team's post form (`?post=news`, LAB-3534 R6).
+ */
 export function f1Links(teamUid: string) {
   const base = webUiBase();
   const team = `${base}/teams/${encodeURIComponent(teamUid)}`;
   return {
     editProfile: `${team}?edit=profile&${F1_UTM}`,
+    postNews: `${team}?post=news&${F1_UTM}`,
     viewers: `${team}/viewers?${F1_UTM}`,
-    events: `${base}/events/all?${F1_UTM}`,
+    events: `${team}?${F1_UTM}#events`,
     deals: `${base}/deals?${F1_UTM}`,
   };
+}
+
+/** The "Post team updates" link text (LAB-3534 R6): a plain secondary link under the buttons. */
+const POST_NEWS_TEXT = 'Post team updates';
+
+const EDIT_PROFILE_TEXT = 'Keep your team profile up to date';
+
+/** Under the buttons while the viewers page exists. */
+const VIEWERS_NOTE = 'Who they are is on LabOS, not in this email.';
+
+/** A secondary link under the buttons: centred, medium weight, a rule under it. */
+function secondaryLink(href: string, text: string): string {
+  return `<p style="margin: 0; text-align: center;">${link(href, escapeHtml(text), {
+    weight: 500,
+    decoration: 'rule',
+  })}</p>`;
 }
 
 /** The investor clause of the preheader: '' for none. */
@@ -73,11 +96,15 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
   const links = f1Links(args.team.uid);
   const missing = args.missing.map((field) => MISSING_LABELS[field]).join(' · ');
   const people = `${args.viewerCount} people`;
+  const viewersText = `See who viewed ${team}`;
+  const inWindow = `in ${TEAM_VIEWERS_WINDOW_PHRASE}`;
+  const label = `Your team ${inWindow}`;
+  const viewersTitle = `${args.viewerCount} viewers ${inWindow}`;
 
-  const subject = `${people} viewed ${team} this month`;
+  const subject = `${people} viewed ${team} ${inWindow}`;
   const preheader = `${preheaderInvestors(args.investorCount)}Make sure what they see is current.`;
 
-  const lead = `${team}’s profile this month${bodyInvestors(
+  const lead = `${team}’s profile ${inWindow}${bodyInvestors(
     args.investorCount
   )}. Make sure what they see is up to date: company description, `;
   const body = font({ size: 15, line: 24, color: COLORS.text });
@@ -90,7 +117,7 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
     )} for network teams.`;
 
   const blocks = [
-    pill('Your team this month'),
+    pill(label),
     spacer(8),
     rawText(
       escapeHtml(`Hi ${name},`),
@@ -99,29 +126,31 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
     spacer(8),
     rawText(paragraph, `${body} text-align: center;`),
     spacer(24),
-    card(`${args.viewerCount} viewers this month`, args.roleMixLabel),
+    card(viewersTitle, args.roleMixLabel),
     ...(missing ? [spacer(12), card('Missing from your team profile', missing)] : []),
     spacer(24),
-    button(links.editProfile, 'Keep your team profile up to date', { fullOnPhone: true }),
+    args.viewersPageEnabled
+      ? buttonStack(
+          [
+            { href: links.editProfile, text: EDIT_PROFILE_TEXT, variant: 'primary' },
+            { href: links.viewers, text: viewersText, variant: 'outlined' },
+          ],
+          { gap: 8, fullOnPhone: true }
+        )
+      : button(links.editProfile, EDIT_PROFILE_TEXT, { fullOnPhone: true }),
+    spacer(12),
+    secondaryLink(links.postNews, POST_NEWS_TEXT),
     ...(args.viewersPageEnabled
       ? [
           spacer(12),
-          `<p style="margin: 0; text-align: center;">${link(links.viewers, escapeHtml(`See who viewed ${team}`), {
-            weight: 500,
-            decoration: 'rule',
-          })}</p>`,
-          spacer(12),
-          rawText(
-            escapeHtml('Who they are is on LabOS, not in this email.'),
-            `${font({ size: 12, line: 18, color: COLORS.muted })} text-align: center;`
-          ),
+          rawText(escapeHtml(VIEWERS_NOTE), `${font({ size: 12, line: 18, color: COLORS.muted })} text-align: center;`),
         ]
       : []),
   ];
   const html = row(blocks.join('\n'), { padding: '16px 60px 32px 60px', align: 'center', phonePadding: 'wide' });
 
   const text = [
-    'Your team this month',
+    label,
     '',
     `Hi ${name},`,
     '',
@@ -129,20 +158,20 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
     `Events: ${links.events}`,
     `Deals: ${links.deals}`,
     '',
-    `${args.viewerCount} viewers this month`,
+    viewersTitle,
     args.roleMixLabel,
     ...(missing ? ['', 'Missing from your team profile', missing] : []),
     '',
-    `Keep your team profile up to date: ${links.editProfile}`,
-    ...(args.viewersPageEnabled
-      ? [`See who viewed ${team}: ${links.viewers}`, 'Who they are is on LabOS, not in this email.']
-      : []),
+    `${EDIT_PROFILE_TEXT}: ${links.editProfile}`,
+    ...(args.viewersPageEnabled ? [`${viewersText}: ${links.viewers}`] : []),
+    `${POST_NEWS_TEXT}: ${links.postNews}`,
+    ...(args.viewersPageEnabled ? [VIEWERS_NOTE] : []),
   ].join('\n');
 
   return { subject, preheader, html, text };
 }
 
-/** The "Your team this month" label: a pale blue pill. */
+/** The "Your team in the last 2 weeks" label: a pale blue pill. */
 function pill(text: string): string {
   return `<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
   <tr>

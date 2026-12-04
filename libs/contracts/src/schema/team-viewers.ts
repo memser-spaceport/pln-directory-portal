@@ -45,10 +45,11 @@ export const TeamViewerSchema = z.object({
 });
 export type TeamViewer = z.infer<typeof TeamViewerSchema>;
 
-/** `GET v1/teams/:uid/viewers`: signed in, the team's leads and directory admins only. */
+/** `GET v1/teams/:uid/viewers`: signed in, the team's current members (leads or not) and directory admins only (LAB-3534). */
 export const TeamViewersResponseSchema = z.object({
   team: z.object({ uid: z.string(), name: z.string(), logoUrl: z.string().nullable() }),
-  windowDays: z.literal(30),
+  /** Views of the last 14 UTC days count, today included (LAB-3534 R8; `TEAM_VIEWERS_WINDOW_DAYS` in web-api). */
+  windowDays: z.literal(14),
   /** Distinct viewers: `viewers.length`. */
   total: z.number().int(),
   /** Only roles with viewers; by count desc, then in `TEAM_VIEWER_ROLES` order. */
