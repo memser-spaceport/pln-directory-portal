@@ -1,9 +1,10 @@
-import { Body, Controller, Get, Header, Param, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Header, Param, Post, Query, Req, Res, UseFilters } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Request, Response } from 'express';
 import { NoCache } from '../decorators/no-cache.decorator';
 import { MCP_CLIENT_REGISTER_LIMIT, MCP_CLIENT_REGISTER_TTL_SECONDS } from './mcp.constants';
+import { McpOAuthTokenExceptionFilter } from './mcp-oauth-token-exception.filter';
 import { McpOAuthService } from './mcp-oauth.service';
 
 @ApiTags('MCP OAuth')
@@ -59,6 +60,7 @@ export class McpOAuthController {
 
   @NoCache()
   @Post('oauth/token')
+  @UseFilters(McpOAuthTokenExceptionFilter)
   async token(@Req() req: Request) {
     const body = (req.body ?? {}) as Record<string, string>;
     return this.oauth.exchangeToken(body);

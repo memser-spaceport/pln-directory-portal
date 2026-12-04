@@ -2,7 +2,7 @@ jest.mock('../analytics/service/analytics.service', () => ({
   AnalyticsService: jest.fn(),
 }));
 
-import { UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { McpOAuthService } from './mcp-oauth.service';
 import { McpScopesService } from './mcp-scopes.service';
 import { MCP_ACCESS_TOKEN_TTL_SEC, MCP_REFRESH_TOKEN_IDLE_TTL_MS, MCP_REFRESH_TOKEN_TTL_MS } from './mcp.constants';
@@ -160,6 +160,29 @@ describe('McpOAuthService refresh-token rotation and reuse', () => {
         properties: expect.objectContaining({ authorizationUid: 'auth-1', clientName: 'Client client-a' }),
       })
     );
+  });
+
+  it('revokes the grant when a registered client presents a rotated refresh token', async () => {
+    const { service, authorizations, appSessions } = build();
+    const first = await connect(service);
+    await refresh(service, first.refresh_token);
+
+    const error = await service
+      .exchangeToken({
+        grant_type: 'refresh_token',
+        refresh_token: first.refresh_token,
+        client_id: 'client-a',
+      })
+      .then(
+        () => null,
+        (caught: unknown) => caught
+      );
+
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect((error as BadRequestException).getStatus()).toBe(400);
+    expect((error as BadRequestException).getResponse()).toEqual({ error: 'invalid_grant' });
+    expect(authorizations[0].revokedAt).toBeInstanceOf(Date);
+    expect(appSessions.revokeAgentSessionsForAuthorization).toHaveBeenCalledWith('auth-1', expect.anything());
   });
 
   it('lets only one of two concurrent refreshes with the same token succeed, and treats the other as reuse', async () => {

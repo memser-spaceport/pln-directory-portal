@@ -414,17 +414,19 @@ export class McpOAuthService {
     if (!input.refresh_token) {
       throw new BadRequestException('refresh_token is required');
     }
+    // An unknown public client fails here, before the grant is read, so this request does not revoke it (LAB-3521).
+    const clientId = await this.registeredRefreshClient(input.client_id);
     const presentedHash = hashSecret(input.refresh_token);
     const authorization = await this.prisma.mcpAuthorization.findUnique({
       where: { refreshTokenHash: presentedHash },
     });
     if (!authorization || authorization.revokedAt) {
       await this.revokeOnReuse(presentedHash);
-      throw new UnauthorizedException('Invalid refresh_token');
+      throw this.refreshGrantError(clientId);
     }
     if (refreshGrantExpired(authorization)) {
       await this.revokeAuthorization(authorization.uid);
-      throw new UnauthorizedException('Invalid refresh_token');
+      throw this.refreshGrantError(clientId);
     }
     const { allowed } = await this.accessControl.hasPermission(authorization.memberUid, MCP_CONNECT_PERMISSION);
     if (!allowed) {
@@ -434,9 +436,28 @@ export class McpOAuthService {
     if (!tokens) {
       // Another refresh with the same token won the rotation, so this one is a reuse.
       await this.revokeOnReuse(presentedHash);
-      throw new UnauthorizedException('Invalid refresh_token');
+      throw this.refreshGrantError(clientId);
     }
     return tokens;
+  }
+
+  private async registeredRefreshClient(clientId: string | undefined): Promise<string | undefined> {
+    const id = clientId?.trim();
+    if (!id) {
+      return undefined;
+    }
+    const client = await this.prisma.mcpOAuthClient.findUnique({ where: { clientId: id } });
+    if (!client) {
+      throw new UnauthorizedException({ error: 'invalid_client' });
+    }
+    return id;
+  }
+
+  private refreshGrantError(clientId: string | undefined): HttpException {
+    if (clientId) {
+      return new BadRequestException({ error: 'invalid_grant' });
+    }
+    return new UnauthorizedException('Invalid refresh_token');
   }
 
   /** First tokens of a grant (code exchange). */

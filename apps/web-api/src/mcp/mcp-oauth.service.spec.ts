@@ -4,6 +4,7 @@ jest.mock('../analytics/service/analytics.service', () => ({
 
 import 'reflect-metadata';
 import {
+  BadRequestException,
   ForbiddenException,
   HttpException,
   HttpStatus,
@@ -446,6 +447,126 @@ describe('McpOAuthService', () => {
     );
   });
 
+  it('refreshes a registered public client without a client secret', async () => {
+    const { service, prisma } = buildService();
+    prisma.mcpAuthorization.findUnique.mockResolvedValue({
+      uid: 'auth-1',
+      memberUid: MEMBER.uid,
+      revokedAt: null,
+      connectedAt: new Date(),
+      lastUsedAt: new Date(),
+      refreshTokenHash: hashSecret('mcp_rt_live'),
+    });
+
+    const tokens = await service.exchangeToken({
+      grant_type: 'refresh_token',
+      refresh_token: 'mcp_rt_live',
+      client_id: CLIENT.clientId,
+    });
+
+    expect(tokens.refresh_token).toMatch(/^mcp_rt_/);
+    expect(tokens.access_token).toMatch(/^mcp_at_/);
+    expect(prisma.mcpOAuthClient.findUnique).toHaveBeenCalledWith({ where: { clientId: CLIENT.clientId } });
+  });
+
+  it('returns invalid_client before reading the grant when the public client id is unknown', async () => {
+    const { service, prisma } = buildService();
+    prisma.mcpOAuthClient.findUnique.mockResolvedValue(null);
+    prisma.mcpAuthorization.findUnique.mockResolvedValue({
+      uid: 'auth-1',
+      memberUid: MEMBER.uid,
+      revokedAt: null,
+      connectedAt: new Date(),
+      lastUsedAt: new Date(),
+      refreshTokenHash: hashSecret('mcp_rt_live'),
+    });
+
+    const error = await service
+      .exchangeToken({ grant_type: 'refresh_token', refresh_token: 'mcp_rt_missing', client_id: 'mcp_client_missing' })
+      .then(
+        () => null,
+        (caught: unknown) => caught
+      );
+
+    expect(error).toBeInstanceOf(UnauthorizedException);
+    expect((error as UnauthorizedException).getStatus()).toBe(HttpStatus.UNAUTHORIZED);
+    expect((error as UnauthorizedException).getResponse()).toEqual({ error: 'invalid_client' });
+    expect(prisma.mcpAuthorization.findUnique).not.toHaveBeenCalled();
+    expect(prisma.mcpAuthorization.update).not.toHaveBeenCalled();
+    expect(prisma.mcpAuthorization.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('returns invalid_client for an unknown public client even when the refresh token would be valid', async () => {
+    const { service, prisma } = buildService();
+    prisma.mcpOAuthClient.findUnique.mockResolvedValue(null);
+    prisma.mcpAuthorization.findUnique.mockResolvedValue({
+      uid: 'auth-1',
+      memberUid: MEMBER.uid,
+      revokedAt: null,
+      connectedAt: new Date(),
+      lastUsedAt: new Date(),
+      refreshTokenHash: hashSecret('mcp_rt_live'),
+    });
+
+    const error = await service
+      .exchangeToken({ grant_type: 'refresh_token', refresh_token: 'mcp_rt_live', client_id: 'mcp_client_missing' })
+      .then(
+        () => null,
+        (caught: unknown) => caught
+      );
+
+    expect((error as UnauthorizedException).getResponse()).toEqual({ error: 'invalid_client' });
+    expect(prisma.mcpAuthorization.findUnique).not.toHaveBeenCalled();
+    expect(prisma.mcpAuthorization.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('returns invalid_grant for an unknown refresh token of a registered public client', async () => {
+    const { service, prisma } = buildService();
+    prisma.mcpAuthorization.findUnique.mockResolvedValue(null);
+
+    const error = await service
+      .exchangeToken({
+        grant_type: 'refresh_token',
+        refresh_token: 'mcp_rt_unknown',
+        client_id: CLIENT.clientId,
+      })
+      .then(
+        () => null,
+        (caught: unknown) => caught
+      );
+
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect((error as BadRequestException).getStatus()).toBe(HttpStatus.BAD_REQUEST);
+    expect((error as BadRequestException).getResponse()).toEqual({ error: 'invalid_grant' });
+    expect(prisma.mcpAuthorization.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('returns invalid_grant for a revoked refresh token of a registered public client', async () => {
+    const { service, prisma } = buildService();
+    prisma.mcpAuthorization.findUnique.mockResolvedValue({
+      uid: 'auth-1',
+      memberUid: MEMBER.uid,
+      revokedAt: new Date(),
+      refreshTokenHash: hashSecret('mcp_rt_revoked'),
+    });
+
+    const error = await service
+      .exchangeToken({
+        grant_type: 'refresh_token',
+        refresh_token: 'mcp_rt_revoked',
+        client_id: CLIENT.clientId,
+      })
+      .then(
+        () => null,
+        (caught: unknown) => caught
+      );
+
+    expect((error as BadRequestException).getStatus()).toBe(HttpStatus.BAD_REQUEST);
+    expect((error as BadRequestException).getResponse()).toEqual({ error: 'invalid_grant' });
+    expect(prisma.mcpAuthorization.updateMany).not.toHaveBeenCalled();
+    expect(prisma.mcpUsedRefreshToken.findUnique).toHaveBeenCalled();
+  });
+
   it.each([
     [
       'the absolute limit',
@@ -478,6 +599,55 @@ describe('McpOAuthService', () => {
 
     expect(error).toBeInstanceOf(UnauthorizedException);
     expect((error as Error).message).toBe('Invalid refresh_token');
+    expect(prisma.mcpAuthorization.updateMany).not.toHaveBeenCalled();
+    expect(prisma.mcpAuthorization.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { uid: 'auth-1' },
+        data: expect.objectContaining({
+          revokedAt: expect.any(Date),
+          refreshTokenHash: null,
+          accessTokenHash: null,
+        }),
+      })
+    );
+    expect(appSessions.revokeAgentSessionsForAuthorization).toHaveBeenCalledWith('auth-1', prisma);
+  });
+
+  it.each([
+    [
+      'the absolute limit',
+      {
+        connectedAt: new Date(Date.now() - MCP_REFRESH_TOKEN_TTL_MS - 1_000),
+        lastUsedAt: new Date(),
+      },
+    ],
+    [
+      'the idle limit',
+      {
+        connectedAt: new Date(),
+        lastUsedAt: new Date(Date.now() - MCP_REFRESH_TOKEN_IDLE_TTL_MS - 1_000),
+      },
+    ],
+  ])('returns invalid_grant past %s for a registered client and revokes the grant', async (_limit, dates) => {
+    const { service, prisma, appSessions } = buildService();
+    prisma.mcpAuthorization.findUnique.mockResolvedValue({
+      uid: 'auth-1',
+      memberUid: MEMBER.uid,
+      revokedAt: null,
+      refreshTokenHash: hashSecret('mcp_rt_old'),
+      ...dates,
+    });
+
+    const error = await service
+      .exchangeToken({ grant_type: 'refresh_token', refresh_token: 'mcp_rt_old', client_id: CLIENT.clientId })
+      .then(
+        () => null,
+        (caught: unknown) => caught
+      );
+
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect((error as BadRequestException).getStatus()).toBe(HttpStatus.BAD_REQUEST);
+    expect((error as BadRequestException).getResponse()).toEqual({ error: 'invalid_grant' });
     expect(prisma.mcpAuthorization.updateMany).not.toHaveBeenCalled();
     expect(prisma.mcpAuthorization.update).toHaveBeenCalledWith(
       expect.objectContaining({
