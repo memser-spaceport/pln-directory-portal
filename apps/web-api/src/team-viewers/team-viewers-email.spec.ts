@@ -36,23 +36,23 @@ describe('F1 email (LAB-3504)', () => {
     expect(email.subject).toBe('5 people viewed Acme in the last 2 weeks');
     expect(email.preheader).toBe('One of them is an investor. Make sure what they see is current.');
     const text = visible(email.html);
-    expect(text).toContain('Your team in the last 2 weeks');
-    expect(text).toContain('Hi Maria,');
+    expect(text).not.toContain('Your team in the last 2 weeks');
+    expect(text.startsWith('Hi Maria,')).toBe(true);
     expect(text).toContain(
-      '5 people viewed Acme’s profile in the last 2 weeks, and one of them is an investor. Make sure what they see is up to date: company description, events you’re going to, and any deal for network teams.'
+      '5 people viewed Acme’s profile in the last 2 weeks. Make sure what they see is up to date: company description, events you’re going to, and any deals, like discounts on your product, for network teams.'
     );
+    expect(text).not.toContain('is an investor');
     expect(email.html).toContain('<strong style="font-weight: 700;">5 people</strong>');
     expect(text).toContain('5 viewers in the last 2 weeks 1 investor · 2 founders · 2 engineers');
     expect(text).toContain('Missing from your team profile Focus areas · Events · Deals');
     expect(text).toContain('Keep your team profile up to date');
     expect(text).toContain('See who viewed Acme');
-    expect(text).toContain('Who they are is on LabOS, not in this email.');
+    expect(text).not.toContain('Who they are is on LabOS');
   });
 
   it('puts the blocks in the Figma order', () => {
     const text = visible(f1Email(args()).html);
     const order = [
-      'Your team in the last 2 weeks',
       'Hi Maria,',
       '5 people viewed',
       '5 viewers in the last 2 weeks',
@@ -60,18 +60,16 @@ describe('F1 email (LAB-3504)', () => {
       'Keep your team profile up to date',
       'See who viewed Acme',
       'Post team updates',
-      'Who they are is on LabOS',
     ].map((part) => text.indexOf(part));
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
-  it('says how many investors when there are several', () => {
+  it('says how many investors in the preheader when there are several, never in the body', () => {
     const email = f1Email(args({ investorCount: 2 }));
     expect(email.preheader).toBe('2 of them are investors. Make sure what they see is current.');
-    expect(visible(email.html)).toContain(
-      'viewed Acme’s profile in the last 2 weeks, and 2 of them are investors. Make sure'
-    );
+    expect(visible(email.html)).not.toContain('are investors');
+    expect(email.text).not.toContain('are investors');
   });
 
   it('drops the investor clause from the body and the preheader with no investor', () => {
@@ -98,7 +96,7 @@ describe('F1 email (LAB-3504)', () => {
     expect(html).toContain(`href="https://ui.example.com/teams/team-acme?${UTM}"`);
     expect(html).toContain(`href="https://ui.example.com/teams/team-acme/viewers?${UTM}"`);
     expect(html).toMatch(new RegExp(`href="https://ui.example.com/teams/team-acme\\?${UTM}#events"[^>]*>events</a>`));
-    expect(html).toMatch(new RegExp(`href="https://ui.example.com/deals\\?${UTM}"[^>]*>deal</a>`));
+    expect(html).toMatch(new RegExp(`href="https://ui.example.com/deals\\?${UTM}"[^>]*>deals</a>`));
     expect(text).toContain(`Keep your team profile up to date: https://ui.example.com/teams/team-acme?${TEXT_UTM}`);
     expect(text).toContain(`See who viewed Acme: https://ui.example.com/teams/team-acme/viewers?${TEXT_UTM}`);
     expect(text).toContain(`Events: https://ui.example.com/teams/team-acme?${TEXT_UTM}#events`);
@@ -128,7 +126,6 @@ describe('F1 email (LAB-3504)', () => {
       `Keep your team profile up to date: https://ui.example.com/teams/team-acme?${TEXT_UTM}`,
       `See who viewed Acme: https://ui.example.com/teams/team-acme/viewers?${TEXT_UTM}`,
       `Post team updates: https://ui.example.com/teams/team-acme?post=news&${TEXT_UTM}`,
-      'Who they are is on LabOS, not in this email.',
     ]);
   });
 
@@ -176,13 +173,11 @@ describe('F1 email (LAB-3504)', () => {
     );
   });
 
-  it('leaves out the viewers link and its note while the page is off', () => {
+  it('leaves out the viewers link while the page is off', () => {
     const { html, text } = f1Email(args({ viewersPageEnabled: false }));
     expect(html).not.toContain('See who viewed');
     expect(html).not.toContain('/viewers');
-    expect(html).not.toContain('Who they are is on LabOS');
     expect(text).not.toContain('See who viewed');
-    expect(text).not.toContain('Who they are is on LabOS');
     expect(html).toContain('Keep your team profile up to date');
     expect(html).not.toContain('bgcolor="#ffffff"');
     expect(text.split('\n').slice(-2)).toEqual([
@@ -205,12 +200,10 @@ describe('F1 email (LAB-3504)', () => {
   it('has the text version in the same order', () => {
     const { text } = f1Email(args());
     expect(text).toContain('\n5 viewers in the last 2 weeks\n1 investor · 2 founders · 2 engineers\n');
-    expect(text.split('\n').slice(0, 5)).toEqual([
-      'Your team in the last 2 weeks',
-      '',
+    expect(text.split('\n').slice(0, 3)).toEqual([
       'Hi Maria,',
       '',
-      '5 people viewed Acme’s profile in the last 2 weeks, and one of them is an investor. Make sure what they see is up to date: company description, events you’re going to, and any deal for network teams.',
+      '5 people viewed Acme’s profile in the last 2 weeks. Make sure what they see is up to date: company description, events you’re going to, and any deals, like discounts on your product, for network teams.',
     ]);
   });
 });
