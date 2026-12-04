@@ -146,8 +146,8 @@ After SES accepts an activation email, PostHog SHALL get `activation-email-sent`
 
 #### Scenario: F1 sent
 
-- **WHEN** F1 is sent to a team lead about Acme with 3 viewers, 1 investor and missing focus areas
-- **THEN** PostHog gets `activation-email-sent` with `kind: team-viewers`, Acme's uid, `viewerCount: 3`, `investorCount: 1` and `missing: ["focusAreas"]`
+- **WHEN** F1 is sent to a team lead about Acme with 5 viewers, 1 investor and missing focus areas
+- **THEN** PostHog gets `activation-email-sent` with `kind: team-viewers`, Acme's uid, `viewerCount: 5`, `investorCount: 1` and `missing: ["focusAreas"]`
 
 #### Scenario: J3 sent
 

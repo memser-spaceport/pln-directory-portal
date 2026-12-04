@@ -52,7 +52,7 @@ function setup(
     summary: jest.fn(async () => SUMMARY),
     toResponse: jest.fn((summary: TeamViewersSummary) => ({
       team: summary.team,
-      windowDays: 30 as const,
+      windowDays: 14 as const,
       total: summary.total,
       roleMix: summary.roleMix,
       roleMixLabel: summary.roleMixLabel,
