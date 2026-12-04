@@ -8,7 +8,8 @@
  * to-many relations; `select` with nested `select`; `orderBy` on a field or a to-one relation's field; `distinct`;
  * `skip`; `take`; `count`; `groupBy` with `by`.
  *
- * Writes for the event write path specs: `create`, `update`, `deleteMany` and `$transaction` (the callback form).
+ * Writes for the event write path specs: `create`, `createMany`, `update`, `deleteMany` and `$transaction` (the callback
+ * form), and `$queryRaw` as a no-op for row locks.
  * Deleting a `pLEventAssociation` removes the guest rows that point at it, as the database cascade does.
  *
  * `pLEvent` rows get the column defaults (`status: 'APPROVED'`, `isDeleted: false`) when a spec leaves them out.
@@ -46,6 +47,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     eventAssociations: { model: 'pLEventAssociation', local: 'uid', foreign: 'eventUid', many: true },
     submitter: { model: 'member', local: 'submitterUid', foreign: 'uid' },
   },
+  teamMemberRole: { member: { model: 'member', local: 'memberUid', foreign: 'uid' } },
   demoDay: { participants: { model: 'demoDayParticipant', local: 'uid', foreign: 'demoDayUid', many: true } },
 };
 
@@ -286,6 +288,9 @@ export class InMemoryPrisma {
   delegate(model: string) {
     return {
       create: async (args: Row) => this.create(model, args),
+      createMany: async (args: Row) => ({
+        count: (args.data as Row[]).map((data) => this.create(model, { data })).length,
+      }),
       update: async (args: Row) => this.update(model, args),
       deleteMany: async (args?: Row) => this.deleteMany(model, args),
       findMany: async (args?: Row) => this.findMany(model, args),
@@ -300,6 +305,8 @@ export class InMemoryPrisma {
     const client = {
       ...this.delegates(),
       $transaction: async <T>(run: (tx: unknown) => Promise<T>): Promise<T> => run(client),
+      // Row locks (`SELECT ... FOR UPDATE`) have nothing to lock here.
+      $queryRaw: async () => [],
     };
     return client;
   }
