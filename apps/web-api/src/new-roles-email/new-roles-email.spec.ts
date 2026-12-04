@@ -15,6 +15,7 @@ const role = (uid: string, over: Partial<J3Role> = {}): J3Role => ({
 });
 
 const args = (over: Partial<J3EmailArgs> = {}): J3EmailArgs => ({
+  memberUid: 'ada-uid',
   memberName: 'Ada Lovelace',
   topics: ['Engineering', 'Design'],
   signalCategories: ['Engineering', 'Design', 'Operations'],
@@ -127,18 +128,24 @@ describe('J3 email (LAB-3505)', () => {
     expect(email.text).not.toContain('Role old · New');
   });
 
-  it('links each card to its role, the button to the board filtered by the roles’ categories, the link to settings', () => {
+  it('links each card to its role, the button to the board filtered by the roles’ categories, the link to the recipient’s own profile', () => {
     const email = j3Email(args());
     expect(email.html).toContain(`href="https://ui.example.com/jobs/openings/r1?${UTM}"`);
     expect(email.html).toContain(
       `href="https://ui.example.com/jobs?roleCategory=Design%7CEngineering&amp;sort=newest&amp;${UTM}"`
     );
-    expect(email.html).toContain(`href="https://ui.example.com/settings/profile?${UTM}"`);
+    expect(email.html).toContain(`href="https://ui.example.com/members/ada-uid?${UTM}"`);
+    expect(email.html).not.toContain('/settings/profile');
     expect(email.text).toContain(`View role: https://ui.example.com/jobs/openings/r1?${TEXT_UTM}`);
     expect(email.text).toContain(
       `See all new roles: https://ui.example.com/jobs?roleCategory=Design%7CEngineering&sort=newest&${TEXT_UTM}`
     );
-    expect(email.text).toContain(`Keep your profile up to date: https://ui.example.com/settings/profile?${TEXT_UTM}`);
+    expect(email.text).toContain(`Keep your profile up to date: https://ui.example.com/members/ada-uid?${TEXT_UTM}`);
+  });
+
+  it('encodes the member uid in the profile link', () => {
+    const email = j3Email(args({ memberUid: 'a b/c' }));
+    expect(email.text).toContain(`Keep your profile up to date: https://ui.example.com/members/a%20b%2Fc?${TEXT_UTM}`);
   });
 
   it('filters "See all new roles" by the categories of all matched roles, not only the shown ones', () => {
