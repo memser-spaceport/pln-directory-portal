@@ -14,7 +14,7 @@ import {
   spacer,
 } from '../job-match/emails/email-layout';
 import { webUiBase } from '../job-openings/job-openings-url';
-import { F1_UTM_CAMPAIGN } from './team-viewers.constants';
+import { F1_UTM_CAMPAIGN, TEAM_VIEWERS_WINDOW_PHRASE } from './team-viewers.constants';
 
 /**
  * F1 "Who viewed your team" (LAB-3504), from the Figma frames F1 / Desktop (13367:2162) and F1 / Mobile (13367:2206).
@@ -89,11 +89,14 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
   const links = f1Links(args.team.uid);
   const missing = args.missing.map((field) => MISSING_LABELS[field]).join(' · ');
   const people = `${args.viewerCount} people`;
+  const inWindow = `in ${TEAM_VIEWERS_WINDOW_PHRASE}`;
+  const label = `Your team ${inWindow}`;
+  const viewersTitle = `${args.viewerCount} viewers ${inWindow}`;
 
-  const subject = `${people} viewed ${team} this month`;
+  const subject = `${people} viewed ${team} ${inWindow}`;
   const preheader = `${preheaderInvestors(args.investorCount)}Make sure what they see is current.`;
 
-  const lead = `${team}’s profile this month${bodyInvestors(
+  const lead = `${team}’s profile ${inWindow}${bodyInvestors(
     args.investorCount
   )}. Make sure what they see is up to date: company description, `;
   const body = font({ size: 15, line: 24, color: COLORS.text });
@@ -106,7 +109,7 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
     )} for network teams.`;
 
   const blocks = [
-    pill('Your team this month'),
+    pill(label),
     spacer(8),
     rawText(
       escapeHtml(`Hi ${name},`),
@@ -115,7 +118,7 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
     spacer(8),
     rawText(paragraph, `${body} text-align: center;`),
     spacer(24),
-    card(`${args.viewerCount} viewers this month`, args.roleMixLabel),
+    card(viewersTitle, args.roleMixLabel),
     ...(missing ? [spacer(12), card('Missing from your team profile', missing)] : []),
     spacer(24),
     button(links.editProfile, 'Keep your team profile up to date', { fullOnPhone: true }),
@@ -136,7 +139,7 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
   const html = row(blocks.join('\n'), { padding: '16px 60px 32px 60px', align: 'center', phonePadding: 'wide' });
 
   const text = [
-    'Your team this month',
+    label,
     '',
     `Hi ${name},`,
     '',
@@ -144,7 +147,7 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
     `Events: ${links.events}`,
     `Deals: ${links.deals}`,
     '',
-    `${args.viewerCount} viewers this month`,
+    viewersTitle,
     args.roleMixLabel,
     ...(missing ? ['', 'Missing from your team profile', missing] : []),
     '',
@@ -158,7 +161,7 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
   return { subject, preheader, html, text };
 }
 
-/** The "Your team this month" label: a pale blue pill. */
+/** The "Your team in the last 2 weeks" label: a pale blue pill. */
 function pill(text: string): string {
   return `<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
   <tr>

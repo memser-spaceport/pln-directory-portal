@@ -30,8 +30,8 @@ type Recipient = RunTeam['recipients'][number];
 type Lead = { teamUid: string; memberUid: string; name: string };
 
 /**
- * F1 "Who viewed your team" (LAB-3504, design D6): the team leads of every team with 3 or more viewers in the last
- * 30 days, one email per lead per run, through `ActivationEmailService.send` (LAB-3506 send rules).
+ * F1 "Who viewed your team" (LAB-3504, design D6): the team leads of every team with `F1_MIN_VIEWERS` or more viewers in
+ * the window (`TEAM_VIEWERS_WINDOW_DAYS`), one email per lead per run, through `ActivationEmailService.send` (LAB-3506 send rules).
  */
 @Injectable()
 export class TeamViewersEmailRunner {

@@ -12,7 +12,7 @@ export class TeamViewersController {
   constructor(private readonly teamViewers: TeamViewersService, private readonly membersService: MembersService) {}
 
   /**
-   * `GET v1/teams/:uid/viewers` (LAB-3504): who viewed the team in the last 30 days, for directory admins and the
+   * `GET v1/teams/:uid/viewers` (LAB-3504): who viewed the team in the window (`TEAM_VIEWERS_WINDOW_DAYS`), for directory admins and the
    * team's current members, leads or not (LAB-3534 R4, `TeamViewersService.isCurrentTeamMember`). 403 for any other
    * signed-in member. 404 while `TEAM_VIEWERS_PAGE_ENABLED` is off, and for an unknown or INACTIVE team.
    */
