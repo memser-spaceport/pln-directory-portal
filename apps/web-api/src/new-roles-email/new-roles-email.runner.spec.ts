@@ -157,6 +157,10 @@ describe('NewRolesEmailRunner (LAB-3505)', () => {
       })
     );
     expect(sent[0].text('stop')).toContain('Last month you looked at Engineering roles. 2 new ones were posted since.');
+    // "Keep your profile up to date" opens the recipient's own member page.
+    expect(sent[0].text('stop')).toContain(
+      'Keep your profile up to date: https://ui.example.com/members/ada?utm_source=activation_email&utm_medium=email&utm_campaign=j3'
+    );
     // "See all new roles" filters on the signal categories of the matched roles.
     expect(sent[0].text('stop')).toContain('/jobs?roleCategory=Engineering&sort=newest');
     expect(result.mode).toBe('send');
@@ -378,6 +382,7 @@ describe('NewRolesEmailRunner (LAB-3505)', () => {
     expect(member.status).toBe('seen-recently');
     expect(member.recipient).toEqual({ status: 'rendered' });
     expect(member.email?.subject).toBe('1 new role like the ones you viewed');
+    expect(member.email?.text).toContain('Keep your profile up to date: https://ui.example.com/members/ada?');
     expect(member.email?.html).toContain('Manage preferences');
     const token = decodeURIComponent(/stop\?token=([^&\s]+)/.exec(member.email?.text ?? '')?.[1] ?? '');
     expect(token).not.toBe('preview');

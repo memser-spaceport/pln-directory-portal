@@ -35,6 +35,8 @@ export type J3Role = {
 };
 
 export type J3EmailArgs = {
+  /** The recipient: "Keep your profile up to date" opens their own member page. */
+  memberUid: string;
   memberName: string | null;
   /** At most 2 role categories of the roles the member saved, marked interest in or applied to. */
   topics: string[];
@@ -53,6 +55,7 @@ const J3_UTM = `${ACTIVATION_EMAIL_UTM}&${J3_UTM_CAMPAIGN}`;
 
 /** The J3 links, with the J3 UTM parameters. */
 export function j3Links(
+  memberUid: string,
   roles: Array<Pick<J3Role, 'roleCategory' | 'location'>>,
   signalCategories: readonly string[],
   locations: readonly string[] = []
@@ -67,7 +70,8 @@ export function j3Links(
   filter.set('sort', 'newest');
   return {
     allRoles: `${base}/jobs?${filter.toString()}&${J3_UTM}`,
-    profile: `${base}/settings/profile?${J3_UTM}`,
+    // The recipient's own member page, where they edit their profile.
+    profile: `${base}/members/${encodeURIComponent(memberUid)}?${J3_UTM}`,
     role: (uid: string) => `${jobBoardDetailUrl(uid)}?${J3_UTM}`,
   };
 }
@@ -99,7 +103,7 @@ export function j3Email(args: J3EmailArgs): J3EmailContent {
   const count = args.roles.length;
   if (count === 0) throw new Error('J3 needs at least one role');
   const name = firstName(args.memberName) || 'there';
-  const links = j3Links(args.roles, args.signalCategories, args.locations);
+  const links = j3Links(args.memberUid, args.roles, args.signalCategories, args.locations);
   const cards = args.roles.slice(0, J3_MAX_CARDS);
   const one = count === 1;
 

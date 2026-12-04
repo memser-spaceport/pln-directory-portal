@@ -269,6 +269,7 @@ export class NewRolesEmailRunner {
 
   private input(evaluated: Evaluated, notSeenSince: Date, now: Date): ActivationEmailInput {
     const email = j3Email({
+      memberUid: evaluated.member.uid,
       memberName: evaluated.member.name,
       topics: evaluated.topics,
       signalCategories: signalCategories(evaluated.signals),
