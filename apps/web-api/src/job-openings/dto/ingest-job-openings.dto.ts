@@ -46,6 +46,12 @@ export interface JobOpeningIngestItem {
   payPeriod?: string | null;
   /** Free text about equity. Independent of the pay fields. */
   equityNote?: string | null;
+  /**
+   * The name of a source board listed as its own board group under `teamUid` (e.g. "MetaMask" under
+   * Consensys). Trimmed, 1 to 100 characters; anything else stores null. `null` puts the role back in
+   * the team's own group. Omit the field to leave it unchanged.
+   */
+  boardGroup?: string | null;
   /** Ownership the caller claims for the row. This endpoint is the crawler's, so only 'ENRICHMENT' is accepted. */
   managedBy?: string;
 }

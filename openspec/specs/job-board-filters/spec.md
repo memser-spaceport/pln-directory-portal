@@ -27,7 +27,7 @@ The system SHALL parse the query of `GET /v1/job-openings` and `GET /v1/job-open
 
 ### Requirement: Team type filter
 
-`teamType` SHALL be optional, `portfolio` or `network`. A team SHALL be `portfolio` when it has the community affiliation `PL_PORTFOLIO_COMMUNITY_AFFILIATION` ("PL Portfolio"). Every other team SHALL be `network`. The filter SHALL combine with every other filter by AND.
+`teamType` SHALL be optional, `portfolio` or `network`. A team SHALL be `portfolio` when it has the community affiliation `PL_PORTFOLIO_COMMUNITY_AFFILIATION` ("PL Portfolio"). Every other team SHALL be `network`. A role in a board group (`boardGroup` set) SHALL be `network` whatever its host team is. The filter SHALL combine with every other filter by AND.
 
 #### Scenario: Portfolio roles
 
@@ -37,7 +37,24 @@ The system SHALL parse the query of `GET /v1/job-openings` and `GET /v1/job-open
 #### Scenario: Network roles
 
 - **WHEN** a caller requests `GET /v1/job-openings?teamType=network`
-- **THEN** each returned role belongs to a team without the "PL Portfolio" affiliation
+- **THEN** each returned role belongs to a team without the "PL Portfolio" affiliation, or is in a board group
+
+### Requirement: Board groups
+
+A role with `boardGroup` SHALL be listed in its own group, keyed by `teamUid` and `boardGroup`, not in its host team's group. The group SHALL have no team page: it keeps the host team's `uid` but uses its own name, and SHALL sort by that name. `totalGroups` SHALL count board groups. A list scoped by `teamUid` SHALL leave board-group roles out. Every other group SHALL carry `boardGroup: null`.
+
+#### Scenario: MetaMask under Consensys
+
+- **GIVEN** Consensys has roles of its own and roles with `boardGroup` "MetaMask"
+- **WHEN** a caller requests `GET /v1/job-openings`
+- **THEN** the response has a Consensys group and a separate MetaMask group, each with its own roles and count
+- **AND** the MetaMask group's team has `name` and `boardGroup` "MetaMask", Consensys's `uid`, `teamType` `network`, `logoUrl` null, no focus areas, `inAppApplyAvailable` false and no team-level interest
+- **AND** it is never pinned as Protocol Labs
+
+#### Scenario: The Consensys team page
+
+- **WHEN** a caller requests `GET /v1/job-openings?teamUid=<Consensys>`
+- **THEN** only Consensys's own roles are returned
 
 ### Requirement: Each list group carries its team type
 
