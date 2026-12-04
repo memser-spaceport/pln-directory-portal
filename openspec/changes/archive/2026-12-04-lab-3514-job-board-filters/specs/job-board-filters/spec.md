@@ -9,10 +9,15 @@ The system SHALL parse the query of `GET /v1/job-openings` and `GET /v1/job-open
 - **WHEN** a caller requests `GET /v1/job-openings?windowDays=abc` or `GET /v1/job-openings/filters?windowDays=abc`
 - **THEN** the response is `400`
 
-#### Scenario: A blank or malformed new parameter
+#### Scenario: A cleared filter
 
-- **WHEN** `teamType`, `payMin`, `payCurrency` or `payPeriod` is blank, repeated or malformed
-- **THEN** the response is `400` that names the parameter. A blank value never counts as absent, and a blank `payMin` never counts as `0`
+- **WHEN** `teamType`, `payMin`, `payCurrency` or `payPeriod` has the empty string as its value
+- **THEN** the system treats the parameter as absent. If the remaining pay fields form a partial filter, the response is `400` and names the missing fields
+
+#### Scenario: A repeated or malformed parameter
+
+- **WHEN** one of these parameters has a non-empty invalid value or occurs more than once
+- **THEN** the response is `400` and names the parameter
 
 ### Requirement: Team type filter
 

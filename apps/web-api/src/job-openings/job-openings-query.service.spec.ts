@@ -396,6 +396,9 @@ describe('JobsListQueryParams team type and pay (LAB-3514)', () => {
     [{ payMin: '1' }, ['payCurrency', 'payPeriod']],
     [{ payCurrency: 'USD' }, ['payMin', 'payPeriod']],
     [{ payMin: '1', payPeriod: 'year' }, ['payCurrency']],
+    [{ payMin: '', payCurrency: 'USD', payPeriod: 'year' }, ['payMin']],
+    [{ payMin: '180000', payCurrency: '', payPeriod: 'year' }, ['payCurrency']],
+    [{ payMin: '1', payCurrency: 'USD', payPeriod: '' }, ['payPeriod']],
   ])('refuses a partial pay filter %j and names %j', (raw, missing) => {
     const result = JobsListQueryParams.safeParse(raw);
     expect(result.success).toBe(false);
@@ -409,16 +412,12 @@ describe('JobsListQueryParams team type and pay (LAB-3514)', () => {
     ['a negative payMin', { ...PAY, payMin: '-1' }, 'payMin'],
     ['a decimal payMin', { ...PAY, payMin: '1.5' }, 'payMin'],
     ['a word payMin', { ...PAY, payMin: 'abc' }, 'payMin'],
-    ['a blank payMin', { ...PAY, payMin: '' }, 'payMin'],
     ['a whitespace payMin', { ...PAY, payMin: ' ' }, 'payMin'],
     ['a repeated payMin', { ...PAY, payMin: ['1', '2'] }, 'payMin'],
     ['a lowercase currency', { ...PAY, payCurrency: 'usd' }, 'payCurrency'],
     ['a four-letter currency', { ...PAY, payCurrency: 'USDT' }, 'payCurrency'],
-    ['a blank currency', { ...PAY, payCurrency: '' }, 'payCurrency'],
     ['an unknown period', { ...PAY, payPeriod: 'week' }, 'payPeriod'],
-    ['a blank period', { ...PAY, payPeriod: '' }, 'payPeriod'],
     ['an unknown team type', { teamType: 'partner' }, 'teamType'],
-    ['a blank team type', { teamType: '' }, 'teamType'],
     ['a repeated team type', { teamType: ['portfolio', 'network'] }, 'teamType'],
   ])('refuses %s', (_label, raw, path) => {
     const result = JobsListQueryParams.safeParse(raw);
@@ -431,6 +430,14 @@ describe('JobsListQueryParams team type and pay (LAB-3514)', () => {
   it('keeps a zero payMin', () => {
     expect(JobsListQueryParams.parse({ ...PAY, payMin: '0' }).payMin).toBe(0);
     expect(JobsListQueryParams.parse({ ...PAY, payMin: 0 }).payMin).toBe(0);
+  });
+
+  it('treats cleared filters as absent', () => {
+    const raw = { teamType: '', payMin: '', payCurrency: '', payPeriod: '' };
+    const cleared = JobsListQueryParams.parse(raw);
+    for (const key of Object.keys(raw) as (keyof typeof raw)[]) {
+      expect(cleared[key]).toBeUndefined();
+    }
   });
 });
 

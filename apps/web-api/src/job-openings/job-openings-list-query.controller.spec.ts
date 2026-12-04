@@ -56,7 +56,26 @@ describe('job openings list and filters query validation', () => {
     });
 
     it('answers 400 for an unknown team type', async () => {
-      await expect(call(handler, { teamType: 'partner' })).rejects.toBeInstanceOf(BadRequestException);
+      await expect(call(handler, { teamType: 'foo' })).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('passes cleared filters through as absent', async () => {
+      const raw = { teamType: '', payMin: '', payCurrency: '', payPeriod: '' };
+      await call(handler, raw);
+
+      const service = handler === 'getJobs' ? query.listJobOpenings : query.getFilters;
+      const [parsed] = service.mock.calls[0];
+      for (const key of Object.keys(raw)) {
+        expect(parsed[key]).toBeUndefined();
+      }
+    });
+
+    it('answers 400 and names the cleared field in a partial pay filter', async () => {
+      const error = await call(handler, { payMin: '180000', payCurrency: '', payPeriod: 'year' }).catch((e) => e);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect(error.getStatus()).toBe(400);
+      expect(error.message).toMatch(/^payCurrency:/);
     });
 
     it('passes valid team type and pay parameters to the service with the session email', async () => {

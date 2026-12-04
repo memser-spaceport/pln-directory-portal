@@ -27,9 +27,9 @@ export const PAY_CURRENCY_PATTERN = /^[A-Z]{3}$/;
 /** The pay filter's three parameters. A caller gives all three or none. */
 export const JOB_PAY_FILTER_PARAMS = ['payMin', 'payCurrency', 'payPeriod'] as const;
 
-// Digits only. A blank, a space, a sign, a decimal or a repeated parameter
-// stays as given, so the number check rejects it (never a silent 0 or absent).
-const toWholeNumber = (v: unknown) => (typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : v);
+// A cleared filter is absent. Other invalid values stay as given and fail validation.
+const emptyToUndefined = (v: unknown) => (v === '' ? undefined : v);
+const toWholeNumber = (v: unknown) => (typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : emptyToUndefined(v));
 
 const JobsListQueryObject = z.object({
   // Scopes the list to a single team. Used by the team profile's "Open roles"
@@ -74,12 +74,15 @@ const JobsListQueryObject = z.object({
     .optional()
     .default(50),
   // Narrows to roles of portfolio teams or of network teams.
-  teamType: JobTeamTypeSchema.optional(),
+  teamType: z.preprocess(emptyToUndefined, JobTeamTypeSchema.optional()),
   // The pay filter. A role matches when its payMax >= payMin in the same
   // currency and period. No currency conversion. Roles without pay never match.
   payMin: z.preprocess(toWholeNumber, z.number().int().min(0).optional()),
-  payCurrency: z.string().regex(PAY_CURRENCY_PATTERN, 'payCurrency must be three uppercase letters').optional(),
-  payPeriod: z.enum(PAY_PERIODS).optional(),
+  payCurrency: z.preprocess(
+    emptyToUndefined,
+    z.string().regex(PAY_CURRENCY_PATTERN, 'payCurrency must be three uppercase letters').optional()
+  ),
+  payPeriod: z.preprocess(emptyToUndefined, z.enum(PAY_PERIODS).optional()),
 });
 
 export const JobsListQueryParams = JobsListQueryObject.superRefine((query, ctx) => {
