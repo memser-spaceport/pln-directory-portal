@@ -2,6 +2,7 @@ import type { TeamProfileMissingField } from 'libs/contracts/src/schema/team-vie
 import { ACTIVATION_EMAIL_UTM } from '../activation-emails/activation-emails.constants';
 import {
   button,
+  buttonStack,
   COLORS,
   escapeHtml,
   firstName,
@@ -19,8 +20,9 @@ import { F1_UTM_CAMPAIGN, TEAM_VIEWERS_WINDOW_PHRASE } from './team-viewers.cons
 /**
  * F1 "Who viewed your team" (LAB-3504), from the Figma frames F1 / Desktop (13367:2162) and F1 / Mobile (13367:2206).
  * Only the email's own rows: `ActivationEmailService.send` wraps them in the shell with the shared activation footer.
- * The email names no viewer: it gets counts and labels only. "Post team updates" (LAB-3534) is a secondary link under
- * the button, above "See who viewed", until the design adds a news section.
+ * The email names no viewer: it gets counts and labels only. Under the cards (Figma 13367:2144, LAB-3534): the primary
+ * button, the outlined "See who viewed" button under it at the same width, then the "Post team updates" link and the
+ * note.
  */
 
 export type F1EmailArgs = {
@@ -60,10 +62,15 @@ export function f1Links(teamUid: string) {
   };
 }
 
-/** The "Post team updates" link text (LAB-3534 R6). Figma has no frame for it yet: a plain secondary link. */
+/** The "Post team updates" link text (LAB-3534 R6): a plain secondary link under the buttons. */
 const POST_NEWS_TEXT = 'Post team updates';
 
-/** A secondary link under the button: centred, medium weight, a rule under it (the "See who viewed" style). */
+const EDIT_PROFILE_TEXT = 'Keep your team profile up to date';
+
+/** Under the buttons while the viewers page exists. */
+const VIEWERS_NOTE = 'Who they are is on LabOS, not in this email.';
+
+/** A secondary link under the buttons: centred, medium weight, a rule under it. */
 function secondaryLink(href: string, text: string): string {
   return `<p style="margin: 0; text-align: center;">${link(href, escapeHtml(text), {
     weight: 500,
@@ -89,6 +96,7 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
   const links = f1Links(args.team.uid);
   const missing = args.missing.map((field) => MISSING_LABELS[field]).join(' · ');
   const people = `${args.viewerCount} people`;
+  const viewersText = `See who viewed ${team}`;
   const inWindow = `in ${TEAM_VIEWERS_WINDOW_PHRASE}`;
   const label = `Your team ${inWindow}`;
   const viewersTitle = `${args.viewerCount} viewers ${inWindow}`;
@@ -121,18 +129,21 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
     card(viewersTitle, args.roleMixLabel),
     ...(missing ? [spacer(12), card('Missing from your team profile', missing)] : []),
     spacer(24),
-    button(links.editProfile, 'Keep your team profile up to date', { fullOnPhone: true }),
+    args.viewersPageEnabled
+      ? buttonStack(
+          [
+            { href: links.editProfile, text: EDIT_PROFILE_TEXT, variant: 'primary' },
+            { href: links.viewers, text: viewersText, variant: 'outlined' },
+          ],
+          { gap: 8, fullOnPhone: true }
+        )
+      : button(links.editProfile, EDIT_PROFILE_TEXT, { fullOnPhone: true }),
     spacer(12),
     secondaryLink(links.postNews, POST_NEWS_TEXT),
     ...(args.viewersPageEnabled
       ? [
           spacer(12),
-          secondaryLink(links.viewers, `See who viewed ${team}`),
-          spacer(12),
-          rawText(
-            escapeHtml('Who they are is on LabOS, not in this email.'),
-            `${font({ size: 12, line: 18, color: COLORS.muted })} text-align: center;`
-          ),
+          rawText(escapeHtml(VIEWERS_NOTE), `${font({ size: 12, line: 18, color: COLORS.muted })} text-align: center;`),
         ]
       : []),
   ];
@@ -151,11 +162,10 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
     args.roleMixLabel,
     ...(missing ? ['', 'Missing from your team profile', missing] : []),
     '',
-    `Keep your team profile up to date: ${links.editProfile}`,
+    `${EDIT_PROFILE_TEXT}: ${links.editProfile}`,
+    ...(args.viewersPageEnabled ? [`${viewersText}: ${links.viewers}`] : []),
     `${POST_NEWS_TEXT}: ${links.postNews}`,
-    ...(args.viewersPageEnabled
-      ? [`See who viewed ${team}: ${links.viewers}`, 'Who they are is on LabOS, not in this email.']
-      : []),
+    ...(args.viewersPageEnabled ? [VIEWERS_NOTE] : []),
   ].join('\n');
 
   return { subject, preheader, html, text };
