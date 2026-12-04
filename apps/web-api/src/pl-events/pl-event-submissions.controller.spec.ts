@@ -62,6 +62,7 @@ import { PLEventSyncService } from './pl-event-sync.service';
 import { PLEventWriteService } from './pl-event-write.service';
 import { PLEventsController } from './pl-events.controller';
 import { PLEventsService } from './pl-events.service';
+import { ProfileActivityService } from '../activation-emails/profile-activity.service';
 
 /** LAB-3325 / LAB-3343: `POST /v1/irl/events`, `GET /mine`, `PATCH` and `DELETE /:uid`, and the owner's read. */
 
@@ -142,6 +143,10 @@ describe('event submission routes', () => {
         { provide: PLEventGuestsService, useValue: guestService },
         { provide: PLEventSyncService, useValue: {} },
         { provide: TeamsService, useValue: {} },
+        {
+          provide: ProfileActivityService,
+          useValue: { memberEdited: jest.fn(), teamEdited: jest.fn(), seen: jest.fn() },
+        },
       ],
     })
     class SubmissionsTestModule {}

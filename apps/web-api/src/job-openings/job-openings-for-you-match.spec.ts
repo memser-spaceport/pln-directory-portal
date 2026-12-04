@@ -1,4 +1,4 @@
-import { hasJobTextMatch, tokenizeJobMatchText } from './job-openings-for-you-match';
+import { countJobTextMatches, hasJobTextMatch, tokenizeJobMatchText } from './job-openings-for-you-match';
 
 const matches = (memberText: Array<string | null>, jobText: Array<string | null>) =>
   hasJobTextMatch(tokenizeJobMatchText(memberText), tokenizeJobMatchText(jobText));
@@ -60,5 +60,24 @@ describe('hasJobTextMatch', () => {
   it('is false when either side has no usable tokens', () => {
     expect(matches([], ['Backend Engineer'])).toBe(false);
     expect(matches(['Backend Engineer'], [null])).toBe(false);
+  });
+});
+
+describe('countJobTextMatches', () => {
+  const count = (wanted: string, job: string) =>
+    countJobTextMatches(tokenizeJobMatchText([wanted]), tokenizeJobMatchText([job]));
+
+  it('counts each wanted token that agrees with some job token, by the same prefix rule', () => {
+    expect(count('Rust Protocol Engineer', 'Protocol Engineering (Rust)')).toBe(3);
+    expect(count('Rust Protocol', 'Rust Developer')).toBe(1);
+  });
+
+  it('counts a wanted token once even when several job tokens agree with it', () => {
+    expect(count('Design', 'Designer, Design Systems')).toBe(1);
+  });
+
+  it('is 0 without an agreeing token, and for a two-letter prefix', () => {
+    expect(count('AI', 'Airflow Operations')).toBe(0);
+    expect(count('Backend Engineer', '')).toBe(0);
   });
 });

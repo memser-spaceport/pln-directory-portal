@@ -33,6 +33,7 @@ import { PLEventCurationController } from './pl-event-curation.controller';
 import { PLEventCurationService } from './pl-event-curation.service';
 import { IntegrationKeysModule } from '../integration-keys/integration-keys.module';
 import { ImagesModule } from '../images/images.module';
+import { ActivationEmailsCoreModule } from '../activation-emails/activation-emails-core.module';
 
 @Module({
   controllers: [
@@ -73,6 +74,7 @@ import { ImagesModule } from '../images/images.module';
     PLEventSyncService,
   ],
   imports: [
+    ActivationEmailsCoreModule,
     forwardRef(() => MembersModule),
     forwardRef(() => AdminModule),
     forwardRef(() => NotificationsModule),

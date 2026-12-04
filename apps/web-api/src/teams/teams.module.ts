@@ -14,9 +14,11 @@ import { OpenSearchModule } from '../opensearch/opensearch.module';
 import { TeamEnrichmentModule } from '../team-enrichment/team-enrichment.module';
 import { FollowsModule } from '../follows/follows.module';
 import { JwtService } from '../utils/jwt/jwt.service';
+import { ActivationEmailsCoreModule } from '../activation-emails/activation-emails-core.module';
 
 @Module({
   imports: [
+    ActivationEmailsCoreModule,
     forwardRef(() => ParticipantsRequestModule),
     forwardRef(() => MembersModule),
     forwardRef(() => AdminModule),

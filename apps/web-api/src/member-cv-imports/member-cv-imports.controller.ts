@@ -19,13 +19,17 @@ import { NoCache } from '../decorators/no-cache.decorator';
 import { UserTokenValidation } from '../guards/user-token-validation.guard';
 import { CV_IMPORT_MAX_BYTES } from './member-cv-imports.constants';
 import { MemberCvImportsService } from './member-cv-imports.service';
+import { ProfileActivityService } from '../activation-emails/profile-activity.service';
 
 const server = initNestServer(apiMemberCvImports);
 type RouteShape = typeof server.routeShapes;
 
 @Controller()
 export class MemberCvImportsController {
-  constructor(private readonly memberCvImportsService: MemberCvImportsService) {}
+  constructor(
+    private readonly memberCvImportsService: MemberCvImportsService,
+    private readonly profileActivity: ProfileActivityService
+  ) {}
 
   @Post('/v1/members/:uid/cv-imports')
   @HttpCode(HttpStatus.ACCEPTED)
@@ -61,7 +65,10 @@ export class MemberCvImportsController {
     @ApiDecorator() { params: { uid }, body }: RouteShape['applyMemberCvImport'],
     @Req() req: { userEmail?: string }
   ) {
-    return this.memberCvImportsService.apply(uid, body, req.userEmail!);
+    const applied = await this.memberCvImportsService.apply(uid, body, req.userEmail!);
+    // LAB-3506: only the member's own edit counts as a profile update.
+    await this.profileActivity.memberEdited(uid, req.userEmail);
+    return applied;
   }
 
   @Api(server.route.deleteMemberCvImport)

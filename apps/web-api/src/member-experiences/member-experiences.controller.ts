@@ -20,13 +20,16 @@ import { ApiOkResponseFromZod } from '../decorators/api-response-from-zod';
 import { ZodValidationPipe } from 'nestjs-zod';
 import { Api, ApiDecorator, initNestServer } from '@ts-rest/nest';
 import { apiMemberExperiences } from '../../../../libs/contracts/src/lib/contract-member-experience';
+import { ProfileActivityService } from '../activation-emails/profile-activity.service';
 
 const server = initNestServer(apiMemberExperiences);
 type RouteShape = typeof server.routeShapes;
 
 @Controller()
 export class MemberExperiencesController {
-  constructor(private readonly memberExperiencesService: MemberExperiencesService,
+  constructor(
+    private readonly memberExperiencesService: MemberExperiencesService,
+    private readonly profileActivity: ProfileActivityService
   ) {}
 
   @Api(server.route.createMemberExperience)
@@ -38,7 +41,10 @@ export class MemberExperiencesController {
   ){
     await this.memberExperiencesService.assertSelfOrAdmin(body.memberUid, req.userEmail);
     this.validateExperienceDates(body);
-    return await this.memberExperiencesService.create(body);
+    const created = await this.memberExperiencesService.create(body);
+    // LAB-3506: only the member's own edit counts as a profile update.
+    await this.profileActivity.memberEdited(body.memberUid, req.userEmail);
+    return created;
   }
 
   @Api(server.route.getMemberExperience)
@@ -69,7 +75,9 @@ export class MemberExperiencesController {
     const experience = await this.memberExperiencesService.findOne(uid);
     await this.memberExperiencesService.assertSelfOrAdmin(experience?.memberUid, req.userEmail);
     this.validateExperienceDates(body as UpdateMemberExperienceDto);
-    return await this.memberExperiencesService.update(uid, body as UpdateMemberExperienceDto, req.userEmail);
+    const updated = await this.memberExperiencesService.update(uid, body as UpdateMemberExperienceDto, req.userEmail);
+    await this.profileActivity.memberEdited(experience?.memberUid, req.userEmail);
+    return updated;
   }
 
   @Api(server.route.deleteMemberExperience)
@@ -82,7 +90,9 @@ export class MemberExperiencesController {
   ) {
     const experience = await this.memberExperiencesService.findOne(uid);
     await this.memberExperiencesService.assertSelfOrAdmin(experience?.memberUid, req.userEmail);
-    return await this.memberExperiencesService.remove(uid);
+    const removed = await this.memberExperiencesService.remove(uid);
+    await this.profileActivity.memberEdited(experience?.memberUid, req.userEmail);
+    return removed;
   }
 
   private validateExperienceDates(body: CreateMemberExperienceDto | UpdateMemberExperienceDto) {

@@ -71,6 +71,8 @@ model Team {
   lastModifiedBy               String?
   lastModifier                 Member?                       @relation("LastModification", fields: [lastModifiedBy], references: [uid])
   teamMemberRoles              TeamMemberRole[]
+  /// Activation-email signals (LAB-3506), kept off Team so no team read returns them.
+  activity                     TeamActivity?
   industryTags                 IndustryTag[]
   membershipSources            MembershipSource[]
   communityAffiliations        CommunityAffiliation[]
@@ -123,6 +125,9 @@ model Team {
 
   /// Read-only Affinity CRM sidecar (task 02). Optional 1:1 when linked.
   affinityCompany AffinityCompany?
+
+  /// Closure review candidates flagged from Affinity evidence (LAB-3393).
+  closureCandidates TeamClosureCandidate[]
 }
 
 enum AskStatus {
@@ -230,6 +235,8 @@ model Member {
   recommendationsAsRecommended       Recommendation[]
   recommendationNotifications        RecommendationNotification[]
   notificationSetting                NotificationSetting?
+  /// Activation-email signals (LAB-3506), kept off Member so no member read returns them.
+  activity                           MemberActivity?
   linkedinProfile                    LinkedInProfile?
   accessLevel                        String?
   role                               String?
@@ -1165,6 +1172,8 @@ model NotificationSetting {
   keywordList            String[]  @default([])
   /// Weekly suggested-candidates email to team leads; on unless turned off (LAB-2850).
   suggestedCandidatesEmailEnabled Boolean @default(true)
+  /// Activation emails (LAB-3399 F1, J3, ...); on unless turned off (LAB-3506).
+  activationEmailsEnabled         Boolean @default(true)
 }
 
 model LinkedInProfile {
@@ -5244,6 +5253,76 @@ model MemberInterestProfileRun {
   error         String?
 
   @@index([status, startedAt])
+}
+
+/// One row per activation email sent (LAB-3506): the 90-day cap, across every kind, reads it.
+/// Written as a claim before SES is called and deleted again when SES fails.
+model ActivationEmailSend {
+  uid       String   @id @default(cuid())
+  memberUid String
+  /// The email: `team-viewers` (F1), `new-roles` (J3), ... (`ACTIVATION_EMAIL_KINDS`).
+  kind      String
+  /// The team an email is about (F1); null otherwise.
+  teamUid   String?
+  sentAt    DateTime @default(now())
+
+  @@index([memberUid, sentAt])
+}
+
+/// Activation-email signals for a member (LAB-3506). Its own table, not Member columns, so no member read
+/// (`include` returns every Member scalar) can expose them. A row appears on the first stamp.
+model MemberActivity {
+  memberUid        String    @id
+  member           Member    @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
+  /// Last signed-in use of the site, at most once an hour. Not set by /mcp or service routes.
+  lastSeenAt       DateTime?
+  /// Set when the member edits their own profile through the app; never by jobs, MCP or admins.
+  profileUpdatedAt DateTime?
+}
+
+/// Activation-email signals for a team (LAB-3506), kept off Team for the same reason.
+model TeamActivity {
+  teamUid          String    @id
+  team             Team      @relation(fields: [teamUid], references: [uid], onDelete: Cascade)
+  /// Set when a signed-in member edits the team through the app; never by jobs, MCP or the back office.
+  profileUpdatedAt DateTime?
+}
+
+// ---------------------------------------------------------------------------
+// Team closure review (LAB-3393): teams that may have closed, flagged from
+// Affinity evidence. A flag never changes Team.status; an admin confirms or dismisses.
+// ---------------------------------------------------------------------------
+
+enum TeamClosureCandidateState {
+  OPEN
+  CONFIRMED
+  DISMISSED
+}
+
+model TeamClosureCandidate {
+  id                 Int                       @id @default(autoincrement())
+  uid                String                    @unique @default(cuid())
+  teamUid            String
+  team               Team                      @relation(fields: [teamUid], references: [uid], onDelete: Cascade)
+  /// AffinityCompany.uid the evidence was read from (no FK: the snapshot outlives the sidecar row).
+  affinityCompanyUid String?
+  state              TeamClosureCandidateState @default(OPEN)
+  /// Matched rules, e.g. [{ type: 'keyword', field: 'dealStatus', value: 'Dead', keyword: 'dead' }].
+  signals            Json
+  /// Snapshot of the Affinity fields read when the team was flagged.
+  evidence           Json
+  /// sha256 of the normalized matched signals; a dismissed team is flagged again only when this changes.
+  evidenceHash       String                    @db.VarChar(64)
+  detectedAt         DateTime                  @default(now())
+  reviewedAt         DateTime?
+  reviewedByEmail    String?
+  /// Optional admin note on review (max 500 chars).
+  reviewNote         String?                   @db.VarChar(500)
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+
+  @@index([state])
+  @@index([teamUid])
 }
 
 /// One row per member, team and UTC day the member opened the team's profile

@@ -16,10 +16,12 @@ import { TeamsModule } from '../teams/teams.module';
 import { OpenSearchModule } from '../opensearch/opensearch.module';
 import { MemberApprovalsModule } from '../member-approvals/member-approvals.module';
 import { NewsTagVocabularyService } from '../team-news/news-tag-vocabulary.service';
+import { ActivationEmailsCoreModule } from '../activation-emails/activation-emails-core.module';
 
 @Module({
   imports: [
     SharedModule,
+    ActivationEmailsCoreModule,
     AuthModule,
     OtpModule,
     ParticipantsRequestModule,

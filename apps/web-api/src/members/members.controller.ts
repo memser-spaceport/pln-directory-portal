@@ -58,6 +58,7 @@ import { assignJobSearchStatusFromInput, presentJobSearchStatusForViewer } from 
 import { presentEmailForViewer } from './inactive-email';
 import { presentEventGuestsForViewer } from './member-event-guests';
 import { parseMemberSelfUpdate } from './member-self-update';
+import { ProfileActivityService } from '../activation-emails/profile-activity.service';
 
 const server = initNestServer(apiMembers);
 type RouteShape = typeof server.routeShapes;
@@ -69,7 +70,8 @@ export class MemberController {
     private readonly membersService: MembersService,
     private readonly investorProfileService: InvestorProfileService,
     private logger: LogService,
-    private readonly jobAspirantFlags: MemberJobAspirantFlagsService
+    private readonly jobAspirantFlags: MemberJobAspirantFlagsService,
+    private readonly profileActivity: ProfileActivityService
   ) {}
 
   // Declared before `getMember` so `crawl-index` isn't taken for a member uid.
@@ -291,12 +293,15 @@ export class MemberController {
     ) {
       throw new ForbiddenException(`Member isn't authorized to verify a member`);
     }
-    return await this.membersService.updateMemberFromParticipantsRequest(
+    const updated = await this.membersService.updateMemberFromParticipantsRequest(
       uid,
       participantsRequest,
       requestor.email,
       requestor.isDirectoryAdmin
     );
+    // LAB-3506: only the member's own edit counts as a profile update.
+    await this.profileActivity.memberEdited(uid, req.userEmail);
+    return updated;
   }
 
   /**
@@ -335,7 +340,9 @@ export class MemberController {
 
     const roleName = body.role.trim();
 
-    return await this.membersService.setMemberRole(uid, roleName);
+    const updated = await this.membersService.setMemberRole(uid, roleName);
+    await this.profileActivity.memberEdited(uid, req.userEmail);
+    return updated;
   }
 
   @Api(server.route.updateMember)
@@ -363,7 +370,10 @@ export class MemberController {
      * boundary; that one isn't.
      */
     assignJobSearchStatusFromInput(update, update);
-    return await this.membersService.updateMemberByUid(uid, update);
+    const updated = await this.membersService.updateMemberByUid(uid, update);
+    // Stamped here, not in `updateMemberByUid`, which jobs, MCP tools and internal routes also call (LAB-3506).
+    await this.profileActivity.memberEdited(uid, req.userEmail);
+    return updated;
   }
 
   /**
@@ -562,7 +572,9 @@ export class MemberController {
     if (!requestor.isDirectoryAdmin && uid !== requestor.uid) {
       throw new ForbiddenException(`Member isn't authorized to delete this member's image`);
     }
-    return this.membersService.deleteMemberImage(uid);
+    const result = await this.membersService.deleteMemberImage(uid);
+    await this.profileActivity.memberEdited(uid, req.userEmail);
+    return result;
   }
 
   /**
@@ -630,7 +642,9 @@ export class MemberController {
       throw new ForbiddenException('You can only manage your own investor profile');
     }
 
-    return await this.investorProfileService.createOrUpdateInvestorProfile(uid, body.investorProfile);
+    const profile = await this.investorProfileService.createOrUpdateInvestorProfile(uid, body.investorProfile);
+    await this.profileActivity.memberEdited(uid, req.userEmail);
+    return profile;
   }
 
   /**

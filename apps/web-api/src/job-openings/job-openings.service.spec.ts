@@ -300,4 +300,83 @@ describe('JobOpeningsService ownership and publication', () => {
       expect(update).not.toHaveProperty('companyName');
     });
   });
+
+  describe('source pay', () => {
+    const pay = { payMin: 120000, payMax: 150000, payCurrency: 'USD', payPeriod: 'year' };
+    const cleared = { payMin: null, payMax: null, payCurrency: null, payPeriod: null };
+
+    it('writes all four pay fields and the equity note on create', async () => {
+      prisma.jobOpening.findUnique.mockResolvedValue(null);
+      await service.ingestJobOpenings([baseItem({ ...pay, equityNote: ' Equity offered ' })]);
+      const { create } = prisma.jobOpening.upsert.mock.calls[0][0];
+      expect(create).toMatchObject({ ...pay, equityNote: 'Equity offered' });
+    });
+
+    it('overwrites pay on update of an enrichment row', async () => {
+      prisma.jobOpening.findUnique.mockResolvedValue(existingRow({ managedBy: 'ENRICHMENT' }));
+      await service.ingestJobOpenings([baseItem({ ...pay, payPeriod: 'hour', payMin: 60, payMax: 80 })]);
+      const { update } = prisma.jobOpening.upsert.mock.calls[0][0];
+      expect(update).toMatchObject({ payMin: 60, payMax: 80, payCurrency: 'USD', payPeriod: 'hour' });
+    });
+
+    it('clears all four fields when the item sends only part of the pay', async () => {
+      prisma.jobOpening.findUnique.mockResolvedValue(existingRow({ managedBy: 'ENRICHMENT' }));
+      const result = await service.ingestJobOpenings([baseItem({ payMin: 120000, payCurrency: 'USD' })]);
+      const { create, update } = prisma.jobOpening.upsert.mock.calls[0][0];
+      expect(result.updated).toBe(1);
+      expect(create).toMatchObject(cleared);
+      expect(update).toMatchObject(cleared);
+    });
+
+    it('clears stored pay and the equity note when the source has none', async () => {
+      prisma.jobOpening.findUnique.mockResolvedValue(existingRow({ managedBy: 'ENRICHMENT' }));
+      await service.ingestJobOpenings([baseItem()]);
+      const { update } = prisma.jobOpening.upsert.mock.calls[0][0];
+      expect(update).toMatchObject({ ...cleared, equityNote: null });
+    });
+
+    it.each([
+      ['an unknown period', { payPeriod: 'week' }],
+      ['a decimal amount', { payMin: 120000.5 }],
+      ['min above max', { payMin: 200000 }],
+      ['a lowercase currency', { payCurrency: 'usd' }],
+      ['a negative amount', { payMin: -1 }],
+      ['an amount above the Int column', { payMax: 2_147_483_648 }],
+      ['explicit nulls', { payMin: null, payMax: null }],
+    ])('clears pay without failing the item for %s', async (_label, override) => {
+      prisma.jobOpening.findUnique.mockResolvedValue(null);
+      const result = await service.ingestJobOpenings([baseItem({ ...pay, ...override, equityNote: 'Equity' })]);
+      const { create } = prisma.jobOpening.upsert.mock.calls[0][0];
+      expect(result).toMatchObject({ created: 1, failed: 0 });
+      expect(create).toMatchObject({ ...cleared, equityNote: 'Equity' });
+    });
+
+    it('clears an equity note longer than 500 characters', async () => {
+      prisma.jobOpening.findUnique.mockResolvedValue(null);
+      await service.ingestJobOpenings([baseItem({ ...pay, equityNote: 'x'.repeat(501) })]);
+      const { create } = prisma.jobOpening.upsert.mock.calls[0][0];
+      expect(create).toMatchObject({ ...pay, equityNote: null });
+    });
+
+    it('keeps the equity note when pay is absent', async () => {
+      prisma.jobOpening.findUnique.mockResolvedValue(null);
+      await service.ingestJobOpenings([baseItem({ equityNote: 'Equity offered' })]);
+      const { create } = prisma.jobOpening.upsert.mock.calls[0][0];
+      expect(create).toMatchObject({ ...cleared, equityNote: 'Equity offered' });
+    });
+
+    it('clears stored workMode, seniority and postedDate when the item sends explicit null', async () => {
+      prisma.jobOpening.findUnique.mockResolvedValue(existingRow({ managedBy: 'ENRICHMENT' }));
+      await service.ingestJobOpenings([baseItem({ workMode: null, seniority: null, postedDate: null })]);
+      const { update } = prisma.jobOpening.upsert.mock.calls[0][0];
+      expect(update).toMatchObject({ workMode: null, seniority: null, postedDate: null });
+    });
+
+    it('does not write pay on an integration-owned row', async () => {
+      prisma.jobOpening.findUnique.mockResolvedValue(existingRow({ managedBy: 'INTEGRATION' }));
+      const result = await service.ingestJobOpenings([baseItem({ ...pay })]);
+      expect(result.skipped).toBe(1);
+      expect(prisma.jobOpening.upsert).not.toHaveBeenCalled();
+    });
+  });
 });

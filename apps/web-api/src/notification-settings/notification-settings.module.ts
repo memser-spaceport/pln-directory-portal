@@ -8,12 +8,14 @@ import { RecommendationsModule } from '../recommendations/recommendations.module
 import { NotificationsModule } from '../notifications/notifications.module';
 import { AccessControlV2Module } from '../access-control-v2/access-control-v2.module';
 import { SuggestedCandidatesEmailPreferenceModule } from './suggested-candidates-email-preference.module';
+import { ActivationEmailsCoreModule } from '../activation-emails/activation-emails-core.module';
 
 @Module({
   imports: [
     SharedModule,
     AccessControlV2Module,
     SuggestedCandidatesEmailPreferenceModule,
+    ActivationEmailsCoreModule,
     RecommendationsModule,
     forwardRef(() => MembersModule),
     forwardRef(() => NotificationsModule),
