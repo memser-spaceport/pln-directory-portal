@@ -156,12 +156,12 @@ describe('NewRolesEmailRunner (LAB-3505)', () => {
         trackProperties: { roleCount: 2, shownCount: 2, locationFilterApplied: false },
       })
     );
-    expect(sent[0].text('stop')).toContain('Last month you looked at Engineering roles. 2 new ones were posted since.');
+    expect(sent[0].text('stop')).toContain('Last month you looked at Engineering roles. 2 new jobs were posted since.');
     // "Keep your profile up to date" opens the recipient's own member page.
     expect(sent[0].text('stop')).toContain(
       'Keep your profile up to date: https://ui.example.com/members/ada?utm_source=activation_email&utm_medium=email&utm_campaign=j3'
     );
-    // "See all new roles" filters on the signal categories of the matched roles.
+    // "See all" filters on the signal categories of the matched roles.
     expect(sent[0].text('stop')).toContain('/jobs?roleCategory=Engineering&sort=newest');
     expect(result.mode).toBe('send');
     expect(result.members).toEqual([

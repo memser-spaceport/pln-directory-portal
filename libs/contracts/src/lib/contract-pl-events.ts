@@ -12,6 +12,9 @@ import {
   ProfileEventsQuerySchema,
   ResponseMemberEventsSchema,
   ResponseTeamEventsSchema,
+  TeamEventAttendanceBodySchema,
+  ResponseTeamEventAttendanceSchema,
+  ResponseTeamEventAttendanceSaveSchema,
   PLEventListQuerySchema,
   ResponsePLEventListSchema,
   PLEventSubmitBodySchema,
@@ -283,6 +286,23 @@ export const apiEvents = contract.router({
       200: ResponseTeamEventsSchema,
     },
     summary: "A team's upcoming events (its members' attendance) and past events, Demo Days first",
+  },
+  getTeamEventAttendance: {
+    method: 'GET',
+    path: `${getAPIVersionAsPath('1')}/teams/:uid/events/:eventUid/attendance`,
+    responses: {
+      200: ResponseTeamEventAttendanceSchema,
+    },
+    summary: "The team's current members going to one event (team lead or directory admin)",
+  },
+  updateTeamEventAttendance: {
+    method: 'PUT',
+    path: `${getAPIVersionAsPath('1')}/teams/:uid/events/:eventUid/attendance`,
+    body: TeamEventAttendanceBodySchema,
+    responses: {
+      200: ResponseTeamEventAttendanceSaveSchema,
+    },
+    summary: "Set which of the team's current members are going to an upcoming event (team lead or directory admin)",
   },
   updateMyEventVisibility: {
     method: 'PATCH',
