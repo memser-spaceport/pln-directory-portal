@@ -1,9 +1,14 @@
 import * as forYouMatch from '../job-openings/job-openings-for-you-match';
 import {
+  applyLocationFilter,
   boardCategories,
+  boardLocations,
+  isRemoteLocation,
+  locationKey,
   matchNewRoles,
   newSince,
   signalCategories,
+  signalLocationFilter,
   signalTitleTokens,
   topRoleCategories,
   type J3CandidateRole,
@@ -21,7 +26,10 @@ const fields = (uid: string, over: Partial<MatchFields> = {}): MatchFields => ({
   seniority: null,
   ...over,
 });
-const signal = (uid: string, at: Date, over: Partial<MatchFields> = {}): J3Signal => ({ role: fields(uid, over), at });
+const signal = (uid: string, at: Date, over: Partial<MatchFields> = {}, location: string[] = []): J3Signal => ({
+  role: { ...fields(uid, over), location },
+  at,
+});
 const role = (uid: string, publishedAt: Date | null, over: Partial<J3CandidateRole> = {}): J3CandidateRole => ({
   ...fields(uid),
   teamUid: 'beta',
@@ -253,6 +261,129 @@ describe('J3 matching (LAB-3505)', () => {
 
     it('is empty when no signal role has a category', () => {
       expect(boardCategories([{ roleCategory: 'Engineering' }], [])).toEqual([]);
+    });
+  });
+
+  describe('location filter (LAB-3535)', () => {
+    const at = (uid: string, location: string[], when = day(1)) => signal(uid, when, {}, location);
+    const filterOf = (signals: J3Signal[]) => signalLocationFilter(signals);
+    const kept = (signals: J3Signal[], candidates: J3CandidateRole[]) =>
+      applyLocationFilter(candidates, filterOf(signals)).map((r) => r.uid);
+    const candidates = () => [
+      role('berlin', day(9), { location: ['Berlin'] }),
+      role('nyc', day(8), { location: ['New York'] }),
+      role('remote', day(7), { location: ['Remote - EU'] }),
+      // A place outside the shared ones plus a remote entry: only the remote rule keeps it.
+      role('nyc-or-remote', day(7), { location: ['New York', 'Remote'] }),
+      role('remote-mode', day(6), { location: ['Lisbon'], workMode: 'distributed' }),
+      role('unknown', day(5), { location: [] }),
+      role('blank', day(4), { location: ['  '] }),
+    ];
+
+    it('normalizes entries: trimmed, lower case, inner spaces collapsed', () => {
+      expect(locationKey('  New   York ')).toBe('new york');
+      expect(filterOf([at('a', ['New York']), at('b', [' new  york'])])).toEqual({
+        applied: true,
+        locations: ['new york'],
+        locatedSignalRoleCount: 2,
+      });
+    });
+
+    it('two distinct roles in one location keep only that location, remote roles and roles with no location', () => {
+      const signals = [at('a', ['Berlin']), at('b', ['berlin', 'Remote'])];
+      expect(kept(signals, candidates())).toEqual([
+        'berlin',
+        'remote',
+        'nyc-or-remote',
+        'remote-mode',
+        'unknown',
+        'blank',
+      ]);
+    });
+
+    it('keeps a remote role with the filter on (R5), whatever word marks it', () => {
+      const signals = [at('a', ['Berlin']), at('b', ['Berlin'])];
+      const remote = ['Remote', 'Anywhere', 'Worldwide', 'Work from Home', 'WFH (US hours)', 'remote-first'];
+      const roles = remote.map((place, i) => role(`r${i}`, day(9), { location: [place] }));
+      expect(kept(signals, roles)).toHaveLength(remote.length);
+      expect(remote.map((place) => isRemoteLocation(locationKey(place)))).toEqual(remote.map(() => true));
+      expect(isRemoteLocation(locationKey('Remoteville'))).toBe(false);
+    });
+
+    it('leaves the matches unchanged when the roles show different locations (R4)', () => {
+      const filter = filterOf([at('a', ['Berlin']), at('b', ['New York'])]);
+      expect(filter).toEqual({ applied: false, locations: [], locatedSignalRoleCount: 2 });
+      expect(applyLocationFilter(candidates(), filter)).toHaveLength(candidates().length);
+    });
+
+    it('counts a role once: two signals on one role leave the matches unchanged (R4)', () => {
+      const signals = [at('a', ['Berlin']), at('a', ['Berlin'], day(2))];
+      expect(filterOf(signals)).toEqual({ applied: false, locations: [], locatedSignalRoleCount: 1 });
+      expect(kept(signals, candidates())).toHaveLength(candidates().length);
+    });
+
+    it('needs 2 located roles: remote, empty and blank entries do not make a role located', () => {
+      const signals = [at('a', ['Berlin']), at('b', ['Remote']), at('c', []), at('d', [' '])];
+      expect(filterOf(signals)).toEqual({ applied: false, locations: [], locatedSignalRoleCount: 1 });
+    });
+
+    it('uses the places every located role shares, and ignores remote entries when building them', () => {
+      const signals = [
+        at('a', ['Berlin', 'London', 'Remote']),
+        at('b', ['London', 'Berlin', 'Paris']),
+        at('c', ['Worldwide']),
+        at('d', ['london', 'Berlin']),
+      ];
+      expect(filterOf(signals)).toEqual({ applied: true, locations: ['berlin', 'london'], locatedSignalRoleCount: 3 });
+      const roles = [
+        role('london', day(9), { location: ['Munich', 'London'] }),
+        role('paris', day(8), { location: ['Paris'] }),
+      ];
+      expect(kept(signals, roles)).toEqual(['london']);
+    });
+
+    it('is off when one located role shares no place with the others', () => {
+      const signals = [at('a', ['Berlin']), at('b', ['Berlin']), at('c', ['Paris'])];
+      expect(filterOf(signals).applied).toBe(false);
+    });
+
+    it('keeps the ranked order of the matches it keeps', () => {
+      const signals = [
+        signal('s1', day(1), { roleTitle: 'Rust Protocol Engineer' }, ['Berlin']),
+        signal('s2', day(1), {}, ['Berlin']),
+      ];
+      const ranked = matchNewRoles({
+        signals,
+        candidates: [
+          role('nyc', day(9), { roleTitle: 'Rust Protocol Engineer', location: ['New York'] }),
+          role('weak-new', day(8), { location: ['Berlin'] }),
+          role('strong-old', day(3), { roleTitle: 'Protocol Engineer (Rust)', location: ['Berlin'] }),
+        ],
+        since: day(1),
+        appliedRoleUids: new Set(),
+        ownTeamUids: new Set(),
+      });
+      expect(ranked.map((r) => r.uid)).toEqual(['nyc', 'strong-old', 'weak-new']);
+      expect(applyLocationFilter(ranked, filterOf(signals)).map((r) => r.uid)).toEqual(['strong-old', 'weak-new']);
+    });
+  });
+
+  describe('boardLocations', () => {
+    const r = (location: string[]) => ({ location });
+
+    it('lists the stored entries that are a shared place or remote, most roles first', () => {
+      expect(boardLocations([r(['Berlin ', 'Munich']), r(['Remote']), r(['Berlin ', 'Remote'])], ['berlin'])).toEqual([
+        'Berlin ',
+        'Remote',
+      ]);
+    });
+
+    it('is null when the filter is off, a matched role has no location, or a value has the separator', () => {
+      expect(boardLocations([r(['Berlin'])], [])).toBeNull();
+      expect(boardLocations([r(['Berlin']), r([])], ['berlin'])).toBeNull();
+      // Remote only by work mode: its stored entry is another place, so the board filter would hide it.
+      expect(boardLocations([r(['Berlin']), r(['Lisbon'])], ['berlin'])).toBeNull();
+      expect(boardLocations([r(['Berlin|Brandenburg'])], ['berlin|brandenburg'])).toBeNull();
     });
   });
 });
