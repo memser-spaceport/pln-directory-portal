@@ -21,7 +21,7 @@ import { boardCategories, boardLocations } from './new-roles-email.logic';
 
 /**
  * J3 "New roles for you" (LAB-3505). Only the email's own rows: `ActivationEmailService.send` wraps them in the shell
- * with the shared activation footer. Built with the F1 layout (`team-viewers-email.ts`): label pill, greeting, centred
+ * with the shared activation footer. Built with the F1 layout (`team-viewers-email.ts`): greeting, centred
  * paragraph, grey cards, one button and a quiet secondary link.
  */
 
@@ -110,12 +110,10 @@ export function j3Email(args: J3EmailArgs): J3EmailContent {
   const subject = `${count} new ${one ? 'role' : 'roles'} like the ones you viewed`;
   const preheader = 'Posted since you last visited. Keep your profile up to date so teams find you.';
   const paragraph = `${lookedAt(args.topics)} ${count} new ${
-    one ? 'one was' : 'ones were'
+    one ? 'job was' : 'jobs were'
   } posted since. Keep your profile up to date so you don’t miss the next one.`;
 
   const blocks = [
-    pill('New roles for you'),
-    spacer(8),
     rawText(
       escapeHtml(`Hi ${name},`),
       `${font({ size: 16, line: 24, weight: 500, color: COLORS.text, tracking: -0.3 })} text-align: center;`
@@ -127,7 +125,7 @@ export function j3Email(args: J3EmailArgs): J3EmailContent {
       .map((role) => card(role, links.role(role.uid), isNewRole(role.publishedAt, args.now)))
       .join(`\n${spacer(12)}\n`),
     spacer(24),
-    button(links.allRoles, 'See all new roles', { fullOnPhone: true }),
+    button(links.allRoles, 'See all', { fullOnPhone: true }),
     spacer(12),
     `<p style="margin: 0; text-align: center;">${link(links.profile, escapeHtml('Keep your profile up to date'), {
       weight: 500,
@@ -137,8 +135,6 @@ export function j3Email(args: J3EmailArgs): J3EmailContent {
   const html = row(blocks.join('\n'), { padding: '16px 60px 32px 60px', align: 'center', phonePadding: 'wide' });
 
   const text = [
-    'New roles for you',
-    '',
     `Hi ${name},`,
     '',
     paragraph,
@@ -149,25 +145,11 @@ export function j3Email(args: J3EmailArgs): J3EmailContent {
       `View role: ${links.role(role.uid)}`,
       '',
     ]),
-    `See all new roles: ${links.allRoles}`,
+    `See all: ${links.allRoles}`,
     `Keep your profile up to date: ${links.profile}`,
   ].join('\n');
 
   return { subject, preheader, html, text };
-}
-
-/** The "New roles for you" label: the F1 pale blue pill. */
-function pill(text: string): string {
-  return `<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
-  <tr>
-    <td bgcolor="#e8edff" style="background-color: #e8edff; border-radius: 100px; padding: 3px 8px; ${font({
-      size: 12,
-      line: 16,
-      weight: 500,
-      color: COLORS.link,
-    })}">${escapeHtml(text)}</td>
-  </tr>
-</table>`;
 }
 
 /** The team logo, or its initials on a pale blue square for a team without one or a client that blocks images. */
