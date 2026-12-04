@@ -5,13 +5,14 @@ export interface JobOpeningIngestItem {
   roleTitle: string;
   roleCategory?: string;
   department?: string;
-  seniority?: string;
+  seniority?: string | null;
   urgency?: string;
   summary?: string;
   descriptionHtml?: string;
   locations?: string[];
   location?: string | string[];
-  workMode?: string;
+  /** Stored vocabulary: `remote`, `hybrid` or `in-office`. `null` clears the stored value. */
+  workMode?: string | null;
   ws4AskId?: string;
   detectionDate: string;
   sourceType?: string;
@@ -22,7 +23,8 @@ export interface JobOpeningIngestItem {
   subFocusAreas?: string;
   teamNotified?: string;
   sourceDate?: string;
-  postedDate?: string;
+  /** `null` clears a stored date. Omit the field to leave it unchanged. */
+  postedDate?: string | null;
   lastSeenLive?: string;
   closedAt?: string;
   signalId?: string;
@@ -32,6 +34,18 @@ export interface JobOpeningIngestItem {
   needsReview?: string;
   notes?: string;
   portfolio?: string;
+  /**
+   * Structured pay from the source ATS, in whole currency units. Send all four or none.
+   * A missing or invalid field clears all four on the row; the item still ingests.
+   */
+  payMin?: number | null;
+  payMax?: number | null;
+  /** Three-letter ISO 4217 code, uppercase. */
+  payCurrency?: string | null;
+  /** One of `year`, `month`, `hour`. */
+  payPeriod?: string | null;
+  /** Free text about equity. Independent of the pay fields. */
+  equityNote?: string | null;
   /** Ownership the caller claims for the row. This endpoint is the crawler's, so only 'ENRICHMENT' is accepted. */
   managedBy?: string;
 }

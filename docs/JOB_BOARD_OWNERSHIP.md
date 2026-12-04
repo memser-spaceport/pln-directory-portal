@@ -51,6 +51,14 @@ The confirmation email sent when an alert is created uses the same query with no
 
 When the crawler updates an existing crawler-managed row, the update writes every field the item carries among `roleTitle`, `roleCategory`, `seniority`, `department`, `postedDate`, `teamUid`, `sourceType`, `summary`, `workMode`, `descriptionHtml`, plus `sourceLink`, `canonicalKey`, `location`, `lastSeenLive`, `detectionDate`, `status` and `closedAt` as before. A field absent from the item leaves the stored value unchanged. `companyName` is never overwritten on update.
 
+Pay and equity (LAB-3412) are the exception: the source is the truth, so every create and update writes them.
+
+- `payMin`, `payMax`, `payCurrency` and `payPeriod` use the integration rules (`PaySchema` in `libs/contracts/src/schema/publishable-job.ts`): whole non-negative numbers up to the Int column limit, `payMin <= payMax`, a three-letter uppercase currency, and a period of `year`, `month` or `hour`.
+- Send all four or none. A missing or invalid field writes `null` to all four. The item still ingests; pay never fails an item.
+- `equityNote` is independent of pay. A trimmed value of 1 to 500 characters is written; anything else writes `null`.
+- `workMode`, `seniority` and `postedDate` accept explicit `null`, which clears the stored value. Stored `workMode` values are `remote`, `hybrid` and `in-office`.
+- A row owned by `INTEGRATION` or `MANUAL` is still skipped, so its pay never changes.
+
 ## Ingest response
 
 ```json
