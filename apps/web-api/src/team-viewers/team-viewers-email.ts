@@ -54,7 +54,7 @@ export function f1Links(teamUid: string) {
   const base = webUiBase();
   const team = `${base}/teams/${encodeURIComponent(teamUid)}`;
   return {
-    editProfile: `${team}?edit=profile&${F1_UTM}`,
+    editProfile: `${team}?${F1_UTM}`,
     postNews: `${team}?post=news&${F1_UTM}`,
     viewers: `${team}/viewers?${F1_UTM}`,
     events: `${team}?${F1_UTM}#events`,
