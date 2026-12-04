@@ -45,7 +45,7 @@ export const TeamViewerSchema = z.object({
 });
 export type TeamViewer = z.infer<typeof TeamViewerSchema>;
 
-/** `GET v1/teams/:uid/viewers`: signed in, the team's leads and directory admins only. */
+/** `GET v1/teams/:uid/viewers`: signed in, the team's current members (leads or not) and directory admins only (LAB-3534). */
 export const TeamViewersResponseSchema = z.object({
   team: z.object({ uid: z.string(), name: z.string(), logoUrl: z.string().nullable() }),
   windowDays: z.literal(30),

@@ -58,6 +58,7 @@ describe('F1 email (LAB-3504)', () => {
       '3 viewers this month',
       'Missing from your team profile',
       'Keep your team profile up to date',
+      'Post team updates',
       'See who viewed Acme',
       'Who they are is on LabOS',
     ].map((part) => text.indexOf(part));
@@ -92,14 +93,53 @@ describe('F1 email (LAB-3504)', () => {
     const { html, text } = f1Email(args());
     expect(html).toContain(`href="https://ui.example.com/teams/team-acme?edit=profile&amp;${UTM}"`);
     expect(html).toContain(`href="https://ui.example.com/teams/team-acme/viewers?${UTM}"`);
-    expect(html).toMatch(new RegExp(`href="https://ui.example.com/events/all\\?${UTM}"[^>]*>events</a>`));
+    expect(html).toMatch(new RegExp(`href="https://ui.example.com/teams/team-acme\\?${UTM}#events"[^>]*>events</a>`));
     expect(html).toMatch(new RegExp(`href="https://ui.example.com/deals\\?${UTM}"[^>]*>deal</a>`));
     expect(text).toContain(
       `Keep your team profile up to date: https://ui.example.com/teams/team-acme?edit=profile&${TEXT_UTM}`
     );
     expect(text).toContain(`See who viewed Acme: https://ui.example.com/teams/team-acme/viewers?${TEXT_UTM}`);
-    expect(text).toContain(`Events: https://ui.example.com/events/all?${TEXT_UTM}`);
+    expect(text).toContain(`Events: https://ui.example.com/teams/team-acme?${TEXT_UTM}#events`);
     expect(text).toContain(`Deals: https://ui.example.com/deals?${TEXT_UTM}`);
+  });
+
+  it('opens the Events section of the team profile, with the UTM query before the hash (LAB-3534 R5)', () => {
+    const { text } = f1Email(args());
+    const events = /Events: (\S+)/.exec(text)?.[1] ?? '';
+    const url = new URL(events);
+    expect(url.pathname).toBe('/teams/team-acme');
+    expect(url.hash).toBe('#events');
+    expect(url.searchParams.get('utm_campaign')).toBe('f1');
+    expect(events.indexOf('?')).toBeLessThan(events.indexOf('#'));
+  });
+
+  it('offers "Post team updates" under the button, above "See who viewed", in html and text (LAB-3534 R6)', () => {
+    const { html, text } = f1Email(args());
+    const href = `https://ui.example.com/teams/team-acme?post=news&amp;${UTM}`;
+    expect(html).toMatch(
+      new RegExp(`<a href="${href.replace(/[?.]/g, '\\$&')}" style="[^"]*border-bottom[^"]*">Post team updates</a>`)
+    );
+    expect(text).toContain(`Post team updates: https://ui.example.com/teams/team-acme?post=news&${TEXT_UTM}`);
+    const lines = text.split('\n');
+    const at = (start: string) => lines.findIndex((line) => line.startsWith(start));
+    expect(at('Keep your team profile up to date:')).toBeLessThan(at('Post team updates:'));
+    expect(at('Post team updates:')).toBeLessThan(at('See who viewed Acme:'));
+  });
+
+  it('keeps "Post team updates" while the viewers page is off', () => {
+    const { html, text } = f1Email(args({ viewersPageEnabled: false }));
+    expect(html).toContain('>Post team updates</a>');
+    expect(text).toContain('Post team updates: https://ui.example.com/teams/team-acme?post=news&');
+  });
+
+  it('names no viewer: only counts and labels (LAB-3534 R5)', () => {
+    const { html, text, subject, preheader } = f1Email(args());
+    for (const part of [html, text, subject, preheader]) {
+      expect(part).not.toMatch(/Daniel|Okoye|memberUid|\/members\//);
+    }
+    expect(Object.keys(args()).sort()).toEqual(
+      ['investorCount', 'leadName', 'missing', 'roleMixLabel', 'team', 'viewerCount', 'viewersPageEnabled'].sort()
+    );
   });
 
   it('leaves out the viewers link and its note while the page is off', () => {

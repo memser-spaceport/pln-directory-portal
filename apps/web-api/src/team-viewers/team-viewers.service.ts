@@ -7,6 +7,7 @@ import type {
   TeamViewerRoleCount,
   TeamViewersResponse,
 } from 'libs/contracts/src/schema/team-viewers';
+import { directoryAdminMemberWhere } from '../members/member-directory-admin-where';
 import { investorMemberWhere } from '../members/member-investor-where';
 import { directoryVisibleMemberWhere } from '../members/member-visibility';
 import { currentTeamMemberRoleWhere, teamUpcomingGuestWhere } from '../pl-events/profile-events';
@@ -24,9 +25,19 @@ export type TeamViewersTeam = { uid: string; name: string; logoUrl: string | nul
 export type TeamViewersSummary = Omit<TeamViewersResponse, 'windowDays'> & { investorCount: number };
 
 /**
+ * The viewers who count, after the SQL exclusions: members the directory shows (`directoryVisibleMemberWhere`) who are
+ * not directory admins (`directoryAdminMemberWhere`, LAB-3534 R3). Both need permission subqueries, so they run
+ * through Prisma.
+ */
+export function countedViewerWhere(): Prisma.MemberWhereInput {
+  return { AND: [directoryVisibleMemberWhere(), { NOT: directoryAdminMemberWhere() }] };
+}
+
+/**
  * Who viewed a team (LAB-3504, design D1–D4). Reads `TeamPageViewDay` (LAB-3507) and applies the exclusions the
- * write leaves to the reader: the team's own members, PL Infra, deleted, `Rejected` and directory-hidden members.
- * The viewers page and the F1 email both read through here, so they always show the same set.
+ * write leaves to the reader: the team's own members (any role row on the team, leads included), PL Infra, directory
+ * admins (LAB-3534), deleted, `Rejected` and directory-hidden members. The viewers page and the F1 email (count, role
+ * mix, investor count) all read through here, so they always show the same set.
  */
 @Injectable()
 export class TeamViewersService {
@@ -37,8 +48,8 @@ export class TeamViewersService {
    *
    * Raw SQL (rule 21): `TeamPageViewDay` has no Prisma relations, and Prisma cannot group it with the anti-joins on
    * `TeamMemberRole` and the PL Infra policy. Per team it reads the `(teamUid, day)` index; for all teams it scans
-   * the table once (one row per team, member and day). The directory-visibility rule needs permission subqueries,
-   * so it is applied after, through Prisma.
+   * the table once (one row per team, member and day). The directory-visibility and directory-admin rules need
+   * permission subqueries, so they are applied after, through Prisma (`countedViewerWhere`).
    */
   async viewerRows(teamUids: string[] | null, now = new Date()): Promise<TeamViewerRow[]> {
     if (teamUids && !teamUids.length) return [];
@@ -59,11 +70,20 @@ export class TeamViewersService {
         )
       GROUP BY v."teamUid", v."memberUid"
     `;
-    const visible = await this.membersMatching(
-      [...new Set(rows.map((row) => row.memberUid))],
-      directoryVisibleMemberWhere()
-    );
-    return rows.filter((row) => visible.has(row.memberUid));
+    const counted = await this.membersMatching([...new Set(rows.map((row) => row.memberUid))], countedViewerWhere());
+    return rows.filter((row) => counted.has(row.memberUid));
+  }
+
+  /**
+   * True when the member has a current role on the team (LAB-3534 R4): any `TeamMemberRole` row, lead or not, that is
+   * current by `currentTeamMemberRoleWhere` (no end date, or one in the future).
+   */
+  async isCurrentTeamMember(teamUid: string, memberUid: string, now = new Date()): Promise<boolean> {
+    const role = await this.prisma.teamMemberRole.findFirst({
+      where: { ...currentTeamMemberRoleWhere(teamUid, now), memberUid },
+      select: { id: true },
+    });
+    return Boolean(role);
   }
 
   /** A live team (not INACTIVE), or null. */
