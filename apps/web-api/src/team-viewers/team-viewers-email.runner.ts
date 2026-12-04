@@ -30,8 +30,8 @@ type Recipient = RunTeam['recipients'][number];
 type Lead = { teamUid: string; memberUid: string; name: string };
 
 /**
- * F1 "Who viewed your team" (LAB-3504, design D6): the team leads of every team with 3 or more viewers in the last
- * 30 days, one email per lead per run, through `ActivationEmailService.send` (LAB-3506 send rules).
+ * F1 "Who viewed your team" (LAB-3504, design D6): the team leads of every team with `F1_MIN_VIEWERS` or more viewers in
+ * the window (`TEAM_VIEWERS_WINDOW_DAYS`), one email per lead per run, through `ActivationEmailService.send` (LAB-3506 send rules).
  */
 @Injectable()
 export class TeamViewersEmailRunner {
@@ -133,21 +133,21 @@ export class TeamViewersEmailRunner {
 
     const tally: Record<string, number> = {};
     for (const [memberUid, own] of this.byLead(leads, viewerCounts, teams)) {
-      let done = false;
+      // One email per lead, about their most viewed team. F1 has no profile-update pause (LAB-3534 R2), so every skip
+      // is about the person and no other team is tried.
+      let sent = false;
       for (const lead of own) {
         const entry = report.get(lead.teamUid);
-        if (done) {
+        const team = teams.get(lead.teamUid);
+        if (sent || !team) {
           entry?.recipients.push({ memberUid, status: 'not-sent' });
           continue;
         }
-        const team = teams.get(lead.teamUid);
-        if (!team) continue;
+        sent = true;
         const recipient = await this.sendOne(lead, await summaryOf(team), notSeenSince);
         entry?.recipients.push(recipient);
         const key = recipient.reason ? `${recipient.status}:${recipient.reason}` : recipient.status;
         tally[key] = (tally[key] ?? 0) + 1;
-        // A profile-updated skip is about the team: try the lead's next team. Anything else is about the person.
-        done = !(recipient.status === 'skipped' && recipient.reason === 'profile-updated');
       }
     }
     this.logger.log(
@@ -193,7 +193,8 @@ export class TeamViewersEmailRunner {
       memberUid: lead.memberUid,
       kind: 'team-viewers',
       notSeenSince,
-      profilePrompt: true,
+      // A recent member or team profile update does not pause F1 (LAB-3534 R2); the cap and the opt-out still apply.
+      profilePrompt: false,
       teamUid: summary.team.uid,
       subject: email.subject,
       preheader: email.preheader,
@@ -231,8 +232,9 @@ export class TeamViewersEmailRunner {
   }
 
   /**
-   * The team leads of these teams: a current lead role, not deleted, not `Rejected`. With `notSeenSince`, only leads
-   * not seen since then (no activity row or an older `lastSeenAt`).
+   * The current leads of these teams (LAB-3534 R1): a lead role with no end date or one in the future, a member who is
+   * not deleted, not `Rejected` (access level) and not REJECTED (approval). The caller passes only live teams. With
+   * `notSeenSince`, only leads not seen since then (no activity row or an older `lastSeenAt`).
    */
   private async leads(teamUids: string[], now: Date, notSeenSince: Date | null): Promise<Lead[]> {
     if (!teamUids.length) return [];
@@ -241,6 +243,8 @@ export class TeamViewersEmailRunner {
       AND: [
         // `not` alone would drop members with no access level.
         { OR: [{ accessLevel: null }, { accessLevel: { not: 'Rejected' } }] },
+        // Keeps members with no approval row.
+        { NOT: { memberApproval: { state: 'REJECTED' } } },
         ...(notSeenSince
           ? [
               {

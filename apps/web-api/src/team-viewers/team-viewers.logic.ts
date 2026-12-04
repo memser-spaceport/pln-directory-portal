@@ -11,7 +11,7 @@ import { TEAM_VIEWERS_WINDOW_DAYS } from './team-viewers.constants';
  * Kept out of the services so they can be tested without Prisma.
  */
 
-/** The first UTC day of the window, `YYYY-MM-DD`: the last 30 UTC days, today included (the LAB-3507 backfill's days). */
+/** The first UTC day of the window, `YYYY-MM-DD`: the last `TEAM_VIEWERS_WINDOW_DAYS` UTC days, today included (the LAB-3507 rows keep more days). */
 export function windowStartDay(now: Date): string {
   return new Date(now.getTime() - (TEAM_VIEWERS_WINDOW_DAYS - 1) * DAY_MS).toISOString().slice(0, 10);
 }

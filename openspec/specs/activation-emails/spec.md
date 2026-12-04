@@ -39,13 +39,19 @@ A member SHALL get at most one activation email, of any kind, in any 90 days. Ea
 
 ### Requirement: 90-day pause after a profile update
 
-For a profile-prompt email, a member whose `profileUpdatedAt` is within 90 days SHALL be skipped with reason `profile-updated`. For an email about a team (F1, `teamUid` given), the team's `profileUpdatedAt` within 90 days SHALL also skip it. `MemberActivity.profileUpdatedAt` SHALL be set when the signed-in member edits their own profile through the app: `PUT v1/member/:uid`, `PATCH v1/members/:uid`, `PATCH members/:uid/self-role`, `DELETE members/:uid/image`, `PUT members/:uid/investor-profile`, the `v1/member-experiences` create, update and delete routes, and `POST members/:uid/cv-imports/apply`. `TeamActivity.profileUpdatedAt` SHALL be set when a signed-in member of the team (any team role) edits the team through the app: `PUT v1/teams/:uid`, `PATCH v1/teams/:uid/profile-update`, the team asks route, a deal submission for the team, and an IRL guest add or edit that carries the team. Background jobs, the back office, MCP tools, an admin editing another member's profile and a directory admin editing a team they are not a member of SHALL NOT set them.
+For a profile-prompt email (`profilePrompt: true`, today J3), a member whose `profileUpdatedAt` is within 90 days SHALL be skipped with reason `profile-updated`. For a profile-prompt email about a team (`teamUid` given), the team's `profileUpdatedAt` within 90 days SHALL also skip it. F1 is not a profile-prompt email (LAB-3534): a recent update of the lead's profile or of the team profile SHALL NOT skip it. `MemberActivity.profileUpdatedAt` SHALL be set when the signed-in member edits their own profile through the app: `PUT v1/member/:uid`, `PATCH v1/members/:uid`, `PATCH members/:uid/self-role`, `DELETE members/:uid/image`, `PUT members/:uid/investor-profile`, the `v1/member-experiences` create, update and delete routes, and `POST members/:uid/cv-imports/apply`. `TeamActivity.profileUpdatedAt` SHALL be set when a signed-in member of the team (any team role) edits the team through the app: `PUT v1/teams/:uid`, `PATCH v1/teams/:uid/profile-update`, the team asks route, a deal submission for the team, and an IRL guest add or edit that carries the team. Background jobs, the back office, MCP tools, an admin editing another member's profile and a directory admin editing a team they are not a member of SHALL NOT set them.
 
-#### Scenario: Team updated last month
+#### Scenario: Member updated last month
 
-- **GIVEN** a team lead's team has `profileUpdatedAt` 30 days ago
-- **WHEN** F1 is sent for that team
+- **GIVEN** a Job Aspirant's `profileUpdatedAt` is 30 days ago
+- **WHEN** J3 is sent to them
 - **THEN** it is skipped with reason `profile-updated`
+
+#### Scenario: F1 after a team update
+
+- **GIVEN** a team lead's team has `profileUpdatedAt` yesterday
+- **WHEN** F1 is sent for that team
+- **THEN** it is sent (the cap, the came-back check and the opt-out still apply)
 
 #### Scenario: An admin edit of someone else's team is not a team update
 
@@ -136,17 +142,17 @@ Every activation email SHALL end with the footer "Cheers, The LabOS Team", "You 
 
 ### Requirement: A sent activation email is tracked
 
-After SES accepts an activation email, PostHog SHALL get `activation-email-sent` with the recipient's member uid as the distinct id and the properties `kind`, `teamUid` and the caller's `trackProperties` (for F1: `viewerCount`, `investorCount`, `missing`; for J3, `kind: new-roles`: `roleCount`, the count of all new matching roles, and `shownCount`, the role cards in the email). A dry run, a preview, a skip or an SES failure SHALL track nothing. A tracking failure SHALL be logged and SHALL not change the send result.
+After SES accepts an activation email, PostHog SHALL get `activation-email-sent` with the recipient's member uid as the distinct id and the properties `kind`, `teamUid` and the caller's `trackProperties` (for F1: `viewerCount`, `investorCount`, `missing`; for J3, `kind: new-roles`: `roleCount`, the count of all new matching roles, `shownCount`, the role cards in the email, and `locationFilterApplied`, whether the J3 location filter was on). A dry run, a preview, a skip or an SES failure SHALL track nothing. A tracking failure SHALL be logged and SHALL not change the send result.
 
 #### Scenario: F1 sent
 
-- **WHEN** F1 is sent to a team lead about Acme with 3 viewers, 1 investor and missing focus areas
-- **THEN** PostHog gets `activation-email-sent` with `kind: team-viewers`, Acme's uid, `viewerCount: 3`, `investorCount: 1` and `missing: ["focusAreas"]`
+- **WHEN** F1 is sent to a team lead about Acme with 5 viewers, 1 investor and missing focus areas
+- **THEN** PostHog gets `activation-email-sent` with `kind: team-viewers`, Acme's uid, `viewerCount: 5`, `investorCount: 1` and `missing: ["focusAreas"]`
 
 #### Scenario: J3 sent
 
 - **WHEN** J3 is sent to a Job Aspirant with 5 new matching roles
-- **THEN** PostHog gets `activation-email-sent` with `kind: new-roles`, `teamUid: null`, `roleCount: 5` and `shownCount: 3`
+- **THEN** PostHog gets `activation-email-sent` with `kind: new-roles`, `teamUid: null`, `roleCount: 5`, `shownCount: 3` and `locationFilterApplied`
 
 #### Scenario: Dry run
 
@@ -160,9 +166,11 @@ J3 SHALL go, through `ActivationEmailService.send` with kind `new-roles`, `profi
 
 A new matching role is a role visible on the Job Board (`JobOpeningsQueryService.findNewMatchesSince`) that has a team, was published after the later of the member's `lastSeenAt` and their newest signal, is not a signal role, a role the member applied to (at any time) or a role of a team the member currently belongs to, and: (1) has a `roleCategory` equal (trimmed, case-blind) to the category of a signal role, a gate skipped when no signal role has a category; (2) has a title score of at least 1. The title score is the number of distinct signal title words that agree with a word of the role's title (`tokenizeJobMatchText`, with its stoplist, and the `hasJobTextMatch` rule: equal, or one a prefix of the other when both have 4 letters or more). The signal title words are, for each distinct signal role, the words of its title that are not generic job nouns, or all of them when every word is one; a generic job noun is a word that starts with a stem of `J3_GENERIC_TITLE_STEMS` (engineer, develop, manage, specialist, associate, analyst, director, coordinator, consultant, officer, representative). Category, department and seniority words SHALL NOT count on either side. The matched roles SHALL be ordered by title score (highest first), then `publishedAt` (newest first), then uid.
 
-The subject SHALL be "{N} new roles like the ones you viewed" ("1 new role like the ones you viewed" for one), with N the count of all new matching roles. The preheader SHALL be "Posted since you last visited. Keep your profile up to date so teams find you." The body SHALL have, in order: the label "New roles for you"; "Hi {first name}," ("Hi there," without a name); "Last month you looked at {topics} roles. {N} new ones were posted since. Keep your profile up to date so you don’t miss the next one." ("1 new one was posted since." for one), where {topics} is the 1 or 2 most frequent role categories of the signal roles joined with " and ", and the first sentence is "Last month you looked at a few roles." when no signal role has a category; up to 3 cards for the first 3 matched roles in that order, each with the team logo (or the team's initials), the role title, "{Team} · {locations}" (the team alone without a location), a "New" badge when the role was published at most 7 days ago, and "View role" to `/jobs/openings/<uid>`; the button "See all new roles" to `/jobs?roleCategory=<A>|<B>&sort=newest` with every category of the matched roles that is also a signal category, most roles first (no `roleCategory` when a matched role has none or no signal role has a category); the link "Keep your profile up to date" to `/settings/profile`; then the shared activation footer. Every link SHALL carry `utm_source=activation_email&utm_medium=email&utm_campaign=j3`.
+J3 SHALL filter the matched roles by location when the signal roles show one clear location (LAB-3535). Role views are not stored on the backend, so the signal is the same: the roles of the member's signals of the last 90 days (older ones never count). A `JobOpening.location` entry SHALL be compared trimmed, in lower case and with inner spaces collapsed; an empty entry SHALL be ignored, and an entry that contains a word or phrase of `J3_REMOTE_LOCATION_WORDS` (remote, anywhere, worldwide, work from home, wfh) is remote. A place is a non-empty entry that is not remote. A signal role is located when it has a place; each role SHALL count once, however many signals it has. The filter SHALL apply when at least 2 distinct located signal roles share a place; the shared places are the places every located signal role has. With fewer located roles, or none shared, the matches SHALL stay unchanged. With the filter on, a matched role SHALL stay only when it has a shared place, or is remote (a remote entry, or the work mode `remote` or `distributed`), or has no place and no remote entry (unknown); the others SHALL be dropped before {N}, the cards, the "New" badges and the "See all new roles" filter are worked out. A member with no match left SHALL get no J3 (`no-new-roles`).
 
-J3 SHALL run from a cron (`ACTIVATION_J3_CRON`, default Tuesday 09:00 UTC) only when `ACTIVATION_J3_ENABLED` is `true`. `POST v1/service/activation-emails/new-roles/run` (service auth) SHALL run J3 for 1 to 20 given members, or for the cron's selection without `memberUids`, ignoring `ACTIVATION_J3_ENABLED` and keeping every J3 check and send rule. It SHALL report each member's status (`unknown-member`, `rejected`, `not-job-aspirant`, `has-job-alert`, `seen-recently`, `no-signals`, `no-new-roles` or `ran`), signal count, topics, role count, shown roles and recipient result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each member with a new matching role, whatever the status, with a real stop token for that member. A bad body SHALL get 400.
+The subject SHALL be "{N} new roles like the ones you viewed" ("1 new role like the ones you viewed" for one), with N the count of all new matching roles. The preheader SHALL be "Posted since you last visited. Keep your profile up to date so teams find you." The body SHALL have, in order: the label "New roles for you"; "Hi {first name}," ("Hi there," without a name); "Last month you looked at {topics} roles. {N} new ones were posted since. Keep your profile up to date so you don’t miss the next one." ("1 new one was posted since." for one), where {topics} is the 1 or 2 most frequent role categories of the signal roles joined with " and ", and the first sentence is "Last month you looked at a few roles." when no signal role has a category; up to 3 cards for the first 3 matched roles in that order, each with the team logo (or the team's initials), the role title, "{Team} · {locations}" (the team alone without a location), a "New" badge when the role was published at most 7 days ago, and "View role" to `/jobs/openings/<uid>`; the button "See all new roles" to `/jobs?roleCategory=<A>|<B>&sort=newest` with every category of the matched roles that is also a signal category, most roles first (no `roleCategory` when a matched role has none or no signal role has a category), and, when the location filter is on, `location=<A>|<B>` with the stored entries of the matched roles that are a shared place or remote, most roles first (no `location` when a matched role has no such entry or an entry has `|`); the link "Keep your profile up to date" to the recipient's own member page, `/members/<member uid>`; then the shared activation footer. Every link SHALL carry `utm_source=activation_email&utm_medium=email&utm_campaign=j3`.
+
+J3 SHALL run from a cron (`ACTIVATION_J3_CRON`, default Tuesday 09:00 UTC) only when `ACTIVATION_J3_ENABLED` is `true`. `POST v1/service/activation-emails/new-roles/run` (service auth) SHALL run J3 for 1 to 20 given members, or for the cron's selection without `memberUids`, ignoring `ACTIVATION_J3_ENABLED` and keeping every J3 check and send rule. It SHALL report each member's status (`unknown-member`, `rejected`, `not-job-aspirant`, `has-job-alert`, `seen-recently`, `no-signals`, `no-new-roles` or `ran`), signal count, topics, role count, shown roles and recipient result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each member with a new matching role, whatever the status, with a real stop token for that member, and, for each member found, `locationFilter`: `applied`, the shared `locations`, `locatedSignalRoleCount`, and `matchesBefore` and `matchesAfter`, the matching roles without and with the filter. A bad body SHALL get 400.
 
 #### Scenario: New Rust roles
 
@@ -193,6 +201,18 @@ J3 SHALL run from a cron (`ACTIVATION_J3_CRON`, default Tuesday 09:00 UTC) only 
 - **GIVEN** a Job Aspirant who saved a "Rust Protocol Engineer" role, a new "Protocol Engineer (Rust)" role published 6 days ago and a new "Rust Engineer" role published yesterday
 - **WHEN** J3 is rendered
 - **THEN** "Protocol Engineer (Rust)" (score 2) is the first card, before the newer "Rust Engineer" (score 1)
+
+#### Scenario: One clear location
+
+- **GIVEN** a Job Aspirant saved two distinct roles in Berlin in the last 90 days, and new matching roles in Berlin, in New York, marked "Remote" and with no location were published since
+- **WHEN** J3 runs
+- **THEN** the email counts and shows the Berlin, remote and no-location roles, not the New York one, and "See all new roles" adds the Berlin and remote entries as `location`
+
+#### Scenario: No clear location
+
+- **GIVEN** a Job Aspirant whose two located signal roles are in Berlin and in Paris, or who saved one Berlin role and applied to it, or whose second Berlin role is an application of 120 days ago
+- **WHEN** J3 runs
+- **THEN** the matches are not filtered by location
 
 #### Scenario: Saved job alert
 

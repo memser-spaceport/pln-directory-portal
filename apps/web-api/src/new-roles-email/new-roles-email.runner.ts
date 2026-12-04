@@ -19,8 +19,10 @@ import { AwsService } from '../utils/aws/aws.service';
 import { isNewRole, j3Email, type J3Role } from './new-roles-email';
 import { J3_INACTIVE_DAYS, J3_MAX_CARDS, J3_MEMBER_BATCH, J3_SIGNAL_DAYS } from './new-roles-email.constants';
 import {
+  applyLocationFilter,
   matchNewRoles,
   signalCategories,
+  signalLocationFilter,
   newSince,
   topRoleCategories,
   type J3CandidateRole,
@@ -36,9 +38,10 @@ export type J3RunOptions = {
 
 type RunMember = NewRolesEmailRunResponse['members'][number];
 type Recipient = NonNullable<RunMember['recipient']>;
+type LocationFilterReport = NonNullable<RunMember['locationFilter']>;
 
 const SIGNAL_ROLE = {
-  select: { uid: true, roleTitle: true, roleCategory: true, department: true, seniority: true },
+  select: { uid: true, roleTitle: true, roleCategory: true, department: true, seniority: true, location: true },
 } as const;
 
 function memberSelect(signalSince: Date, now: Date) {
@@ -69,6 +72,8 @@ type Evaluated = {
   signals: J3Signal[];
   topics: string[];
   roles: J3Role[];
+  /** The member's location filter (LAB-3535) and how many matches it kept. */
+  locationFilter: LocationFilterReport;
 };
 
 /**
@@ -105,6 +110,8 @@ export class NewRolesEmailRunner {
       for (const member of members) {
         const evaluated = await this.evaluate(member, notSeenSince, signalSince, candidateRoles);
         const entry = this.entry(evaluated, now);
+        // QA and the LAB-3535 metrics: how often the location filter applies and how many matches it keeps.
+        if (options.renderOnly) entry.locationFilter = evaluated.locationFilter;
         report.push(entry);
         if (!evaluated.roles.length) continue;
         const input = this.input(evaluated, notSeenSince, now);
@@ -191,7 +198,7 @@ export class NewRolesEmailRunner {
     // LAB-3506, and a member with a save from last week has not stopped coming back).
     const since = newSince(lastSeenAt, signals);
     const lastVisit = since ?? lastSeenAt;
-    const matched = since
+    const allMatched = since
       ? matchNewRoles({
           signals,
           candidates: await candidateRoles(),
@@ -200,6 +207,9 @@ export class NewRolesEmailRunner {
           ownTeamUids: new Set(member.teamMemberRoles.map((role) => role.teamUid)),
         })
       : [];
+    // One clear location of the signal roles keeps only the matches there, remote ones and ones with no location.
+    const filter = signalLocationFilter(signals);
+    const matched = applyLocationFilter(allMatched, filter);
     const roles: J3Role[] = matched.flatMap((role) =>
       role.team && role.publishedAt
         ? [
@@ -230,7 +240,12 @@ export class NewRolesEmailRunner {
       : !roles.length
       ? 'no-new-roles'
       : 'ran';
-    return { member, status, signals, topics, roles: member.deletedAt ? [] : roles };
+    const locationFilter: LocationFilterReport = {
+      ...filter,
+      matchesBefore: member.deletedAt ? 0 : allMatched.length,
+      matchesAfter: member.deletedAt ? 0 : roles.length,
+    };
+    return { member, status, signals, topics, roles: member.deletedAt ? [] : roles, locationFilter };
   }
 
   private entry(evaluated: Evaluated, now: Date): RunMember {
@@ -254,9 +269,11 @@ export class NewRolesEmailRunner {
 
   private input(evaluated: Evaluated, notSeenSince: Date, now: Date): ActivationEmailInput {
     const email = j3Email({
+      memberUid: evaluated.member.uid,
       memberName: evaluated.member.name,
       topics: evaluated.topics,
       signalCategories: signalCategories(evaluated.signals),
+      locations: evaluated.locationFilter.locations,
       roles: evaluated.roles,
       now,
     });
@@ -273,6 +290,7 @@ export class NewRolesEmailRunner {
       trackProperties: {
         roleCount: evaluated.roles.length,
         shownCount: Math.min(evaluated.roles.length, J3_MAX_CARDS),
+        locationFilterApplied: evaluated.locationFilter.applied,
       },
     };
   }

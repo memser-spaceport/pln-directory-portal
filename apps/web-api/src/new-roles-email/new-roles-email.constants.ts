@@ -53,3 +53,14 @@ export const J3_GENERIC_TITLE_STEMS: readonly string[] = [
   'officer',
   'representative',
 ];
+
+/**
+ * Location entries that mean "no fixed place" (LAB-3535). A `JobOpening.location` entry is remote when, normalized
+ * (trimmed, lower case, spaces collapsed), it contains one of these as a whole word or phrase ("Remote", "Remote - EU",
+ * "Anywhere", "Work from home"). A remote entry never builds the member's location, and a role with one always passes
+ * the location filter.
+ */
+export const J3_REMOTE_LOCATION_WORDS: readonly string[] = ['remote', 'anywhere', 'worldwide', 'work from home', 'wfh'];
+
+/** The location filter applies only when at least this many distinct signal roles with a place share one. */
+export const J3_MIN_LOCATED_SIGNAL_ROLES = 2;

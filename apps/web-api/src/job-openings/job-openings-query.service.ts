@@ -1,8 +1,17 @@
 import { Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { JobOpeningStatus, Prisma } from '@prisma/client';
-import { JobsListQueryParams, type JobsListQuery } from 'libs/contracts/src/schema/job-opening';
+import { omit } from 'lodash';
+import {
+  JOB_TEAM_TYPES,
+  PAY_CURRENCY_PATTERN,
+  JobsListQueryParams,
+  type JobsListQuery,
+  type JobTeamType,
+} from 'libs/contracts/src/schema/job-opening';
+import { PAY_PERIODS } from 'libs/contracts/src/schema/publishable-job';
 import { PrismaService } from '../shared/prisma.service';
 import { resolveLiveMemberUidByEmail } from '../shared/resolve-live-member-uid.util';
+import { PL_PORTFOLIO_COMMUNITY_AFFILIATION } from '../teams/team-affiliation.constants';
 import { buildJobOpeningDateWhere } from './job-opening-date.where';
 import { toPublicPay } from './job-openings-public-role';
 import { isInAppApplyAvailable, pinProtocolLabsThenPage } from './pin-protocol-labs-team';
@@ -37,6 +46,33 @@ type FacetOverrides = {
   dropLocation?: boolean;
   dropWorkMode?: boolean;
   dropQ?: boolean;
+  dropTeamType?: boolean;
+  // The whole pay filter: payMin, payCurrency and payPeriod together.
+  dropPay?: boolean;
+};
+
+/**
+ * A team is `portfolio` when it has the "PL Portfolio" community affiliation,
+ * the same filter `members.service.ts` uses. Every other team is `network`.
+ */
+const PORTFOLIO_AFFILIATION_WHERE = { title: PL_PORTFOLIO_COMMUNITY_AFFILIATION };
+
+export function buildTeamTypeWhere(teamType: JobTeamType): Prisma.JobOpeningWhereInput {
+  return teamType === 'portfolio'
+    ? { team: { communityAffiliations: { some: PORTFOLIO_AFFILIATION_WHERE } } }
+    : { team: { communityAffiliations: { none: PORTFOLIO_AFFILIATION_WHERE } } };
+}
+
+/**
+ * The rows `toPublicPay` turns into a public pay range: all four columns set
+ * and a known period. The pay facets count only these rows, so the board never
+ * offers a currency or a period that no visible pay range carries.
+ */
+const PUBLIC_PAY_WHERE: Prisma.JobOpeningWhereInput = {
+  payMin: { not: null },
+  payMax: { not: null },
+  payCurrency: { not: null, notIn: [''] },
+  payPeriod: { in: [...PAY_PERIODS] },
 };
 
 @Injectable()
@@ -105,6 +141,22 @@ export class JobOpeningsQueryService {
             },
           },
         },
+      });
+    }
+
+    if (!overrides.dropTeamType && query.teamType) {
+      and.push(buildTeamTypeWhere(query.teamType));
+    }
+
+    // The schema accepts all three pay parameters or none. A match needs a
+    // public pay range in the same currency and period, with payMax >= payMin.
+    // No currency conversion, and a role without pay never matches.
+    if (!overrides.dropPay && query.payMin !== undefined && query.payCurrency && query.payPeriod) {
+      and.push({
+        payMin: { not: null },
+        payMax: { gte: query.payMin },
+        payCurrency: query.payCurrency,
+        payPeriod: query.payPeriod,
       });
     }
 
@@ -347,6 +399,8 @@ export class JobOpeningsQueryService {
           jobReferEmail: true,
           hasInactiveLeadEmails: true,
           logo: { select: { url: true } },
+          // At most one row, and only to tell portfolio from network.
+          communityAffiliations: { where: PORTFOLIO_AFFILIATION_WHERE, select: { uid: true }, take: 1 },
           jobOpenings: {
             where,
             select: {
@@ -424,6 +478,7 @@ export class JobOpeningsQueryService {
             uid: team.uid,
             name: team.name,
             logoUrl: team.logo?.url ?? null,
+            teamType: (team.communityAffiliations?.length ? 'portfolio' : 'network') as JobTeamType,
             focusAreas,
             subFocusAreas,
             jobReferEmail: team.jobReferEmail?.trim() || null,
@@ -498,7 +553,7 @@ export class JobOpeningsQueryService {
     if (!group || !role) {
       throw new NotFoundException('Job opening not found');
     }
-    return { ...group, roles: [role], totalRoles: 1 };
+    return { ...group, team: omit(group.team, 'teamType'), roles: [role], totalRoles: 1 };
   }
 
   /**
@@ -548,16 +603,27 @@ export class JobOpeningsQueryService {
     const locationWhere = this.buildWhere(query, { dropLocation: true }, savedByMemberUid);
     const workModeWhere = this.buildWhere(query, { dropWorkMode: true }, savedByMemberUid);
     const focusWhere = this.buildWhere(query, { dropFocus: true }, savedByMemberUid);
+    const payWhere = this.buildWhere(query, { dropPay: true }, savedByMemberUid);
 
-    const [roleCategoryCounts, seniorityCounts, locationCounts, workModeCounts, focusTree, savedCount] =
-      await Promise.all([
-        this.countByField('roleCategory', functionWhere),
-        this.countByField('seniority', seniorityWhere, (value) => value !== 'Unknown'),
-        this.countByField('location', locationWhere),
-        this.countByField('workMode', workModeWhere),
-        this.buildFocusTree(focusWhere),
-        this.countSaved(query, memberUid),
-      ]);
+    const [
+      roleCategoryCounts,
+      seniorityCounts,
+      locationCounts,
+      workModeCounts,
+      focusTree,
+      savedCount,
+      teamTypeCounts,
+      payFacets,
+    ] = await Promise.all([
+      this.countByField('roleCategory', functionWhere),
+      this.countByField('seniority', seniorityWhere, (value) => value !== 'Unknown'),
+      this.countByField('location', locationWhere),
+      this.countByField('workMode', workModeWhere),
+      this.buildFocusTree(focusWhere),
+      this.countSaved(query, memberUid),
+      this.countTeamTypes(query, savedByMemberUid),
+      this.countPayFacets(payWhere),
+    ]);
 
     return {
       roleCategory: roleCategoryCounts,
@@ -565,8 +631,58 @@ export class JobOpeningsQueryService {
       location: locationCounts,
       workMode: workModeCounts,
       focus: focusTree,
+      teamType: teamTypeCounts,
+      payCurrency: payFacets.payCurrency,
+      payPeriod: payFacets.payPeriod,
       saved: savedCount,
     };
+  }
+
+  /**
+   * Both team types, always, with zero counts included. Each count keeps every
+   * other filter, drops the caller's own teamType and adds that value instead.
+   * Counted with a groupBy summed over teams: a relation filter cannot be a
+   * groupBy key.
+   */
+  private async countTeamTypes(query: JobsListQuery, savedByMemberUid?: string) {
+    const where = this.buildWhere(query, { dropTeamType: true }, savedByMemberUid);
+    return Promise.all(
+      JOB_TEAM_TYPES.map(async (teamType) => {
+        const rows = await this.prisma.jobOpening.groupBy({
+          by: ['teamUid'],
+          where: {
+            ...where,
+            AND: [...((where.AND as Prisma.JobOpeningWhereInput[]) ?? []), buildTeamTypeWhere(teamType)],
+          },
+          _count: { _all: true },
+        });
+        return { value: teamType, count: rows.reduce((sum, row) => sum + (row._count?._all ?? 0), 0) };
+      })
+    );
+  }
+
+  /**
+   * Counts on roles with a public pay range only (see PUBLIC_PAY_WHERE). One
+   * groupBy over currency and period pairs. A stored currency that is not three
+   * uppercase letters is left out: the filter would refuse it as a query value.
+   */
+  private async countPayFacets(where: Prisma.JobOpeningWhereInput) {
+    const rows = await this.prisma.jobOpening.groupBy({
+      by: ['payCurrency', 'payPeriod'],
+      where: { ...where, ...PUBLIC_PAY_WHERE },
+      _count: { _all: true },
+    });
+    const currencies = new Map<string, number>();
+    const periods = new Map<string, number>();
+    for (const row of rows) {
+      if (!row.payCurrency || !PAY_CURRENCY_PATTERN.test(row.payCurrency) || !row.payPeriod) continue;
+      const count = row._count?._all ?? 0;
+      currencies.set(row.payCurrency, (currencies.get(row.payCurrency) ?? 0) + count);
+      periods.set(row.payPeriod, (periods.get(row.payPeriod) ?? 0) + count);
+    }
+    const toFacet = (counts: Map<string, number>) =>
+      [...counts.entries()].map(([value, count]) => ({ value, count })).sort((a, b) => a.value.localeCompare(b.value));
+    return { payCurrency: toFacet(currencies), payPeriod: toFacet(periods) };
   }
 
   private async countSaved(query: JobsListQuery, memberUid?: string): Promise<number | undefined> {

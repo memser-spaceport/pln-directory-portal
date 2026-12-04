@@ -8,13 +8,26 @@ const NOW = new Date('2026-12-08T09:00:00Z');
 const DAY = 24 * 60 * 60 * 1000;
 const ago = (days: number) => new Date(NOW.getTime() - days * DAY);
 
-type Fields = { uid: string; roleTitle: string; roleCategory: string | null; department: null; seniority: null };
-const fields = (uid: string, roleTitle = 'Rust Engineer', roleCategory: string | null = 'Engineering'): Fields => ({
+type Fields = {
+  uid: string;
+  roleTitle: string;
+  roleCategory: string | null;
+  department: null;
+  seniority: null;
+  location: string[];
+};
+const fields = (
+  uid: string,
+  roleTitle = 'Rust Engineer',
+  roleCategory: string | null = 'Engineering',
+  location: string[] = []
+): Fields => ({
   uid,
   roleTitle,
   roleCategory,
   department: null,
   seniority: null,
+  location,
 });
 
 type Member = {
@@ -51,6 +64,7 @@ const aspirant = (uid: string, over: Partial<Member> = {}): Member => ({
 
 const opening = (uid: string, publishedAt: Date, over: Partial<J3CandidateRole> = {}): J3CandidateRole => ({
   ...fields(uid),
+  workMode: null,
   teamUid: 'beta',
   location: ['Remote'],
   publishedAt,
@@ -139,10 +153,14 @@ describe('NewRolesEmailRunner (LAB-3505)', () => {
         teamUid: null,
         notSeenSince: ago(30),
         subject: '2 new roles like the ones you viewed',
-        trackProperties: { roleCount: 2, shownCount: 2 },
+        trackProperties: { roleCount: 2, shownCount: 2, locationFilterApplied: false },
       })
     );
     expect(sent[0].text('stop')).toContain('Last month you looked at Engineering roles. 2 new ones were posted since.');
+    // "Keep your profile up to date" opens the recipient's own member page.
+    expect(sent[0].text('stop')).toContain(
+      'Keep your profile up to date: https://ui.example.com/members/ada?utm_source=activation_email&utm_medium=email&utm_campaign=j3'
+    );
     // "See all new roles" filters on the signal categories of the matched roles.
     expect(sent[0].text('stop')).toContain('/jobs?roleCategory=Engineering&sort=newest');
     expect(result.mode).toBe('send');
@@ -170,7 +188,7 @@ describe('NewRolesEmailRunner (LAB-3505)', () => {
       roles,
     });
     await runner.run({}, NOW);
-    expect(sent[0].trackProperties).toEqual({ roleCount: 1, shownCount: 1 });
+    expect(sent[0].trackProperties).toEqual({ roleCount: 1, shownCount: 1, locationFilterApplied: false });
   });
 
   it.each([
@@ -197,7 +215,7 @@ describe('NewRolesEmailRunner (LAB-3505)', () => {
     const { runner, sent } = setup({ members: [aspirant('ada', { activity: null })], roles });
     await runner.run({}, NOW);
     expect(sent).toHaveLength(1);
-    expect(sent[0].trackProperties).toEqual({ roleCount: 1, shownCount: 1 });
+    expect(sent[0].trackProperties).toEqual({ roleCount: 1, shownCount: 1, locationFilterApplied: false });
   });
 
   it('sends nothing when no new role matches', async () => {
@@ -227,7 +245,7 @@ describe('NewRolesEmailRunner (LAB-3505)', () => {
     const result = await runner.run({}, NOW);
     expect(result.members[0].shownRoles.map((r) => r.uid)).toEqual(['other']);
     expect(result.members[0].signalCount).toBe(1);
-    expect(sent[0].trackProperties).toEqual({ roleCount: 1, shownCount: 1 });
+    expect(sent[0].trackProperties).toEqual({ roleCount: 1, shownCount: 1, locationFilterApplied: false });
   });
 
   it('shows 3 cards and counts all matching roles', async () => {
@@ -235,7 +253,7 @@ describe('NewRolesEmailRunner (LAB-3505)', () => {
     const { runner, sent } = setup({ members: [aspirant('ada')], roles });
     const result = await runner.run({}, NOW);
     expect(sent[0].subject).toBe('5 new roles like the ones you viewed');
-    expect(sent[0].trackProperties).toEqual({ roleCount: 5, shownCount: 3 });
+    expect(sent[0].trackProperties).toEqual({ roleCount: 5, shownCount: 3, locationFilterApplied: false });
     expect(result.members[0].shownRoles.map((r) => r.uid)).toEqual(['r1', 'r2', 'r3']);
   });
 
@@ -364,6 +382,7 @@ describe('NewRolesEmailRunner (LAB-3505)', () => {
     expect(member.status).toBe('seen-recently');
     expect(member.recipient).toEqual({ status: 'rendered' });
     expect(member.email?.subject).toBe('1 new role like the ones you viewed');
+    expect(member.email?.text).toContain('Keep your profile up to date: https://ui.example.com/members/ada?');
     expect(member.email?.html).toContain('Manage preferences');
     const token = decodeURIComponent(/stop\?token=([^&\s]+)/.exec(member.email?.text ?? '')?.[1] ?? '');
     expect(token).not.toBe('preview');
@@ -377,5 +396,92 @@ describe('NewRolesEmailRunner (LAB-3505)', () => {
     const result = await runner.run({ memberUids: ['ada'], renderOnly: true }, NOW);
     expect(result.members[0]).toEqual(expect.objectContaining({ status: 'no-new-roles', recipient: null }));
     expect(result.members[0].email).toBeUndefined();
+  });
+
+  describe('location filter (LAB-3535)', () => {
+    const berlinSaves = [
+      { createdAt: ago(45), jobOpening: fields('s1', 'Rust Engineer', 'Engineering', ['Berlin']) },
+      { createdAt: ago(50), jobOpening: fields('s2', 'Rust Developer', 'Engineering', ['Berlin, Germany', 'berlin']) },
+    ];
+    const roles = () => [
+      opening('r-berlin', ago(3), { location: ['Berlin'] }),
+      opening('r-nyc', ago(2), { location: ['New York'] }),
+      opening('r-remote', ago(4), { location: ['Remote'] }),
+    ];
+
+    it('two distinct roles in one location drop the other-location matches before N, the cards and the link', async () => {
+      const { runner, sent } = setup({ members: [aspirant('ada', { savedJobOpenings: berlinSaves })], roles: roles() });
+      const result = await runner.run({}, NOW);
+      expect(result.members[0]).toEqual(
+        expect.objectContaining({
+          status: 'ran',
+          roleCount: 2,
+          shownRoles: [expect.objectContaining({ uid: 'r-berlin' }), expect.objectContaining({ uid: 'r-remote' })],
+        })
+      );
+      expect(result.members[0].locationFilter).toBeUndefined();
+      expect(sent[0].subject).toBe('2 new roles like the ones you viewed');
+      expect(sent[0].trackProperties).toEqual({ roleCount: 2, shownCount: 2, locationFilterApplied: true });
+      expect(sent[0].text('stop')).toContain('/jobs?roleCategory=Engineering&location=Berlin%7CRemote&sort=newest');
+    });
+
+    it('does not count activity older than 90 days', async () => {
+      const member = aspirant('ada', {
+        savedJobOpenings: [berlinSaves[0]],
+        jobApplications: [
+          { createdAt: ago(120), jobOpening: fields('old-app', 'Rust Engineer', 'Engineering', ['Berlin']) },
+        ],
+      });
+      const { runner, sent } = setup({ members: [member], roles: roles() });
+      const result = await runner.run({}, NOW);
+      expect(result.members[0].roleCount).toBe(3);
+      expect(sent[0].trackProperties).toEqual(expect.objectContaining({ locationFilterApplied: false }));
+      expect(sent[0].text('stop')).toContain('/jobs?roleCategory=Engineering&sort=newest');
+    });
+
+    it('skips the member as today when the filter leaves no match', async () => {
+      const { runner, sent } = setup({
+        members: [aspirant('ada', { savedJobOpenings: berlinSaves })],
+        roles: [opening('r-nyc', ago(2), { location: ['New York'] })],
+      });
+      const result = await runner.run({}, NOW);
+      expect(result.members[0]).toEqual(expect.objectContaining({ status: 'no-new-roles', roleCount: 0 }));
+      expect(sent).toHaveLength(0);
+    });
+
+    it('reports the filter per member in renderOnly, also when it is off', async () => {
+      const { runner } = setup({
+        members: [
+          aspirant('ada', { savedJobOpenings: berlinSaves }),
+          aspirant('bob', {
+            savedJobOpenings: [
+              berlinSaves[0],
+              { createdAt: ago(46), jobOpening: fields('s3', 'Rust Engineer', 'Engineering', ['Paris']) },
+            ],
+          }),
+        ],
+        roles: roles(),
+      });
+      const result = await runner.run({ memberUids: ['ada', 'bob', 'ghost'], renderOnly: true }, NOW);
+      expect(result.members.map((m) => m.locationFilter)).toEqual([
+        { applied: true, locations: ['berlin'], locatedSignalRoleCount: 2, matchesBefore: 3, matchesAfter: 2 },
+        { applied: false, locations: [], locatedSignalRoleCount: 2, matchesBefore: 3, matchesAfter: 3 },
+        undefined,
+      ]);
+      expect(NewRolesEmailRunResponseSchema.parse(result)).toEqual(result);
+    });
+
+    it('reads the signal roles’ locations', async () => {
+      const { runner, prisma } = setup({ members: [aspirant('ada')] });
+      await runner.run({ memberUids: ['ada'] }, NOW);
+      const select = (
+        prisma.member.findMany.mock.calls[0][0] as unknown as {
+          select: Record<string, { select: { jobOpening: { select: Record<string, boolean> } } }>;
+        }
+      ).select;
+      for (const relation of ['savedJobOpenings', 'jobOpeningInterests', 'jobApplications']) {
+        expect(select[relation].select.jobOpening.select.location).toBe(true);
+      }
+    });
   });
 });

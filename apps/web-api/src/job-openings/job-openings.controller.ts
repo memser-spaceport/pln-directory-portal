@@ -38,7 +38,7 @@ export class JobOpeningsController {
   @UseGuards(UserAuthValidateGuard)
   @NoCache()
   async getJobs(@Req() request: Request & { userEmail?: string }) {
-    const params = JobsListQueryParams.parse(request.query);
+    const params = this.parse(JobsListQueryParams, request.query);
     return this.jobOpeningsQueryService.listJobOpenings(params, request.userEmail);
   }
 
@@ -55,7 +55,7 @@ export class JobOpeningsController {
   @UseGuards(UserAuthValidateGuard)
   @NoCache()
   async getJobFilters(@Req() request: Request & { userEmail?: string }) {
-    const params = JobsListQueryParams.parse(request.query);
+    const params = this.parse(JobsListQueryParams, request.query);
     return this.jobOpeningsQueryService.getFilters(params, request.userEmail);
   }
 
