@@ -11,7 +11,7 @@ import { createForestAdminAgent } from './utils/forest-admin/agent';
 import { SetupService } from './setup.service';
 import { setupSwagger } from './swagger/swagger.setup';
 
-// trigger redeploy 2
+// trigger redeploy 3
 export async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     logger: new SetupService().setupLog(),
