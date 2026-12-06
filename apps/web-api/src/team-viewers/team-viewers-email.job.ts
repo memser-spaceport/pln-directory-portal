@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { F1_DEFAULT_CRON, isF1Enabled } from './team-viewers.constants';
+import { F1_CRON_TIME_ZONE, F1_DEFAULT_CRON, isF1Enabled } from './team-viewers.constants';
 import { TeamViewersEmailRunner } from './team-viewers-email.runner';
 
 /**
@@ -14,7 +14,10 @@ export class TeamViewersEmailJob {
 
   constructor(private readonly runner: TeamViewersEmailRunner) {}
 
-  @Cron(process.env.ACTIVATION_F1_CRON || F1_DEFAULT_CRON, { name: 'activation-f1-team-viewers', timeZone: 'UTC' })
+  @Cron(process.env.ACTIVATION_F1_CRON || F1_DEFAULT_CRON, {
+    name: 'activation-f1-team-viewers',
+    timeZone: F1_CRON_TIME_ZONE,
+  })
   async run(): Promise<void> {
     if (!isF1Enabled()) {
       this.logger.log('F1 is off (ACTIVATION_F1_ENABLED is not true)');

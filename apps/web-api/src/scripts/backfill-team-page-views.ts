@@ -1,11 +1,12 @@
 /**
- * Seed `TeamPageViewDay` (LAB-3507) from the last 30 UTC days of PostHog `$pageview` events on team profile pages
- * (`/teams/<uid>` or `/teams/<uid>/`; `/teams/<uid>/applicants` and `/teams/<uid>/fundraising` are not counted).
+ * Seed `TeamPageViewDay` from the last 60 UTC days of PostHog. A view is a team profile page, a team subpage
+ * (`/teams/<uid>/...`), a job opening page (stored on that job's team), or an opened team news item.
  *
  *   yarn api:backfill-team-page-views              # dry run: reads PostHog and the database, prints counts, writes nothing
  *   yarn api:backfill-team-page-views --dry-run    # the same
  *   yarn api:backfill-team-page-views --apply      # writes
  *
+ * Loads `.env` from the current directory. Yarn runs this from the repo root, so that file is `pln-directory-portal/.env`.
  * Needs DATABASE_URL, POSTHOG_HOST (default https://us.posthog.com), POSTHOG_PROJECT_ID and a personal API key with
  * query read access (POSTHOG_PERSONAL_API_KEY, or POSTHOG_API_KEY if that key can query). Project API keys used only
  * for capture cannot run HogQL.
@@ -17,16 +18,22 @@
  *   `Rejected`, are written: the same rule as `POST /v1/teams/:uid/views`.
  * - Events of one member on one team page less than 10 seconds apart count as one view (a full page load sends two).
  * - Idempotent: an existing row keeps the larger view count and the later last view, so a rerun, or a day that the
- *   live endpoint already counted, never counts twice. Own-team, PL Infra and bot views are kept here and excluded
- *   when F1 reads, like the live data.
+ *   live endpoint already counted, never counts twice. Own-team views are kept here and excluded when F1 reads.
  */
+import * as dotenv from 'dotenv';
+dotenv.config();
+
 import { PrismaClient, TeamStatus } from '@prisma/client';
 import {
   BackfillRow,
   HOGQL_ROW_LIMIT,
   aggregateDayRows,
   backfillDays,
+  groupedViewRows,
+  jobOpeningViewsQuery,
   keepEligible,
+  mergeViewRows,
+  newsItemViewsQuery,
   teamPageViewsQuery,
   upsertBackfillRow,
 } from './backfill-team-page-views.util';
@@ -89,26 +96,63 @@ async function loadEligibleUids(rows: BackfillRow[]): Promise<{ teamUids: Set<st
   return { teamUids, memberUids };
 }
 
+/** Replaces each job uid with that job's team. A job with no team is dropped. */
+async function mapJobRows(rows: BackfillRow[]): Promise<BackfillRow[]> {
+  const teamsByJob = new Map<string, string>();
+  for (const chunk of chunks([...new Set(rows.map((row) => row.teamUid))], UID_CHUNK)) {
+    const jobs = await prisma.jobOpening.findMany({
+      where: { uid: { in: chunk }, teamUid: { not: null } },
+      select: { uid: true, teamUid: true },
+    });
+    jobs.forEach((job) => {
+      if (job.teamUid) teamsByJob.set(job.uid, job.teamUid);
+    });
+  }
+  return rows.flatMap((row) => {
+    const teamUid = teamsByJob.get(row.teamUid);
+    return teamUid ? [{ ...row, teamUid }] : [];
+  });
+}
+
+async function dayRows(day: string, label: string, load: () => Promise<unknown[][]>): Promise<unknown[][]> {
+  const results = await load();
+  if (results.length >= HOGQL_ROW_LIMIT) {
+    throw new Error(`PostHog returned ${results.length} ${label} rows for ${day}, the query limit. Nothing was written.`);
+  }
+  return results;
+}
+
 async function main(): Promise<void> {
   const apply = process.argv.includes('--apply') && !process.argv.includes('--dry-run');
 
-  const candidates: BackfillRow[] = [];
+  const pageRows: BackfillRow[] = [];
+  const jobRows: BackfillRow[] = [];
+  const newsRows: BackfillRow[] = [];
   let events = 0;
   for (const day of backfillDays(new Date())) {
-    const results = await hogql(teamPageViewsQuery(day));
-    if (results.length >= HOGQL_ROW_LIMIT) {
-      throw new Error(`PostHog returned ${results.length} rows for ${day}, the query limit. Nothing was written.`);
-    }
-    const aggregated = aggregateDayRows(day, results);
-    events += aggregated.events;
-    candidates.push(...aggregated.rows);
-    console.log(`${day}: ${aggregated.rows.length} team/member rows from ${aggregated.events} events`);
+    const [pages, jobs, news] = await Promise.all([
+      dayRows(day, 'team page', () => hogql(teamPageViewsQuery(day))),
+      dayRows(day, 'job opening', () => hogql(jobOpeningViewsQuery(day))),
+      dayRows(day, 'news item', () => hogql(newsItemViewsQuery(day))),
+    ]);
+    const aggregated = aggregateDayRows(day, pages);
+    const jobAggregated = groupedViewRows(day, jobs);
+    const newsAggregated = groupedViewRows(day, news);
+    events += aggregated.events + jobAggregated.events + newsAggregated.events;
+    pageRows.push(...aggregated.rows);
+    jobRows.push(...jobAggregated.rows);
+    newsRows.push(...newsAggregated.rows);
+    console.log(
+      `${day}: ${aggregated.rows.length} team pages, ${jobAggregated.rows.length} job pages, ${newsAggregated.rows.length} news items`
+    );
   }
 
+  const mappedJobs = await mapJobRows(jobRows);
+  const candidates = mergeViewRows([...pageRows, ...mappedJobs, ...newsRows]);
   const { teamUids, memberUids } = await loadEligibleUids(candidates);
   const rows = keepEligible(candidates, teamUids, memberUids);
   const views = rows.reduce((sum, row) => sum + row.views, 0);
-  console.log(`PostHog: ${events} team page events, ${candidates.length} team/member/day rows`);
+  console.log(`PostHog: ${events} events, ${candidates.length} team/member/day rows`);
   console.log(
     `Eligible: ${rows.length} rows, ${views} views, ${new Set(rows.map((row) => row.teamUid)).size} teams, ` +
       `${new Set(rows.map((row) => row.memberUid)).size} members (dropped ${candidates.length - rows.length} rows)`

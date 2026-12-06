@@ -12,8 +12,11 @@ export const ACTIVATION_EMAIL_KINDS = [
 ] as const;
 export type ActivationEmailKind = typeof ACTIVATION_EMAIL_KINDS[number];
 
-/** One activation email, of any kind, per member in this many days. */
+/** One activation email, of any kind, per member in this many days. F1 does not use this cap. */
 export const ACTIVATION_EMAIL_CAP_DAYS = 90;
+
+/** The same team gets F1 again only after this many days. Other teams are not blocked. */
+export const F1_REPEAT_DAYS = 14;
 
 /** A profile-prompt email waits this many days after a member's (or the team's) last profile update. */
 export const PROFILE_UPDATE_PAUSE_DAYS = 90;

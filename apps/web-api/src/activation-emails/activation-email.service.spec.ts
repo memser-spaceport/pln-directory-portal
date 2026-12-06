@@ -34,7 +34,15 @@ function fakePrisma() {
   const activationEmailSend = {
     findFirst: jest.fn(async ({ where }) => {
       await tick();
-      return sends.find((send) => send.memberUid === where.memberUid && send.sentAt > where.sentAt.gt) ?? null;
+      return (
+        sends.find(
+          (send) =>
+            send.memberUid === where.memberUid &&
+            send.sentAt > where.sentAt.gt &&
+            (where.kind === undefined || send.kind === where.kind) &&
+            (where.teamUid === undefined || send.teamUid === where.teamUid)
+        ) ?? null
+      );
     }),
     create: jest.fn(async ({ data }) => {
       await tick();
@@ -130,6 +138,7 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
     process.env.WEB_UI_BASE_URL = 'https://ui.example.com';
     process.env.WEB_API_BASE_URL = 'https://api.example.com/';
     process.env.SES_SOURCE_EMAIL = 'labos@example.com';
+    delete process.env.LABOS_EMAIL;
   });
   afterEach(() => {
     process.env = { ...env };
@@ -241,6 +250,26 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       expect(sent.text).toBe(
         `Three roles\n\nCheers,\nThe LabOS Team\n\nYou received this email because you are a member of the Protocol Labs network.\nManage preferences: ${preferencesUrl}\nUnsubscribe: ${stopUrl}\n`
       );
+    });
+
+    it('BCCs LABOS_EMAIL on an F1 send, and not when it is unset or it is the recipient', async () => {
+      const { service, aws, addMember } = setup();
+      addMember('m1');
+      addMember('m2');
+      addMember('m3');
+      process.env.LABOS_EMAIL = '  labos-copy@example.com  ';
+      await service.send(input({ memberUid: 'm1', kind: 'team-viewers', teamUid: 't1' }), NOW);
+      expect(aws.sendHtmlEmail).toHaveBeenCalledWith(expect.objectContaining({ bcc: ['labos-copy@example.com'] }));
+
+      aws.sendHtmlEmail.mockClear();
+      process.env.LABOS_EMAIL = 'm2@example.com';
+      await service.send(input({ memberUid: 'm2', kind: 'team-viewers', teamUid: 't1' }), NOW);
+      expect(aws.sendHtmlEmail).toHaveBeenCalledWith(expect.objectContaining({ bcc: [] }));
+
+      aws.sendHtmlEmail.mockClear();
+      delete process.env.LABOS_EMAIL;
+      await service.send(input({ memberUid: 'm3', kind: 'new-roles' }), NOW);
+      expect(aws.sendHtmlEmail).toHaveBeenCalledWith(expect.objectContaining({ bcc: [] }));
     });
 
     it('records the send with kind and team', async () => {
@@ -411,6 +440,24 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       });
       expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
       expect(sends).toHaveLength(1);
+    });
+
+    it('caps F1 for the same team inside 14 days and sends it again after that, or for another team', async () => {
+      const { service, aws, sends, addMember } = setup();
+      addMember('m1');
+      sends.push({ uid: 's0', memberUid: 'm1', kind: 'team-viewers', teamUid: 't1', sentAt: daysAgo(10) });
+      await expect(service.send(input({ kind: 'team-viewers', teamUid: 't1' }), NOW)).resolves.toEqual({
+        status: 'skipped',
+        reason: 'cap',
+      });
+      await expect(service.send(input({ kind: 'team-viewers', teamUid: 't2' }), NOW)).resolves.toEqual({
+        status: 'sent',
+      });
+      sends[0].sentAt = daysAgo(20);
+      await expect(service.send(input({ kind: 'team-viewers', teamUid: 't1' }), NOW)).resolves.toEqual({
+        status: 'sent',
+      });
+      expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(2);
     });
 
     it('sends and records when the last activation email was 91 days ago', async () => {

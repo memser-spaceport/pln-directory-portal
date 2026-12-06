@@ -104,16 +104,16 @@ describe('TeamViewersService (LAB-3504)', () => {
       expect(text).toContain(
         'NOT EXISTS ( SELECT 1 FROM "TeamMemberRole" r WHERE r."teamUid" = v."teamUid" AND r."memberUid" = v."memberUid" )'
       );
-      expect(text).toContain('p."code" = $4');
+      expect(text).not.toContain('PolicyAssignment');
       expect(text).toContain('GROUP BY v."teamUid", v."memberUid"');
-      expect(sql[0].values).toEqual(['2026-11-19', 'acme', 'beta', 'pl_infra_team_pl_internal']);
+      expect(sql[0].values).toEqual(['2026-10-04', 'acme', 'beta']);
     });
 
     it('reads every team without a team filter', async () => {
       const { service, sql } = setup();
       await service.viewerRows(null, NOW);
       expect(sql[0].text).not.toContain('"teamUid" IN');
-      expect(sql[0].values).toEqual(['2026-11-19', 'pl_infra_team_pl_internal']);
+      expect(sql[0].values).toEqual(['2026-10-04']);
     });
 
     it('drops viewers the directory does not show', async () => {
@@ -249,10 +249,10 @@ describe('TeamViewersService (LAB-3504)', () => {
       expect(summary.missing).toEqual(['focusAreas', 'events', 'deals']);
     });
 
-    it('answers the page with windowDays 14 and no investorCount (LAB-3534 R8)', async () => {
+    it('answers the page with windowDays 60 and no investorCount', async () => {
       const { service } = viewers();
       const response = service.toResponse(await service.summary(ACME, NOW));
-      expect(response.windowDays).toBe(14);
+      expect(response.windowDays).toBe(60);
       expect(response).not.toHaveProperty('investorCount');
       expect(Object.keys(response).sort()).toEqual(
         ['missing', 'roleMix', 'roleMixLabel', 'team', 'total', 'viewers', 'windowDays'].sort()

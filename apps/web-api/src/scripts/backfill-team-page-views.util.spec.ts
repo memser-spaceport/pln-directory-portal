@@ -3,6 +3,7 @@ import {
   aggregateDayRows,
   backfillDays,
   keepEligible,
+  mergeViewRows,
   teamPageViewsQuery,
   teamUidFromPath,
   upsertBackfillRow,
@@ -20,29 +21,28 @@ describe('teamUidFromPath', () => {
     expect(teamUidFromPath(path)).toBe(uid);
   });
 
-  it.each([
-    '/teams/cl1abc/applicants',
-    '/teams/cl1abc/fundraising',
-    '/teams/cl1abc/applicants/role-1',
-    '/teams',
-    '/teams/',
-    '/members/cl1abc',
-    '/x/teams/cl1abc',
-    '',
-    null,
-    42,
-  ])('gives null for %p, which is not a team profile page', (path) => {
-    expect(teamUidFromPath(path)).toBeNull();
-  });
+  it.each(['/teams/cl1abc/applicants', '/teams/cl1abc/fundraising', '/teams/cl1abc/applicants/role-1'])(
+    'reads the team uid of the subpage %s',
+    (path) => {
+      expect(teamUidFromPath(path)).toBe('cl1abc');
+    }
+  );
+
+  it.each(['/teams', '/teams/', '/members/cl1abc', '/x/teams/cl1abc', '', null, 42])(
+    'gives null for %p, which is not a team page',
+    (path) => {
+      expect(teamUidFromPath(path)).toBeNull();
+    }
+  );
 });
 
 describe('backfillDays', () => {
-  it('lists the last 30 UTC days, oldest first, ending today in UTC', () => {
+  it('lists the last 60 UTC days, oldest first, ending today in UTC', () => {
     // 23:30 at UTC-5 is already the next day in UTC.
     const days = backfillDays(new Date('2026-12-02T04:30:00.000Z'));
-    expect(days).toHaveLength(30);
-    expect(days[0]).toBe('2026-11-03');
-    expect(days[29]).toBe('2026-12-02');
+    expect(days).toHaveLength(60);
+    expect(days[0]).toBe('2026-10-04');
+    expect(days[59]).toBe('2026-12-02');
   });
 });
 
@@ -64,7 +64,7 @@ describe('teamPageViewsQuery', () => {
 });
 
 describe('aggregateDayRows', () => {
-  it('keeps profile pages only and merges /teams/<uid> with /teams/<uid>/', () => {
+  it('keeps the profile and its subpages and merges them per team and member', () => {
     const { rows, events } = aggregateDayRows('2026-11-20', [
       ['/teams/t1', 'm1', 2, 3, unix('2026-11-20T10:00:00Z')],
       ['/teams/t1/', 'm1', 1, 1, unix('2026-11-20T18:00:00Z')],
@@ -73,11 +73,11 @@ describe('aggregateDayRows', () => {
       ['/teams/t2', 'm1', '4', '4', String(unix('2026-11-20T12:00:00Z'))],
     ]);
     expect(rows).toEqual([
-      { teamUid: 't1', memberUid: 'm1', day: '2026-11-20', views: 3, lastViewedAt: new Date('2026-11-20T18:00:00Z') },
+      { teamUid: 't1', memberUid: 'm1', day: '2026-11-20', views: 8, lastViewedAt: new Date('2026-11-20T18:00:00Z') },
       { teamUid: 't1', memberUid: 'm2', day: '2026-11-20', views: 1, lastViewedAt: new Date('2026-11-20T09:00:00Z') },
       { teamUid: 't2', memberUid: 'm1', day: '2026-11-20', views: 4, lastViewedAt: new Date('2026-11-20T12:00:00Z') },
     ]);
-    expect(events).toBe(10);
+    expect(events).toBe(15);
   });
 
   it('drops rows without a member, without views or without a last view', () => {
@@ -88,6 +88,23 @@ describe('aggregateDayRows', () => {
       ['/teams/t1', 'm1', 1, 1, 'not a time'],
     ]);
     expect(rows).toEqual([]);
+  });
+});
+
+describe('mergeViewRows', () => {
+  it('adds views of the same team, member and day and keeps the later last view', () => {
+    const earlier = {
+      teamUid: 't1',
+      memberUid: 'm1',
+      day: '2026-11-20',
+      views: 2,
+      lastViewedAt: new Date('2026-11-20T10:00:00Z'),
+    };
+    const later = { ...earlier, views: 5, lastViewedAt: new Date('2026-11-20T18:00:00Z') };
+    expect(mergeViewRows([earlier, later, { ...earlier, teamUid: 't2' }])).toEqual([
+      { ...earlier, views: 7, lastViewedAt: later.lastViewedAt },
+      { ...earlier, teamUid: 't2' },
+    ]);
   });
 });
 
