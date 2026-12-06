@@ -324,10 +324,6 @@ jobs:
           echo "Helm status:"
           helm status ${{ env.HELM_RELEASE }} -n ${{ env.NAMESPACE }} || true
 
-          echo "Helm values:"
-          helm get values ${{ env.HELM_RELEASE }} \
-            -n ${{ env.NAMESPACE }} || true
-
           echo "Helm history:"
           helm history ${{ env.HELM_RELEASE }} \
             -n ${{ env.NAMESPACE }} || true
