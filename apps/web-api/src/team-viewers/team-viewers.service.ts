@@ -11,7 +11,6 @@ import { directoryAdminMemberWhere } from '../members/member-directory-admin-whe
 import { investorMemberWhere } from '../members/member-investor-where';
 import { directoryVisibleMemberWhere } from '../members/member-visibility';
 import { currentTeamMemberRoleWhere, teamUpcomingGuestWhere } from '../pl-events/profile-events';
-import { PL_INFRA_POLICY_CODE } from '../pl-infra-members/pl-infra-members.constants';
 import { PrismaService } from '../shared/prisma.service';
 import { TEAM_VIEWERS_WINDOW_DAYS, UID_CHUNK } from './team-viewers.constants';
 import { primaryRole, roleMixLabel, roleMixOf, viewerRole, windowStartDay } from './team-viewers.logic';
@@ -34,9 +33,9 @@ export function countedViewerWhere(): Prisma.MemberWhereInput {
 }
 
 /**
- * Who viewed a team (LAB-3504, design D1–D4). Reads `TeamPageViewDay` (LAB-3507) and applies the exclusions the
- * write leaves to the reader: the team's own members (any role row on the team, leads included), PL Infra, directory
- * admins (LAB-3534), deleted, `Rejected` and directory-hidden members. The viewers page and the F1 email (count, role
+ * Who viewed a team (LAB-3504, design D1–D4). Reads `TeamPageViewDay` and applies the exclusions the write leaves
+ * to the reader: the team's own members (any role row on the team, leads included), directory admins, deleted,
+ * `Rejected` and directory-hidden members. A PL Infra member counts. The viewers page and the F1 email (count, role
  * mix, investor count) all read through here, so they always show the same set.
  */
 @Injectable()
@@ -46,8 +45,8 @@ export class TeamViewersService {
   /**
    * The viewers of the given teams (all teams when `teamUids` is null) in the window, one row per team and member.
    *
-   * Raw SQL (rule 21): `TeamPageViewDay` has no Prisma relations, and Prisma cannot group it with the anti-joins on
-   * `TeamMemberRole` and the PL Infra policy. Per team it reads the `(teamUid, day)` index; for all teams it scans
+ * Raw SQL (rule 21): `TeamPageViewDay` has no Prisma relations, and Prisma cannot group it with the anti-join on
+ * `TeamMemberRole`. Per team it reads the `(teamUid, day)` index; for all teams it scans
    * the table once (one row per team, member and day). The directory-visibility and directory-admin rules need
    * permission subqueries, so they are applied after, through Prisma (`countedViewerWhere`).
    */
@@ -63,10 +62,6 @@ export class TeamViewersService {
         ${teamFilter}
         AND NOT EXISTS (
           SELECT 1 FROM "TeamMemberRole" r WHERE r."teamUid" = v."teamUid" AND r."memberUid" = v."memberUid"
-        )
-        AND NOT EXISTS (
-          SELECT 1 FROM "PolicyAssignment" pa JOIN "Policy" p ON p."uid" = pa."policyUid"
-          WHERE pa."memberUid" = v."memberUid" AND p."code" = ${PL_INFRA_POLICY_CODE}
         )
       GROUP BY v."teamUid", v."memberUid"
     `;

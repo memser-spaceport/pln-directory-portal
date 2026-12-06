@@ -12,12 +12,21 @@ import { maskEmail } from '../utils/mask-email';
 import { hasActivationEmailTokenSecret, issueActivationEmailStopToken } from './activation-email-token.util';
 import {
   ACTIVATION_EMAIL_CAP_DAYS,
+  F1_REPEAT_DAYS,
   ACTIVATION_EMAIL_UTM,
   DAY_MS,
   PROFILE_UPDATE_PAUSE_DAYS,
   isActivationEmailDryRun,
   type ActivationEmailKind,
 } from './activation-emails.constants';
+
+/** A copy of an F1 send, when `LABOS_EMAIL` is set and it is not the recipient. Other kinds are not copied. */
+function labosBcc(to: string, kind: ActivationEmailKind): string[] {
+  if (kind !== 'team-viewers') return [];
+  const email = process.env.LABOS_EMAIL?.trim();
+  if (!email || email.toLowerCase() === to.toLowerCase()) return [];
+  return [email];
+}
 
 export type ActivationEmailSkipReason = 'no-email' | 'opted-out' | 'came-back' | 'profile-updated' | 'cap';
 
@@ -94,7 +103,7 @@ export class ActivationEmailService {
 
     if (mode !== 'send') {
       // Read-only: a dry run or a preview never claims the slot.
-      if (await this.capped(this.prisma, input.memberUid, now)) return this.skipped(input, 'cap');
+      if (await this.capped(this.prisma, input, now)) return this.skipped(input, 'cap');
     }
     if (mode === 'dry-run') {
       this.logger.log(
@@ -120,6 +129,7 @@ export class ActivationEmailService {
       await this.awsService.sendHtmlEmail({
         from: process.env.SES_SOURCE_EMAIL || 'no-reply@plnetwork.io',
         to: [recipient.email],
+        bcc: labosBcc(recipient.email, input.kind),
         subject: email.subject,
         html: email.html,
         text: email.text,
@@ -197,10 +207,25 @@ export class ActivationEmailService {
     return { recipient: { uid: input.memberUid, email: member.email } };
   }
 
-  /** True when the member got any activation email in the last 90 days. */
-  private async capped(db: Pick<PrismaService, 'activationEmailSend'>, memberUid: string, now: Date): Promise<boolean> {
+  /**
+   * J3 and any later kind: any activation email in the last 90 days.
+   * F1: the same member and the same team in the last 14 days. A send about another team does not block F1.
+   */
+  private async capped(
+    db: Pick<PrismaService, 'activationEmailSend'>,
+    input: ActivationEmailInput,
+    now: Date
+  ): Promise<boolean> {
+    const teamRepeat = input.kind === 'team-viewers' && input.teamUid;
     const recent = await db.activationEmailSend.findFirst({
-      where: { memberUid, sentAt: { gt: new Date(now.getTime() - ACTIVATION_EMAIL_CAP_DAYS * DAY_MS) } },
+      where: teamRepeat
+        ? {
+            memberUid: input.memberUid,
+            kind: 'team-viewers',
+            teamUid: input.teamUid,
+            sentAt: { gt: new Date(now.getTime() - F1_REPEAT_DAYS * DAY_MS) },
+          }
+        : { memberUid: input.memberUid, sentAt: { gt: new Date(now.getTime() - ACTIVATION_EMAIL_CAP_DAYS * DAY_MS) } },
       select: { uid: true },
     });
     return Boolean(recent);
@@ -214,7 +239,7 @@ export class ActivationEmailService {
     return this.prisma.$transaction(async (tx) => {
       // Held until the transaction ends; a second sender for the same member waits here, then sees this row.
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`activation-email:${input.memberUid}`}))::text`;
-      if (await this.capped(tx, input.memberUid, now)) return null;
+      if (await this.capped(tx, input, now)) return null;
       const row = await tx.activationEmailSend.create({
         data: { memberUid: input.memberUid, kind: input.kind, teamUid: input.teamUid ?? null, sentAt: now },
         select: { uid: true },
