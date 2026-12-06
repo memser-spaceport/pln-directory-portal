@@ -17,6 +17,7 @@ function setup(opts: {
   teams?: Record<string, string>;
   leads?: Lead[];
   results?: Record<string, ActivationEmailResult | Error>;
+  recentTeams?: string[];
 }) {
   const teams: Record<string, string> =
     opts.teams ?? Object.fromEntries(Object.keys(opts.viewers).map((uid) => [uid, uid]));
@@ -49,6 +50,9 @@ function setup(opts: {
       findMany: jest.fn(async ({ where }) =>
         (where.uid.in as string[]).filter((uid) => uid in teams).map((uid) => ({ uid, name: teams[uid], logo: null }))
       ),
+    },
+    activationEmailSend: {
+      findMany: jest.fn(async () => (opts.recentTeams ?? []).map((teamUid) => ({ teamUid }))),
     },
     teamMemberRole: {
       findMany: jest.fn(async ({ where }) =>
@@ -90,9 +94,9 @@ describe('TeamViewersEmailRunner (LAB-3504)', () => {
     process.env = { ...env };
   });
 
-  it('sends nothing for a team with 4 viewers, one under F1_MIN_VIEWERS (LAB-3534 R8)', async () => {
+  it('sends nothing for a team with 3 viewers, one under F1_MIN_VIEWERS', async () => {
     const { runner, activationEmails, prisma } = setup({
-      viewers: { acme: 4 },
+      viewers: { acme: 3 },
       leads: [{ teamUid: 'acme', memberUid: 'lead', name: 'Maria' }],
     });
     const result = await runner.run({}, NOW);
@@ -135,6 +139,23 @@ describe('TeamViewersEmailRunner (LAB-3504)', () => {
           { memberUid: 'lead2', status: 'sent' },
         ],
       }),
+    ]);
+  });
+
+  it('skips a team emailed in the last 14 days and still sends the lead their other team', async () => {
+    const { runner, sent } = setup({
+      viewers: { acme: 7, beta: 5 },
+      teams: { acme: 'Acme', beta: 'Beta' },
+      recentTeams: ['acme'],
+      leads: [
+        { teamUid: 'acme', memberUid: 'lead', name: 'Ann' },
+        { teamUid: 'beta', memberUid: 'lead', name: 'Ann' },
+      ],
+    });
+    const result = await runner.run({}, NOW);
+    expect(sent.map((input) => input.teamUid)).toEqual(['beta']);
+    expect(result.teams.find((team) => team.teamUid === 'acme')?.recipients).toEqual([
+      { memberUid: 'lead', status: 'skipped', reason: 'cap' },
     ]);
   });
 
@@ -318,7 +339,7 @@ describe('TeamViewersEmailRunner (LAB-3504)', () => {
     it('ignore the allowlist and report every requested team', async () => {
       process.env.ACTIVATION_F1_TEAM_UIDS = 'other';
       const { runner, teamViewers } = setup({
-        viewers: { acme: 5, small: 4, nolead: 6 },
+        viewers: { acme: 5, small: 3, nolead: 6 },
         leads: [{ teamUid: 'acme', memberUid: 'lead', name: 'A' }],
       });
       const result = await runner.run({ teamUids: ['acme', 'small', 'nolead', 'ghost'] }, NOW);
@@ -331,9 +352,9 @@ describe('TeamViewersEmailRunner (LAB-3504)', () => {
       ]);
     });
 
-    it('with renderOnly send nothing and return the email, also under 5 viewers', async () => {
+    it('with renderOnly send nothing and return the email, also under 4 viewers', async () => {
       const { runner, activationEmails } = setup({
-        viewers: { small: 4 },
+        viewers: { small: 3 },
         teams: { small: 'Small Co' },
         leads: [
           { teamUid: 'small', memberUid: 'zed', name: 'Zed' },
@@ -345,7 +366,7 @@ describe('TeamViewersEmailRunner (LAB-3504)', () => {
       expect(result.mode).toBe('render');
       const team = result.teams[0];
       expect(team.status).toBe('too-few-viewers');
-      expect(team.email?.subject).toBe('4 people viewed Small Co in the last 2 weeks');
+      expect(team.email?.subject).toBe('3 people viewed Small Co in the last 2 weeks');
       expect(team.email?.html).toContain('Hi Ann,');
       expect(team.email?.html).toContain('Manage preferences');
       expect(team.email?.html).toContain('/settings/email/stop?token=preview');
@@ -368,7 +389,7 @@ describe('TeamViewersEmailRunner (LAB-3504)', () => {
 
       it('renderOnly puts a real stop token for the rendered lead in the Unsubscribe link', async () => {
         const { runner, prisma } = setup({
-          viewers: { small: 4 },
+          viewers: { small: 3 },
           teams: { small: 'Small Co' },
           leads: [
             { teamUid: 'small', memberUid: 'zed', name: 'Zed' },
@@ -387,7 +408,7 @@ describe('TeamViewersEmailRunner (LAB-3504)', () => {
       });
 
       it('renderOnly for a team with no lead keeps the placeholder', async () => {
-        const { runner } = setup({ viewers: { small: 4 }, teams: { small: 'Small Co' }, leads: [] });
+        const { runner } = setup({ viewers: { small: 3 }, teams: { small: 'Small Co' }, leads: [] });
         const result = await runner.run({ teamUids: ['small'], renderOnly: true }, NOW);
         expect(result.teams[0].email?.text).toContain('/settings/email/stop?token=preview');
       });

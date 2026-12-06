@@ -9,7 +9,7 @@ import {
   type ActivationEmailInput,
   type ActivationEmailResult,
 } from '../activation-emails/activation-email.service';
-import { DAY_MS, isActivationEmailDryRun } from '../activation-emails/activation-emails.constants';
+import { DAY_MS, F1_REPEAT_DAYS, isActivationEmailDryRun } from '../activation-emails/activation-emails.constants';
 import { hasActivationEmailTokenSecret } from '../activation-emails/activation-email-token.util';
 import { PrismaService } from '../shared/prisma.service';
 import { AwsService } from '../utils/aws/aws.service';
@@ -31,7 +31,8 @@ type Lead = { teamUid: string; memberUid: string; name: string };
 
 /**
  * F1 "Who viewed your team" (LAB-3504, design D6): the team leads of every team with `F1_MIN_VIEWERS` or more viewers in
- * the window (`TEAM_VIEWERS_WINDOW_DAYS`), one email per lead per run, through `ActivationEmailService.send` (LAB-3506 send rules).
+ * the window (`TEAM_VIEWERS_WINDOW_DAYS`), one email per lead per run. A team mailed in the last `F1_REPEAT_DAYS` is
+ * skipped and the lead's next team is tried. Sends go through `ActivationEmailService.send`.
  */
 @Injectable()
 export class TeamViewersEmailRunner {
@@ -58,6 +59,7 @@ export class TeamViewersEmailRunner {
       viewerCounts.set(row.teamUid, (viewerCounts.get(row.teamUid) ?? 0) + 1);
     }
     const qualifying = [...viewerCounts.keys()].filter((uid) => (viewerCounts.get(uid) ?? 0) >= F1_MIN_VIEWERS);
+    const recentTeams = options.renderOnly ? new Set<string>() : await this.teamsEmailedRecently(qualifying, now);
     const candidates = requested ?? qualifying;
     const teams = await this.liveTeams(candidates);
     // A rendered preview also shows a team under the threshold; a send never does.
@@ -133,13 +135,21 @@ export class TeamViewersEmailRunner {
 
     const tally: Record<string, number> = {};
     for (const [memberUid, own] of this.byLead(leads, viewerCounts, teams)) {
-      // One email per lead, about their most viewed team. F1 has no profile-update pause (LAB-3534 R2), so every skip
-      // is about the person and no other team is tried.
+      // One email per lead, about their most viewed team. A team already mailed in the last 14 days is skipped
+      // and the next team is tried. Any other skip is about the person, so no other team is tried.
       let sent = false;
       for (const lead of own) {
         const entry = report.get(lead.teamUid);
         const team = teams.get(lead.teamUid);
-        if (sent || !team) {
+        if (!team) {
+          entry?.recipients.push({ memberUid, status: 'not-sent' });
+          continue;
+        }
+        if (recentTeams.has(lead.teamUid)) {
+          entry?.recipients.push({ memberUid, status: 'skipped', reason: 'cap' });
+          continue;
+        }
+        if (sent) {
           entry?.recipients.push({ memberUid, status: 'not-sent' });
           continue;
         }
@@ -160,6 +170,17 @@ export class TeamViewersEmailRunner {
       }`
     );
     return { mode: this.mode(), teams: [...report.values()] };
+  }
+
+  /** Teams that already got F1 inside `F1_REPEAT_DAYS`. The whole team waits, not only the lead who was mailed. */
+  private async teamsEmailedRecently(teamUids: string[], now: Date): Promise<Set<string>> {
+    if (!teamUids.length) return new Set();
+    const since = new Date(now.getTime() - F1_REPEAT_DAYS * DAY_MS);
+    const rows = await this.prisma.activationEmailSend.findMany({
+      where: { kind: 'team-viewers', teamUid: { in: teamUids }, sentAt: { gt: since } },
+      select: { teamUid: true },
+    });
+    return new Set(rows.map((row) => row.teamUid).filter((uid): uid is string => Boolean(uid)));
   }
 
   private async sendOne(lead: Lead, summary: TeamViewersSummary, notSeenSince: Date | null): Promise<Recipient> {

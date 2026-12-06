@@ -18,7 +18,7 @@ Every activation email (LAB-3399: F1, J3 and any later one) SHALL be sent throug
 
 ### Requirement: One activation email per person per 90 days
 
-A member SHALL get at most one activation email, of any kind, in any 90 days. Each sent email SHALL be recorded as an `ActivationEmailSend` row (`memberUid`, `kind`, optional `teamUid`, `sentAt`). The check and the record SHALL happen in one transaction under a per-member lock, before SES is called, so two senders cannot both send. If SES fails, the row SHALL be deleted. There SHALL be no per-email 30-day or same-week rule.
+A member SHALL get at most one activation email, of any kind, in any 90 days, except F1. F1 SHALL repeat for the same member and the same team only after 14 days. A send about another team SHALL NOT block F1, and the 90-day rule SHALL NOT apply to F1. J3 SHALL still be blocked by an F1 send inside 90 days. Each sent email SHALL be recorded as an `ActivationEmailSend` row (`memberUid`, `kind`, optional `teamUid`, `sentAt`). The check and the record SHALL happen in one transaction under a per-member lock, before SES is called, so two senders cannot both send. If SES fails, the row SHALL be deleted. There SHALL be no per-email 30-day or same-week rule. An F1 send SHALL BCC `LABOS_EMAIL` when that value is set and it is not the recipient address.
 
 #### Scenario: A second kind within 90 days
 

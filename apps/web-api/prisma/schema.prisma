@@ -5258,7 +5258,7 @@ model MemberInterestProfileRun {
   @@index([status, startedAt])
 }
 
-/// One row per activation email sent (LAB-3506): the 90-day cap, across every kind, reads it.
+/// One row per activation email sent (LAB-3506). J3's 90-day cap reads any kind. F1 reads the same team inside 14 days.
 /// Written as a claim before SES is called and deleted again when SES fails.
 model ActivationEmailSend {
   uid       String   @id @default(cuid())

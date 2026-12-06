@@ -25,17 +25,17 @@ const role = (over: Partial<{ id: number; role: string | null; roleTags: string[
 
 describe('team viewers logic (LAB-3504)', () => {
   describe('windowStartDay', () => {
-    it('is 13 UTC days before today, so the window holds 14 UTC days (LAB-3534 R8)', () => {
-      expect(windowStartDay(new Date('2026-12-02T12:00:00Z'))).toBe('2026-11-19');
-      expect(windowStartDay(new Date('2026-12-02T00:00:00Z'))).toBe('2026-11-19');
-      expect(windowStartDay(new Date('2026-12-02T23:59:59Z'))).toBe('2026-11-19');
+    it('is 59 UTC days before today, so the window holds 60 UTC days', () => {
+      expect(windowStartDay(new Date('2026-12-02T12:00:00Z'))).toBe('2026-10-04');
+      expect(windowStartDay(new Date('2026-12-02T00:00:00Z'))).toBe('2026-10-04');
+      expect(windowStartDay(new Date('2026-12-02T23:59:59Z'))).toBe('2026-10-04');
     });
   });
 
-  describe('the F1 window and threshold (LAB-3534 R8)', () => {
-    it('reads the last 14 days and needs 5 viewers', () => {
-      expect(TEAM_VIEWERS_WINDOW_DAYS).toBe(14);
-      expect(F1_MIN_VIEWERS).toBe(5);
+  describe('the F1 window and threshold', () => {
+    it('reads the last 60 days and needs 4 viewers', () => {
+      expect(TEAM_VIEWERS_WINDOW_DAYS).toBe(60);
+      expect(F1_MIN_VIEWERS).toBe(4);
       expect(TEAM_VIEWERS_WINDOW_PHRASE).toBe('the last 2 weeks');
     });
 

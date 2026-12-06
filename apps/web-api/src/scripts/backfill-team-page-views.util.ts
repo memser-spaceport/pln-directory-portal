@@ -3,8 +3,8 @@
  * script.
  */
 
-/** How many UTC days the backfill reads, today included. */
-export const BACKFILL_DAYS = 30;
+/** How many UTC days the backfill reads, today included. Matches `TEAM_VIEWERS_WINDOW_DAYS`. */
+export const BACKFILL_DAYS = 60;
 
 /** PostHog answers at most this many rows to one query with an explicit LIMIT. */
 export const HOGQL_ROW_LIMIT = 50000;
@@ -17,7 +17,7 @@ export const HOGQL_ROW_LIMIT = 50000;
 export const DUPLICATE_WINDOW_SECONDS = 10;
 
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const TEAM_PROFILE_PATH = /^\/teams\/([^/]+)\/?$/;
+const TEAM_PAGE_PATH = /^\/teams\/([^/]+)(?:\/.*)?$/;
 
 export type BackfillRow = {
   teamUid: string;
@@ -29,13 +29,12 @@ export type BackfillRow = {
 };
 
 /**
- * The team uid of a team profile page path: `/teams/<uid>` or `/teams/<uid>/`. Other pages under a team
- * (`/teams/<uid>/applicants`, `/teams/<uid>/fundraising`) are not the profile and give null. Words such as `add` or
- * `browse` pass here and are dropped later because no team has that uid.
+ * The team uid of a team page: `/teams/<uid>`, `/teams/<uid>/`, or a subpage such as `/teams/<uid>/applicants`.
+ * Words such as `add` or `browse` pass here and are dropped later because no team has that uid.
  */
 export function teamUidFromPath(path: unknown): string | null {
   if (typeof path !== 'string') return null;
-  const match = TEAM_PROFILE_PATH.exec(path);
+  const match = TEAM_PAGE_PATH.exec(path);
   return match ? match[1] : null;
 }
 
@@ -76,10 +75,99 @@ export function teamPageViewsQuery(day: string): string {
   `;
 }
 
+/** HogQL for one UTC day of job opening pages. The first column is the job uid, mapped to a team before the write. */
+export function jobOpeningViewsQuery(day: string): string {
+  assertDay(day);
+  return groupedQuery(
+    day,
+    `event = '$pageview'
+      AND match(properties.$pathname, '^/jobs/openings/[^/?]+')`,
+    `extract(properties.$pathname, '^/jobs/openings/([^/?]+)')`
+  );
+}
+
 /**
- * Turns the rows of `teamPageViewsQuery(day)` into one row per team and member: drops paths that are not a team
- * profile, and merges `/teams/<uid>` with `/teams/<uid>/` (views add up, the last view is the latest). Returns the raw
- * event count as well, for the dry-run report.
+ * HogQL for one UTC day of opened team news items. A row click that opens the story is
+ * `team-news-card-clicked` with `outcome = modal`. A deep link is `team-news-detail-modal-opened`.
+ * The first column is the team uid.
+ */
+export function newsItemViewsQuery(day: string): string {
+  assertDay(day);
+  return groupedQuery(
+    day,
+    `(
+        event = 'team-news-detail-modal-opened'
+        OR (event = 'team-news-card-clicked' AND properties.outcome = 'modal')
+      )`,
+    `toString(properties.teamUid)`
+  );
+}
+
+function assertDay(day: string): void {
+  if (!DAY_PATTERN.test(day)) throw new Error(`Invalid day: ${day}`);
+}
+
+function groupedQuery(day: string, where: string, key: string): string {
+  return `
+    SELECT
+      ${key} AS target_uid,
+      distinct_id AS member_uid,
+      uniqExact(intDiv(toUnixTimestamp(timestamp), ${DUPLICATE_WINDOW_SECONDS})) AS views,
+      count() AS events,
+      toUnixTimestamp(max(timestamp)) AS last_viewed
+    FROM events
+    WHERE ${where}
+      AND timestamp >= toDateTime('${day} 00:00:00', 'UTC')
+      AND timestamp < toDateTime('${day} 00:00:00', 'UTC') + INTERVAL 1 DAY
+    GROUP BY target_uid, member_uid
+    LIMIT ${HOGQL_ROW_LIMIT}
+  `;
+}
+
+/**
+ * Turns grouped HogQL rows into one row per target and member. For team pages the target is the team uid.
+ * For job pages it is the job uid until the script maps it. Views of the same target and member add up.
+ */
+export function groupedViewRows(day: string, rows: unknown[][]): { rows: BackfillRow[]; events: number } {
+  const merged = new Map<string, BackfillRow>();
+  let events = 0;
+  for (const [target, memberUid, views, rowEvents, lastViewed] of rows) {
+    const viewCount = Math.trunc(Number(views));
+    const lastViewedAt = new Date(Number(lastViewed) * 1000);
+    if (typeof target !== 'string' || !target || typeof memberUid !== 'string' || !memberUid) continue;
+    if (!(viewCount > 0) || Number.isNaN(lastViewedAt.getTime())) continue;
+    events += Math.trunc(Number(rowEvents)) || 0;
+    const key = `${target}\u0000${memberUid}`;
+    const existing = merged.get(key);
+    if (existing) {
+      existing.views += viewCount;
+      if (lastViewedAt > existing.lastViewedAt) existing.lastViewedAt = lastViewedAt;
+    } else {
+      merged.set(key, { teamUid: target, memberUid, day, views: viewCount, lastViewedAt });
+    }
+  }
+  return { rows: [...merged.values()], events };
+}
+
+/** Adds views of the same team, member and day. The last view is the latest. */
+export function mergeViewRows(rows: BackfillRow[]): BackfillRow[] {
+  const merged = new Map<string, BackfillRow>();
+  for (const row of rows) {
+    const key = `${row.teamUid}\u0000${row.memberUid}\u0000${row.day}`;
+    const existing = merged.get(key);
+    if (!existing) {
+      merged.set(key, { ...row });
+      continue;
+    }
+    existing.views += row.views;
+    if (row.lastViewedAt > existing.lastViewedAt) existing.lastViewedAt = row.lastViewedAt;
+  }
+  return [...merged.values()];
+}
+
+/**
+ * Turns the rows of `teamPageViewsQuery(day)` into one row per team and member: keeps the team profile and its
+ * subpages, and merges `/teams/<uid>` with `/teams/<uid>/` (views add up, the last view is the latest).
  */
 export function aggregateDayRows(day: string, rows: unknown[][]): { rows: BackfillRow[]; events: number } {
   const merged = new Map<string, BackfillRow>();
