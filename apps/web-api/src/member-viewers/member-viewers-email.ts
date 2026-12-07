@@ -1,0 +1,91 @@
+import type { MemberProfileMissingField } from 'libs/contracts/src/schema/member-viewers';
+import { ACTIVATION_EMAIL_UTM } from '../activation-emails/activation-emails.constants';
+import { button, COLORS, escapeHtml, firstName, font, rawText, row, spacer } from '../job-match/emails/email-layout';
+import { webUiBase } from '../job-openings/job-openings-url';
+import { card, secondaryLink } from '../team-viewers/team-viewers-email';
+import { M1_UTM_CAMPAIGN } from './member-viewers.constants';
+
+/**
+ * M1 "Who viewed your profile" (LAB-3547), from the Figma frames M1 / Desktop (13367:3272) and M1 / Mobile
+ * (13367:3313). Only the email's own rows: `ActivationEmailService.send` wraps them in the shell with the sign-off
+ * ("Cheers, The LabOS Team") and the shared activation footer. The email names no viewer (R5): it gets counts and
+ * labels only. The cards and the secondary link are the F1 helpers.
+ */
+
+export type M1EmailArgs = {
+  member: { uid: string; name: string | null };
+  viewerCount: number;
+  roleMixLabel: string;
+  missing: MemberProfileMissingField[];
+};
+
+export type M1EmailContent = { subject: string; preheader: string; html: string; text: string };
+
+const MISSING_LABELS: Record<MemberProfileMissingField, string> = {
+  bio: 'Bio',
+  skills: 'Skills',
+  officeHours: 'Office hours',
+};
+
+const M1_UTM = `${ACTIVATION_EMAIL_UTM}&${M1_UTM_CAMPAIGN}`;
+
+/**
+ * The M1 links, with the M1 UTM parameters. `agent` opens the member's own profile with `?agent=profile`: the FE
+ * opens the LabOS agent with the `{ page: 'profile' }` context there (R8). That parameter is the lead's assumption for
+ * the ticket's open question 4 (no link opened the agent before); the FE PR adds it.
+ */
+export function m1Links(memberUid: string) {
+  const profile = `${webUiBase()}/members/${encodeURIComponent(memberUid)}`;
+  return {
+    viewers: `${profile}/viewers?${M1_UTM}`,
+    agent: `${profile}?agent=profile&${M1_UTM}`,
+  };
+}
+
+const VIEWERS_TEXT = 'See who viewed you';
+const AGENT_TEXT = 'Keep your profile up to date with LabOS agent';
+const MISSING_TITLE = 'Missing from your profile';
+
+export function m1Email(args: M1EmailArgs): M1EmailContent {
+  const name = firstName(args.member.name) || 'there';
+  const links = m1Links(args.member.uid);
+  const missing = args.missing.map((field) => MISSING_LABELS[field]).join(' · ');
+  const viewersTitle = `${args.viewerCount} viewers this month`;
+  const intro = `${args.viewerCount} members viewed your profile this month. Keep it up to date so they can see what you work on.`;
+
+  const subject = `${args.viewerCount} people viewed your profile this month`;
+  const preheader = 'See who they are, and finish your profile.';
+
+  const blocks = [
+    rawText(
+      escapeHtml(`Hi ${name},`),
+      `${font({ size: 16, line: 24, weight: 500, color: COLORS.text, tracking: -0.3 })} text-align: center;`
+    ),
+    spacer(8),
+    rawText(escapeHtml(intro), `${font({ size: 15, line: 24, color: COLORS.text })} text-align: center;`),
+    spacer(24),
+    card(viewersTitle, args.roleMixLabel),
+    // Hidden when no field is empty (open question on R4, decided like F1).
+    ...(missing ? [spacer(12), card(MISSING_TITLE, missing)] : []),
+    spacer(24),
+    button(links.viewers, VIEWERS_TEXT, { fullOnPhone: true }),
+    spacer(12),
+    secondaryLink(links.agent, AGENT_TEXT),
+  ];
+  const html = row(blocks.join('\n'), { padding: '16px 60px 32px 60px', align: 'center', phonePadding: 'wide' });
+
+  const text = [
+    `Hi ${name},`,
+    '',
+    intro,
+    '',
+    viewersTitle,
+    args.roleMixLabel,
+    ...(missing ? ['', MISSING_TITLE, missing] : []),
+    '',
+    `${VIEWERS_TEXT}: ${links.viewers}`,
+    `${AGENT_TEXT}: ${links.agent}`,
+  ].join('\n');
+
+  return { subject, preheader, html, text };
+}

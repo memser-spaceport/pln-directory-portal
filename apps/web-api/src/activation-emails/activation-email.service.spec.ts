@@ -442,6 +442,19 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       expect(sends).toHaveLength(1);
     });
 
+    it('caps M1 (LAB-3547) on any activation email in 90 days, records it with no team and copies no one', async () => {
+      const { service, aws, sends, addMember } = setup();
+      addMember('m1');
+      process.env.LABOS_EMAIL = 'labos-copy@example.com';
+      sends.push({ uid: 's0', memberUid: 'm1', kind: 'team-viewers', teamUid: 't1', sentAt: daysAgo(40) });
+      const m1 = input({ kind: 'member-viewers', notSeenSince: null, profilePrompt: true });
+      await expect(service.send(m1, NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      sends[0].sentAt = daysAgo(91);
+      await expect(service.send(m1, NOW)).resolves.toEqual({ status: 'sent' });
+      expect(aws.sendHtmlEmail).toHaveBeenCalledWith(expect.objectContaining({ bcc: [] }));
+      expect(sends[1]).toEqual(expect.objectContaining({ memberUid: 'm1', kind: 'member-viewers', teamUid: null }));
+    });
+
     it('caps F1 for the same team inside 14 days and sends it again after that, or for another team', async () => {
       const { service, aws, sends, addMember } = setup();
       addMember('m1');

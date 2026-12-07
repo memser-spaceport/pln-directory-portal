@@ -9,6 +9,8 @@ export const ACTIVATION_EMAIL_KINDS = [
   'team-viewers',
   /** J3 "New roles for you", to Job Aspirants (LAB-3505). */
   'new-roles',
+  /** M1 "Who viewed your profile", to members (LAB-3547). Plain 90-day cap, not copied to `LABOS_EMAIL`. */
+  'member-viewers',
 ] as const;
 export type ActivationEmailKind = typeof ACTIVATION_EMAIL_KINDS[number];
 
