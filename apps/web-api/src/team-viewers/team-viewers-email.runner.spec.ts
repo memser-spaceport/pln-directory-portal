@@ -386,6 +386,17 @@ describe('TeamViewersEmailRunner (LAB-3504)', () => {
       }
     );
 
+    it("ranks a lead's teams with visitors capped at 2, so fake visitors cannot pick the team (LAB-3556)", async () => {
+      const { runner, sent } = setup({
+        viewers: { acme: 4, beta: 2 },
+        outside: { acme: 0, beta: 500 },
+        leads,
+      });
+      await runner.run({}, NOW);
+      // beta has 502 viewers in all but ranks as 2 + 2 = 4 against acme's 4; the tie goes by name (acme).
+      expect(sent.map((input) => input.teamUid)).toEqual(['acme']);
+    });
+
     it('breaks a tie in viewers by team name', async () => {
       const { runner, sent } = setup({
         viewers: { t1: 5, t2: 5 },
