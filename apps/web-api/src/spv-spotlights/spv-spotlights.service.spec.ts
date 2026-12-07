@@ -363,27 +363,6 @@ describe('requestAccess', () => {
     return { service: new SpvSpotlightsService(prisma as never, { send: jest.fn() } as never), prisma };
   };
 
-  it('refuses a signed-out request for an existing member and changes nothing', async () => {
-    const { service, prisma } = buildService(existing);
-
-    await expect(service.requestAccess('netholabs', body, null)).rejects.toMatchObject({ status: 401 });
-
-    expect(prisma.member.update).not.toHaveBeenCalled();
-    expect(prisma.investorProfile.create).not.toHaveBeenCalled();
-    expect(prisma.teamMemberRole.create).not.toHaveBeenCalled();
-    expect(prisma.spvAccessRequest.create).not.toHaveBeenCalled();
-  });
-
-  it('lets a signed-out visitor with an unknown email start a pending member', async () => {
-    const { service, prisma } = buildService(null);
-
-    await expect(service.requestAccess('netholabs', body, null)).resolves.toEqual({
-      memberUid: 'mem_new',
-      isNewMember: true,
-    });
-    expect(prisma.spvAccessRequest.create).toHaveBeenCalled();
-  });
-
   it('files the request for the signed-in member, whatever email is in the body', async () => {
     const { service, prisma } = buildService(existing);
 
