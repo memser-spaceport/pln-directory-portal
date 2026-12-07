@@ -5360,3 +5360,33 @@ model MemberProfileViewDay {
   @@index([profileUid, day])
   @@index([viewerUid])
 }
+
+/// LAB-3554: daily member profile views by visitors who are not signed in. `visitorHash` is a salted SHA-256 of the
+/// `plVisitorId` cookie; the raw id is never stored. One row per profile, visitor and UTC day. Rows older than
+/// `ANON_VIEW_RETENTION_DAYS` are deleted daily. No relations; separate from `MemberProfileViewDay` on purpose.
+model MemberProfileAnonViewDay {
+  profileUid   String
+  visitorHash  String
+  /// The UTC day of the view.
+  day          DateTime @db.Date
+  views        Int      @default(1)
+  lastViewedAt DateTime
+
+  @@id([profileUid, visitorHash, day])
+  @@index([profileUid, day])
+  @@index([day])
+}
+
+/// LAB-3554: the same for team profile pages (F1). See `MemberProfileAnonViewDay`.
+model TeamPageAnonViewDay {
+  teamUid      String
+  visitorHash  String
+  /// The UTC day of the view.
+  day          DateTime @db.Date
+  views        Int      @default(1)
+  lastViewedAt DateTime
+
+  @@id([teamUid, visitorHash, day])
+  @@index([teamUid, day])
+  @@index([day])
+}

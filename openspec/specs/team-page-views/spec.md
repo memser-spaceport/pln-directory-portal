@@ -8,7 +8,7 @@ Records which signed-in members open which team profile pages, per UTC day (LAB-
 
 ### Requirement: TPV-1. A signed-in member's team page view is recorded
 
-`POST /v1/teams/:uid/views` SHALL use the existing `UserTokenValidation` guard, take no body and answer 204. It SHALL count one view of the team by the session member in `TeamPageViewDay` (one row per team, member and UTC day) with one atomic upsert. A call less than 10 seconds after the row's `lastViewedAt` SHALL add no view, still answer 204 and still set `lastViewedAt` to the call, so a member cannot inflate the count by repeating the call; this is the same 10 seconds as the backfill (TPV-4). It SHALL not change the team row or its `updatedAt`, and SHALL not be cached. The frontend calls it once per load of a team profile page.
+`POST /v1/teams/:uid/views` SHALL use `OptionalUserTokenCheckGuard` (a call with no session is handled by TPV-6), take no body and answer 204. It SHALL count one view of the team by the session member in `TeamPageViewDay` (one row per team, member and UTC day) with one atomic upsert. A call less than 10 seconds after the row's `lastViewedAt` SHALL add no view, still answer 204 and still set `lastViewedAt` to the call, so a member cannot inflate the count by repeating the call; this is the same 10 seconds as the backfill (TPV-4). It SHALL not change the team row or its `updatedAt`, and SHALL not be cached. The frontend calls it once per load of a team profile page.
 
 #### Scenario: First view of the day
 
@@ -100,3 +100,24 @@ The backfill SHALL write nothing without `--apply`. On an existing row it SHALL 
 
 - **WHEN** the backfill runs without `--apply`, or with `--dry-run`
 - **THEN** it prints the counts and writes nothing
+
+### Requirement: TPV-6. A view by a visitor who is not signed in is recorded (LAB-3554)
+
+`POST /v1/teams/:uid/views` SHALL also accept a call with no session when it carries a valid visitor id in the header `X-Visitor-Id` (a UUID, the value of the frontend's first-party cookie `plVisitorId`). It SHALL then count one view of the team in `TeamPageAnonViewDay` (one row per team, visitor and UTC day) with the same atomic upsert and the same 10-second rule as a signed-in view, and answer 204. The row SHALL hold `visitorHash`, a salted SHA-256 of the visitor id (`VISITOR_ID_HASH_SALT`); the raw id SHALL never be stored or logged. A call whose User-Agent is missing or is a known crawler, headless browser or HTTP tool SHALL answer 204 and store nothing. A call with a session SHALL write only to the signed-in table, even when it also sends a visitor id. A call with no session and no valid visitor id SHALL answer 401. A team that does not exist SHALL answer 404 and store nothing. A visitor who later signs in SHALL not be merged with their anonymous rows. Rows older than 60 days (`ANON_VIEW_RETENTION_DAYS`) SHALL be deleted by a daily job (`ANON_VIEWS_CLEANUP_CRON`, default 03:30 UTC).
+
+#### Scenario: Signed-out visitor
+
+- **GIVEN** a visitor with no session and the visitor id `V`
+- **WHEN** the visitor calls `POST /v1/teams/<uid>/views` twice on the same UTC day, more than 10 seconds apart
+- **THEN** one row exists for the team, the hash of `V` and that day, with `views` 2, and no row exists in the signed-in table
+
+#### Scenario: Bot
+
+- **GIVEN** a call with the visitor id `V` and the User-Agent `Googlebot/2.1`
+- **WHEN** the call is handled
+- **THEN** the answer is 204 and nothing is stored
+
+#### Scenario: No session and no visitor id
+
+- **WHEN** a call has neither a session nor a valid `X-Visitor-Id`
+- **THEN** the answer is 401 and nothing is stored
