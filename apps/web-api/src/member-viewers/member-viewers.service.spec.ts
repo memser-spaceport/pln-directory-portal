@@ -171,8 +171,12 @@ describe('MemberViewersService (LAB-3547)', () => {
 
     it('adds the visitors to the total and the label, and keeps viewers to signed-in members', async () => {
       const lastViewedAt = new Date('2026-12-29T08:00:00Z');
-      const { service } = setup([row('founder'), row('plain')], { outside: { count: 12, lastViewedAt } });
+      const { service, prisma } = setup([row('founder'), row('plain')], { outside: { count: 12, lastViewedAt } });
       const summary = await service.summary({ uid: 'alex', name: 'Alex' }, NOW);
+      expect(prisma.$queryRaw.mock.calls.map((call) => sqlOf(call).values)).toEqual([
+        ['2026-12-01', 'alex'],
+        ['2026-12-01', 'alex'],
+      ]);
       expect(summary.total).toBe(14);
       expect(summary.viewers).toHaveLength(2);
       expect(summary.outsideNetwork).toEqual({ count: 12, lastViewedAt: lastViewedAt.toISOString() });

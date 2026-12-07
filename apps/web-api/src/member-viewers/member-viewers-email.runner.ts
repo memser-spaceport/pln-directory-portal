@@ -72,7 +72,9 @@ export class MemberViewersEmailRunner {
       viewerCounts.set(row.profileUid, (viewerCounts.get(row.profileUid) ?? 0) + 1);
     }
     // Visitors who were not signed in count too (LAB-3555): toward the minimum and in the email's count.
+    const outsideCounts = new Map<string, number>();
     for (const row of await this.memberViewers.outsideRows(scope, now)) {
+      outsideCounts.set(row.profileUid, row.count);
       viewerCounts.set(row.profileUid, (viewerCounts.get(row.profileUid) ?? 0) + row.count);
     }
     const candidates =
@@ -90,7 +92,7 @@ export class MemberViewersEmailRunner {
         memberName: member?.name ?? null,
         status,
         viewerCount,
-        outsideNetworkCount: 0,
+        outsideNetworkCount: outsideCounts.get(uid) ?? 0,
         investorCount: 0,
         roleMix: [],
         roleMixLabel: '',

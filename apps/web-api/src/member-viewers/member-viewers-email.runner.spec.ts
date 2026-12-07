@@ -144,6 +144,25 @@ describe('MemberViewersEmailRunner (LAB-3547)', () => {
     expect(sent[0].trackProperties).toEqual(expect.objectContaining({ viewerCount: 3, outsideNetworkCount: 2 }));
   });
 
+  it('keeps visitors out of the cron when their profile is outside ACTIVATION_M1_MEMBER_UIDS (LAB-3555)', async () => {
+    process.env.ACTIVATION_M1_MEMBER_UIDS = 'alex';
+    const { runner, memberViewers, sent } = setup({ viewers: { alex: 3 }, outside: { alex: 0, bea: 5 } });
+    const result = await runner.run({}, NOW);
+    expect(memberViewers.outsideRows).toHaveBeenCalledWith(['alex'], NOW);
+    expect(sent.map((input) => input.memberUid)).toEqual(['alex']);
+    expect(result.members.map((m) => m.memberUid)).toEqual(['alex']);
+  });
+
+  it('reports the visitors of a member who is not mailed, with the same count as viewerCount (LAB-3555)', async () => {
+    process.env.MEMBER_VIEWERS_PAGE_ENABLED = 'false';
+    const { runner, sent } = setup({ viewers: { alex: 1 }, outside: { alex: 4 } });
+    const result = await runner.run({}, NOW);
+    expect(sent).toEqual([]);
+    expect(result.members[0]).toEqual(
+      expect.objectContaining({ status: 'page-off', viewerCount: 5, outsideNetworkCount: 4 })
+    );
+  });
+
   it('skips Job Aspirants, rejected (either model) and deleted members (AC1)', async () => {
     const { runner, sent } = setup({
       viewers: { asp: 5, rej: 5, appr: 5, gone: 5, ok: 5 },

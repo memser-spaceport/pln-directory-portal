@@ -62,7 +62,9 @@ export function m1Email(args: M1EmailArgs): M1EmailContent {
   ]
     .filter(Boolean)
     .join(' and ');
-  const intro = `${who} viewed your profile this month. Keep it up to date so they can see what you work on.`;
+  const intro = `${
+    who || `${args.viewerCount} members`
+  } viewed your profile this month. Keep it up to date so they can see what you work on.`;
 
   const subject = `${args.viewerCount} people viewed your profile this month`;
   const preheader = 'See who they are, and finish your profile.';

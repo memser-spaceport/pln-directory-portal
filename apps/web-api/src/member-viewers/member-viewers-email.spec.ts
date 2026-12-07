@@ -99,6 +99,10 @@ describe('M1 email with visitors outside the network (LAB-3555)', () => {
     expect(intro(3, 3)).not.toContain('3 members');
   });
 
+  it('still reads as a sentence for a preview with no viewers at all', () => {
+    expect(intro(0)).toContain('0 members viewed your profile this month.');
+  });
+
   it('reads as before when nobody was outside the network', () => {
     expect(intro(5)).toContain('5 members viewed your profile this month.');
     expect(intro(5, 0)).toContain('5 members viewed your profile this month.');
