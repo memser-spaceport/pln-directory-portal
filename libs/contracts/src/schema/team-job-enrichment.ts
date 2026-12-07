@@ -8,6 +8,7 @@ export const TeamJobEnrichmentSchema = z.object({
   careersPageUrl: z.string().nullable(),
   openRolesCount: z.number().int().nullable(),
   lastEnrichmentDate: z.string().nullable(),
+  lastSuccessfulRefreshAt: z.string().nullable(),
   enrichmentSource: z.string().nullable(),
   dataDiscrepancyFlag: DataDiscrepancyFlagSchema.nullable(),
   discrepancyDetails: z.string().nullable(),
@@ -56,6 +57,8 @@ export const UpdateTeamEnrichmentDtoSchema = z.object({
   careersPageUrl: z.string().optional(),
   openRolesCount: z.number().int().optional(),
   lastEnrichmentDate: z.string().optional(),
+  /** Sent only after a successful board read. Absent: the stored value is kept. */
+  lastSuccessfulRefreshAt: z.string().optional(),
   enrichmentSource: z.string().optional(),
   dataDiscrepancyFlag: DataDiscrepancyFlagSchema.optional(),
   discrepancyDetails: z.string().optional(),
