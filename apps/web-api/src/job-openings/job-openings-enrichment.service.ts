@@ -7,9 +7,7 @@ import {
   BatchUpdateEnrichmentResponse,
   UpdateTeamEnrichmentDto,
 } from 'libs/contracts/src/schema/team-job-enrichment';
-import { PL_PORTFOLIO_COMMUNITY_AFFILIATION } from '../teams/team-affiliation.constants';
-
-const DISCONTINUED_INDUSTRY_TAG = 'Discontinued';
+import { DISCONTINUED_INDUSTRY_TAG, PL_PORTFOLIO_COMMUNITY_AFFILIATION } from '../teams/team-affiliation.constants';
 
 @Injectable()
 export class JobOpeningsEnrichmentService {
