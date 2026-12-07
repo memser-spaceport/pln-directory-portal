@@ -18,8 +18,9 @@ export class JobOpeningsEnrichmentService {
   async getTeamsWithEnrichment(page = 1, limit = 100, priorityFilter?: number[]): Promise<TeamsWithEnrichmentResponse> {
     const skip = (page - 1) * limit;
 
-    const priorities = priorityFilter?.length ? priorityFilter : [1, 2, 3, 4];
-    const where = { priority: { in: priorities } };
+    // No filter means every team, whatever its priority (LAB-3553): the crawler picks its own
+    // cohort (PL Portfolio, not Discontinued) from the full list.
+    const where = priorityFilter?.length ? { priority: { in: priorityFilter } } : {};
 
     const [teams, total] = await Promise.all([
       this.prisma.team.findMany({
