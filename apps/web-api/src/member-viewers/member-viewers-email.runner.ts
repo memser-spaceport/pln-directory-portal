@@ -19,7 +19,8 @@ import { UID_CHUNK } from '../team-viewers/team-viewers.constants';
 import { parseTeamUidList } from '../team-viewers/team-viewers.logic';
 import { AwsService } from '../utils/aws/aws.service';
 import { m1Email } from './member-viewers-email';
-import { isMemberViewersPageEnabled, M1_MIN_VIEWERS } from './member-viewers.constants';
+import { isMemberViewersPageEnabled } from './member-viewers.constants';
+import { meetsM1Minimum } from './member-viewers.logic';
 import { MemberViewersService, type MemberViewersSummary } from './member-viewers.service';
 
 export type M1RunOptions = {
@@ -67,26 +68,26 @@ export class MemberViewersEmailRunner {
       this.logger.warn('M1 sends nothing: MEMBER_VIEWERS_PAGE_ENABLED is not true, so "See who viewed you" would 404');
     }
 
-    const viewerCounts = new Map<string, number>();
+    const signedInCounts = new Map<string, number>();
     for (const row of await this.memberViewers.viewerRows(scope, now)) {
-      viewerCounts.set(row.profileUid, (viewerCounts.get(row.profileUid) ?? 0) + 1);
+      signedInCounts.set(row.profileUid, (signedInCounts.get(row.profileUid) ?? 0) + 1);
     }
     // Visitors who were not signed in count too (LAB-3555): toward the minimum and in the email's count.
     const outsideCounts = new Map<string, number>();
     for (const row of await this.memberViewers.outsideRows(scope, now)) {
       outsideCounts.set(row.profileUid, row.count);
-      viewerCounts.set(row.profileUid, (viewerCounts.get(row.profileUid) ?? 0) + row.count);
     }
-    const candidates =
-      requested ?? [...viewerCounts.keys()].filter((uid) => (viewerCounts.get(uid) ?? 0) >= M1_MIN_VIEWERS);
+    const eligible = (uid: string) => meetsM1Minimum(signedInCounts.get(uid) ?? 0, outsideCounts.get(uid) ?? 0);
+    const profiles = new Set([...signedInCounts.keys(), ...outsideCounts.keys()]);
+    const candidates = requested ?? [...profiles].filter(eligible);
     const members = await this.candidates(candidates);
 
     const report: RunMember[] = [];
     const tally: Record<string, number> = {};
     for (const uid of candidates) {
       const member = members.get(uid);
-      const viewerCount = viewerCounts.get(uid) ?? 0;
-      const status = this.status(member, viewerCount, pageEnabled);
+      const viewerCount = (signedInCounts.get(uid) ?? 0) + (outsideCounts.get(uid) ?? 0);
+      const status = this.status(member, eligible(uid), pageEnabled);
       const entry: RunMember = {
         memberUid: uid,
         memberName: member?.name ?? null,
@@ -144,13 +145,13 @@ export class MemberViewersEmailRunner {
   /** Why a member is or is not a recipient, in this order: unknown, rejected, Job Aspirant, too few viewers, page off. */
   private status(
     member: Candidate | undefined,
-    viewerCount: number,
+    enoughViewers: boolean,
     pageEnabled: boolean
   ): MemberViewersRunMemberStatus {
     if (!member || member.deletedAt) return 'unknown-member';
     if (member.accessLevel === 'Rejected' || member.memberApproval?.state === 'REJECTED') return 'rejected';
     if (member.policyAssignmentsV2.length) return 'job-aspirant';
-    if (viewerCount < M1_MIN_VIEWERS) return 'too-few-viewers';
+    if (!enoughViewers) return 'too-few-viewers';
     if (!pageEnabled) return 'page-off';
     return 'ran';
   }

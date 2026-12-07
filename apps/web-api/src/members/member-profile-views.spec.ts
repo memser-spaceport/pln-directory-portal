@@ -6,7 +6,7 @@ import { NestFactory } from '@nestjs/core';
 import axios from 'axios';
 import cookieParser from 'cookie-parser';
 import request from 'supertest';
-import { hashVisitorId } from '../anon-views/anon-views.util';
+import { ANON_NEW_VISITORS_PER_PROFILE_PER_DAY, hashVisitorId } from '../anon-views/anon-views.util';
 import { OptionalUserTokenCheckGuard } from '../guards/user-token-check.guard';
 import { ContentTypeMiddleware } from '../middlewares/content-type.middleware';
 import { DUPLICATE_WINDOW_SECONDS } from '../scripts/backfill-member-profile-views.util';
@@ -29,6 +29,7 @@ const prisma = {
   },
   $executeRaw: jest.fn<Promise<number>, unknown[]>(async () => 1),
 };
+(prisma.member as Record<string, unknown>).count = jest.fn(async () => 1);
 
 /** The SQL text of the last `$executeRaw` call, with its values in order. */
 const lastRaw = () => {
@@ -232,7 +233,12 @@ describe('member views by visitors who are not signed in (LAB-3554)', () => {
       'INSERT INTO "MemberProfileAnonViewDay" ("profileUid", "visitorHash", "day", "views", "lastViewedAt")'
     );
     expect(sql).toContain('ON CONFLICT ("profileUid", "visitorHash", "day")');
-    expect(values).toEqual([hashVisitorId(VISITOR), 'member-1']);
+    expect(values).toEqual([
+      hashVisitorId(VISITOR),
+      'member-1',
+      hashVisitorId(VISITOR),
+      ANON_NEW_VISITORS_PER_PROFILE_PER_DAY,
+    ]);
     expect(JSON.stringify(values)).not.toContain(VISITOR);
     expect(axios.post).not.toHaveBeenCalled();
   });
@@ -258,8 +264,22 @@ describe('member views by visitors who are not signed in (LAB-3554)', () => {
     }
   );
 
+  it('caps the new visitors of one profile per day: over the cap it answers 204 and stores nothing more', async () => {
+    prisma.$executeRaw.mockResolvedValue(0);
+    (prisma.member as unknown as { count: jest.Mock }).count.mockResolvedValueOnce(1);
+    await post().set('X-Visitor-Id', VISITOR).set('User-Agent', BROWSER).expect(204);
+
+    const { sql } = lastRaw();
+    expect(ANON_NEW_VISITORS_PER_PROFILE_PER_DAY).toBe(100);
+    expect(sql).toContain(') OR ( SELECT COUNT(*) FROM "MemberProfileAnonViewDay" c');
+    expect(sql).toContain('< ?');
+    // A visitor already recorded today is exempt from the cap.
+    expect(sql).toContain('EXISTS ( SELECT 1 FROM "MemberProfileAnonViewDay" e');
+  });
+
   it('answers 404 when no row was written: unknown or deleted', async () => {
     prisma.$executeRaw.mockResolvedValue(0);
+    (prisma.member as unknown as { count: jest.Mock }).count.mockResolvedValueOnce(0);
     await post('missing').set('X-Visitor-Id', VISITOR).set('User-Agent', BROWSER).expect(404);
   });
 

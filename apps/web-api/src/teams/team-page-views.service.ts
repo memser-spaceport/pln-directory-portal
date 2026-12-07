@@ -1,5 +1,5 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { hashVisitorId, isBotUserAgent } from '../anon-views/anon-views.util';
+import { ANON_NEW_VISITORS_PER_PROFILE_PER_DAY, hashVisitorId, isBotUserAgent } from '../anon-views/anon-views.util';
 import { PrismaService } from '../shared/prisma.service';
 
 /**
@@ -52,6 +52,16 @@ export class TeamPageViewsService {
       SELECT t.uid, ${visitorHash}, (now() AT TIME ZONE 'UTC')::date, 1, now() AT TIME ZONE 'UTC'
       FROM "Team" t
       WHERE t.uid = ${teamUid} AND t.status <> 'INACTIVE'
+        AND (
+          EXISTS (
+            SELECT 1 FROM "TeamPageAnonViewDay" e
+            WHERE e."teamUid" = t.uid AND e."visitorHash" = ${visitorHash} AND e."day" = (now() AT TIME ZONE 'UTC')::date
+          )
+          OR (
+            SELECT COUNT(*) FROM "TeamPageAnonViewDay" c
+            WHERE c."teamUid" = t.uid AND c."day" = (now() AT TIME ZONE 'UTC')::date
+          ) < ${ANON_NEW_VISITORS_PER_PROFILE_PER_DAY}
+        )
       ON CONFLICT ("teamUid", "visitorHash", "day")
       DO UPDATE SET
         "views" = CASE
@@ -62,7 +72,9 @@ export class TeamPageViewsService {
         "lastViewedAt" = EXCLUDED."lastViewedAt"
     `;
     if (recorded === 0) {
-      throw new NotFoundException(`Team not found with uid ${teamUid}.`);
+      // 0 rows: no live team (404), or the team is over its daily cap of new anonymous visitors (204, stored nothing).
+      const live = await this.prisma.team.count({ where: { uid: teamUid, status: { not: 'INACTIVE' } } });
+      if (!live) throw new NotFoundException(`Team not found with uid ${teamUid}.`);
     }
   }
 

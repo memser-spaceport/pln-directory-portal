@@ -12,6 +12,14 @@ export const MEMBER_VIEWERS_WINDOW_DAYS = 30;
 /** A member gets M1 when their profile has at least this many distinct viewers in the window. */
 export const M1_MIN_VIEWERS = 3;
 
+/**
+ * Abuse guard (LAB-3555): visitors who were not signed in are cheap to fake (any new cookie id is a new visitor), so
+ * M1 needs at least this many signed-in viewers, and the visitors count toward the minimum only up to
+ * `M1_MAX_VISITORS_TOWARD_MIN`. The email and the page still show the true counts.
+ */
+export const M1_MIN_SIGNED_IN_VIEWERS = 1;
+export const M1_MAX_VISITORS_TOWARD_MIN = 2;
+
 /** Every M1 link carries this, on top of the shared activation parameters. */
 export const M1_UTM_CAMPAIGN = 'utm_campaign=m1';
 

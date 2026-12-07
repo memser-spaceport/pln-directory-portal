@@ -127,21 +127,36 @@ describe('MemberViewersEmailRunner (LAB-3547)', () => {
 
   it('counts visitors outside the network toward the minimum, in the cron and the report (LAB-3555)', async () => {
     const { runner, sent } = setup({
-      viewers: { alex: 1, bea: 0, cid: 1 },
-      outside: { alex: 2, bea: 3, cid: 1 },
+      viewers: { alex: 1, bea: 0, cid: 1, dan: 2, eve: 1 },
+      outside: { alex: 2, bea: 50, cid: 1, dan: 1, eve: 40 },
+      members: ['alex', 'bea', 'cid', 'dan', 'eve'].map((uid) => ({ uid, name: uid })),
+    });
+    const result = await runner.run({}, NOW);
+    // alex: 1 member + 2 visitors. dan: 2 members + 1 visitor. eve: 1 member + 40 visitors, counted up to 2.
+    expect(sent.map((input) => input.memberUid).sort()).toEqual(['alex', 'dan', 'eve']);
+    expect(result.members.map((m) => [m.memberUid, m.viewerCount, m.outsideNetworkCount])).toEqual([
+      ['alex', 3, 2],
+      ['dan', 3, 1],
+      ['eve', 41, 40],
+    ]);
+    expect(sent[0].trackProperties).toEqual(expect.objectContaining({ viewerCount: 3, outsideNetworkCount: 2 }));
+  });
+
+  it('never mails a member whose viewers are all visitors, or who has 1 member and 1 visitor (abuse guard)', async () => {
+    const { runner, sent } = setup({
+      viewers: { bea: 0, cid: 1 },
+      outside: { bea: 500, cid: 1 },
       members: [
-        { uid: 'alex', name: 'Alex' },
         { uid: 'bea', name: 'Bea' },
         { uid: 'cid', name: 'Cid' },
       ],
     });
-    const result = await runner.run({}, NOW);
-    expect(sent.map((input) => input.memberUid).sort()).toEqual(['alex', 'bea']);
-    expect(result.members.map((m) => [m.memberUid, m.status, m.viewerCount, m.outsideNetworkCount])).toEqual([
-      ['alex', 'ran', 3, 2],
-      ['bea', 'ran', 3, 3],
+    const result = await runner.run({ memberUids: ['bea', 'cid'] }, NOW);
+    expect(sent).toEqual([]);
+    expect(result.members.map((m) => [m.memberUid, m.status, m.viewerCount])).toEqual([
+      ['bea', 'too-few-viewers', 500],
+      ['cid', 'too-few-viewers', 2],
     ]);
-    expect(sent[0].trackProperties).toEqual(expect.objectContaining({ viewerCount: 3, outsideNetworkCount: 2 }));
   });
 
   it('keeps visitors out of the cron when their profile is outside ACTIVATION_M1_MEMBER_UIDS (LAB-3555)', async () => {
