@@ -233,6 +233,12 @@ export class SpvSpotlightsService {
     });
     const isNewMember = !member;
 
+    // A signed-out caller has only typed an email, which proves nothing. They can start a new
+    // pending member, but they cannot file a request or change anything for an existing one.
+    if (member && !actorEmail) {
+      throw new UnauthorizedException('Sign in to request access');
+    }
+
     if (!member) {
       member = await this.prisma.member.create({
         data: {
@@ -244,12 +250,6 @@ export class SpvSpotlightsService {
             create: { state: 'PENDING', reason: 'SPV Spotlight access request' },
           },
         },
-        include: { investorProfile: true },
-      });
-    } else if (!actorEmail && body.name.trim() && !member.name) {
-      member = await this.prisma.member.update({
-        where: { uid: member.uid },
-        data: { name: body.name.trim(), role: body.role.trim() },
         include: { investorProfile: true },
       });
     } else if (body.role.trim() && member.role !== body.role.trim()) {
