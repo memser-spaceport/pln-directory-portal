@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Records which signed-in members open which team profile pages, per UTC day (LAB-3507). It is the data for F1 (LAB-3504), which shows a team who viewed its page. This capability stores views; reading and exclusions belong to F1.
+Records which signed-in members open which team profile pages, per UTC day (LAB-3507), and since LAB-3554 which signed-out visitors do, by hashed visitor id. It is the data for F1 (LAB-3504), which shows a team who viewed its page; since LAB-3556 F1 also counts the signed-out visitors, as one "outside the network" count. This capability stores views; reading and exclusions belong to F1.
 
 ## Requirements
 

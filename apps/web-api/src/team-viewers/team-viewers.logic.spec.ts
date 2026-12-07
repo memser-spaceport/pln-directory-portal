@@ -1,4 +1,5 @@
 import {
+  meetsF1Minimum,
   parseInactiveDays,
   parseTeamUidList,
   primaryRole,
@@ -175,5 +176,20 @@ describe('team viewers logic (LAB-3504)', () => {
       expect(parseInactiveDays('7.5')).toBeNull();
       expect(parseInactiveDays('abc')).toBeNull();
     });
+  });
+});
+
+describe('F1 minimum with visitors outside the network (LAB-3556)', () => {
+  it('needs 1 signed-in viewer, and counts visitors only up to 2 toward the 4', () => {
+    expect(meetsF1Minimum(4, 0)).toBe(true);
+    expect(meetsF1Minimum(3, 1)).toBe(true);
+    expect(meetsF1Minimum(2, 2)).toBe(true);
+    expect(meetsF1Minimum(2, 500)).toBe(true);
+    expect(meetsF1Minimum(3, 0)).toBe(false);
+    expect(meetsF1Minimum(2, 1)).toBe(false);
+    expect(meetsF1Minimum(1, 2)).toBe(false);
+    expect(meetsF1Minimum(1, 10000)).toBe(false);
+    expect(meetsF1Minimum(0, 4)).toBe(false);
+    expect(meetsF1Minimum(0, 10000)).toBe(false);
   });
 });

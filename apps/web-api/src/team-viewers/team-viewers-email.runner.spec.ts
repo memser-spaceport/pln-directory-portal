@@ -14,6 +14,8 @@ type Lead = { teamUid: string; memberUid: string; name: string };
 
 function setup(opts: {
   viewers: Record<string, number>;
+  /** Signed-out visitors per team (LAB-3556). */
+  outside?: Record<string, number>;
   teams?: Record<string, string>;
   leads?: Lead[];
   results?: Record<string, ActivationEmailResult | Error>;
@@ -29,11 +31,17 @@ function setup(opts: {
       );
   const teamViewers = {
     viewerRows: jest.fn(async (scope: string[] | null) => rows(scope)),
+    outsideRows: jest.fn(async (scope: string[] | null) =>
+      Object.entries(opts.outside ?? {})
+        .filter(([uid]) => !scope || scope.includes(uid))
+        .map(([teamUid, count]) => ({ teamUid, count, lastViewedAt: NOW }))
+    ),
     liveTeam: jest.fn(),
     summary: jest.fn(
       async (team: TeamViewersTeam): Promise<TeamViewersSummary> => ({
         team,
-        total: opts.viewers[team.uid] ?? 0,
+        total: (opts.viewers[team.uid] ?? 0) + (opts.outside?.[team.uid] ?? 0),
+        outsideNetwork: { count: opts.outside?.[team.uid] ?? 0, lastViewedAt: null },
         roleMix: [{ role: 'engineer', count: opts.viewers[team.uid] ?? 0 }],
         roleMixLabel: `${opts.viewers[team.uid] ?? 0} engineers`,
         viewers: [],
@@ -123,7 +131,7 @@ describe('TeamViewersEmailRunner (LAB-3504)', () => {
         profilePrompt: false,
         notSeenSince: null,
         subject: '5 people viewed Acme in the last 2 weeks',
-        trackProperties: { viewerCount: 5, investorCount: 0, missing: ['focusAreas'] },
+        trackProperties: { viewerCount: 5, outsideNetworkCount: 0, investorCount: 0, missing: ['focusAreas'] },
       })
     );
     expect(sent[0].html('stop')).toContain('Hi Maria,');
@@ -273,6 +281,80 @@ describe('TeamViewersEmailRunner (LAB-3504)', () => {
     expect(sent.map((input) => input.teamUid)).toEqual(['acme']);
   });
 
+  describe('visitors outside the network (LAB-3556)', () => {
+    const leadsOf = (uids: string[]) => uids.map((uid) => ({ teamUid: uid, memberUid: `lead-${uid}`, name: uid }));
+
+    it('counts visitors toward the minimum, in the cron, the report and the tracked event', async () => {
+      const { runner, sent } = setup({
+        viewers: { acme: 2, beta: 3, gamma: 1, delta: 4 },
+        outside: { acme: 2, beta: 1, gamma: 40, delta: 0 },
+        leads: leadsOf(['acme', 'beta', 'gamma', 'delta']),
+      });
+      const result = await runner.run({}, NOW);
+      // acme: 2 members + 2 visitors. beta: 3 + 1. gamma: 1 member + 40 visitors, counted up to 2, so 3: not enough.
+      expect(sent.map((input) => input.teamUid).sort()).toEqual(['acme', 'beta', 'delta']);
+      expect(result.teams.map((t) => [t.teamUid, t.status, t.viewerCount, t.outsideNetworkCount]).sort()).toEqual([
+        ['acme', 'ran', 4, 2],
+        ['beta', 'ran', 4, 1],
+        ['delta', 'ran', 4, 0],
+      ]);
+      const acme = sent.find((input) => input.teamUid === 'acme');
+      expect(acme?.trackProperties).toEqual(expect.objectContaining({ viewerCount: 4, outsideNetworkCount: 2 }));
+      expect(acme?.subject).toBe('4 people viewed acme in the last 2 weeks');
+      expect(acme?.text('stop')).toContain('2 members and 2 visitors outside the network viewed acme’s profile');
+    });
+
+    it('never mails a team whose viewers are all visitors, or that needs more than 2 visitors (abuse guard)', async () => {
+      const { runner, sent } = setup({
+        viewers: { anon: 0, two: 1, three: 2 },
+        outside: { anon: 500, two: 2, three: 1 },
+        leads: leadsOf(['anon', 'two', 'three']),
+      });
+      const result = await runner.run({ teamUids: ['anon', 'two', 'three'] }, NOW);
+      expect(sent).toEqual([]);
+      expect(result.teams.map((t) => [t.teamUid, t.status, t.viewerCount, t.outsideNetworkCount])).toEqual([
+        ['anon', 'too-few-viewers', 500, 500],
+        ['two', 'too-few-viewers', 3, 2],
+        ['three', 'too-few-viewers', 3, 1],
+      ]);
+    });
+
+    it('keeps visitors out of the cron when their team is outside ACTIVATION_F1_TEAM_UIDS', async () => {
+      process.env.ACTIVATION_F1_TEAM_UIDS = 'acme';
+      const { runner, teamViewers, sent } = setup({
+        viewers: { acme: 2, beta: 4 },
+        outside: { acme: 2, beta: 5 },
+        leads: leadsOf(['acme', 'beta']),
+      });
+      const result = await runner.run({}, NOW);
+      expect(teamViewers.outsideRows).toHaveBeenCalledWith(['acme'], NOW);
+      expect(sent.map((input) => input.teamUid)).toEqual(['acme']);
+      expect(result.teams.map((t) => t.teamUid)).toEqual(['acme']);
+    });
+
+    it('reports the visitors of a team that is not mailed, with the same count as viewerCount', async () => {
+      const { runner, sent } = setup({ viewers: { acme: 5 }, outside: { acme: 3 } });
+      const result = await runner.run({ teamUids: ['acme'] }, NOW);
+      expect(sent).toEqual([]);
+      expect(result.teams[0]).toEqual(
+        expect.objectContaining({ status: 'no-leads', viewerCount: 8, outsideNetworkCount: 3 })
+      );
+    });
+
+    it('sends a lead about the team with the most viewers, visitors included', async () => {
+      const { runner, sent } = setup({
+        viewers: { acme: 4, beta: 5 },
+        outside: { acme: 3 },
+        leads: [
+          { teamUid: 'acme', memberUid: 'lead', name: 'L' },
+          { teamUid: 'beta', memberUid: 'lead', name: 'L' },
+        ],
+      });
+      await runner.run({}, NOW);
+      expect(sent.map((input) => input.teamUid)).toEqual(['acme']);
+    });
+  });
+
   describe('a lead of several qualifying teams', () => {
     const leads = [
       { teamUid: 'beta', memberUid: 'lead', name: 'Maria' },
@@ -303,6 +385,17 @@ describe('TeamViewersEmailRunner (LAB-3504)', () => {
         ]);
       }
     );
+
+    it("ranks a lead's teams with visitors capped at 2, so fake visitors cannot pick the team (LAB-3556)", async () => {
+      const { runner, sent } = setup({
+        viewers: { acme: 4, beta: 2 },
+        outside: { acme: 0, beta: 500 },
+        leads,
+      });
+      await runner.run({}, NOW);
+      // beta has 502 viewers in all but ranks as 2 + 2 = 4 against acme's 4; the tie goes by name (acme).
+      expect(sent.map((input) => input.teamUid)).toEqual(['acme']);
+    });
 
     it('breaks a tie in viewers by team name', async () => {
       const { runner, sent } = setup({
