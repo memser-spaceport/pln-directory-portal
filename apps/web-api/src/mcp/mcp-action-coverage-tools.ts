@@ -768,7 +768,7 @@ export function actionCoverageTools(deps: {
             organization: requiredUid(args, 'organization'),
             isAccreditedInvestor: true,
           },
-          ctx.email
+          emailOf(ctx)
         );
         return { slug: args.slug, requested: true };
       },
