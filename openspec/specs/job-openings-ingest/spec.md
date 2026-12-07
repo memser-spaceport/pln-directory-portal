@@ -61,3 +61,13 @@ The team enrichment batch (`POST /v1/service/team-enrichment/batch`) MAY carry `
 - **GIVEN** a team whose stored `lastSuccessfulRefreshAt` is 1 December
 - **WHEN** a run on 7 December fails to read the board and sends no `lastSuccessfulRefreshAt`
 - **THEN** the stored value stays 1 December
+
+### Requirement: JI-6. The crawler gets every team
+
+`GET /v1/service/teams-with-enrichment` without a `priority` filter SHALL return teams of every priority, including teams with none. The crawler chooses its own set (PL Portfolio, not Discontinued). A `priority` filter SHALL still narrow the list.
+
+#### Scenario: A priority 5 portfolio team
+
+- **GIVEN** a PL Portfolio team with priority 5
+- **WHEN** the crawler pages through `teams-with-enrichment` with no filter
+- **THEN** the team is in the list

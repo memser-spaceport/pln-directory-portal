@@ -86,6 +86,24 @@ describe('JobOpeningsEnrichmentService', () => {
     });
   });
 
+  describe('getTeamsWithEnrichment: priority filter (LAB-3553)', () => {
+    beforeEach(() => {
+      prisma.team.findMany.mockResolvedValue([]);
+      prisma.team.count.mockResolvedValue(0);
+    });
+
+    it('returns teams of every priority, including unset, when no filter is given', async () => {
+      await service.getTeamsWithEnrichment(1, 100);
+      expect(prisma.team.findMany.mock.calls[0][0].where).toEqual({});
+      expect(prisma.team.count).toHaveBeenCalledWith({ where: {} });
+    });
+
+    it('keeps an explicit priority filter', async () => {
+      await service.getTeamsWithEnrichment(1, 100, [4, 5]);
+      expect(prisma.team.findMany.mock.calls[0][0].where).toEqual({ priority: { in: [4, 5] } });
+    });
+  });
+
   describe('getJobOpeningsByTeam', () => {
     const teamUid = 'clwsaznzq005gut02irrhntzc';
     const detectionDate = new Date('2026-05-03T00:19:50.371Z');
