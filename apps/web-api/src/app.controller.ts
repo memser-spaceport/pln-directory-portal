@@ -1,4 +1,4 @@
-import { Controller, Get, Redirect, Req, Res, UseInterceptors} from '@nestjs/common';
+import { Controller, Get, Redirect, Req, Res, UseInterceptors } from '@nestjs/common';
 import { NoCache } from './decorators/no-cache.decorator';
 import { SentryInterceptor } from './interceptors/sentry.interceptor';
 import { generateOAuth2State } from '../src/utils/helper/helper';
@@ -17,10 +17,10 @@ export class AppController {
   /*
    ** Its api which is used to redirect to rollup login.
    */
-   @Get('/directory')
-   @NoCache()
-   @Redirect()
-   redirectToLogin(@Req() req, @Res() res): any {
+  @Get('/directory')
+  @NoCache()
+  @Redirect()
+  redirectToLogin(@Req() req, @Res() res): any {
     try {
       const host = req.hostname;
       if (host && host.includes('login')) {
@@ -30,14 +30,14 @@ export class AppController {
           &state=${state}&scope=openid profile&client_id=${process.env.AUTH_APP_CLIENT_ID}`;
         return {
           url,
-          statusCode: 302
-        }
+          statusCode: 302,
+        };
       }
-      return {}
-    } catch(error) {
-      return { 
-        url: `${process.env.WEB_UI_BASE_URL}/internal-error`, 
-        statusCode: 302 
+      return {};
+    } catch (error) {
+      return {
+        url: `${process.env.WEB_UI_BASE_URL}/internal-error`,
+        statusCode: 302,
       };
     }
   }
