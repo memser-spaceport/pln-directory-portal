@@ -71,6 +71,10 @@ export class MemberViewersEmailRunner {
     for (const row of await this.memberViewers.viewerRows(scope, now)) {
       viewerCounts.set(row.profileUid, (viewerCounts.get(row.profileUid) ?? 0) + 1);
     }
+    // Visitors who were not signed in count too (LAB-3555): toward the minimum and in the email's count.
+    for (const row of await this.memberViewers.outsideRows(scope, now)) {
+      viewerCounts.set(row.profileUid, (viewerCounts.get(row.profileUid) ?? 0) + row.count);
+    }
     const candidates =
       requested ?? [...viewerCounts.keys()].filter((uid) => (viewerCounts.get(uid) ?? 0) >= M1_MIN_VIEWERS);
     const members = await this.candidates(candidates);
@@ -86,6 +90,7 @@ export class MemberViewersEmailRunner {
         memberName: member?.name ?? null,
         status,
         viewerCount,
+        outsideNetworkCount: 0,
         investorCount: 0,
         roleMix: [],
         roleMixLabel: '',
@@ -98,6 +103,7 @@ export class MemberViewersEmailRunner {
       const summary = await this.memberViewers.summary({ uid: member.uid, name: member.name }, now);
       Object.assign(entry, {
         viewerCount: summary.total,
+        outsideNetworkCount: summary.outsideNetwork.count,
         investorCount: summary.investorCount,
         roleMix: summary.roleMix,
         roleMixLabel: summary.roleMixLabel,
@@ -164,6 +170,7 @@ export class MemberViewersEmailRunner {
     const email = m1Email({
       member: summary.member,
       viewerCount: summary.total,
+      outsideNetworkCount: summary.outsideNetwork.count,
       roleMixLabel: summary.roleMixLabel,
       missing: summary.missing,
     });
@@ -180,6 +187,7 @@ export class MemberViewersEmailRunner {
       text: () => email.text,
       trackProperties: {
         viewerCount: summary.total,
+        outsideNetworkCount: summary.outsideNetwork.count,
         investorCount: summary.investorCount,
         missing: summary.missing,
       },

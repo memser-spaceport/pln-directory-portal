@@ -20,6 +20,8 @@ type FakeMember = {
 
 function setup(opts: {
   viewers: Record<string, number>;
+  /** Signed-out visitors per profile (LAB-3555). */
+  outside?: Record<string, number>;
   members?: FakeMember[];
   results?: Record<string, ActivationEmailResult | Error>;
 }) {
@@ -34,10 +36,16 @@ function setup(opts: {
       );
   const memberViewers = {
     viewerRows: jest.fn(async (scope: string[] | null) => rows(scope)),
+    outsideRows: jest.fn(async (scope: string[] | null) =>
+      Object.entries(opts.outside ?? {})
+        .filter(([uid]) => !scope || scope.includes(uid))
+        .map(([profileUid, count]) => ({ profileUid, count, lastViewedAt: NOW }))
+    ),
     summary: jest.fn(
       async (member: MemberViewersMember): Promise<MemberViewersSummary> => ({
         member,
-        total: opts.viewers[member.uid] ?? 0,
+        total: (opts.viewers[member.uid] ?? 0) + (opts.outside?.[member.uid] ?? 0),
+        outsideNetwork: { count: opts.outside?.[member.uid] ?? 0, lastViewedAt: null },
         roleMix: [{ role: 'engineer', count: opts.viewers[member.uid] ?? 0 }],
         roleMixLabel: `${opts.viewers[member.uid] ?? 0} engineers`,
         viewers: [
@@ -117,6 +125,25 @@ describe('MemberViewersEmailRunner (LAB-3547)', () => {
     ]);
   });
 
+  it('counts visitors outside the network toward the minimum, in the cron and the report (LAB-3555)', async () => {
+    const { runner, sent } = setup({
+      viewers: { alex: 1, bea: 0, cid: 1 },
+      outside: { alex: 2, bea: 3, cid: 1 },
+      members: [
+        { uid: 'alex', name: 'Alex' },
+        { uid: 'bea', name: 'Bea' },
+        { uid: 'cid', name: 'Cid' },
+      ],
+    });
+    const result = await runner.run({}, NOW);
+    expect(sent.map((input) => input.memberUid).sort()).toEqual(['alex', 'bea']);
+    expect(result.members.map((m) => [m.memberUid, m.status, m.viewerCount, m.outsideNetworkCount])).toEqual([
+      ['alex', 'ran', 3, 2],
+      ['bea', 'ran', 3, 3],
+    ]);
+    expect(sent[0].trackProperties).toEqual(expect.objectContaining({ viewerCount: 3, outsideNetworkCount: 2 }));
+  });
+
   it('skips Job Aspirants, rejected (either model) and deleted members (AC1)', async () => {
     const { runner, sent } = setup({
       viewers: { asp: 5, rej: 5, appr: 5, gone: 5, ok: 5 },
@@ -151,7 +178,7 @@ describe('MemberViewersEmailRunner (LAB-3547)', () => {
         profilePrompt: true,
         subject: '5 people viewed your profile this month',
         preheader: 'See who they are, and finish your profile.',
-        trackProperties: { viewerCount: 5, investorCount: 1, missing: ['bio'] },
+        trackProperties: { viewerCount: 5, outsideNetworkCount: 0, investorCount: 1, missing: ['bio'] },
       })
     );
     expect(input.teamUid ?? null).toBeNull();

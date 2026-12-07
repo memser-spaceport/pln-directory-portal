@@ -15,6 +15,7 @@ const ALEX = { uid: 'alex', name: 'Alex' };
 const SUMMARY: MemberViewersSummary = {
   member: ALEX,
   total: 1,
+  outsideNetwork: { count: 0, lastViewedAt: null },
   roleMix: [{ role: 'investor', count: 1 }],
   roleMixLabel: '1 investor',
   viewers: [
@@ -76,6 +77,7 @@ describe('GET v1/members/:uid/viewers (LAB-3547)', () => {
       member: ALEX,
       windowDays: 30,
       total: 1,
+      outsideNetwork: { count: 0, lastViewedAt: null },
       roleMix: SUMMARY.roleMix,
       roleMixLabel: '1 investor',
       viewers: SUMMARY.viewers,

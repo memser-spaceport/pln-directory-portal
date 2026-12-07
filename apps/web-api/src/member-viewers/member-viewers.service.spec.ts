@@ -9,7 +9,14 @@ function sqlOf(call: unknown[]): { sql: string; values: unknown[] } {
   return { sql: query.sql.replace(/\s+/g, ' '), values: query.values };
 }
 
-function setup(rows: MemberViewerRow[] = [], opts: { investors?: string[]; profile?: Record<string, unknown> } = {}) {
+function setup(
+  rows: MemberViewerRow[] = [],
+  opts: {
+    investors?: string[];
+    profile?: Record<string, unknown>;
+    outside?: { count: number; lastViewedAt: Date };
+  } = {}
+) {
   const members: Record<
     string,
     { uid: string; name: string; image: { url: string } | null; teamMemberRoles: unknown[] }
@@ -36,7 +43,13 @@ function setup(rows: MemberViewerRow[] = [], opts: { investors?: string[]; profi
     plain2: { uid: 'plain2', name: 'Pia', image: null, teamMemberRoles: [] },
   };
   const prisma = {
-    $queryRaw: jest.fn(async () => rows),
+    $queryRaw: jest.fn(async (strings: TemplateStringsArray) =>
+      strings.join('').includes('MemberProfileAnonViewDay')
+        ? opts.outside
+          ? [{ profileUid: 'alex', ...opts.outside }]
+          : []
+        : rows
+    ),
     member: {
       findMany: jest.fn(async ({ where, select }) => {
         const uids: string[] = where.uid.in;
@@ -133,5 +146,52 @@ describe('MemberViewersService (LAB-3547)', () => {
     expect(summary).toEqual(
       expect.objectContaining({ total: 0, viewers: [], roleMix: [], roleMixLabel: '', missing: [], investorCount: 0 })
     );
+  });
+
+  describe('visitors outside the network (LAB-3555)', () => {
+    const row = (memberUid: string): MemberViewerRow => ({
+      profileUid: 'alex',
+      memberUid,
+      views: 1,
+      lastViewedAt: new Date('2026-12-28T10:00:00Z'),
+    });
+
+    it('counts distinct visitor hashes of the window on live profiles, one row per profile', async () => {
+      const { service, prisma } = setup();
+      await service.outsideRows(['alex'], NOW);
+      const { sql, values } = sqlOf(prisma.$queryRaw.mock.calls[0]);
+      expect(values).toEqual(['2026-12-01', 'alex']);
+      expect(sql).toContain('FROM "MemberProfileAnonViewDay" v');
+      expect(sql).toContain('COUNT(DISTINCT v."visitorHash")::int AS "count"');
+      expect(sql).toContain('v."day" >= ?::date');
+      expect(sql).toContain('JOIN "Member" p ON p."uid" = v."profileUid" AND p."deletedAt" IS NULL');
+      expect(sql).toContain('GROUP BY v."profileUid"');
+      await expect(service.outsideRows([], NOW)).resolves.toEqual([]);
+    });
+
+    it('adds the visitors to the total and the label, and keeps viewers to signed-in members', async () => {
+      const lastViewedAt = new Date('2026-12-29T08:00:00Z');
+      const { service } = setup([row('founder'), row('plain')], { outside: { count: 12, lastViewedAt } });
+      const summary = await service.summary({ uid: 'alex', name: 'Alex' }, NOW);
+      expect(summary.total).toBe(14);
+      expect(summary.viewers).toHaveLength(2);
+      expect(summary.outsideNetwork).toEqual({ count: 12, lastViewedAt: lastViewedAt.toISOString() });
+      expect(summary.roleMixLabel).toBe('1 founder · 1 member · 12 outside the network');
+      expect(service.toResponse(summary).outsideNetwork).toEqual(summary.outsideNetwork);
+    });
+
+    it('labels a profile with only visitors "N outside the network", and keeps today\'s shape with none', async () => {
+      const only = await setup([], { outside: { count: 3, lastViewedAt: NOW } }).service.summary(
+        { uid: 'alex', name: 'Alex' },
+        NOW
+      );
+      expect(only.total).toBe(3);
+      expect(only.roleMixLabel).toBe('3 outside the network');
+
+      const none = await setup([row('founder')]).service.summary({ uid: 'alex', name: 'Alex' }, NOW);
+      expect(none.total).toBe(1);
+      expect(none.outsideNetwork).toEqual({ count: 0, lastViewedAt: null });
+      expect(none.roleMixLabel).toBe('1 founder');
+    });
   });
 });

@@ -68,3 +68,39 @@ describe('M1 email (LAB-3547)', () => {
     expect(m1Email({ ...ARGS, member: { uid: 'x', name: null } }).text).toContain('Hi there,');
   });
 });
+
+describe('M1 email with visitors outside the network (LAB-3555)', () => {
+  beforeEach(() => {
+    process.env.WEB_UI_BASE_URL = 'https://ui.example.com';
+  });
+
+  const intro = (viewerCount: number, outsideNetworkCount?: number) =>
+    m1Email({ ...ARGS, viewerCount, outsideNetworkCount }).text;
+
+  it('names members and visitors outside the network, in the count and the intro', () => {
+    const { subject, text, html } = m1Email({
+      ...ARGS,
+      viewerCount: 5,
+      outsideNetworkCount: 2,
+      roleMixLabel: '3 members · 2 outside the network',
+    });
+    expect(subject).toBe('5 people viewed your profile this month');
+    for (const body of [text, html]) {
+      expect(body).toContain('3 members and 2 visitors outside the network viewed your profile this month.');
+      expect(body).toContain('5 viewers this month');
+      expect(body).toContain('3 members · 2 outside the network');
+    }
+  });
+
+  it('uses singular words and drops the members part when only visitors came', () => {
+    expect(intro(3, 1)).toContain('2 members and 1 visitor outside the network viewed');
+    expect(intro(4, 3)).toContain('1 member and 3 visitors outside the network viewed');
+    expect(intro(3, 3)).toContain('3 visitors outside the network viewed your profile this month.');
+    expect(intro(3, 3)).not.toContain('3 members');
+  });
+
+  it('reads as before when nobody was outside the network', () => {
+    expect(intro(5)).toContain('5 members viewed your profile this month.');
+    expect(intro(5, 0)).toContain('5 members viewed your profile this month.');
+  });
+});
