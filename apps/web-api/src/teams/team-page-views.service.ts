@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { hashVisitorId, isBotUserAgent } from '../anon-views/anon-views.util';
 import { PrismaService } from '../shared/prisma.service';
 
 /**
@@ -31,6 +32,32 @@ export class TeamPageViewsService {
           WHEN "TeamPageViewDay"."lastViewedAt" <= EXCLUDED."lastViewedAt" - interval '10 seconds'
           THEN "TeamPageViewDay"."views" + 1
           ELSE "TeamPageViewDay"."views"
+        END,
+        "lastViewedAt" = EXCLUDED."lastViewedAt"
+    `;
+    if (recorded === 0) {
+      throw new NotFoundException(`Team not found with uid ${teamUid}.`);
+    }
+  }
+
+  /**
+   * Counts one view of the team by a visitor who is not signed in (LAB-3554), into `TeamPageAnonViewDay` keyed by
+   * the hashed visitor id. Bots answer success and store nothing. Same 10-second rule and 404 as the signed-in path.
+   */
+  async recordAnonView(visitorId: string, userAgent: string | undefined, teamUid: string): Promise<void> {
+    if (isBotUserAgent(userAgent)) return;
+    const visitorHash = hashVisitorId(visitorId);
+    const recorded = await this.prisma.$executeRaw`
+      INSERT INTO "TeamPageAnonViewDay" ("teamUid", "visitorHash", "day", "views", "lastViewedAt")
+      SELECT t.uid, ${visitorHash}, (now() AT TIME ZONE 'UTC')::date, 1, now() AT TIME ZONE 'UTC'
+      FROM "Team" t
+      WHERE t.uid = ${teamUid} AND t.status <> 'INACTIVE'
+      ON CONFLICT ("teamUid", "visitorHash", "day")
+      DO UPDATE SET
+        "views" = CASE
+          WHEN "TeamPageAnonViewDay"."lastViewedAt" <= EXCLUDED."lastViewedAt" - interval '10 seconds'
+          THEN "TeamPageAnonViewDay"."views" + 1
+          ELSE "TeamPageAnonViewDay"."views"
         END,
         "lastViewedAt" = EXCLUDED."lastViewedAt"
     `;

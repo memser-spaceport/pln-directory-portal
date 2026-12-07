@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { hashVisitorId, isBotUserAgent } from '../anon-views/anon-views.util';
 import { PrismaService } from '../shared/prisma.service';
 
 /**
@@ -32,6 +33,33 @@ export class MemberProfileViewsService {
           WHEN "MemberProfileViewDay"."lastViewedAt" <= EXCLUDED."lastViewedAt" - interval '10 seconds'
           THEN "MemberProfileViewDay"."views" + 1
           ELSE "MemberProfileViewDay"."views"
+        END,
+        "lastViewedAt" = EXCLUDED."lastViewedAt"
+    `;
+    if (recorded === 0) {
+      throw new NotFoundException(`Member not found with uid ${profileUid}.`);
+    }
+  }
+
+  /**
+   * Counts one view of the profile by a visitor who is not signed in (LAB-3554), into `MemberProfileAnonViewDay`
+   * keyed by the hashed visitor id. Bots (by User-Agent) answer success and store nothing. Same 10-second rule and
+   * same 404 for an unknown or deleted profile as the signed-in path.
+   */
+  async recordAnonView(visitorId: string, userAgent: string | undefined, profileUid: string): Promise<void> {
+    if (isBotUserAgent(userAgent)) return;
+    const visitorHash = hashVisitorId(visitorId);
+    const recorded = await this.prisma.$executeRaw`
+      INSERT INTO "MemberProfileAnonViewDay" ("profileUid", "visitorHash", "day", "views", "lastViewedAt")
+      SELECT m.uid, ${visitorHash}, (now() AT TIME ZONE 'UTC')::date, 1, now() AT TIME ZONE 'UTC'
+      FROM "Member" m
+      WHERE m.uid = ${profileUid} AND m."deletedAt" IS NULL
+      ON CONFLICT ("profileUid", "visitorHash", "day")
+      DO UPDATE SET
+        "views" = CASE
+          WHEN "MemberProfileAnonViewDay"."lastViewedAt" <= EXCLUDED."lastViewedAt" - interval '10 seconds'
+          THEN "MemberProfileAnonViewDay"."views" + 1
+          ELSE "MemberProfileAnonViewDay"."views"
         END,
         "lastViewedAt" = EXCLUDED."lastViewedAt"
     `;
