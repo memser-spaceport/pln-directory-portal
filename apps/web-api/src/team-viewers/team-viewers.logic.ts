@@ -77,14 +77,19 @@ export function roleMixOf(roles: TeamViewerRole[]): TeamViewerRoleCount[] {
     .sort((a, b) => b.count - a.count || TEAM_VIEWER_ROLES.indexOf(a.role) - TEAM_VIEWER_ROLES.indexOf(b.role));
 }
 
-function roleWords(role: TeamViewerRole, count: number): string {
+export interface RoleMixLabelOptions {
+  /** Say "1 member" / "3 members" for viewers with no known role, instead of "1 other" (M1; F1 keeps "other"). */
+  otherAsMember?: boolean;
+}
+
+function roleWords(role: TeamViewerRole, count: number, options?: RoleMixLabelOptions): string {
   switch (role) {
     case 'product':
       return `${count} in product`;
     case 'operations':
       return `${count} in operations`;
     case 'other':
-      return `${count} other`;
+      return options?.otherAsMember ? `${count} member${count === 1 ? '' : 's'}` : `${count} other`;
     default:
       return `${count} ${role}${count === 1 ? '' : 's'}`;
   }
@@ -94,10 +99,10 @@ function roleWords(role: TeamViewerRole, count: number): string {
  * "1 investor · 2 founders · 1 in product". The email and the viewers API (`roleMixLabel`) both use this, so the
  * page shows the same words as the email (agreed with FE). '' for no viewers.
  */
-export function roleMixLabel(mix: TeamViewerRoleCount[]): string {
+export function roleMixLabel(mix: TeamViewerRoleCount[], options?: RoleMixLabelOptions): string {
   return mix
     .filter((item) => item.count > 0)
-    .map((item) => roleWords(item.role, item.count))
+    .map((item) => roleWords(item.role, item.count, options))
     .join(' · ');
 }
 

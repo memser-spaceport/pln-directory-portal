@@ -108,7 +108,7 @@ export class MemberViewersService {
       member,
       total: viewers.length,
       roleMix,
-      roleMixLabel: roleMixLabel(roleMix),
+      roleMixLabel: roleMixLabel(roleMix, { otherAsMember: true }),
       viewers,
       missing,
       investorCount: viewers.filter((viewer) => viewer.isInvestor).length,
