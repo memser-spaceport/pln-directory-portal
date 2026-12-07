@@ -20,6 +20,9 @@ export type TeamViewerRow = { teamUid: string; memberUid: string; views: number;
 
 export type TeamViewersTeam = { uid: string; name: string; logoUrl: string | null };
 
+/** The visitors who were not signed in (LAB-3554) of one team in the window: distinct visitor ids. */
+export type TeamOutsideRow = { teamUid: string; count: number; lastViewedAt: Date };
+
 /** Everything F1 and the viewers page show about a team. */
 export type TeamViewersSummary = Omit<TeamViewersResponse, 'windowDays'> & { investorCount: number };
 
@@ -33,10 +36,11 @@ export function countedViewerWhere(): Prisma.MemberWhereInput {
 }
 
 /**
- * Who viewed a team (LAB-3504, design D1–D4). Reads `TeamPageViewDay` and applies the exclusions the write leaves
- * to the reader: the team's own members (any role row on the team, leads included), directory admins, deleted,
- * `Rejected` and directory-hidden members. A PL Infra member counts. The viewers page and the F1 email (count, role
- * mix, investor count) all read through here, so they always show the same set.
+ * Who viewed a team (LAB-3504, design D1–D4). Reads `TeamPageViewDay` and, for visitors who were not signed in,
+ * `TeamPageAnonViewDay` (LAB-3554, aggregated by `outsideRows`, LAB-3556). For the signed-in viewers it applies the
+ * exclusions the write leaves to the reader: the team's own members (any role row on the team, leads included),
+ * directory admins, deleted, `Rejected` and directory-hidden members. A PL Infra member counts. The viewers page and
+ * the F1 email (count, role mix, investor count) all read through here, so they always show the same set.
  */
 @Injectable()
 export class TeamViewersService {
@@ -45,8 +49,8 @@ export class TeamViewersService {
   /**
    * The viewers of the given teams (all teams when `teamUids` is null) in the window, one row per team and member.
    *
- * Raw SQL (rule 21): `TeamPageViewDay` has no Prisma relations, and Prisma cannot group it with the anti-join on
- * `TeamMemberRole`. Per team it reads the `(teamUid, day)` index; for all teams it scans
+   * Raw SQL (rule 21): `TeamPageViewDay` has no Prisma relations, and Prisma cannot group it with the anti-join on
+   * `TeamMemberRole`. Per team it reads the `(teamUid, day)` index; for all teams it scans
    * the table once (one row per team, member and day). The directory-visibility and directory-admin rules need
    * permission subqueries, so they are applied after, through Prisma (`countedViewerWhere`).
    */
@@ -67,6 +71,25 @@ export class TeamViewersService {
     `;
     const counted = await this.membersMatching([...new Set(rows.map((row) => row.memberUid))], countedViewerWhere());
     return rows.filter((row) => counted.has(row.memberUid));
+  }
+
+  /**
+   * The signed-out visitors of the given teams (all teams when `teamUids` is null) in the window, one row per team that
+   * has any (LAB-3556): distinct `visitorHash` values in `TeamPageAnonViewDay`, on teams that are not `INACTIVE`.
+   * A visitor is never a signed-in member at the time of the view, so the member exclusions of `viewerRows` do not
+   * apply. Raw SQL for the same reason as `viewerRows` (no Prisma relations on the table).
+   */
+  async outsideRows(teamUids: string[] | null, now = new Date()): Promise<TeamOutsideRow[]> {
+    if (teamUids && !teamUids.length) return [];
+    const teamFilter = teamUids ? Prisma.sql`AND v."teamUid" IN (${Prisma.join(teamUids)})` : Prisma.empty;
+    return this.prisma.$queryRaw<TeamOutsideRow[]>`
+      SELECT v."teamUid", COUNT(DISTINCT v."visitorHash")::int AS "count", MAX(v."lastViewedAt") AS "lastViewedAt"
+      FROM "TeamPageAnonViewDay" v
+      JOIN "Team" t ON t."uid" = v."teamUid" AND t."status" <> 'INACTIVE'
+      WHERE v."day" >= ${windowStartDay(now)}::date
+        ${teamFilter}
+      GROUP BY v."teamUid"
+    `;
   }
 
   /**
@@ -94,6 +117,8 @@ export class TeamViewersService {
   /** The viewers page and F1 content for one team. */
   async summary(team: TeamViewersTeam, now = new Date()): Promise<TeamViewersSummary> {
     const rows = await this.viewerRows([team.uid], now);
+    const outside = (await this.outsideRows([team.uid], now))[0];
+    const outsideCount = outside?.count ?? 0;
     const memberUids = rows.map((row) => row.memberUid);
     const [members, investors, missing] = await Promise.all([
       this.viewerMembers(memberUids),
@@ -121,11 +146,15 @@ export class TeamViewersService {
     }
     viewers.sort((a, b) => b.lastViewedAt.localeCompare(a.lastViewedAt) || a.memberUid.localeCompare(b.memberUid));
     const roleMix: TeamViewerRoleCount[] = roleMixOf(roles);
+    // F1 keeps "1 other" for signed-in viewers with no known role; only signed-out visitors are "outside the network".
+    const labelParts = [roleMixLabel(roleMix)];
+    if (outsideCount > 0) labelParts.push(`${outsideCount} outside the network`);
     return {
       team,
-      total: viewers.length,
+      total: viewers.length + outsideCount,
+      outsideNetwork: { count: outsideCount, lastViewedAt: outside ? outside.lastViewedAt.toISOString() : null },
       roleMix,
-      roleMixLabel: roleMixLabel(roleMix),
+      roleMixLabel: labelParts.filter(Boolean).join(' · '),
       viewers,
       missing,
       investorCount: viewers.filter((viewer) => viewer.isInvestor).length,
@@ -138,6 +167,7 @@ export class TeamViewersService {
       team: summary.team,
       windowDays: TEAM_VIEWERS_WINDOW_DAYS,
       total: summary.total,
+      outsideNetwork: summary.outsideNetwork,
       roleMix: summary.roleMix,
       roleMixLabel: summary.roleMixLabel,
       viewers: summary.viewers,

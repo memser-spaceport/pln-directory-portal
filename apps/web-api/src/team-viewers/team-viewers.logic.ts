@@ -4,7 +4,12 @@ import {
   type TeamViewerRoleCount,
 } from 'libs/contracts/src/schema/team-viewers';
 import { DAY_MS } from '../activation-emails/activation-emails.constants';
-import { TEAM_VIEWERS_WINDOW_DAYS } from './team-viewers.constants';
+import {
+  F1_MAX_VISITORS_TOWARD_MIN,
+  F1_MIN_SIGNED_IN_VIEWERS,
+  F1_MIN_VIEWERS,
+  TEAM_VIEWERS_WINDOW_DAYS,
+} from './team-viewers.constants';
 
 /**
  * Pure helpers of F1 "Who viewed your team" (LAB-3504): the window, the role of a viewer, the role mix and its label.
@@ -120,4 +125,16 @@ export function parseInactiveDays(value: string | undefined): number | null {
   if (value === undefined || value.trim() === '') return null;
   const days = Number(value);
   return Number.isInteger(days) && days > 0 ? days : null;
+}
+
+/**
+ * Whether a team has enough viewers for F1 (LAB-3556): at least `F1_MIN_SIGNED_IN_VIEWERS` signed-in viewer, and
+ * signed-in viewers plus visitors who were not signed in (counted up to `F1_MAX_VISITORS_TOWARD_MIN`) reach
+ * `F1_MIN_VIEWERS`. Anonymous visits are cheap to fake, so they alone never trigger the email.
+ */
+export function meetsF1Minimum(signedInViewers: number, outsideVisitors: number): boolean {
+  return (
+    signedInViewers >= F1_MIN_SIGNED_IN_VIEWERS &&
+    signedInViewers + Math.min(outsideVisitors, F1_MAX_VISITORS_TOWARD_MIN) >= F1_MIN_VIEWERS
+  );
 }

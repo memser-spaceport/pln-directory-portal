@@ -23,6 +23,7 @@ const ACME = { uid: 'acme', name: 'Acme', logoUrl: null };
 const SUMMARY: TeamViewersSummary = {
   team: ACME,
   total: 1,
+  outsideNetwork: { count: 0, lastViewedAt: null },
   roleMix: [{ role: 'investor', count: 1 }],
   roleMixLabel: '1 investor',
   viewers: [
@@ -54,6 +55,7 @@ function setup(
       team: summary.team,
       windowDays: 60 as const,
       total: summary.total,
+      outsideNetwork: summary.outsideNetwork,
       roleMix: summary.roleMix,
       roleMixLabel: summary.roleMixLabel,
       viewers: summary.viewers,

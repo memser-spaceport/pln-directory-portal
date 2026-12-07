@@ -27,7 +27,10 @@ import { F1_UTM_CAMPAIGN, TEAM_VIEWERS_WINDOW_PHRASE } from './team-viewers.cons
 export type F1EmailArgs = {
   team: { uid: string; name: string };
   leadName: string | null;
+  /** All viewers: signed-in members plus `outsideNetworkCount`. */
   viewerCount: number;
+  /** Of `viewerCount`, the visitors who were not signed in (LAB-3556). Default 0. */
+  outsideNetworkCount?: number;
   investorCount: number;
   roleMixLabel: string;
   missing: TeamProfileMissingField[];
@@ -74,6 +77,21 @@ export function secondaryLink(href: string, text: string): string {
   })}</p>`;
 }
 
+/**
+ * Who viewed, at the start of the intro (LAB-3556): "{N} people" as before when every viewer was signed in; else
+ * "{M} members and {V} visitors outside the network", singular for 1, the members part left out when M is 0.
+ */
+function whoViewed(viewerCount: number, outsideNetworkCount: number): string {
+  if (outsideNetworkCount <= 0) return `${viewerCount} people`;
+  const members = viewerCount - outsideNetworkCount;
+  return [
+    members > 0 ? `${members} ${members === 1 ? 'member' : 'members'}` : '',
+    `${outsideNetworkCount} ${outsideNetworkCount === 1 ? 'visitor' : 'visitors'} outside the network`,
+  ]
+    .filter(Boolean)
+    .join(' and ');
+}
+
 /** The investor clause of the preheader: '' for none. */
 function preheaderInvestors(investorCount: number): string {
   if (investorCount <= 0) return '';
@@ -86,6 +104,7 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
   const links = f1Links(args.team.uid);
   const missing = args.missing.map((field) => MISSING_LABELS[field]).join(' · ');
   const people = `${args.viewerCount} people`;
+  const who = whoViewed(args.viewerCount, args.outsideNetworkCount ?? 0);
   const viewersText = `See who viewed ${team}`;
   const inWindow = `in ${TEAM_VIEWERS_WINDOW_PHRASE}`;
   const viewersTitle = `${args.viewerCount} viewers ${inWindow}`;
@@ -97,7 +116,7 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
   const body = font({ size: 15, line: 24, color: COLORS.text });
   const inlineLink = (href: string, text: string) => link(href, escapeHtml(text), { size: 15, line: 24 });
   const paragraph =
-    `<strong style="font-weight: 700;">${escapeHtml(people)}</strong> viewed ${escapeHtml(lead)}` +
+    `<strong style="font-weight: 700;">${escapeHtml(who)}</strong> viewed ${escapeHtml(lead)}` +
     `${inlineLink(links.events, 'events')} you’re going to, and any ${inlineLink(
       links.deals,
       'deals'
@@ -131,7 +150,7 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
   const text = [
     `Hi ${name},`,
     '',
-    `${people} viewed ${lead}events you’re going to, and any deals, like discounts on your product, for network teams.`,
+    `${who} viewed ${lead}events you’re going to, and any deals, like discounts on your product, for network teams.`,
     `Events: ${links.events}`,
     `Deals: ${links.deals}`,
     '',

@@ -23,6 +23,8 @@ type FakeMember = {
 function setup(
   opts: {
     rows?: TeamViewerRow[];
+    /** Acme's signed-out visitors (LAB-3556). */
+    outside?: { count: number; lastViewedAt: Date };
     members?: FakeMember[];
     hidden?: string[];
     admins?: string[];
@@ -41,6 +43,9 @@ function setup(
   const prisma = {
     $queryRaw: jest.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       sql.push(Prisma.sql(strings, ...values));
+      if (strings.join('').includes('TeamPageAnonViewDay')) {
+        return opts.outside ? [{ teamUid: 'acme', ...opts.outside }] : [];
+      }
       return opts.rows ?? [];
     }),
     member: {
@@ -198,8 +203,9 @@ describe('TeamViewersService (LAB-3504)', () => {
   });
 
   describe('summary', () => {
-    const viewers = () =>
+    const viewers = (extra: Parameters<typeof setup>[0] = {}) =>
       setup({
+        ...extra,
         rows: [
           row('wei', 1, '2026-11-20T10:00:00Z'),
           row('daniel', 2, '2026-11-30T10:00:00Z'),
@@ -255,13 +261,83 @@ describe('TeamViewersService (LAB-3504)', () => {
       expect(response.windowDays).toBe(60);
       expect(response).not.toHaveProperty('investorCount');
       expect(Object.keys(response).sort()).toEqual(
-        ['missing', 'roleMix', 'roleMixLabel', 'team', 'total', 'viewers', 'windowDays'].sort()
+        ['missing', 'outsideNetwork', 'roleMix', 'roleMixLabel', 'team', 'total', 'viewers', 'windowDays'].sort()
       );
     });
 
     it('has an empty label and list for a team nobody viewed', async () => {
       const summary = await setup().service.summary(ACME, NOW);
       expect(summary).toEqual(expect.objectContaining({ total: 0, roleMix: [], roleMixLabel: '', viewers: [] }));
+    });
+
+    describe('visitors outside the network (LAB-3556)', () => {
+      it('adds the visitors to the total and the label, and keeps viewers to signed-in members', async () => {
+        const lastViewedAt = new Date('2026-12-01T08:00:00Z');
+        const { service, sql } = viewers({ outside: { count: 12, lastViewedAt } });
+        const summary = await service.summary(ACME, NOW);
+        expect(sql.map((query) => query.values)).toEqual([
+          ['2026-10-04', 'acme'],
+          ['2026-10-04', 'acme'],
+        ]);
+        expect(summary.total).toBe(15);
+        expect(summary.viewers).toHaveLength(3);
+        expect(summary.investorCount).toBe(1);
+        expect(summary.roleMix).toHaveLength(3);
+        expect(summary.outsideNetwork).toEqual({ count: 12, lastViewedAt: '2026-12-01T08:00:00.000Z' });
+        expect(summary.roleMixLabel).toBe('1 investor · 1 founder · 1 engineer · 12 outside the network');
+        expect(service.toResponse(summary)).toEqual(
+          expect.objectContaining({ total: 15, outsideNetwork: summary.outsideNetwork })
+        );
+      });
+
+      it('keeps "1 other" for a signed-in member with no known role', async () => {
+        const { service } = setup({
+          rows: [row('ann', 1, '2026-11-20T10:00:00Z')],
+          members: [member('ann', 'Ann')],
+          outside: { count: 1, lastViewedAt: NOW },
+        });
+        const summary = await service.summary(ACME, NOW);
+        expect(summary.roleMixLabel).toBe('1 other · 1 outside the network');
+        expect(summary.total).toBe(2);
+      });
+
+      it('labels a team with only visitors "N outside the network", and keeps today\'s shape with none', async () => {
+        const only = await setup({ outside: { count: 3, lastViewedAt: NOW } }).service.summary(ACME, NOW);
+        expect(only).toEqual(
+          expect.objectContaining({ total: 3, roleMix: [], roleMixLabel: '3 outside the network', viewers: [] })
+        );
+
+        const none = await viewers().service.summary(ACME, NOW);
+        expect(none.total).toBe(3);
+        expect(none.outsideNetwork).toEqual({ count: 0, lastViewedAt: null });
+        expect(none.roleMixLabel).toBe('1 investor · 1 founder · 1 engineer');
+      });
+    });
+  });
+
+  describe('outsideRows (LAB-3556)', () => {
+    it('counts distinct visitor hashes of the window on live teams, one row per team', async () => {
+      const { service, sql } = setup();
+      await service.outsideRows(['acme', 'beta'], NOW);
+      expect(sql).toHaveLength(1);
+      const text = sql[0].text.replace(/\s+/g, ' ');
+      expect(text).toContain('FROM "TeamPageAnonViewDay" v');
+      expect(text).toContain('COUNT(DISTINCT v."visitorHash")::int AS "count"');
+      expect(text).toContain('MAX(v."lastViewedAt") AS "lastViewedAt"');
+      expect(text).toContain(`JOIN "Team" t ON t."uid" = v."teamUid" AND t."status" <> 'INACTIVE'`);
+      expect(text).toContain('v."day" >= $1::date');
+      expect(text).toContain('AND v."teamUid" IN ($2,$3)');
+      expect(text).toContain('GROUP BY v."teamUid"');
+      expect(sql[0].values).toEqual(['2026-10-04', 'acme', 'beta']);
+    });
+
+    it('reads every team without a team filter, and nothing for an empty list', async () => {
+      const { service, sql } = setup();
+      await service.outsideRows(null, NOW);
+      expect(sql[0].text).not.toContain('"teamUid" IN');
+      expect(sql[0].values).toEqual(['2026-10-04']);
+      await expect(service.outsideRows([], NOW)).resolves.toEqual([]);
+      expect(sql).toHaveLength(1);
     });
   });
 

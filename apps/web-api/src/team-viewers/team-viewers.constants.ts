@@ -11,6 +11,16 @@ export const TEAM_VIEWERS_WINDOW_DAYS = 60;
 /** A team's leads get F1 when the team has at least this many viewers. */
 export const F1_MIN_VIEWERS = 4;
 
+/**
+ * Abuse guard (LAB-3556, the same as M1's LAB-3555): visitors who were not signed in are cheap to fake (any new cookie
+ * id is a new visitor), so F1 needs at least this many signed-in viewers, and the visitors count toward
+ * `F1_MIN_VIEWERS` only up to `F1_MAX_VISITORS_TOWARD_MIN`. The email, the page and the run report still show the true
+ * counts. With `F1_MIN_VIEWERS` 4 and the cap 2, a team needs at least 2 signed-in viewers anyway; the signed-in rule
+ * is a backstop for when these numbers change.
+ */
+export const F1_MIN_SIGNED_IN_VIEWERS = 1;
+export const F1_MAX_VISITORS_TOWARD_MIN = 2;
+
 /** The window in words: "the last 2 weeks" for whole weeks, else "the last N days". */
 export function windowPhrase(days: number): string {
   if (days === 1) return 'the last day';
