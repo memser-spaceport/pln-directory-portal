@@ -45,6 +45,14 @@ export const TeamsMenu = () => {
             <CaretIcon />
           </Link>
         )}
+
+        {isDirectoryAdmin && (
+          <Link href="/teams/unreadable-boards" className={s.menuItem}>
+            <ClosureReviewIcon />
+            <span className={s.menuItemLabel}>Unreadable Job Boards</span>
+            <CaretIcon />
+          </Link>
+        )}
       </div>
     </div>
   );
