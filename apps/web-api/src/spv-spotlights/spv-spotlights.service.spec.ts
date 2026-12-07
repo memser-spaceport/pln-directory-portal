@@ -335,3 +335,44 @@ describe('sendDataRoomAccessEmailsForLoginTokens', () => {
     ]);
   });
 });
+
+describe('requestAccess', () => {
+  const body = {
+    email: 'maya@northfield.vc',
+    name: 'Maya',
+    role: 'Partner',
+    organization: 'Northfield',
+    isAccreditedInvestor: true as const,
+  };
+  const existing = { uid: 'mem_1', name: 'Maya', role: 'Analyst', investorProfile: null };
+
+  const buildService = (member: Record<string, unknown> | null) => {
+    const prisma = {
+      spvSpotlight: { findUnique: jest.fn().mockResolvedValue({ uid: 'spv_1', slug: 'netholabs', status: 'OPEN' }) },
+      member: {
+        findFirst: jest.fn().mockResolvedValue(member),
+        create: jest.fn().mockResolvedValue({ uid: 'mem_new', investorProfile: null }),
+        update: jest.fn().mockImplementation(({ data }) => Promise.resolve({ ...existing, ...data })),
+      },
+      investorProfile: { create: jest.fn().mockResolvedValue({ uid: 'inv_1' }), update: jest.fn() },
+      team: { findFirst: jest.fn().mockResolvedValue({ uid: 'team_1' }), create: jest.fn() },
+      teamMemberRole: { findMany: jest.fn().mockResolvedValue([]), create: jest.fn() },
+      spvAccessRequest: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn() },
+      spvSpotlightParticipant: { findFirst: jest.fn().mockResolvedValue(null) },
+    };
+    return { service: new SpvSpotlightsService(prisma as never, { send: jest.fn() } as never), prisma };
+  };
+
+  it('files the request for the signed-in member, whatever email is in the body', async () => {
+    const { service, prisma } = buildService(existing);
+
+    await service.requestAccess('netholabs', { ...body, email: 'someone.else@example.com' }, 'maya@northfield.vc');
+
+    expect(prisma.member.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { email: { equals: 'maya@northfield.vc', mode: 'insensitive' } } })
+    );
+    expect(prisma.spvAccessRequest.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ memberUid: 'mem_1' }) })
+    );
+  });
+});

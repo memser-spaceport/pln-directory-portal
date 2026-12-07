@@ -216,7 +216,7 @@ export class SpvSpotlightsService {
   async requestAccess(
     slug: string,
     body: { email: string; name: string; role: string; organization: string; isAccreditedInvestor: true },
-    actorEmail: string | null
+    actorEmail: string
   ) {
     const spotlight = await this.prisma.spvSpotlight.findUnique({ where: { slug } });
     if (!spotlight) {
@@ -226,7 +226,8 @@ export class SpvSpotlightsService {
       throw new HttpException({ message: 'This spotlight is closed' }, HttpStatus.CONFLICT);
     }
 
-    const email = normalizeEmail(actorEmail || body.email);
+    // The request is always for the signed-in member; the email in the body is ignored.
+    const email = normalizeEmail(actorEmail);
     let member = await this.prisma.member.findFirst({
       where: { email: { equals: email, mode: 'insensitive' } },
       include: { investorProfile: true },
@@ -244,12 +245,6 @@ export class SpvSpotlightsService {
             create: { state: 'PENDING', reason: 'SPV Spotlight access request' },
           },
         },
-        include: { investorProfile: true },
-      });
-    } else if (!actorEmail && body.name.trim() && !member.name) {
-      member = await this.prisma.member.update({
-        where: { uid: member.uid },
-        data: { name: body.name.trim(), role: body.role.trim() },
         include: { investorProfile: true },
       });
     } else if (body.role.trim() && member.role !== body.role.trim()) {

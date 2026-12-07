@@ -92,12 +92,13 @@ describe('profile events routes (LAB-3215)', () => {
     expect(Reflect.getMetadata('ignoreCaching', proto.getTeamEvents)).toBe(true);
   });
 
+  // Sub-paths such as `/teams/:uid/events/:eventUid/attendance` (LAB-3488) are other routes and do not count.
   it('no other contract route claims /members/:x/events or /teams/:x/events', () => {
     const dir = join(__dirname, '../../../../libs/contracts/src/lib');
     const claims = readdirSync(dir)
       .filter((file) => file.endsWith('.ts'))
       .flatMap((file) =>
-        (readFileSync(join(dir, file), 'utf8').match(/\/(members|teams)\/:[A-Za-z]+\/events\b/g) ?? []).map(
+        (readFileSync(join(dir, file), 'utf8').match(/\/(members|teams)\/:[A-Za-z]+\/events\b(?!\/)/g) ?? []).map(
           (path) => `${file} ${path}`
         )
       );

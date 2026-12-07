@@ -25,6 +25,8 @@ import { RbacModule } from '../rbac/rbac.module';
 import { AccessControlV2Module } from '../access-control-v2/access-control-v2.module';
 import { ProfileEventsController } from './profile-events.controller';
 import { ProfileEventsService } from './profile-events.service';
+import { TeamEventAttendanceController } from './team-event-attendance.controller';
+import { TeamEventAttendanceService } from './team-event-attendance.service';
 import { PLEventSubmissionsController } from './pl-event-submissions.controller';
 import { PLEventWriteService } from './pl-event-write.service';
 import { PLEventFormHelpersController } from './pl-event-form-helpers.controller';
@@ -44,6 +46,7 @@ import { ActivationEmailsCoreModule } from '../activation-emails/activation-emai
     PLEventCurationController,
     PLEventsController,
     ProfileEventsController,
+    TeamEventAttendanceController,
     IrlGatheringPushConfigController,
     IrlGatheringPushNotificationsController,
   ],
@@ -60,6 +63,7 @@ import { ActivationEmailsCoreModule } from '../activation-emails/activation-emai
     IrlGatheringPushNotificationsProcessor,
     PLEventAssociationService,
     ProfileEventsService,
+    TeamEventAttendanceService,
     PLEventWriteService,
     PLEventFormHelpersService,
     PLEventCurationService,

@@ -39,6 +39,7 @@ export const apiJobOpenings = contract.router({
     query: JobsListQueryParams,
     responses: {
       200: JobsListResponseSchema,
+      400: z.object({ message: z.string() }),
     },
     summary: 'List open job postings grouped by team',
   },
@@ -48,6 +49,7 @@ export const apiJobOpenings = contract.router({
     query: JobsListQueryParams,
     responses: {
       200: JobsFiltersResponseSchema,
+      400: z.object({ message: z.string() }),
     },
     summary: 'Facet counts for the Jobs list',
   },

@@ -11,7 +11,7 @@ import { createForestAdminAgent } from './utils/forest-admin/agent';
 import { SetupService } from './setup.service';
 import { setupSwagger } from './swagger/swagger.setup';
 
-// trigger redeploy 4
+// trigger redeploy 5
 export async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     logger: new SetupService().setupLog(),
@@ -33,8 +33,15 @@ export async function bootstrap() {
   });
 
   if (!!process.env.FOREST_AUTH_SECRET) {
-    const agent = createForestAdminAgent();
-    await agent.mountOnNestJs(app).start();
+    // Forest Admin is an optional admin panel. If it can't start (bad env secret,
+    // Forest API down), keep serving the API instead of crash-looping the pod.
+    try {
+      const agent = createForestAdminAgent();
+      await agent.mountOnNestJs(app).start();
+    } catch (error) {
+      console.error('Forest Admin agent failed to start, continuing without it', error);
+      Sentry.captureException(error);
+    }
   }
 
   await app.listen(process.env.PORT || 3000);

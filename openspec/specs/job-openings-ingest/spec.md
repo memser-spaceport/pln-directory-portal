@@ -41,3 +41,13 @@ On create and on update of a crawler-owned row, the ingest SHALL write the resol
 ### Requirement: JI-3. Explicit null clears optional source facts
 
 When an item carries `workMode: null`, `seniority: null`, or `postedDate: null`, the update SHALL write `null`. An absent field SHALL leave the stored value unchanged. Stored `workMode` values SHALL be `remote`, `hybrid` or `in-office`.
+
+### Requirement: JI-4. Board group
+
+An item MAY carry `boardGroup`, the name of a source board listed as its own group under `teamUid` (for example "MetaMask" under Consensys). The stored value SHALL be trimmed and 1 to 100 characters; anything else SHALL store null. On update, an item carrying `boardGroup` (including `null`) SHALL write it, and an item without the field SHALL leave it unchanged.
+
+#### Scenario: A closure item without the field
+
+- **GIVEN** a stored MetaMask role with `boardGroup` "MetaMask"
+- **WHEN** an item for it arrives without `boardGroup`
+- **THEN** the role keeps `boardGroup` "MetaMask"
