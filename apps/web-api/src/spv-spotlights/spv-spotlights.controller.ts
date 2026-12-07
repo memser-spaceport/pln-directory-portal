@@ -52,10 +52,13 @@ export class SpvSpotlightsController {
 
   @Post(':slug/access-requests')
   @HttpCode(201)
-  @UseGuards(OptionalUserTokenCheckGuard)
+  @UseGuards(UserTokenCheckGuard)
   @UsePipes(ZodValidationPipe)
   @NoCache()
   async requestAccess(@Param('slug') slug: string, @Body() body: SpvAccessRequestDto, @Req() req) {
-    return this.spvSpotlightsService.requestAccess(slug, body, req.userEmail || null);
+    if (!req.userEmail) {
+      throw new UnauthorizedException('Sign in to request access');
+    }
+    return this.spvSpotlightsService.requestAccess(slug, body, req.userEmail);
   }
 }
