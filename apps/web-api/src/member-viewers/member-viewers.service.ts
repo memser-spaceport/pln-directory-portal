@@ -17,8 +17,12 @@ export type MemberViewersMember = { uid: string; name: string };
 /** Everything M1 and the viewers page show about a member profile. */
 export type MemberViewersSummary = Omit<MemberViewersResponse, 'windowDays'> & { investorCount: number };
 
+/** The visitors who were not signed in (LAB-3554) for one profile in the window: distinct visitor ids. */
+export type MemberOutsideRow = { profileUid: string; count: number; lastViewedAt: Date };
+
 /**
- * Who viewed a member profile (LAB-3547). Reads `MemberProfileViewDay` (LAB-3546) for the last
+ * Who viewed a member profile (LAB-3547). Reads `MemberProfileViewDay` (LAB-3546) and, for visitors who were not
+ * signed in, `MemberProfileAnonViewDay` (LAB-3554, aggregated by `outsideRows`) for the last
  * `MEMBER_VIEWERS_WINDOW_DAYS` UTC days. A viewer counts once per profile. Not counted: the member's own views (the
  * write already drops them), and viewers who are deleted or rejected (`Member.accessLevel = 'Rejected'` or approval
  * `REJECTED`). R7 "no other exclusions": unlike F1, directory admins, directory-hidden members and PL Infra members
@@ -54,6 +58,24 @@ export class MemberViewersService {
     `;
   }
 
+  /**
+   * The signed-out visitors of the given profiles (all profiles when `profileUids` is null) in the window, one row
+   * per profile that has any (LAB-3555): distinct `visitorHash` values in `MemberProfileAnonViewDay`, on live
+   * profiles only.
+   */
+  async outsideRows(profileUids: string[] | null, now = new Date()): Promise<MemberOutsideRow[]> {
+    if (profileUids && !profileUids.length) return [];
+    const profileFilter = profileUids ? Prisma.sql`AND v."profileUid" IN (${Prisma.join(profileUids)})` : Prisma.empty;
+    return this.prisma.$queryRaw<MemberOutsideRow[]>`
+      SELECT v."profileUid", COUNT(DISTINCT v."visitorHash")::int AS "count", MAX(v."lastViewedAt") AS "lastViewedAt"
+      FROM "MemberProfileAnonViewDay" v
+      JOIN "Member" p ON p."uid" = v."profileUid" AND p."deletedAt" IS NULL
+      WHERE v."day" >= ${memberWindowStartDay(now)}::date
+        ${profileFilter}
+      GROUP BY v."profileUid"
+    `;
+  }
+
   /** A live (not deleted) member, or null. */
   async liveMember(uid: string): Promise<MemberViewersMember | null> {
     const member = await this.prisma.member.findUnique({
@@ -77,6 +99,8 @@ export class MemberViewersService {
   /** The viewers page and M1 content for one member. */
   async summary(member: MemberViewersMember, now = new Date()): Promise<MemberViewersSummary> {
     const rows = await this.viewerRows([member.uid], now);
+    const outside = (await this.outsideRows([member.uid], now))[0];
+    const outsideCount = outside?.count ?? 0;
     const memberUids = rows.map((row) => row.memberUid);
     const [viewerMembers, investors, missing] = await Promise.all([
       this.viewerMembers(memberUids),
@@ -104,11 +128,14 @@ export class MemberViewersService {
     }
     viewers.sort((a, b) => b.lastViewedAt.localeCompare(a.lastViewedAt) || a.memberUid.localeCompare(b.memberUid));
     const roleMix = roleMixOf(roles);
+    const labelParts = [roleMixLabel(roleMix, { otherAsMember: true })];
+    if (outsideCount > 0) labelParts.push(`${outsideCount} outside the network`);
     return {
       member,
-      total: viewers.length,
+      total: viewers.length + outsideCount,
+      outsideNetwork: { count: outsideCount, lastViewedAt: outside ? outside.lastViewedAt.toISOString() : null },
       roleMix,
-      roleMixLabel: roleMixLabel(roleMix, { otherAsMember: true }),
+      roleMixLabel: labelParts.filter(Boolean).join(' · '),
       viewers,
       missing,
       investorCount: viewers.filter((viewer) => viewer.isInvestor).length,
@@ -121,6 +148,7 @@ export class MemberViewersService {
       member: summary.member,
       windowDays: MEMBER_VIEWERS_WINDOW_DAYS,
       total: summary.total,
+      outsideNetwork: summary.outsideNetwork,
       roleMix: summary.roleMix,
       roleMixLabel: summary.roleMixLabel,
       viewers: summary.viewers,

@@ -1,5 +1,5 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { hashVisitorId, isBotUserAgent } from '../anon-views/anon-views.util';
+import { ANON_NEW_VISITORS_PER_PROFILE_PER_DAY, hashVisitorId, isBotUserAgent } from '../anon-views/anon-views.util';
 import { PrismaService } from '../shared/prisma.service';
 
 /**
@@ -54,6 +54,16 @@ export class MemberProfileViewsService {
       SELECT m.uid, ${visitorHash}, (now() AT TIME ZONE 'UTC')::date, 1, now() AT TIME ZONE 'UTC'
       FROM "Member" m
       WHERE m.uid = ${profileUid} AND m."deletedAt" IS NULL
+        AND (
+          EXISTS (
+            SELECT 1 FROM "MemberProfileAnonViewDay" e
+            WHERE e."profileUid" = m.uid AND e."visitorHash" = ${visitorHash} AND e."day" = (now() AT TIME ZONE 'UTC')::date
+          )
+          OR (
+            SELECT COUNT(*) FROM "MemberProfileAnonViewDay" c
+            WHERE c."profileUid" = m.uid AND c."day" = (now() AT TIME ZONE 'UTC')::date
+          ) < ${ANON_NEW_VISITORS_PER_PROFILE_PER_DAY}
+        )
       ON CONFLICT ("profileUid", "visitorHash", "day")
       DO UPDATE SET
         "views" = CASE
@@ -64,7 +74,9 @@ export class MemberProfileViewsService {
         "lastViewedAt" = EXCLUDED."lastViewedAt"
     `;
     if (recorded === 0) {
-      throw new NotFoundException(`Member not found with uid ${profileUid}.`);
+      // 0 rows: no live profile (404), or the profile is over its daily cap of new anonymous visitors (204, stored nothing).
+      const live = await this.prisma.member.count({ where: { uid: profileUid, deletedAt: null } });
+      if (!live) throw new NotFoundException(`Member not found with uid ${profileUid}.`);
     }
   }
 

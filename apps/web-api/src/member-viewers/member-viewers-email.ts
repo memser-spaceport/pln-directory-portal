@@ -14,7 +14,10 @@ import { M1_UTM_CAMPAIGN } from './member-viewers.constants';
 
 export type M1EmailArgs = {
   member: { uid: string; name: string | null };
+  /** All viewers: signed-in members plus `outsideNetworkCount`. */
   viewerCount: number;
+  /** Of `viewerCount`, the visitors who were not signed in (LAB-3555). Default 0. */
+  outsideNetworkCount?: number;
   roleMixLabel: string;
   missing: MemberProfileMissingField[];
 };
@@ -51,7 +54,17 @@ export function m1Email(args: M1EmailArgs): M1EmailContent {
   const links = m1Links(args.member.uid);
   const missing = args.missing.map((field) => MISSING_LABELS[field]).join(' · ');
   const viewersTitle = `${args.viewerCount} viewers this month`;
-  const intro = `${args.viewerCount} members viewed your profile this month. Keep it up to date so they can see what you work on.`;
+  const outside = args.outsideNetworkCount ?? 0;
+  const members = args.viewerCount - outside;
+  const who = [
+    members > 0 ? `${members} ${members === 1 ? 'member' : 'members'}` : '',
+    outside > 0 ? `${outside} ${outside === 1 ? 'visitor' : 'visitors'} outside the network` : '',
+  ]
+    .filter(Boolean)
+    .join(' and ');
+  const intro = `${
+    who || `${args.viewerCount} members`
+  } viewed your profile this month. Keep it up to date so they can see what you work on.`;
 
   const subject = `${args.viewerCount} people viewed your profile this month`;
   const preheader = 'See who they are, and finish your profile.';
