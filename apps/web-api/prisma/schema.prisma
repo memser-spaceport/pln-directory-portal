@@ -5344,3 +5344,19 @@ model TeamPageViewDay {
   @@index([teamUid, day])
   @@index([memberUid])
 }
+
+/// LAB-3546: daily member profile views per viewer, for M1 ("Who viewed your profile"). One row per profile,
+/// viewer and UTC day. The viewer's own profile is never written. No relations: readers join on uid and apply their
+/// own exclusions (PL Infra, bots, deleted rows).
+model MemberProfileViewDay {
+  profileUid   String
+  viewerUid    String
+  /// The UTC day of the view.
+  day          DateTime @db.Date
+  views        Int      @default(1)
+  lastViewedAt DateTime
+
+  @@id([profileUid, viewerUid, day])
+  @@index([profileUid, day])
+  @@index([viewerUid])
+}
