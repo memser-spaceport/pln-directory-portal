@@ -6,11 +6,13 @@ import { JobOpeningsEnrichmentService } from './job-openings-enrichment.service'
 type PrismaMock = {
   team: { findUnique: jest.Mock; findMany: jest.Mock; count: jest.Mock };
   jobOpening: { findMany: jest.Mock };
+  teamJobEnrichment: { findUnique: jest.Mock; update: jest.Mock; create: jest.Mock };
 };
 
 const buildPrismaMock = (): PrismaMock => ({
   team: { findUnique: jest.fn(), findMany: jest.fn(), count: jest.fn() },
   jobOpening: { findMany: jest.fn() },
+  teamJobEnrichment: { findUnique: jest.fn(), update: jest.fn(), create: jest.fn() },
 });
 
 describe('JobOpeningsEnrichmentService', () => {
@@ -164,6 +166,75 @@ describe('JobOpeningsEnrichmentService', () => {
     it('throws when team is not found', async () => {
       prisma.team.findUnique.mockResolvedValue(null);
       await expect(service.getJobOpeningsByTeam(teamUid)).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('batchUpdateEnrichment: lastSuccessfulRefreshAt (LAB-3414)', () => {
+    const item = {
+      teamUid: 'team-a',
+      careersPageUrl: 'https://jobs.ashbyhq.com/acme',
+      openRolesCount: 3,
+      lastEnrichmentDate: '2026-12-07T10:00:00.000Z',
+    };
+
+    it('stores the success time when the item carries it', async () => {
+      prisma.teamJobEnrichment.findUnique.mockResolvedValue({ id: 1 });
+
+      await service.batchUpdateEnrichment([{ ...item, lastSuccessfulRefreshAt: '2026-12-07T10:00:00.000Z' }]);
+
+      expect(prisma.teamJobEnrichment.update.mock.calls[0][0].data.lastSuccessfulRefreshAt).toEqual(
+        new Date('2026-12-07T10:00:00.000Z')
+      );
+    });
+
+    it('keeps the stored success time when a failed run leaves it out', async () => {
+      prisma.teamJobEnrichment.findUnique.mockResolvedValue({ id: 1 });
+
+      await service.batchUpdateEnrichment([{ ...item, openRolesCount: 0, dataDiscrepancyFlag: 'DEAD_URL' }]);
+
+      expect(prisma.teamJobEnrichment.update.mock.calls[0][0].data).not.toHaveProperty('lastSuccessfulRefreshAt');
+    });
+
+    it('creates a row without a success time after a failed first run', async () => {
+      prisma.teamJobEnrichment.findUnique.mockResolvedValue(null);
+
+      await service.batchUpdateEnrichment([{ teamUid: 'team-a', dataDiscrepancyFlag: 'DEAD_URL' }]);
+
+      expect(prisma.teamJobEnrichment.create.mock.calls[0][0].data).not.toHaveProperty('lastSuccessfulRefreshAt');
+    });
+
+    it('returns the success time with the team enrichment', async () => {
+      prisma.team.findMany.mockResolvedValue([
+        {
+          uid: 'team-a',
+          name: 'Acme',
+          priority: 1,
+          website: null,
+          linkedinHandler: null,
+          communityAffiliations: [],
+          industryTags: [],
+          teamFocusAreas: [],
+          jobEnrichment: {
+            uid: 'e1',
+            teamUid: 'team-a',
+            careersPageUrl: 'https://jobs.ashbyhq.com/acme',
+            openRolesCount: 3,
+            lastEnrichmentDate: new Date('2026-12-07T10:00:00.000Z'),
+            lastSuccessfulRefreshAt: new Date('2026-12-01T10:00:00.000Z'),
+            enrichmentSource: 'Ashby Posting API',
+            dataDiscrepancyFlag: null,
+            discrepancyDetails: null,
+            needsReview: false,
+            createdAt: new Date('2026-05-01T00:00:00.000Z'),
+            updatedAt: new Date('2026-12-07T10:00:00.000Z'),
+          },
+        },
+      ]);
+      prisma.team.count.mockResolvedValue(1);
+
+      const out = await service.getTeamsWithEnrichment(1, 100);
+
+      expect(out.teams[0].enrichment?.lastSuccessfulRefreshAt).toBe('2026-12-01T10:00:00.000Z');
     });
   });
 });
