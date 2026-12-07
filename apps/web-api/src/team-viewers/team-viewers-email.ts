@@ -67,7 +67,7 @@ const POST_NEWS_TEXT = 'Post team updates';
 const EDIT_PROFILE_TEXT = 'Keep your team profile up to date';
 
 /** A secondary link under the buttons: centred, medium weight, a rule under it. */
-function secondaryLink(href: string, text: string): string {
+export function secondaryLink(href: string, text: string): string {
   return `<p style="margin: 0; text-align: center;">${link(href, escapeHtml(text), {
     weight: 500,
     decoration: 'rule',
@@ -148,7 +148,7 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
 }
 
 /** A grey card: a title and one line under it (20px padding; 16px on a phone). */
-function card(title: string, line: string): string {
+export function card(title: string, line: string): string {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%;">
   <tr>
     <td class="email-card" bgcolor="${COLORS.card}" align="left" style="background-color: ${

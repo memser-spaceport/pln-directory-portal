@@ -18,12 +18,18 @@ Every activation email (LAB-3399: F1, J3 and any later one) SHALL be sent throug
 
 ### Requirement: One activation email per person per 90 days
 
-A member SHALL get at most one activation email, of any kind, in any 90 days, except F1. F1 SHALL repeat for the same member and the same team only after 14 days. A send about another team SHALL NOT block F1, and the 90-day rule SHALL NOT apply to F1. J3 SHALL still be blocked by an F1 send inside 90 days. Each sent email SHALL be recorded as an `ActivationEmailSend` row (`memberUid`, `kind`, optional `teamUid`, `sentAt`). The check and the record SHALL happen in one transaction under a per-member lock, before SES is called, so two senders cannot both send. If SES fails, the row SHALL be deleted. There SHALL be no per-email 30-day or same-week rule. An F1 send SHALL BCC `LABOS_EMAIL` when that value is set and it is not the recipient address.
+A member SHALL get at most one activation email, of any kind, in any 90 days, except F1. F1 SHALL repeat for the same member and the same team only after 14 days. A send about another team SHALL NOT block F1, and the 90-day rule SHALL NOT apply to F1. J3 and M1 (`member-viewers`, LAB-3547) SHALL still be blocked by an F1 send inside 90 days. Each sent email SHALL be recorded as an `ActivationEmailSend` row (`memberUid`, `kind`, optional `teamUid`, `sentAt`). The check and the record SHALL happen in one transaction under a per-member lock, before SES is called, so two senders cannot both send. If SES fails, the row SHALL be deleted. There SHALL be no per-email 30-day or same-week rule. An F1 send SHALL BCC `LABOS_EMAIL` when that value is set and it is not the recipient address; no other kind is copied.
 
 #### Scenario: A second kind within 90 days
 
 - **GIVEN** a member got F1 40 days ago
 - **WHEN** J3 is sent for that member
+- **THEN** it is skipped with reason `cap`
+
+#### Scenario: M1 after F1
+
+- **GIVEN** a member got F1 40 days ago
+- **WHEN** M1 is sent for that member
 - **THEN** it is skipped with reason `cap`
 
 #### Scenario: After 90 days
@@ -39,7 +45,7 @@ A member SHALL get at most one activation email, of any kind, in any 90 days, ex
 
 ### Requirement: 90-day pause after a profile update
 
-For a profile-prompt email (`profilePrompt: true`, today J3), a member whose `profileUpdatedAt` is within 90 days SHALL be skipped with reason `profile-updated`. For a profile-prompt email about a team (`teamUid` given), the team's `profileUpdatedAt` within 90 days SHALL also skip it. F1 is not a profile-prompt email (LAB-3534): a recent update of the lead's profile or of the team profile SHALL NOT skip it. `MemberActivity.profileUpdatedAt` SHALL be set when the signed-in member edits their own profile through the app: `PUT v1/member/:uid`, `PATCH v1/members/:uid`, `PATCH members/:uid/self-role`, `DELETE members/:uid/image`, `PUT members/:uid/investor-profile`, the `v1/member-experiences` create, update and delete routes, and `POST members/:uid/cv-imports/apply`. `TeamActivity.profileUpdatedAt` SHALL be set when a signed-in member of the team (any team role) edits the team through the app: `PUT v1/teams/:uid`, `PATCH v1/teams/:uid/profile-update`, the team asks route, a deal submission for the team, and an IRL guest add or edit that carries the team. Background jobs, the back office, MCP tools, an admin editing another member's profile and a directory admin editing a team they are not a member of SHALL NOT set them.
+For a profile-prompt email (`profilePrompt: true`, today J3 and M1), a member whose `profileUpdatedAt` is within 90 days SHALL be skipped with reason `profile-updated`. For a profile-prompt email about a team (`teamUid` given), the team's `profileUpdatedAt` within 90 days SHALL also skip it. F1 is not a profile-prompt email (LAB-3534): a recent update of the lead's profile or of the team profile SHALL NOT skip it. `MemberActivity.profileUpdatedAt` SHALL be set when the signed-in member edits their own profile through the app: `PUT v1/member/:uid`, `PATCH v1/members/:uid`, `PATCH members/:uid/self-role`, `DELETE members/:uid/image`, `PUT members/:uid/investor-profile`, the `v1/member-experiences` create, update and delete routes, and `POST members/:uid/cv-imports/apply`. `TeamActivity.profileUpdatedAt` SHALL be set when a signed-in member of the team (any team role) edits the team through the app: `PUT v1/teams/:uid`, `PATCH v1/teams/:uid/profile-update`, the team asks route, a deal submission for the team, and an IRL guest add or edit that carries the team. Background jobs, the back office, MCP tools, an admin editing another member's profile and a directory admin editing a team they are not a member of SHALL NOT set them.
 
 #### Scenario: Member updated last month
 
@@ -142,7 +148,7 @@ Every activation email SHALL end with the footer "Cheers, The LabOS Team", "You 
 
 ### Requirement: A sent activation email is tracked
 
-After SES accepts an activation email, PostHog SHALL get `activation-email-sent` with the recipient's member uid as the distinct id and the properties `kind`, `teamUid` and the caller's `trackProperties` (for F1: `viewerCount`, `investorCount`, `missing`; for J3, `kind: new-roles`: `roleCount`, the count of all new matching roles, `shownCount`, the role cards in the email, and `locationFilterApplied`, whether the J3 location filter was on). A dry run, a preview, a skip or an SES failure SHALL track nothing. A tracking failure SHALL be logged and SHALL not change the send result.
+After SES accepts an activation email, PostHog SHALL get `activation-email-sent` with the recipient's member uid as the distinct id and the properties `kind`, `teamUid` and the caller's `trackProperties` (for F1: `viewerCount`, `investorCount`, `missing`; for J3, `kind: new-roles`: `roleCount`, the count of all new matching roles, `shownCount`, the role cards in the email, and `locationFilterApplied`, whether the J3 location filter was on; for M1, `kind: member-viewers`: `viewerCount`, `investorCount`, `missing`). A dry run, a preview, a skip or an SES failure SHALL track nothing. A tracking failure SHALL be logged and SHALL not change the send result.
 
 #### Scenario: F1 sent
 

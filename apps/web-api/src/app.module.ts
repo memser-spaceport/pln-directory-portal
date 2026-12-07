@@ -103,6 +103,7 @@ import { MemberInvitesModule } from './member-invites/member-invites.module';
 import { ActivationEmailsModule } from './activation-emails/activation-emails.module';
 import { TeamViewersModule } from './team-viewers/team-viewers.module';
 import { NewRolesEmailModule } from './new-roles-email/new-roles-email.module';
+import { MemberViewersModule } from './member-viewers/member-viewers.module';
 import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
 
 @Module({
@@ -226,6 +227,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     ActivationEmailsModule,
     TeamViewersModule,
     NewRolesEmailModule,
+    MemberViewersModule,
   ],
   providers: [
     {
