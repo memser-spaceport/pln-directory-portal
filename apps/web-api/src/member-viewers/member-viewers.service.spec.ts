@@ -32,6 +32,8 @@ function setup(rows: MemberViewerRow[] = [], opts: { investors?: string[]; profi
       image: null,
       teamMemberRoles: [{ id: 3, role: ' Software Engineer ', roleTags: [], mainTeam: true, team: { name: 'PL' } }],
     },
+    plain: { uid: 'plain', name: 'Pat', image: null, teamMemberRoles: [] },
+    plain2: { uid: 'plain2', name: 'Pia', image: null, teamMemberRoles: [] },
   };
   const prisma = {
     $queryRaw: jest.fn(async () => rows),
@@ -66,6 +68,18 @@ describe('MemberViewersService (LAB-3547)', () => {
     expect(sql).toContain('GROUP BY v."profileUid", v."viewerUid"');
     // R7: no directory-admin, visibility or PL Infra filter.
     expect(sql).not.toMatch(/isDirectoryAdmin|PolicyAssignment|Permission/);
+  });
+
+  it('words viewers with no known role as "member(s)", not "other" (F1 keeps "other")', async () => {
+    const at = new Date('2026-12-20T10:00:00Z');
+    const row = (memberUid: string): MemberViewerRow => ({ profileUid: 'alex', memberUid, views: 1, lastViewedAt: at });
+    const one = await setup([row('founder'), row('plain')]).service.summary({ uid: 'alex', name: 'Alex' }, NOW);
+    expect(one.roleMixLabel).toBe('1 founder · 1 member');
+    const two = await setup([row('plain'), row('plain2'), row('engineer')]).service.summary(
+      { uid: 'alex', name: 'Alex' },
+      NOW
+    );
+    expect(two.roleMixLabel).toBe('2 members · 1 engineer');
   });
 
   it('reads every profile without a scope and nothing for an empty scope', async () => {

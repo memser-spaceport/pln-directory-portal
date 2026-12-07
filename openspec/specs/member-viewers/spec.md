@@ -30,7 +30,7 @@ A viewer of a member profile SHALL be a member with at least one `MemberProfileV
 
 ### Requirement: MV-2. Role mix and missing fields
 
-Each viewer SHALL get one role category, and the role mix and its label SHALL be built, with the F1 rules (`team-viewers` TV-2, the same functions). The missing fields SHALL be, in this order and only when empty: `bio` when the bio has no text (null, blank, or only HTML tags and `&nbsp;`); `skills` when the member has no skill; `officeHours` when office hours are null or blank.
+Each viewer SHALL get one role category, and the role mix and its label SHALL be built, with the F1 rules (`team-viewers` TV-2, the same functions), except that viewers with no known role SHALL be worded "1 member" / "3 members" in the label, not "1 other" (F1 keeps "other"). Every viewer is a signed-in member, so no viewer is worded as outside the network. The missing fields SHALL be, in this order and only when empty: `bio` when the bio has no text (null, blank, or only HTML tags and `&nbsp;`); `skills` when the member has no skill; `officeHours` when office hours are null or blank.
 
 #### Scenario: Only the empty fields
 

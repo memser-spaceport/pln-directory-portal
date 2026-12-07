@@ -142,6 +142,18 @@ describe('team viewers logic (LAB-3504)', () => {
       ).toBe('2 investors · 3 designers · 2 in product · 2 in operations · 4 other');
     });
 
+    it('says "member(s)" for other only when asked (M1), and keeps "other" by default (F1)', () => {
+      const one = [{ role: 'other' as const, count: 1 }];
+      const many = [
+        { role: 'founder' as const, count: 2 },
+        { role: 'other' as const, count: 3 },
+      ];
+      expect(roleMixLabel(one)).toBe('1 other');
+      expect(roleMixLabel(one, { otherAsMember: true })).toBe('1 member');
+      expect(roleMixLabel(many, { otherAsMember: true })).toBe('2 founders · 3 members');
+      expect(roleMixLabel(many, { otherAsMember: false })).toBe('2 founders · 3 other');
+    });
+
     it("is '' with no viewers", () => {
       expect(roleMixLabel(roleMixOf([]))).toBe('');
     });
