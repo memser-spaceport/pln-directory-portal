@@ -16,13 +16,19 @@ const STAMP_CALLERS = [
   'member-experiences/member-experiences.controller.ts',
   'members/members.controller.ts',
   'pl-events/pl-events.controller.ts',
+  'pl-events/team-event-attendance.service.ts',
   'teams/teams.controller.ts',
 ];
 
-/** Files that name the activity tables or columns: the stamp service itself and the send, which only reads them. */
+/**
+ * Files that name the activity tables or columns: the stamp service itself, the send (which only reads them) and the
+ * one-off backfill script for `lastSeenAt` (LAB-3546), run by hand, never by the app.
+ */
 const COLUMN_NAMERS = [
   'activation-emails/activation-email.service.ts',
   'activation-emails/profile-activity.service.ts',
+  'scripts/backfill-member-last-seen.ts',
+  'scripts/backfill-member-last-seen.util.ts',
 ];
 
 function sourceFiles(dir: string): string[] {
