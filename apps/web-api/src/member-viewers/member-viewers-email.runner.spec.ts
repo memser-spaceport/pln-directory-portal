@@ -14,6 +14,7 @@ type FakeMember = {
   name: string;
   deletedAt?: Date | null;
   accessLevel?: string | null;
+  /** The `memberApproval` state; default `APPROVED`, null for no approval row. */
   approval?: string | null;
   aspirant?: boolean;
 };
@@ -24,6 +25,8 @@ function setup(opts: {
   outside?: Record<string, number>;
   members?: FakeMember[];
   results?: Record<string, ActivationEmailResult | Error>;
+  /** LabOS agent access per member uid (LAB-3565); default true. An Error makes the check throw. */
+  agent?: Record<string, boolean | Error>;
 }) {
   const members = new Map(
     (opts.members ?? Object.keys(opts.viewers).map((uid) => ({ uid, name: `Name ${uid}` }))).map((m) => [m.uid, m])
@@ -76,7 +79,7 @@ function setup(opts: {
             name: m.name,
             deletedAt: m.deletedAt ?? null,
             accessLevel: m.accessLevel ?? null,
-            memberApproval: m.approval ? { state: m.approval } : null,
+            memberApproval: m.approval === null ? null : { state: m.approval ?? 'APPROVED' },
             policyAssignmentsV2: m.aspirant ? [{ uid: 'pa' }] : [],
           }))
       ),
@@ -93,13 +96,21 @@ function setup(opts: {
     }),
   };
   const aws = { isEmailServiceEnabled: jest.fn(() => true) };
+  const agentAccess = {
+    isEnabled: jest.fn(async (memberUid: string) => {
+      const access = opts.agent?.[memberUid] ?? true;
+      if (access instanceof Error) throw access;
+      return access;
+    }),
+  };
   const runner = new MemberViewersEmailRunner(
     prisma as never,
     memberViewers as never,
     activationEmails as never,
-    aws as never
+    aws as never,
+    agentAccess as never
   );
-  return { runner, memberViewers, activationEmails, sent };
+  return { runner, memberViewers, activationEmails, agentAccess, sent };
 }
 
 describe('MemberViewersEmailRunner (LAB-3547)', () => {
@@ -200,6 +211,102 @@ describe('MemberViewersEmailRunner (LAB-3547)', () => {
     });
   });
 
+  it('mails only approved or verified members; pending and approval-less ones are not-approved (LAB-3565 R1)', async () => {
+    const { runner, sent } = setup({
+      viewers: { appr: 5, ver: 5, pend: 5, none: 5 },
+      members: [
+        { uid: 'appr', name: 'A', approval: 'APPROVED' },
+        { uid: 'ver', name: 'V', approval: 'VERIFIED' },
+        { uid: 'pend', name: 'P', approval: 'PENDING' },
+        { uid: 'none', name: 'N', approval: null },
+      ],
+    });
+    const result = await runner.run({}, NOW);
+    expect(sent.map((input) => input.memberUid)).toEqual(['appr', 'ver']);
+    expect(result.members.map((m) => [m.memberUid, m.status, m.recipient?.status ?? null])).toEqual([
+      ['appr', 'ran', 'sent'],
+      ['ver', 'ran', 'sent'],
+      ['pend', 'not-approved', null],
+      ['none', 'not-approved', null],
+    ]);
+  });
+
+  it('keeps rejected and job-aspirant ahead of not-approved (LAB-3565 R1)', async () => {
+    const { runner } = setup({
+      viewers: { rej: 5, asp: 5 },
+      members: [
+        { uid: 'rej', name: 'R', approval: 'REJECTED' },
+        { uid: 'asp', name: 'A', approval: 'PENDING', aspirant: true },
+      ],
+    });
+    const result = await runner.run({}, NOW);
+    expect(result.members.map((m) => [m.memberUid, m.status])).toEqual([
+      ['rej', 'rejected'],
+      ['asp', 'job-aspirant'],
+    ]);
+  });
+
+  describe('the secondary link (LAB-3565 R3, R4)', () => {
+    const utm = 'utm_source=activation_email&utm_medium=email&utm_campaign=m1';
+    const agentUrl = `https://ui.example.com/members/alex?agent=profile&${utm}`;
+    const profileUrl = `https://ui.example.com/members/alex?${utm}`;
+    const AGENT = 'Keep your profile up to date with LabOS agent';
+    const PROFILE = 'Keep your profile up to date';
+
+    async function sentTo(agent: boolean | Error) {
+      const { runner, agentAccess, sent } = setup({ viewers: { alex: 5 }, agent: { alex: agent } });
+      const result = await runner.run({}, NOW);
+      expect(agentAccess.isEnabled).toHaveBeenCalledWith('alex');
+      return { result, input: sent[0] };
+    }
+
+    it('opens the LabOS agent for a member with agent access', async () => {
+      const { input } = await sentTo(true);
+      const html = input.html('stop');
+      const text = input.text('stop');
+      expect(html).toContain(`href="${agentUrl.replace(/&/g, '&amp;')}"`);
+      expect(html).toContain(`>${AGENT}<`);
+      expect(text).toContain(`${AGENT}: ${agentUrl}`);
+      expect(html).not.toContain(`href="${profileUrl.replace(/&/g, '&amp;')}"`);
+      expect(text).not.toContain(profileUrl);
+    });
+
+    it('opens the own profile, without the agent, for a member without agent access', async () => {
+      const { input } = await sentTo(false);
+      const html = input.html('stop');
+      const text = input.text('stop');
+      expect(html).toContain(`href="${profileUrl.replace(/&/g, '&amp;')}"`);
+      expect(html).toContain(`>${PROFILE}<`);
+      expect(text).toContain(`${PROFILE}: ${profileUrl}`);
+      for (const body of [html, text]) {
+        expect(body).not.toContain('agent=profile');
+        expect(body).not.toContain(AGENT);
+      }
+    });
+
+    it('uses the profile link and still sends when the access check throws', async () => {
+      const { result, input } = await sentTo(new Error('RBAC down'));
+      expect(result.members[0]).toEqual(expect.objectContaining({ status: 'ran', recipient: { status: 'sent' } }));
+      expect(input.text('stop')).toContain(`${PROFILE}: ${profileUrl}`);
+      expect(input.text('stop')).not.toContain('agent=profile');
+    });
+
+    it('renders the same variant per member in renderOnly', async () => {
+      const { runner } = setup({
+        viewers: { alex: 5, bea: 5 },
+        agent: { alex: true, bea: false },
+        members: [
+          { uid: 'alex', name: 'Alex' },
+          { uid: 'bea', name: 'Bea' },
+        ],
+      });
+      const result = await runner.run({ memberUids: ['alex', 'bea'], renderOnly: true }, NOW);
+      expect(result.members[0].email?.text).toContain(`${AGENT}: ${agentUrl}`);
+      expect(result.members[1].email?.text).toContain(`${PROFILE}: https://ui.example.com/members/bea?${utm}`);
+      expect(result.members[1].email?.text).not.toContain(AGENT);
+    });
+  });
+
   it('sends the M1 kind as a profile prompt with no came-back cut-off, and no viewer name (AC2, AC5)', async () => {
     const { runner, sent } = setup({ viewers: { alex: 5 } });
     await runner.run({}, NOW);
@@ -286,7 +393,10 @@ describe('MemberViewersEmailRunner (LAB-3547)', () => {
   });
 
   describe('through the real ActivationEmailService (R2)', () => {
-    function realSend(activity: { lastSeenAt: Date | null; profileUpdatedAt: Date | null }) {
+    function realSend(
+      activity: { lastSeenAt: Date | null; profileUpdatedAt: Date | null },
+      notificationSetting: { activationEmailsEnabled: boolean } | null = null
+    ) {
       const prisma = {
         member: {
           findUnique: jest.fn(async () => ({
@@ -294,7 +404,7 @@ describe('MemberViewersEmailRunner (LAB-3547)', () => {
             hasInactiveEmail: false,
             deletedAt: null,
             activity,
-            notificationSetting: null,
+            notificationSetting,
           })),
         },
         teamActivity: { findUnique: jest.fn(async () => null) },
@@ -330,6 +440,21 @@ describe('MemberViewersEmailRunner (LAB-3547)', () => {
       const input = await m1Input();
       const seenYesterday = { lastSeenAt: new Date(NOW.getTime() - DAY), profileUpdatedAt: null };
       await expect(realSend(seenYesterday).send(input, NOW)).resolves.toEqual({ status: 'dry-run' });
+    });
+
+    it('still goes to a member active in LabOS right now (LAB-3565 R2)', async () => {
+      const input = await m1Input();
+      const seenNow = { lastSeenAt: NOW, profileUpdatedAt: null };
+      await expect(realSend(seenNow).send(input, NOW)).resolves.toEqual({ status: 'dry-run' });
+    });
+
+    it('never goes to a member who opted out of activation emails (LAB-3565 R1)', async () => {
+      const input = await m1Input();
+      const seenNow = { lastSeenAt: NOW, profileUpdatedAt: null };
+      await expect(realSend(seenNow, { activationEmailsEnabled: false }).send(input, NOW)).resolves.toEqual({
+        status: 'skipped',
+        reason: 'opted-out',
+      });
     });
   });
 });

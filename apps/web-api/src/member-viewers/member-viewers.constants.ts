@@ -20,6 +20,12 @@ export const M1_MIN_VIEWERS = 3;
 export const M1_MIN_SIGNED_IN_VIEWERS = 1;
 export const M1_MAX_VISITORS_TOWARD_MIN = 2;
 
+/**
+ * M1 goes only to approved members (LAB-3565 R1): a `memberApproval` in one of these states. `PENDING` and members
+ * with no approval row get status `not-approved`; `REJECTED` keeps `rejected`.
+ */
+export const M1_APPROVED_STATES: readonly string[] = ['APPROVED', 'VERIFIED'];
+
 /** Every M1 link carries this, on top of the shared activation parameters. */
 export const M1_UTM_CAMPAIGN = 'utm_campaign=m1';
 

@@ -5,6 +5,7 @@ const ARGS = {
   viewerCount: 5,
   roleMixLabel: '2 founders · 2 engineers · 1 investor',
   missing: ['bio', 'skills', 'officeHours'] as Array<'bio' | 'skills' | 'officeHours'>,
+  agentAccess: true,
 };
 
 describe('M1 email (LAB-3547)', () => {
@@ -59,6 +60,25 @@ describe('M1 email (LAB-3547)', () => {
     expect(html).toContain(`href="${links.agent.replace(/&/g, '&amp;')}"`);
     expect(text).toContain(`See who viewed you: ${links.viewers}`);
     expect(text).toContain(`Keep your profile up to date with LabOS agent: ${links.agent}`);
+  });
+
+  it('opens the own profile, with the M1 UTM parameters, for a member without agent access (LAB-3565 R4)', () => {
+    const links = m1Links('alex-uid');
+    const utm = 'utm_source=activation_email&utm_medium=email&utm_campaign=m1';
+    expect(links.profile).toBe(`https://ui.example.com/members/alex-uid?${utm}`);
+    const { html, text } = m1Email({ ...ARGS, agentAccess: false });
+    expect(html).toContain(`href="${links.profile.replace(/&/g, '&amp;')}"`);
+    expect(html).toContain('>Keep your profile up to date<');
+    expect(text).toContain(`Keep your profile up to date: ${links.profile}`);
+    for (const body of [html, text]) {
+      expect(body).not.toContain('agent=profile');
+      expect(body).not.toContain('with LabOS agent');
+      // The rest of the email is the same, in the same order.
+      const parts = ['Hi Alex,', '5 viewers this month', 'See who viewed you', 'Keep your profile up to date'];
+      const at = parts.map((part) => body.indexOf(part));
+      expect(at.every((index) => index >= 0)).toBe(true);
+      expect([...at].sort((a, b) => a - b)).toEqual(at);
+    }
   });
 
   it('escapes the name and greets "there" without one', () => {

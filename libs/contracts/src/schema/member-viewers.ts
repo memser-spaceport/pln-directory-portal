@@ -49,13 +49,15 @@ export type MemberViewersEmailRunRequest = z.infer<typeof MemberViewersEmailRunR
 
 /**
  * Why a member is or is not a recipient: `unknown-member` (none or deleted), `rejected` (access level or approval),
- * `job-aspirant`, `too-few-viewers` (under 3), `page-off` (`MEMBER_VIEWERS_PAGE_ENABLED` is not `true`, so the
- * primary button would 404; a render still shows the email), `ran` (the send was tried; see `recipient`).
+ * `job-aspirant`, `not-approved` (approval `PENDING` or no approval row; LAB-3565), `too-few-viewers` (under 3),
+ * `page-off` (`MEMBER_VIEWERS_PAGE_ENABLED` is not `true`, so the primary button would 404; a render still shows the
+ * email), `ran` (the send was tried; see `recipient`).
  */
 export const MEMBER_VIEWERS_RUN_MEMBER_STATUSES = [
   'unknown-member',
   'rejected',
   'job-aspirant',
+  'not-approved',
   'too-few-viewers',
   'page-off',
   'ran',

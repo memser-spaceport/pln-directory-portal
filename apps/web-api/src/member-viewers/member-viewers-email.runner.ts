@@ -14,12 +14,13 @@ import {
 } from '../activation-emails/activation-email.service';
 import { hasActivationEmailTokenSecret } from '../activation-emails/activation-email-token.util';
 import { isActivationEmailDryRun } from '../activation-emails/activation-emails.constants';
+import { LabosAgentAccessService } from '../labos-agent/labos-agent-access.service';
 import { PrismaService } from '../shared/prisma.service';
 import { UID_CHUNK } from '../team-viewers/team-viewers.constants';
 import { parseTeamUidList } from '../team-viewers/team-viewers.logic';
 import { AwsService } from '../utils/aws/aws.service';
 import { m1Email } from './member-viewers-email';
-import { isMemberViewersPageEnabled } from './member-viewers.constants';
+import { isMemberViewersPageEnabled, M1_APPROVED_STATES } from './member-viewers.constants';
 import { meetsM1Minimum } from './member-viewers.logic';
 import { MemberViewersService, type MemberViewersSummary } from './member-viewers.service';
 
@@ -43,9 +44,10 @@ type Candidate = {
 };
 
 /**
- * M1 "Who viewed your profile" (LAB-3547): every member whose profile has `M1_MIN_VIEWERS` or more distinct viewers
- * in the window (`MEMBER_VIEWERS_WINDOW_DAYS`) gets one email per run, except deleted, rejected (access level or
- * approval) and Job Aspirant members. Sends go through `ActivationEmailService.send` (LAB-3506): the 90-day cap
+ * M1 "Who viewed your profile" (LAB-3547): every approved member (approval `APPROVED` or `VERIFIED`, LAB-3565) whose
+ * profile has `M1_MIN_VIEWERS` or more distinct viewers in the window (`MEMBER_VIEWERS_WINDOW_DAYS`) gets one email per
+ * run, except deleted, rejected (access level or approval) and Job Aspirant members. The secondary link opens the
+ * LabOS agent only for a member with agent access, else the own profile (LAB-3565 R3, R4). Sends go through `ActivationEmailService.send` (LAB-3506): the 90-day cap
  * across all activation emails and the opt-out; `profilePrompt` adds the 90-day pause after the member's own profile
  * update; `notSeenSince: null`, so members who came back still get it (R2).
  */
@@ -57,7 +59,8 @@ export class MemberViewersEmailRunner {
     private readonly prisma: PrismaService,
     private readonly memberViewers: MemberViewersService,
     private readonly activationEmails: ActivationEmailService,
-    private readonly awsService: AwsService
+    private readonly awsService: AwsService,
+    private readonly agentAccess: LabosAgentAccessService
   ) {}
 
   async run(options: M1RunOptions = {}, now = new Date()): Promise<MemberViewersEmailRunResponse> {
@@ -112,7 +115,7 @@ export class MemberViewersEmailRunner {
         roleMixLabel: summary.roleMixLabel,
         missing: summary.missing,
       });
-      const input = this.input(summary);
+      const input = this.input(summary, await this.hasAgentAccess(member.uid));
       if (options.renderOnly) {
         const rendered = renderActivationEmail(input, await this.renderStopUrl(member.uid, now));
         entry.email = {
@@ -142,7 +145,10 @@ export class MemberViewersEmailRunner {
     return { mode: this.mode(), members: report };
   }
 
-  /** Why a member is or is not a recipient, in this order: unknown, rejected, Job Aspirant, too few viewers, page off. */
+  /**
+   * Why a member is or is not a recipient, in this order: unknown, rejected, Job Aspirant, not approved, too few
+   * viewers, page off.
+   */
   private status(
     member: Candidate | undefined,
     enoughViewers: boolean,
@@ -151,6 +157,8 @@ export class MemberViewersEmailRunner {
     if (!member || member.deletedAt) return 'unknown-member';
     if (member.accessLevel === 'Rejected' || member.memberApproval?.state === 'REJECTED') return 'rejected';
     if (member.policyAssignmentsV2.length) return 'job-aspirant';
+    // PENDING, or no approval row at all (LAB-3565 R1).
+    if (!member.memberApproval || !M1_APPROVED_STATES.includes(member.memberApproval.state)) return 'not-approved';
     if (!enoughViewers) return 'too-few-viewers';
     if (!pageEnabled) return 'page-off';
     return 'ran';
@@ -169,13 +177,32 @@ export class MemberViewersEmailRunner {
     return result.status === 'skipped' ? { status: 'skipped', reason: result.reason } : { status: result.status };
   }
 
-  private input(summary: MemberViewersSummary): ActivationEmailInput {
+  /**
+   * The LabOS agent rule (`LabosAgentAccessService.isEnabled`, the `labos_agent.use` permission or the
+   * `labos_agent_pilot` policy on production). A failed check means no access: the email gets the profile link, and the
+   * send goes on (LAB-3565).
+   */
+  private async hasAgentAccess(memberUid: string): Promise<boolean> {
+    try {
+      return await this.agentAccess.isEnabled(memberUid);
+    } catch (error) {
+      this.logger.warn(
+        `M1 agent access check for member ${memberUid} failed, using the profile link: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
+      return false;
+    }
+  }
+
+  private input(summary: MemberViewersSummary, agentAccess: boolean): ActivationEmailInput {
     const email = m1Email({
       member: summary.member,
       viewerCount: summary.total,
       outsideNetworkCount: summary.outsideNetwork.count,
       roleMixLabel: summary.roleMixLabel,
       missing: summary.missing,
+      agentAccess,
     });
     return {
       memberUid: summary.member.uid,
