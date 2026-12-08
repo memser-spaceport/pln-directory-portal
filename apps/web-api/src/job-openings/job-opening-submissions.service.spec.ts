@@ -1,0 +1,366 @@
+import {
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+  UnauthorizedException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
+import { JobOpeningManagedBy, JobOpeningStatus, JobOpeningSubmissionStatus } from '@prisma/client';
+import { JobOpeningSubmissionsService } from './job-opening-submissions.service';
+
+const EMAIL = 'ada@example.com';
+
+const member = (overrides: Record<string, unknown> = {}) => ({
+  uid: 'member-1',
+  deletedAt: null,
+  memberApproval: { state: 'APPROVED' },
+  policyAssignmentsV2: [],
+  teamMemberRoles: [{ teamUid: 'team-1', teamLead: false, team: { name: 'Acme' } }],
+  ...overrides,
+});
+
+const submission = (overrides: Record<string, unknown> = {}) => ({
+  uid: 'sub-1',
+  teamUid: 'team-1',
+  authorMemberUid: 'member-1',
+  roleTitle: 'Engineer',
+  roleCategory: 'Engineering',
+  seniority: 'Senior (L4)',
+  workMode: 'remote',
+  location: ['Remote'],
+  descriptionHtml: '<p>Build it.</p>',
+  status: JobOpeningSubmissionStatus.OPEN,
+  jobOpeningUid: null,
+  updatedAt: new Date('2026-12-01T00:00:00.000Z'),
+  team: { uid: 'team-1', name: 'Acme' },
+  jobOpening: null,
+  ...overrides,
+});
+
+describe('JobOpeningSubmissionsService', () => {
+  const memberFindUnique = jest.fn();
+  const memberCount = jest.fn();
+  const teamFindUnique = jest.fn();
+  const submissionCreate = jest.fn();
+  const submissionFindMany = jest.fn();
+  const submissionFindUnique = jest.fn();
+  const submissionUpdate = jest.fn();
+  const jobFindUnique = jest.fn();
+  const jobFindMany = jest.fn();
+  const jobCreate = jest.fn();
+  const jobUpdate = jest.fn();
+  const transaction = jest.fn();
+
+  const prisma = {
+    member: { findUnique: memberFindUnique, count: memberCount },
+    team: { findUnique: teamFindUnique },
+    jobOpeningSubmission: {
+      create: submissionCreate,
+      findMany: submissionFindMany,
+      findUnique: submissionFindUnique,
+      update: submissionUpdate,
+    },
+    jobOpening: { findUnique: jobFindUnique, findMany: jobFindMany, create: jobCreate, update: jobUpdate },
+    $transaction: transaction,
+  };
+
+  const service = new JobOpeningSubmissionsService(prisma as never);
+
+  const fields = {
+    roleTitle: 'Engineer',
+    roleCategory: 'Engineering',
+    seniority: 'Senior (L4)' as const,
+    workMode: 'remote' as const,
+    location: ['Remote'],
+    descriptionHtml: '<p>Build it.</p>',
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    memberFindUnique.mockResolvedValue(member());
+    memberCount.mockResolvedValue(0);
+    teamFindUnique.mockResolvedValue({ uid: 'team-1', name: 'Acme' });
+    submissionCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) =>
+      submission({ ...data, uid: 'sub-1' })
+    );
+    submissionFindMany.mockResolvedValue([]);
+    submissionFindUnique.mockResolvedValue(null);
+    jobFindMany.mockResolvedValue([]);
+    transaction.mockImplementation(async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma));
+  });
+
+  it('refuses a signed-out caller', async () => {
+    await expect(service.create(undefined, { ...fields, teamUid: 'team-1' })).rejects.toBeInstanceOf(
+      UnauthorizedException
+    );
+  });
+
+  it('saves a role from an approved member who is not a lead', async () => {
+    const created = await service.create(EMAIL, { ...fields, teamUid: 'team-1' });
+
+    expect(created).toMatchObject({ uid: 'sub-1', status: 'IN_REVIEW', teamUid: 'team-1', canEdit: false });
+    expect(submissionCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ teamUid: 'team-1', authorMemberUid: 'member-1', status: 'OPEN' }),
+      })
+    );
+  });
+
+  it('lets an approved L0 member submit, and refuses VERIFIED and job aspirants', async () => {
+    await expect(service.create(EMAIL, { ...fields, teamUid: 'team-1' })).resolves.toMatchObject({ status: 'IN_REVIEW' });
+
+    memberFindUnique.mockResolvedValue(member({ memberApproval: { state: 'VERIFIED' } }));
+    await expect(service.create(EMAIL, { ...fields, teamUid: 'team-1' })).rejects.toBeInstanceOf(ForbiddenException);
+
+    memberFindUnique.mockResolvedValue(member({ policyAssignmentsV2: [{ uid: 'policy-1' }] }));
+    await expect(service.create(EMAIL, { ...fields, teamUid: 'team-1' })).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('refuses a member of another team and lets a Directory Admin submit for any team', async () => {
+    await expect(service.create(EMAIL, { ...fields, teamUid: 'team-2' })).rejects.toBeInstanceOf(ForbiddenException);
+
+    memberCount.mockResolvedValue(1);
+    teamFindUnique.mockResolvedValue({ uid: 'team-2', name: 'Other' });
+    submissionCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) =>
+      submission({ ...data, uid: 'sub-2', team: { uid: 'team-2', name: 'Other' } })
+    );
+    await expect(service.create(EMAIL, { ...fields, teamUid: 'team-2' })).resolves.toMatchObject({ teamUid: 'team-2' });
+  });
+
+  it('refuses an empty description', async () => {
+    await expect(
+      service.create(EMAIL, { ...fields, teamUid: 'team-1', descriptionHtml: '<p> </p>' })
+    ).rejects.toBeInstanceOf(UnprocessableEntityException);
+  });
+
+  it('returns 404 for an unknown team after the access check', async () => {
+    teamFindUnique.mockResolvedValue(null);
+    await expect(service.create(EMAIL, { ...fields, teamUid: 'team-1' })).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('lists the member teams and only that team submissions', async () => {
+    submissionFindMany.mockResolvedValue([submission()]);
+
+    await expect(service.listTeams(EMAIL)).resolves.toEqual({ teams: [{ uid: 'team-1', name: 'Acme' }] });
+    const listed = await service.list(EMAIL, 1, 20);
+
+    expect(submissionFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { teamUid: { in: ['team-1'] } } }));
+    expect(listed.items.map((item) => item.uid)).toEqual(['sub-1']);
+    expect(listed.total).toBe(1);
+  });
+
+  it('hides submission rows from a VERIFIED member and shows a hidden enriched role to a lead', async () => {
+    memberFindUnique.mockResolvedValue(
+      member({
+        memberApproval: { state: 'VERIFIED' },
+        teamMemberRoles: [{ teamUid: 'team-1', teamLead: true, team: { name: 'Acme' } }],
+      })
+    );
+    jobFindMany.mockResolvedValue([
+      {
+        uid: 'job-9',
+        teamUid: 'team-1',
+        status: JobOpeningStatus.CONFIRMED,
+        inactiveAt: new Date('2026-12-02T00:00:00.000Z'),
+        restoredAt: null,
+        managedBy: JobOpeningManagedBy.ENRICHMENT,
+        roleTitle: 'Crawled',
+        roleCategory: 'Engineering',
+        seniority: null,
+        workMode: 'remote',
+        location: [],
+        descriptionHtml: null,
+        updatedAt: new Date('2026-12-02T00:00:00.000Z'),
+        team: { uid: 'team-1', name: 'Acme' },
+      },
+    ]);
+
+    const listed = await service.list(EMAIL, 1, 20);
+
+    expect(submissionFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { jobOpeningUid: { in: ['job-9'] } } })
+    );
+    expect(listed.items).toEqual([
+      expect.objectContaining({ uid: 'job-9', status: 'INACTIVE', canEdit: false, canSetInactive: true, isManual: false }),
+    ]);
+  });
+
+  it('approves once into a manual job with no source link', async () => {
+    memberCount.mockResolvedValue(1);
+    submissionFindUnique.mockResolvedValue(submission());
+    jobCreate.mockResolvedValue({ uid: 'job-1' });
+    const approvedRow = submission({
+      status: JobOpeningSubmissionStatus.APPROVED,
+      jobOpeningUid: 'job-1',
+      jobOpening: {
+        uid: 'job-1',
+        status: JobOpeningStatus.CONFIRMED,
+        inactiveAt: null,
+        restoredAt: null,
+        managedBy: JobOpeningManagedBy.MANUAL,
+        roleTitle: 'Engineer',
+        roleCategory: 'Engineering',
+        seniority: 'Senior (L4)',
+        workMode: 'remote',
+        location: ['Remote'],
+        descriptionHtml: '<p>Build it.</p>',
+        updatedAt: new Date('2026-12-03T00:00:00.000Z'),
+      },
+    });
+    submissionUpdate.mockResolvedValue(approvedRow);
+
+    const approved = await service.patch(EMAIL, 'sub-1', { status: 'APPROVED' });
+
+    expect(jobCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          managedBy: JobOpeningManagedBy.MANUAL,
+          status: JobOpeningStatus.CONFIRMED,
+          sourceLink: null,
+          dedupKey: 'manual:sub-1',
+        }),
+      })
+    );
+    expect(approved).toMatchObject({ status: 'LIVE', jobOpeningUid: 'job-1', isManual: true });
+
+    submissionFindUnique.mockResolvedValue(approvedRow);
+    await service.patch(EMAIL, 'sub-1', { status: 'APPROVED' });
+    expect(jobCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects without creating a job, and a member cannot review', async () => {
+    await expect(service.patch(EMAIL, 'sub-1', { status: 'REJECTED' })).rejects.toBeInstanceOf(ForbiddenException);
+
+    memberCount.mockResolvedValue(1);
+    submissionFindUnique.mockResolvedValue(submission());
+    submissionUpdate.mockResolvedValue(submission({ status: JobOpeningSubmissionStatus.REJECTED }));
+
+    await expect(service.patch(EMAIL, 'sub-1', { status: 'REJECTED' })).resolves.toMatchObject({ status: 'REJECTED' });
+    expect(jobCreate).not.toHaveBeenCalled();
+  });
+
+  it('refuses a second decision that changes the outcome', async () => {
+    memberCount.mockResolvedValue(1);
+    submissionFindUnique.mockResolvedValue(submission({ status: JobOpeningSubmissionStatus.REJECTED }));
+
+    await expect(service.patch(EMAIL, 'sub-1', { status: 'APPROVED' })).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('lets a lead edit a live submission without changing its status', async () => {
+    memberFindUnique.mockResolvedValue(
+      member({ teamMemberRoles: [{ teamUid: 'team-1', teamLead: true, team: { name: 'Acme' } }] })
+    );
+    const liveJob = {
+      uid: 'job-1',
+      status: JobOpeningStatus.CONFIRMED,
+      inactiveAt: null,
+      restoredAt: null,
+      managedBy: JobOpeningManagedBy.MANUAL,
+      roleTitle: 'Engineer',
+      roleCategory: 'Engineering',
+      seniority: 'Senior (L4)',
+      workMode: 'remote',
+      location: ['Remote'],
+      descriptionHtml: '<p>Build it.</p>',
+      updatedAt: new Date('2026-12-03T00:00:00.000Z'),
+    };
+    submissionFindUnique.mockResolvedValue(
+      submission({ status: JobOpeningSubmissionStatus.APPROVED, jobOpeningUid: 'job-1', jobOpening: liveJob })
+    );
+    submissionUpdate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) =>
+      submission({
+        status: JobOpeningSubmissionStatus.APPROVED,
+        jobOpeningUid: 'job-1',
+        ...data,
+        jobOpening: { ...liveJob, ...data },
+      })
+    );
+
+    const edited = await service.patch(EMAIL, 'sub-1', { ...fields, roleTitle: 'Staff Engineer' });
+
+    expect(jobUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { uid: 'job-1' }, data: expect.objectContaining({ roleTitle: 'Staff Engineer' }) })
+    );
+    expect(submissionUpdate.mock.calls[0][0].data).not.toHaveProperty('status');
+    expect(edited.status).toBe('LIVE');
+  });
+
+  it('refuses an edit from a member who is not a lead', async () => {
+    submissionFindUnique.mockResolvedValue(submission());
+    await expect(service.patch(EMAIL, 'sub-1', fields)).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('hides an enriched role and brings a still-open role back onto the board', async () => {
+    memberFindUnique.mockResolvedValue(
+      member({ teamMemberRoles: [{ teamUid: 'team-1', teamLead: true, team: { name: 'Acme' } }] })
+    );
+    const hidden = {
+      uid: 'job-9',
+      teamUid: 'team-1',
+      status: JobOpeningStatus.CONFIRMED,
+      inactiveAt: new Date('2026-12-04T00:00:00.000Z'),
+      restoredAt: null,
+      managedBy: JobOpeningManagedBy.ENRICHMENT,
+      roleTitle: 'Crawled',
+      roleCategory: null,
+      seniority: null,
+      workMode: null,
+      location: [],
+      descriptionHtml: null,
+      updatedAt: new Date('2026-12-04T00:00:00.000Z'),
+      team: { uid: 'team-1', name: 'Acme' },
+    };
+    jobFindUnique.mockResolvedValue({ ...hidden, inactiveAt: null });
+    jobUpdate.mockResolvedValue(hidden);
+
+    await expect(service.setInactive(EMAIL, 'job-9', true)).resolves.toMatchObject({ status: 'INACTIVE' });
+
+    jobFindUnique.mockResolvedValue(hidden);
+    jobUpdate.mockResolvedValue({ ...hidden, inactiveAt: null });
+    await service.setInactive(EMAIL, 'job-9', false);
+
+    expect(jobUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ inactiveAt: null, restoredAt: null, publishedAt: expect.any(Date) }),
+      })
+    );
+  });
+
+  it('keeps a crawler-closed role off the board when it is brought back', async () => {
+    memberCount.mockResolvedValue(1);
+    const closed = {
+      uid: 'job-9',
+      teamUid: 'team-1',
+      status: JobOpeningStatus.STALE,
+      inactiveAt: new Date('2026-12-04T00:00:00.000Z'),
+      restoredAt: null,
+      managedBy: JobOpeningManagedBy.ENRICHMENT,
+      roleTitle: 'Crawled',
+      roleCategory: null,
+      seniority: null,
+      workMode: null,
+      location: [],
+      descriptionHtml: null,
+      updatedAt: new Date('2026-12-04T00:00:00.000Z'),
+      team: { uid: 'team-1', name: 'Acme' },
+    };
+    jobFindUnique.mockResolvedValue(closed);
+    jobUpdate.mockResolvedValue({ ...closed, inactiveAt: null, restoredAt: new Date('2026-12-05T00:00:00.000Z') });
+
+    await expect(service.setInactive(EMAIL, 'job-9', false)).resolves.toMatchObject({ status: 'CLOSED' });
+    expect(jobUpdate.mock.calls[0][0].data).not.toHaveProperty('publishedAt');
+    expect(jobUpdate.mock.calls[0][0].data.restoredAt).toEqual(expect.any(Date));
+  });
+
+  it('refuses to hide an integration role', async () => {
+    memberCount.mockResolvedValue(1);
+    jobFindUnique.mockResolvedValue({
+      uid: 'job-3',
+      teamUid: 'team-1',
+      managedBy: JobOpeningManagedBy.INTEGRATION,
+      team: { uid: 'team-1', name: 'Acme' },
+    });
+
+    await expect(service.setInactive(EMAIL, 'job-3', true)).rejects.toBeInstanceOf(ForbiddenException);
+  });
+});

@@ -1,0 +1,476 @@
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
+import {
+  JobOpeningManagedBy,
+  JobOpeningStatus,
+  JobOpeningSubmissionStatus,
+  Prisma,
+} from '@prisma/client';
+import {
+  CreateJobSubmission,
+  JobSubmissionListItem,
+  JobSubmissionViewStatus,
+  PatchJobSubmission,
+  ROLE_DESCRIPTION_MAX,
+} from 'libs/contracts/src/schema/job-opening-submission';
+import { JOB_ASPIRANT_POLICY_CODE } from '../access-control-v2/access-control-v2.constants';
+import { directoryAdminMemberWhere } from '../members/member-directory-admin-where';
+import { PrismaService } from '../shared/prisma.service';
+import { sanitizeJobDescriptionHtml } from './job-description-html.util';
+import { isVisibleStatus } from './job-opening-visibility';
+import { HIDDEN_JOB_OPENING_STATUSES } from './job-openings-query.service';
+
+const submissionInclude = {
+  team: { select: { uid: true, name: true } },
+  jobOpening: {
+    select: {
+      uid: true,
+      status: true,
+      inactiveAt: true,
+      restoredAt: true,
+      managedBy: true,
+      roleTitle: true,
+      roleCategory: true,
+      seniority: true,
+      workMode: true,
+      location: true,
+      descriptionHtml: true,
+      updatedAt: true,
+    },
+  },
+} as const;
+
+type SubmissionRow = Prisma.JobOpeningSubmissionGetPayload<{ include: typeof submissionInclude }>;
+
+const managedJobSelect = {
+  uid: true,
+  teamUid: true,
+  status: true,
+  inactiveAt: true,
+  restoredAt: true,
+  managedBy: true,
+  roleTitle: true,
+  roleCategory: true,
+  seniority: true,
+  workMode: true,
+  location: true,
+  descriptionHtml: true,
+  updatedAt: true,
+  team: { select: { uid: true, name: true } },
+} as const;
+
+type ManagedJob = Prisma.JobOpeningGetPayload<{ select: typeof managedJobSelect }>;
+
+type Membership = { teamUid: string; teamName: string; teamLead: boolean };
+
+type Actor = {
+  uid: string;
+  isAdmin: boolean;
+  isJobAspirant: boolean;
+  approved: boolean;
+  memberships: Membership[];
+};
+
+type Listed = { updatedAt: Date; item: JobSubmissionListItem };
+
+const plainText = (html: string): string =>
+  html
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .trim();
+
+const currentMembershipWhere = (now: Date): Prisma.TeamMemberRoleWhereInput => ({
+  OR: [{ endDate: null }, { endDate: { gte: now } }],
+});
+
+const leadsTeam = (actor: Actor, teamUid: string): boolean =>
+  actor.memberships.some((row) => row.teamUid === teamUid && row.teamLead);
+
+const canManageTeam = (actor: Actor, teamUid: string): boolean => actor.isAdmin || leadsTeam(actor, teamUid);
+
+@Injectable()
+export class JobOpeningSubmissionsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async listTeams(email: string | undefined) {
+    const actor = await this.requireActor(email);
+    return {
+      teams: actor.memberships.map((row) => ({ uid: row.teamUid, name: row.teamName })),
+    };
+  }
+
+  async list(email: string | undefined, page: number, limit: number) {
+    const actor = await this.requireActor(email);
+    const rows = [...(await this.submissionRows(actor)), ...(await this.managedJobRows(actor))];
+    rows.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime() || a.item.uid.localeCompare(b.item.uid));
+    const start = (page - 1) * limit;
+    return { page, limit, total: rows.length, items: rows.slice(start, start + limit).map((row) => row.item) };
+  }
+
+  async create(email: string | undefined, body: CreateJobSubmission): Promise<JobSubmissionListItem> {
+    const actor = await this.requireActor(email);
+    this.assertCanSubmit(actor, body.teamUid);
+    const team = await this.prisma.team.findUnique({
+      where: { uid: body.teamUid },
+      select: { uid: true, name: true },
+    });
+    if (!team) {
+      throw new NotFoundException('Team not found');
+    }
+    const descriptionHtml = this.descriptionOrThrow(body.descriptionHtml);
+    const created = await this.prisma.jobOpeningSubmission.create({
+      data: {
+        teamUid: team.uid,
+        authorMemberUid: actor.uid,
+        roleTitle: body.roleTitle,
+        roleCategory: body.roleCategory,
+        seniority: body.seniority,
+        workMode: body.workMode,
+        location: body.location,
+        descriptionHtml,
+        status: JobOpeningSubmissionStatus.OPEN,
+      },
+      include: submissionInclude,
+    });
+    return this.toSubmissionItem(created, actor);
+  }
+
+  async patch(email: string | undefined, uid: string, body: PatchJobSubmission): Promise<JobSubmissionListItem> {
+    if ('status' in body) {
+      return this.decide(email, uid, body.status);
+    }
+    return this.edit(email, uid, body);
+  }
+
+  async setInactive(email: string | undefined, uid: string, inactive: boolean): Promise<JobSubmissionListItem> {
+    const actor = await this.requireActor(email);
+    const job = await this.prisma.jobOpening.findUnique({ where: { uid }, select: managedJobSelect });
+    if (!job?.teamUid || !job.team) {
+      throw new NotFoundException('Job opening not found');
+    }
+    if (job.managedBy === JobOpeningManagedBy.INTEGRATION) {
+      throw new ForbiddenException('An integration role cannot be hidden');
+    }
+    if (!canManageTeam(actor, job.teamUid)) {
+      throw new ForbiddenException('Only a team lead or a Directory Admin can change this role');
+    }
+    const now = new Date();
+    const data: Prisma.JobOpeningUpdateInput = {};
+    if (inactive) {
+      if (!job.inactiveAt) data.inactiveAt = now;
+    } else if (job.inactiveAt) {
+      data.inactiveAt = null;
+      if (isVisibleStatus(job.status)) {
+        data.publishedAt = now;
+        data.restoredAt = null;
+      } else {
+        data.restoredAt = now;
+      }
+    }
+    const next =
+      Object.keys(data).length === 0
+        ? job
+        : await this.prisma.jobOpening.update({ where: { uid }, data, select: managedJobSelect });
+    const submission = await this.prisma.jobOpeningSubmission.findUnique({
+      where: { jobOpeningUid: uid },
+      include: submissionInclude,
+    });
+    if (submission) {
+      return this.toSubmissionItem({ ...submission, jobOpening: next }, actor);
+    }
+    return this.toManagedItem(next, actor);
+  }
+
+  private async decide(
+    email: string | undefined,
+    uid: string,
+    status: 'APPROVED' | 'REJECTED'
+  ): Promise<JobSubmissionListItem> {
+    const actor = await this.requireActor(email);
+    if (!actor.isAdmin) {
+      throw new ForbiddenException('Only a Directory Admin can review a role');
+    }
+    const existing = await this.prisma.jobOpeningSubmission.findUnique({ where: { uid }, include: submissionInclude });
+    if (!existing) {
+      throw new NotFoundException('Submission not found');
+    }
+    if (existing.status === status && (status === 'REJECTED' || existing.jobOpeningUid)) {
+      return this.toSubmissionItem(existing, actor);
+    }
+    if (existing.status !== JobOpeningSubmissionStatus.OPEN) {
+      throw new ConflictException('Submission is already reviewed');
+    }
+    let reviewed: SubmissionRow;
+    try {
+      reviewed = await this.prisma.$transaction(async (tx) => {
+        const now = new Date();
+        let jobOpeningUid = existing.jobOpeningUid;
+        if (status === 'APPROVED') {
+          const job = await tx.jobOpening.create({
+            data: {
+              managedBy: JobOpeningManagedBy.MANUAL,
+              status: JobOpeningStatus.CONFIRMED,
+              publishedAt: now,
+              sourceLink: null,
+              companyName: existing.team.name,
+              signalType: 'manual',
+              roleTitle: existing.roleTitle,
+              roleCategory: existing.roleCategory,
+              seniority: existing.seniority,
+              workMode: existing.workMode,
+              location: existing.location,
+              descriptionHtml: existing.descriptionHtml,
+              detectionDate: now,
+              postedDate: now,
+              sourceType: 'manual',
+              detectionMethod: 'form',
+              canonicalKey: `manual:${existing.uid}`,
+              dedupKey: `manual:${existing.uid}`,
+              teamUid: existing.teamUid,
+            },
+            select: { uid: true },
+          });
+          jobOpeningUid = job.uid;
+        }
+        return tx.jobOpeningSubmission.update({
+          where: { uid },
+          data: {
+            status,
+            jobOpeningUid,
+            reviewedByMemberUid: actor.uid,
+            reviewedAt: now,
+          },
+          include: submissionInclude,
+        });
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const again = await this.prisma.jobOpeningSubmission.findUnique({ where: { uid }, include: submissionInclude });
+        if (again?.jobOpeningUid) return this.toSubmissionItem(again, actor);
+      }
+      throw error;
+    }
+    return this.toSubmissionItem(reviewed, actor);
+  }
+
+  private async edit(
+    email: string | undefined,
+    uid: string,
+    body: Exclude<PatchJobSubmission, { status: 'APPROVED' | 'REJECTED' }>
+  ): Promise<JobSubmissionListItem> {
+    const actor = await this.requireActor(email);
+    const existing = await this.prisma.jobOpeningSubmission.findUnique({ where: { uid }, include: submissionInclude });
+    if (!existing) {
+      throw new NotFoundException('Submission not found');
+    }
+    if (!canManageTeam(actor, existing.teamUid)) {
+      throw new ForbiddenException('Only a team lead or a Directory Admin can edit this role');
+    }
+    const descriptionHtml = this.descriptionOrThrow(body.descriptionHtml);
+    const fields = {
+      roleTitle: body.roleTitle,
+      roleCategory: body.roleCategory,
+      seniority: body.seniority,
+      workMode: body.workMode,
+      location: body.location,
+      descriptionHtml,
+    };
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (existing.jobOpeningUid) {
+        await tx.jobOpening.update({ where: { uid: existing.jobOpeningUid }, data: fields });
+      }
+      return tx.jobOpeningSubmission.update({
+        where: { uid },
+        data: fields,
+        include: submissionInclude,
+      });
+    });
+    return this.toSubmissionItem(updated, actor);
+  }
+
+  private assertCanSubmit(actor: Actor, teamUid: string) {
+    if (actor.isAdmin) return;
+    if (!actor.approved) {
+      throw new ForbiddenException('Member is not approved');
+    }
+    if (actor.isJobAspirant) {
+      throw new ForbiddenException('Job aspirant cannot submit a role');
+    }
+    if (!actor.memberships.some((row) => row.teamUid === teamUid)) {
+      throw new ForbiddenException('Not a member of this team');
+    }
+  }
+
+  private descriptionOrThrow(html: string): string {
+    const clean = sanitizeJobDescriptionHtml(html);
+    const plain = plainText(clean ?? '');
+    if (!plain) {
+      throw new UnprocessableEntityException('Description is required');
+    }
+    if (plain.length > ROLE_DESCRIPTION_MAX) {
+      throw new UnprocessableEntityException('Description is too long');
+    }
+    return clean as string;
+  }
+
+  private async submissionRows(actor: Actor): Promise<Listed[]> {
+    if (!actor.isAdmin && !actor.approved) return [];
+    const teamUids = actor.memberships.map((row) => row.teamUid);
+    if (!actor.isAdmin && teamUids.length === 0) return [];
+    const submissions = await this.prisma.jobOpeningSubmission.findMany({
+      where: actor.isAdmin ? {} : { teamUid: { in: teamUids } },
+      include: submissionInclude,
+      orderBy: { updatedAt: 'desc' },
+    });
+    return submissions
+      .map((row) => ({ updatedAt: row.updatedAt, item: this.toSubmissionItem(row, actor) }))
+      .filter((row) => row.item.status !== 'CLOSED' || canManageTeam(actor, row.item.teamUid));
+  }
+
+  private async managedJobRows(actor: Actor): Promise<Listed[]> {
+    const leadTeamUids = actor.memberships.filter((row) => row.teamLead).map((row) => row.teamUid);
+    if (!actor.isAdmin && leadTeamUids.length === 0) return [];
+    const jobs = await this.prisma.jobOpening.findMany({
+      where: {
+        teamUid: actor.isAdmin ? { not: null } : { in: leadTeamUids },
+        AND: [
+          {
+            OR: [
+              { managedBy: null },
+              { managedBy: JobOpeningManagedBy.ENRICHMENT },
+              { managedBy: JobOpeningManagedBy.MANUAL },
+            ],
+          },
+          {
+            OR: [
+              { inactiveAt: { not: null } },
+              { restoredAt: { not: null }, status: { in: HIDDEN_JOB_OPENING_STATUSES } },
+            ],
+          },
+        ],
+      },
+      select: managedJobSelect,
+    });
+    const linked = new Set(
+      (
+        await this.prisma.jobOpeningSubmission.findMany({
+          where: { jobOpeningUid: { in: jobs.map((job) => job.uid) } },
+          select: { jobOpeningUid: true },
+        })
+      )
+        .map((row) => row.jobOpeningUid)
+        .filter((uid): uid is string => Boolean(uid))
+    );
+    return jobs
+      .filter((job) => job.team && !linked.has(job.uid))
+      .map((job) => ({ updatedAt: job.updatedAt, item: this.toManagedItem(job, actor) }));
+  }
+
+  private toSubmissionItem(row: SubmissionRow, actor: Actor): JobSubmissionListItem {
+    const job = row.jobOpening;
+    const status = this.submissionStatus(row);
+    const manage = canManageTeam(actor, row.teamUid);
+    return {
+      uid: row.uid,
+      submissionUid: row.uid,
+      jobOpeningUid: job?.uid ?? row.jobOpeningUid,
+      teamUid: row.teamUid,
+      teamName: row.team.name,
+      title: job?.roleTitle ?? row.roleTitle,
+      status,
+      roleCategory: job?.roleCategory ?? row.roleCategory,
+      seniority: job?.seniority ?? row.seniority,
+      workMode: job?.workMode ?? row.workMode,
+      location: job?.location ?? row.location,
+      descriptionHtml: job?.descriptionHtml ?? row.descriptionHtml,
+      isManual: true,
+      canEdit: manage,
+      canDecide: actor.isAdmin && status === 'IN_REVIEW',
+      canSetInactive: manage && (status === 'LIVE' || status === 'INACTIVE'),
+    };
+  }
+
+  private toManagedItem(job: ManagedJob, actor: Actor): JobSubmissionListItem {
+    const status: JobSubmissionViewStatus = isVisibleStatus(job.status)
+      ? job.inactiveAt
+        ? 'INACTIVE'
+        : 'LIVE'
+      : 'CLOSED';
+    const manage = Boolean(job.teamUid && canManageTeam(actor, job.teamUid));
+    return {
+      uid: job.uid,
+      submissionUid: null,
+      jobOpeningUid: job.uid,
+      teamUid: job.teamUid as string,
+      teamName: job.team?.name ?? '',
+      title: job.roleTitle,
+      status,
+      roleCategory: job.roleCategory,
+      seniority: job.seniority,
+      workMode: job.workMode,
+      location: job.location,
+      descriptionHtml: job.descriptionHtml,
+      isManual: job.managedBy === JobOpeningManagedBy.MANUAL,
+      canEdit: false,
+      canDecide: false,
+      canSetInactive: manage && (status === 'LIVE' || status === 'INACTIVE'),
+    };
+  }
+
+  private submissionStatus(row: SubmissionRow): JobSubmissionViewStatus {
+    if (row.status === JobOpeningSubmissionStatus.OPEN) return 'IN_REVIEW';
+    if (row.status === JobOpeningSubmissionStatus.REJECTED) return 'REJECTED';
+    const job = row.jobOpening;
+    if (!job) return 'IN_REVIEW';
+    if (!isVisibleStatus(job.status)) return 'CLOSED';
+    if (job.inactiveAt) return 'INACTIVE';
+    return 'LIVE';
+  }
+
+  private async requireActor(email: string | undefined): Promise<Actor> {
+    if (!email) {
+      throw new UnauthorizedException();
+    }
+    const now = new Date();
+    const member = await this.prisma.member.findUnique({
+      where: { email },
+      select: {
+        uid: true,
+        deletedAt: true,
+        memberApproval: { select: { state: true } },
+        policyAssignmentsV2: {
+          where: { policy: { code: JOB_ASPIRANT_POLICY_CODE } },
+          select: { uid: true },
+          take: 1,
+        },
+        teamMemberRoles: {
+          where: currentMembershipWhere(now),
+          select: { teamUid: true, teamLead: true, team: { select: { name: true } } },
+        },
+      },
+    });
+    if (!member || member.deletedAt) {
+      throw new UnauthorizedException();
+    }
+    const adminCount = await this.prisma.member.count({
+      where: { uid: member.uid, ...directoryAdminMemberWhere() },
+    });
+    return {
+      uid: member.uid,
+      isAdmin: adminCount > 0,
+      isJobAspirant: member.policyAssignmentsV2.length > 0,
+      approved: member.memberApproval?.state === 'APPROVED',
+      memberships: member.teamMemberRoles.map((row) => ({
+        teamUid: row.teamUid,
+        teamName: row.team.name,
+        teamLead: row.teamLead,
+      })),
+    };
+  }
+}

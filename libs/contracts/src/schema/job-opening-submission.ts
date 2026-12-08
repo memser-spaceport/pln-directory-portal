@@ -1,0 +1,96 @@
+import { z } from 'zod';
+import { WorkModeSchema } from './publishable-job';
+
+export const ROLE_TITLE_MAX = 100;
+export const ROLE_DESCRIPTION_MAX = 4000;
+
+/** The board's seniority vocabulary. A free-text value would miss the filter rail. */
+export const ROLE_SENIORITY_VALUES = [
+  'Junior (L1-L2)',
+  'Mid (L3)',
+  'Senior (L4)',
+  'Lead (L5)',
+  'Principal+ (L6-L7)',
+] as const;
+
+const wholeQuery = (fallback: number, max: number) =>
+  z
+    .preprocess(
+      (value) => (value === undefined || value === '' ? undefined : Number(value)),
+      z.number().int().min(1).max(max)
+    )
+    .optional()
+    .default(fallback);
+
+export const JobSubmissionFieldsSchema = z.object({
+  roleTitle: z.string().trim().min(1).max(ROLE_TITLE_MAX),
+  roleCategory: z.string().trim().min(1).max(100),
+  seniority: z.enum(ROLE_SENIORITY_VALUES),
+  workMode: WorkModeSchema,
+  location: z.array(z.string().trim().min(1).max(200)).min(1).max(20),
+  descriptionHtml: z.string().trim().min(1),
+});
+
+export const CreateJobSubmissionSchema = JobSubmissionFieldsSchema.extend({
+  teamUid: z.string().trim().min(1),
+});
+export type CreateJobSubmission = z.infer<typeof CreateJobSubmissionSchema>;
+
+export const DecideJobSubmissionSchema = z
+  .object({
+    status: z.enum(['APPROVED', 'REJECTED']),
+  })
+  .strict();
+
+export const PatchJobSubmissionSchema = z.union([DecideJobSubmissionSchema, JobSubmissionFieldsSchema.strict()]);
+export type PatchJobSubmission = z.infer<typeof PatchJobSubmissionSchema>;
+
+export const SetJobInactiveSchema = z.object({
+  inactive: z.boolean(),
+});
+export type SetJobInactive = z.infer<typeof SetJobInactiveSchema>;
+
+export const JobSubmissionListQuerySchema = z.object({
+  page: wholeQuery(1, 10_000),
+  limit: wholeQuery(20, 100),
+});
+
+export const JOB_SUBMISSION_VIEW_STATUSES = ['IN_REVIEW', 'LIVE', 'REJECTED', 'INACTIVE', 'CLOSED'] as const;
+export const JobSubmissionViewStatusSchema = z.enum(JOB_SUBMISSION_VIEW_STATUSES);
+export type JobSubmissionViewStatus = z.infer<typeof JobSubmissionViewStatusSchema>;
+
+export const JobSubmissionTeamSchema = z.object({
+  uid: z.string(),
+  name: z.string(),
+});
+
+export const JobSubmissionTeamsResponseSchema = z.object({
+  teams: z.array(JobSubmissionTeamSchema),
+});
+
+export const JobSubmissionListItemSchema = z.object({
+  uid: z.string(),
+  submissionUid: z.string().nullable(),
+  jobOpeningUid: z.string().nullable(),
+  teamUid: z.string(),
+  teamName: z.string(),
+  title: z.string(),
+  status: JobSubmissionViewStatusSchema,
+  roleCategory: z.string().nullable(),
+  seniority: z.string().nullable(),
+  workMode: z.string().nullable(),
+  location: z.array(z.string()),
+  descriptionHtml: z.string().nullable(),
+  isManual: z.boolean(),
+  canEdit: z.boolean(),
+  canDecide: z.boolean(),
+  canSetInactive: z.boolean(),
+});
+export type JobSubmissionListItem = z.infer<typeof JobSubmissionListItemSchema>;
+
+export const JobSubmissionListResponseSchema = z.object({
+  page: z.number().int(),
+  limit: z.number().int(),
+  total: z.number().int(),
+  items: z.array(JobSubmissionListItemSchema),
+});

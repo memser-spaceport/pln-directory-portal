@@ -1,4 +1,5 @@
 import { Module, forwardRef } from '@nestjs/common';
+import { JobOpeningSubmissionsService } from './job-opening-submissions.service';
 import { JobOpeningsController } from './job-openings.controller';
 import { JobOpeningsQueryService } from './job-openings-query.service';
 import { JobOpeningsForYouService } from './job-openings-for-you.service';
@@ -38,6 +39,7 @@ import { MemberSignUpNotificationsModule } from '../member-sign-up-notifications
     JobOpeningsSignUpService,
     JobOpeningsInterestService,
     JobOpeningsSavedService,
+    JobOpeningSubmissionsService,
   ],
   exports: [
     JobOpeningsQueryService,
