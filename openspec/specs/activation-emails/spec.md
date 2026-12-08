@@ -16,6 +16,28 @@ Every activation email (LAB-3399: F1, J3 and any later one) SHALL be sent throug
 - **WHEN** an activation email is sent for an eligible member
 - **THEN** the email is logged, SES is not called and no send is recorded
 
+### Requirement: F1 and M1 copy LabOS
+
+A real send of F1 (`team-viewers`) or M1 (`member-viewers`) SHALL BCC `LABOS_EMAIL` when that variable is set and, after trim, it is not the recipient address. J3 SHALL have no BCC. When `LABOS_EMAIL` is empty or unset, F1 and M1 SHALL have no BCC.
+
+#### Scenario: M1 copies LabOS
+
+- **GIVEN** `LABOS_EMAIL` is `labos@example.com`
+- **WHEN** M1 is sent to a member whose email is not that address
+- **THEN** the email BCCs `labos@example.com`
+
+#### Scenario: The recipient is LabOS
+
+- **GIVEN** `LABOS_EMAIL` is the recipient's email
+- **WHEN** F1 or M1 is sent to that member
+- **THEN** the email has no BCC
+
+#### Scenario: J3
+
+- **GIVEN** `LABOS_EMAIL` is set
+- **WHEN** J3 is sent
+- **THEN** the email has no BCC
+
 ### Requirement: 90-day pause after a profile update
 
 For a profile-prompt email (`profilePrompt: true`, today J3 and M1), a member whose `profileUpdatedAt` is within 90 days SHALL be skipped with reason `profile-updated`. For a profile-prompt email about a team (`teamUid` given), the team's `profileUpdatedAt` within 90 days SHALL also skip it. F1 is not a profile-prompt email (LAB-3534): a recent update of the lead's profile or of the team profile SHALL NOT skip it. `MemberActivity.profileUpdatedAt` SHALL be set when the signed-in member edits their own profile through the app: `PUT v1/member/:uid`, `PATCH v1/members/:uid`, `PATCH members/:uid/self-role`, `DELETE members/:uid/image`, `PUT members/:uid/investor-profile`, the `v1/member-experiences` create, update and delete routes, and `POST members/:uid/cv-imports/apply`. `TeamActivity.profileUpdatedAt` SHALL be set when a signed-in member of the team (any team role) edits the team through the app: `PUT v1/teams/:uid`, `PATCH v1/teams/:uid/profile-update`, the team asks route, a deal submission for the team, and an IRL guest add or edit that carries the team. Background jobs, the back office, MCP tools, an admin editing another member's profile and a directory admin editing a team they are not a member of SHALL NOT set them.

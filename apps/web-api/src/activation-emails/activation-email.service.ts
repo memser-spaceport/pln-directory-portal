@@ -24,9 +24,9 @@ import {
   type ActivationEmailKind,
 } from './activation-emails.constants';
 
-/** A copy of an F1 send, when `LABOS_EMAIL` is set and it is not the recipient. Other kinds are not copied. */
+/** A copy of an F1 or M1 send, when `LABOS_EMAIL` is set and it is not the recipient. J3 is not copied. */
 function labosBcc(to: string, kind: ActivationEmailKind): string[] {
-  if (kind !== 'team-viewers') return [];
+  if (kind !== 'team-viewers' && kind !== 'member-viewers') return [];
   const email = process.env.LABOS_EMAIL?.trim();
   if (!email || email.toLowerCase() === to.toLowerCase()) return [];
   return [email];
