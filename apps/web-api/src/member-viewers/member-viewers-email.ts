@@ -20,6 +20,11 @@ export type M1EmailArgs = {
   outsideNetworkCount?: number;
   roleMixLabel: string;
   missing: MemberProfileMissingField[];
+  /**
+   * The member has LabOS agent access (`LabosAgentAccessService.isEnabled`). True: the secondary link opens the agent
+   * on the own profile. False: it opens the own profile without the agent (LAB-3565 R3, R4).
+   */
+  agentAccess: boolean;
 };
 
 export type M1EmailContent = { subject: string; preheader: string; html: string; text: string };
@@ -33,7 +38,8 @@ const MISSING_LABELS: Record<MemberProfileMissingField, string> = {
 const M1_UTM = `${ACTIVATION_EMAIL_UTM}&${M1_UTM_CAMPAIGN}`;
 
 /**
- * The M1 links, with the M1 UTM parameters. `agent` opens the member's own profile with `?agent=profile`: the FE
+ * The M1 links, with the M1 UTM parameters. `profile` opens the member's own profile (the link for a member without
+ * agent access, LAB-3565 R4). `agent` opens the member's own profile with `?agent=profile`: the FE
  * opens the LabOS agent with the `{ page: 'profile' }` context there (R8). That parameter is the lead's assumption for
  * the ticket's open question 4 (no link opened the agent before); the FE PR adds it.
  */
@@ -41,17 +47,23 @@ export function m1Links(memberUid: string) {
   const profile = `${webUiBase()}/members/${encodeURIComponent(memberUid)}`;
   return {
     viewers: `${profile}/viewers?${M1_UTM}`,
+    profile: `${profile}?${M1_UTM}`,
     agent: `${profile}?agent=profile&${M1_UTM}`,
   };
 }
 
 const VIEWERS_TEXT = 'See who viewed you';
 const AGENT_TEXT = 'Keep your profile up to date with LabOS agent';
+const PROFILE_TEXT = 'Keep your profile up to date';
 const MISSING_TITLE = 'Missing from your profile';
 
 export function m1Email(args: M1EmailArgs): M1EmailContent {
   const name = firstName(args.member.name) || 'there';
   const links = m1Links(args.member.uid);
+  // One secondary link: the agent for a member with agent access (R3), else the own profile (R4).
+  const secondary = args.agentAccess
+    ? { href: links.agent, text: AGENT_TEXT }
+    : { href: links.profile, text: PROFILE_TEXT };
   const missing = args.missing.map((field) => MISSING_LABELS[field]).join(' · ');
   const viewersTitle = `${args.viewerCount} viewers this month`;
   const outside = args.outsideNetworkCount ?? 0;
@@ -83,7 +95,7 @@ export function m1Email(args: M1EmailArgs): M1EmailContent {
     spacer(24),
     button(links.viewers, VIEWERS_TEXT, { fullOnPhone: true }),
     spacer(12),
-    secondaryLink(links.agent, AGENT_TEXT),
+    secondaryLink(secondary.href, secondary.text),
   ];
   const html = row(blocks.join('\n'), { padding: '16px 60px 32px 60px', align: 'center', phonePadding: 'wide' });
 
@@ -97,7 +109,7 @@ export function m1Email(args: M1EmailArgs): M1EmailContent {
     ...(missing ? ['', MISSING_TITLE, missing] : []),
     '',
     `${VIEWERS_TEXT}: ${links.viewers}`,
-    `${AGENT_TEXT}: ${links.agent}`,
+    `${secondary.text}: ${secondary.href}`,
   ].join('\n');
 
   return { subject, preheader, html, text };

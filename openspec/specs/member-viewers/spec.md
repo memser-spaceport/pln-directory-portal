@@ -61,7 +61,7 @@ Each viewer SHALL get one role category, and the role mix and its label SHALL be
 
 ### Requirement: MV-4. Who gets M1
 
-M1 SHALL go, through `ActivationEmailService.send` with kind `member-viewers`, `profilePrompt: true`, no team and `notSeenSince: null`, to a member who is not deleted, not `Rejected` (access level) or `REJECTED` (approval), does not have the `job_aspirant` policy, and has at least 3 viewers (`M1_MIN_VIEWERS`) of whom at least 1 is signed in (`M1_MIN_SIGNED_IN_VIEWERS`); visitors who were not signed in count toward the 3 only up to 2 (`M1_MAX_VISITORS_TOWARD_MIN`), because a new cookie id is a new visitor and is cheap to fake (LAB-3555). The email, the page and the report still show the true counts. A member with only visitors, or 1 member and 1 visitor, SHALL get status `too-few-viewers`. The shared send rules apply: the 90-day cap across all activation emails, the opt-out, and the 90-day pause after the member's own profile update; a member who came back to LabOS SHALL still get it. While `MEMBER_VIEWERS_PAGE_ENABLED` is not `true` M1 SHALL send nothing (status `page-off`), because its primary button opens the viewers page. A member SHALL get at most one M1 per run.
+M1 SHALL go, through `ActivationEmailService.send` with kind `member-viewers`, `profilePrompt: true`, no team and `notSeenSince: null`, to an approved member (LAB-3565): a member who is not deleted, not `Rejected` (access level) or `REJECTED` (approval), does not have the `job_aspirant` policy, has a `memberApproval` in state `APPROVED` or `VERIFIED` (`M1_APPROVED_STATES`; a `PENDING` member or a member with no approval row SHALL get status `not-approved`), and has at least 3 viewers (`M1_MIN_VIEWERS`) of whom at least 1 is signed in (`M1_MIN_SIGNED_IN_VIEWERS`); visitors who were not signed in count toward the 3 only up to 2 (`M1_MAX_VISITORS_TOWARD_MIN`), because a new cookie id is a new visitor and is cheap to fake (LAB-3555). The email, the page and the report still show the true counts. A member with only visitors, or 1 member and 1 visitor, SHALL get status `too-few-viewers`. The shared send rules apply: the 90-day cap across all activation emails, the opt-out, and the 90-day pause after the member's own profile update; recent LabOS activity SHALL NOT exclude a member (a member who came back to LabOS, even today, SHALL still get it). While `MEMBER_VIEWERS_PAGE_ENABLED` is not `true` M1 SHALL send nothing (status `page-off`), because its primary button opens the viewers page. A member SHALL get at most one M1 per run.
 
 #### Scenario: Three viewers
 
@@ -81,6 +81,30 @@ M1 SHALL go, through `ActivationEmailService.send` with kind `member-viewers`, `
 - **WHEN** M1 runs
 - **THEN** no email is sent (`job-aspirant`)
 
+#### Scenario: Pending or no approval
+
+- **GIVEN** a member whose profile has 5 viewers and whose approval is `PENDING`, or who has no approval row
+- **WHEN** M1 runs
+- **THEN** no email is sent (`not-approved`)
+
+#### Scenario: Verified member
+
+- **GIVEN** a member whose approval is `VERIFIED` and whose profile has 5 viewers
+- **WHEN** M1 runs
+- **THEN** the member gets M1
+
+#### Scenario: Active in LabOS today
+
+- **GIVEN** an approved member with 5 viewers who was last seen in LabOS today
+- **WHEN** M1 runs
+- **THEN** the member gets M1
+
+#### Scenario: Opted out
+
+- **GIVEN** an approved member with 5 viewers who turned activation emails off
+- **WHEN** M1 runs
+- **THEN** the member is skipped with reason `opted-out`
+
 #### Scenario: Recent profile update
 
 - **GIVEN** Alex updated their own profile 20 days ago
@@ -89,7 +113,19 @@ M1 SHALL go, through `ActivationEmailService.send` with kind `member-viewers`, `
 
 ### Requirement: MV-5. The M1 email
 
-M1 SHALL have the subject "{N} people viewed your profile this month" and the preview text "See who they are, and finish your profile.", where N is the number of viewers, signed-in or not. The body SHALL be, top to bottom: "Hi {first name},"; "{N} members viewed your profile this month. Keep it up to date so they can see what you work on."; a card "{N} viewers this month" with the role mix label (N counts visitors who were not signed in); when some viewers were not signed in the sentence names both ("{M} members and {V} visitors outside the network viewed your profile this month.", singular "1 member" and "1 visitor", the members part left out when M is 0); a card "Missing from your profile" with the labels of the empty fields joined by " · " (Bio, Skills, Office hours), left out when no field is empty; the primary button "See who viewed you" to `/members/<uid>/viewers`; the link "Keep your profile up to date with LabOS agent" to `/members/<uid>?agent=profile`; then the shared sign-off and footer. Every link SHALL carry the activation UTM parameters and `utm_campaign=m1`. The email SHALL name no viewer.
+M1 SHALL have the subject "{N} people viewed your profile this month" and the preview text "See who they are, and finish your profile.", where N is the number of viewers, signed-in or not. The body SHALL be, top to bottom: "Hi {first name},"; "{N} members viewed your profile this month. Keep it up to date so they can see what you work on."; a card "{N} viewers this month" with the role mix label (N counts visitors who were not signed in); when some viewers were not signed in the sentence names both ("{M} members and {V} visitors outside the network viewed your profile this month.", singular "1 member" and "1 visitor", the members part left out when M is 0); a card "Missing from your profile" with the labels of the empty fields joined by " · " (Bio, Skills, Office hours), left out when no field is empty; the primary button "See who viewed you" to `/members/<uid>/viewers`; one secondary link, chosen per recipient (LAB-3565): for a member with LabOS agent access (`LabosAgentAccessService.isEnabled`: on production the `labos_agent.use` permission, direct or through the `labos_agent_pilot` policy; every live member outside production) the link "Keep your profile up to date with LabOS agent" to `/members/<uid>?agent=profile`, else the link "Keep your profile up to date" to the member's own profile `/members/<uid>`; then the shared sign-off and footer. When the access check fails, the member SHALL get the profile link and the send SHALL go on. A rendered email (`renderOnly`) SHALL use the same rule. Every link SHALL carry the activation UTM parameters and `utm_campaign=m1`. The email SHALL name no viewer.
+
+#### Scenario: Member with agent access
+
+- **GIVEN** Alex has LabOS agent access
+- **WHEN** M1 is built for Alex
+- **THEN** its secondary link is "Keep your profile up to date with LabOS agent" to `/members/<Alex's uid>?agent=profile`
+
+#### Scenario: Member without agent access
+
+- **GIVEN** Alex has no LabOS agent access, or the access check fails
+- **WHEN** M1 is built for Alex
+- **THEN** its secondary link is "Keep your profile up to date" to `/members/<Alex's uid>`, with the M1 UTM parameters, and the email has no agent link
 
 #### Scenario: Nothing missing
 
@@ -99,7 +135,7 @@ M1 SHALL have the subject "{N} people viewed your profile this month" and the pr
 
 ### Requirement: MV-6. The M1 cron and service route
 
-M1 SHALL run from a cron (`ACTIVATION_M1_CRON`, default Wednesday 09:00 UTC) only when `ACTIVATION_M1_ENABLED` is `true`, for every member, or only the members in `ACTIVATION_M1_MEMBER_UIDS` (comma list) when it is set. `POST v1/service/activation-emails/member-viewers/run` (service auth) SHALL run M1 for 1 to 20 given members, ignoring `ACTIVATION_M1_ENABLED` and `ACTIVATION_M1_MEMBER_UIDS` and keeping every M1 check and send rule. It SHALL report each member's status (`unknown-member`, `rejected`, `job-aspirant`, `too-few-viewers`, `page-off` or `ran`), viewer count (with `outsideNetworkCount`, the part of it that was not signed in), investor count, role mix, missing fields and recipient result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each known member, whatever the status, with a real stop token for that member. A bad body SHALL get 400. `ACTIVATION_EMAIL_DRY_RUN` and `IS_EMAIL_ENABLED` still apply.
+M1 SHALL run from a cron (`ACTIVATION_M1_CRON`, default Wednesday 09:00 UTC) only when `ACTIVATION_M1_ENABLED` is `true`, for every member, or only the members in `ACTIVATION_M1_MEMBER_UIDS` (comma list) when it is set. `POST v1/service/activation-emails/member-viewers/run` (service auth) SHALL run M1 for 1 to 20 given members, ignoring `ACTIVATION_M1_ENABLED` and `ACTIVATION_M1_MEMBER_UIDS` and keeping every M1 check and send rule. It SHALL report each member's status (`unknown-member`, `rejected`, `job-aspirant`, `not-approved`, `too-few-viewers`, `page-off` or `ran`, checked in that order), viewer count (with `outsideNetworkCount`, the part of it that was not signed in), investor count, role mix, missing fields and recipient result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each known member, whatever the status, with a real stop token for that member. A bad body SHALL get 400. `ACTIVATION_EMAIL_DRY_RUN` and `IS_EMAIL_ENABLED` still apply.
 
 #### Scenario: Cron off by default
 
