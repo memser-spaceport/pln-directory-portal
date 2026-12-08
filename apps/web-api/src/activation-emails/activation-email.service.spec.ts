@@ -18,6 +18,26 @@ type FakeMember = {
   notificationSetting: { activationEmailsEnabled: boolean } | null;
 };
 type FakeSend = { uid: string; memberUid: string; kind: string; teamUid: string | null; sentAt: Date };
+type SendWhere = {
+  memberUid?: string;
+  kind?: string;
+  teamUid?: string | null;
+  sentAt?: { gt?: Date; gte?: Date };
+  OR?: SendWhere[];
+};
+
+/** The `ActivationEmailSendWhereInput` subset the cap uses; any other key throws, so the fake never ignores a filter. */
+function sendMatches(send: FakeSend, where: SendWhere): boolean {
+  const unknown = Object.keys(where).filter((key) => !['memberUid', 'kind', 'teamUid', 'sentAt', 'OR'].includes(key));
+  if (unknown.length) throw new Error(`fake activationEmailSend.findFirst: unsupported where ${unknown.join(', ')}`);
+  if (where.memberUid !== undefined && send.memberUid !== where.memberUid) return false;
+  if (where.kind !== undefined && send.kind !== where.kind) return false;
+  if (where.teamUid !== undefined && send.teamUid !== where.teamUid) return false;
+  if (where.sentAt?.gt && !(send.sentAt.getTime() > where.sentAt.gt.getTime())) return false;
+  if (where.sentAt?.gte && !(send.sentAt.getTime() >= where.sentAt.gte.getTime())) return false;
+  if (where.OR && !where.OR.some((branch) => sendMatches(send, branch))) return false;
+  return true;
+}
 
 /**
  * In-memory Prisma: enough of member (with its `activity` relation), teamActivity and activationEmailSend for the send, and `$transaction` with a real
@@ -32,17 +52,9 @@ function fakePrisma() {
   const tick = () => new Promise((resolve) => setImmediate(resolve));
 
   const activationEmailSend = {
-    findFirst: jest.fn(async ({ where }) => {
+    findFirst: jest.fn(async ({ where }: { where: SendWhere }) => {
       await tick();
-      return (
-        sends.find(
-          (send) =>
-            send.memberUid === where.memberUid &&
-            send.sentAt > where.sentAt.gt &&
-            (where.kind === undefined || send.kind === where.kind) &&
-            (where.teamUid === undefined || send.teamUid === where.teamUid)
-        ) ?? null
-      );
+      return sends.find((send) => sendMatches(send, where)) ?? null;
     }),
     create: jest.fn(async ({ data }) => {
       await tick();
@@ -168,7 +180,7 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       delete process.env.ACTIVATION_EMAIL_DRY_RUN;
       const { service, sends, addMember } = setup();
       addMember('m1');
-      sends.push({ uid: 's0', memberUid: 'm1', kind: 'team-viewers', teamUid: 't1', sentAt: daysAgo(40) });
+      sends.push({ uid: 's0', memberUid: 'm1', kind: 'team-viewers', teamUid: 't1', sentAt: daysAgo(3) });
       await expect(service.send(input(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
       addMember('m2', { notificationSetting: { activationEmailsEnabled: false } });
       await expect(service.send(input({ memberUid: 'm2' }), NOW)).resolves.toEqual({
@@ -429,58 +441,178 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
     });
   });
 
-  describe('one activation email per person per 90 days', () => {
-    it('skips J3 with cap for a member who got F1 40 days ago', async () => {
+  describe('the 7-day gap and each email’s repeat window (LAB-3566)', () => {
+    const at = (iso: string) => new Date(iso);
+    const f1 = (teamUid = 't1') => input({ kind: 'team-viewers', teamUid, notSeenSince: null });
+    const j3 = () => input({ kind: 'new-roles' });
+    const m1 = () => input({ kind: 'member-viewers', notSeenSince: null, profilePrompt: true });
+    const sent = (uid: string, kind: string, sentAt: Date, teamUid: string | null = null): FakeSend => ({
+      uid,
+      memberUid: 'm1',
+      kind,
+      teamUid,
+      sentAt,
+    });
+
+    it('AC1: F1 yesterday, then M1 today is skipped with cap', async () => {
       const { service, aws, sends, addMember } = setup();
       addMember('m1');
-      sends.push({ uid: 's0', memberUid: 'm1', kind: 'team-viewers', teamUid: 't1', sentAt: daysAgo(40) });
-      await expect(service.send(input({ kind: 'new-roles' }), NOW)).resolves.toEqual({
+      await expect(service.send(f1(), at('2026-12-01T09:00:05Z'))).resolves.toEqual({ status: 'sent' });
+      await expect(service.send(m1(), at('2026-12-02T09:00:00Z'))).resolves.toEqual({
         status: 'skipped',
         reason: 'cap',
       });
-      expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
+      expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(1);
       expect(sends).toHaveLength(1);
     });
 
-    it('caps M1 (LAB-3547) on any activation email in 90 days, records it with no team and copies no one', async () => {
+    it('AC1 reversed: M1 yesterday, then F1 today is skipped with cap', async () => {
       const { service, aws, sends, addMember } = setup();
       addMember('m1');
-      process.env.LABOS_EMAIL = 'labos-copy@example.com';
-      sends.push({ uid: 's0', memberUid: 'm1', kind: 'team-viewers', teamUid: 't1', sentAt: daysAgo(40) });
-      const m1 = input({ kind: 'member-viewers', notSeenSince: null, profilePrompt: true });
-      await expect(service.send(m1, NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
-      sends[0].sentAt = daysAgo(91);
-      await expect(service.send(m1, NOW)).resolves.toEqual({ status: 'sent' });
-      expect(aws.sendHtmlEmail).toHaveBeenCalledWith(expect.objectContaining({ bcc: [] }));
-      expect(sends[1]).toEqual(expect.objectContaining({ memberUid: 'm1', kind: 'member-viewers', teamUid: null }));
-    });
-
-    it('caps F1 for the same team inside 14 days and sends it again after that, or for another team', async () => {
-      const { service, aws, sends, addMember } = setup();
-      addMember('m1');
-      sends.push({ uid: 's0', memberUid: 'm1', kind: 'team-viewers', teamUid: 't1', sentAt: daysAgo(10) });
-      await expect(service.send(input({ kind: 'team-viewers', teamUid: 't1' }), NOW)).resolves.toEqual({
+      await expect(service.send(m1(), at('2026-12-01T09:00:05Z'))).resolves.toEqual({ status: 'sent' });
+      await expect(service.send(f1(), at('2026-12-02T09:00:00Z'))).resolves.toEqual({
         status: 'skipped',
         reason: 'cap',
       });
-      await expect(service.send(input({ kind: 'team-viewers', teamUid: 't2' }), NOW)).resolves.toEqual({
-        status: 'sent',
+      expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(1);
+      expect(sends).toHaveLength(1);
+    });
+
+    it('AC2: the email skipped this week goes out at next week’s 09:00 run', async () => {
+      const { service, sends, addMember } = setup();
+      addMember('m1');
+      // F1 Monday, the run took 40 s; J3 Tuesday and M1 Wednesday wait.
+      await expect(service.send(f1(), at('2026-11-30T09:00:40Z'))).resolves.toEqual({ status: 'sent' });
+      await expect(service.send(j3(), at('2026-12-01T09:00:00Z'))).resolves.toEqual({
+        status: 'skipped',
+        reason: 'cap',
       });
-      sends[0].sentAt = daysAgo(20);
-      await expect(service.send(input({ kind: 'team-viewers', teamUid: 't1' }), NOW)).resolves.toEqual({
-        status: 'sent',
+      await expect(service.send(m1(), at('2026-12-02T09:00:00Z'))).resolves.toEqual({
+        status: 'skipped',
+        reason: 'cap',
       });
+      // Next Monday 09:00 is 40 s short of 7 x 24 h after the F1: another team's F1 still goes out.
+      await expect(service.send(f1('t2'), at('2026-12-07T09:00:00Z'))).resolves.toEqual({ status: 'sent' });
+      // Then M1 waits again, and goes out the Wednesday after.
+      await expect(service.send(m1(), at('2026-12-09T09:00:00Z'))).resolves.toEqual({
+        status: 'skipped',
+        reason: 'cap',
+      });
+      await expect(service.send(m1(), at('2026-12-16T09:00:00Z'))).resolves.toEqual({ status: 'sent' });
+      expect(sends.map((send) => send.kind)).toEqual(['team-viewers', 'team-viewers', 'member-viewers']);
+    });
+
+    it('AC3: a member who opts out before the next run is skipped with opted-out', async () => {
+      const { service, aws, members, addMember } = setup();
+      addMember('m1');
+      await service.send(f1(), at('2026-11-30T09:00:40Z'));
+      await expect(service.send(m1(), at('2026-12-02T09:00:00Z'))).resolves.toEqual({
+        status: 'skipped',
+        reason: 'cap',
+      });
+      (members.get('m1') as FakeMember).notificationSetting = { activationEmailsEnabled: false };
+      await expect(service.send(m1(), at('2026-12-09T09:00:00Z'))).resolves.toEqual({
+        status: 'skipped',
+        reason: 'opted-out',
+      });
+      expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(1);
+    });
+
+    it('allows a send exactly 7 days minus 1 minute after the last one (7 UTC dates apart)', async () => {
+      const { service, sends, addMember } = setup();
+      addMember('m1');
+      sends.push(sent('s0', 'new-roles', at('2026-11-25T09:01:00Z')));
+      await expect(service.send(m1(), at('2026-12-02T09:00:00Z'))).resolves.toEqual({ status: 'sent' });
+    });
+
+    it('counts UTC dates over midnight: 6 days 23 hours is allowed 7 dates apart and capped 6 dates apart', async () => {
+      const { service, sends, addMember } = setup();
+      addMember('m1');
+      sends.push(sent('s0', 'new-roles', at('2026-11-25T23:30:00Z')));
+      await expect(service.send(m1(), at('2026-12-02T22:30:00Z'))).resolves.toEqual({ status: 'sent' });
+
+      addMember('m2');
+      sends.push({ ...sent('s1', 'new-roles', at('2026-11-26T00:30:00Z')), memberUid: 'm2' });
+      await expect(service.send({ ...m1(), memberUid: 'm2' }, at('2026-12-02T23:30:00Z'))).resolves.toEqual({
+        status: 'skipped',
+        reason: 'cap',
+      });
+    });
+
+    it('caps a send at 00:00 UTC of the 6th date before today, and not one a millisecond earlier', async () => {
+      const { service, sends, addMember } = setup();
+      addMember('m1');
+      sends.push(sent('s0', 'team-viewers', at('2026-11-26T00:00:00.000Z'), 't9'));
+      await expect(service.send(m1(), at('2026-12-02T23:59:59Z'))).resolves.toEqual({
+        status: 'skipped',
+        reason: 'cap',
+      });
+      sends[0].sentAt = at('2026-11-25T23:59:59.999Z');
+      await expect(service.send(m1(), at('2026-12-02T23:59:59Z'))).resolves.toEqual({ status: 'sent' });
+    });
+
+    it.each([
+      ['M1', m1, 'member-viewers'],
+      ['J3', j3, 'new-roles'],
+    ] as const)(
+      'caps %s 8 days after the last one of its kind, sends it 30 UTC dates later',
+      async (_l, make, kind) => {
+        const { service, sends, addMember } = setup();
+        addMember('m1');
+        sends.push(sent('s0', kind, daysAgo(8)));
+        await expect(service.send(make(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+        // 2026-11-03 is the 29th date before 2026-12-02: still inside the 30 dates.
+        sends[0].sentAt = at('2026-11-03T00:00:00Z');
+        await expect(service.send(make(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+        sends[0].sentAt = at('2026-11-02T23:59:59Z');
+        await expect(service.send(make(), NOW)).resolves.toEqual({ status: 'sent' });
+      }
+    );
+
+    it('does not repeat-cap M1 or J3 on the other kind past the gap', async () => {
+      const { service, sends, addMember } = setup();
+      addMember('m1');
+      sends.push(sent('s0', 'new-roles', daysAgo(8)));
+      await expect(service.send(m1(), NOW)).resolves.toEqual({ status: 'sent' });
+      addMember('m2');
+      sends.push({ ...sent('s1', 'member-viewers', daysAgo(8)), memberUid: 'm2' });
+      await expect(service.send({ ...j3(), memberUid: 'm2' }, NOW)).resolves.toEqual({ status: 'sent' });
+    });
+
+    it('has no 90-day cap: F1 40 days ago blocks neither J3 nor M1', async () => {
+      const { service, aws, sends, addMember } = setup();
+      addMember('m1');
+      addMember('m2');
+      process.env.LABOS_EMAIL = 'labos-copy@example.com';
+      sends.push(sent('s0', 'team-viewers', daysAgo(40), 't1'));
+      sends.push({ ...sent('s1', 'team-viewers', daysAgo(40), 't1'), memberUid: 'm2' });
+      await expect(service.send(j3(), NOW)).resolves.toEqual({ status: 'sent' });
+      await expect(service.send({ ...m1(), memberUid: 'm2' }, NOW)).resolves.toEqual({ status: 'sent' });
+      // M1 is recorded with no team and copies no one.
+      expect(aws.sendHtmlEmail).toHaveBeenLastCalledWith(expect.objectContaining({ bcc: [] }));
+      expect(sends[3]).toEqual(expect.objectContaining({ memberUid: 'm2', kind: 'member-viewers', teamUid: null }));
+    });
+
+    it('caps F1 for the same team inside 14 days, not for another team past the gap', async () => {
+      const { service, aws, sends, addMember } = setup();
+      addMember('m1');
+      sends.push(sent('s0', 'team-viewers', daysAgo(10), 't1'));
+      await expect(service.send(f1('t1'), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      await expect(service.send(f1('t2'), NOW)).resolves.toEqual({ status: 'sent' });
+
+      addMember('m2');
+      sends.push({ ...sent('s1', 'team-viewers', daysAgo(15), 't1'), memberUid: 'm2' });
+      await expect(service.send({ ...f1('t1'), memberUid: 'm2' }, NOW)).resolves.toEqual({ status: 'sent' });
       expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(2);
     });
 
-    it('sends and records when the last activation email was 91 days ago', async () => {
-      const { service, aws, sends, addMember } = setup();
+    it('caps F1 with no team only by the gap', async () => {
+      const { service, sends, addMember } = setup();
       addMember('m1');
-      sends.push({ uid: 's0', memberUid: 'm1', kind: 'team-viewers', teamUid: 't1', sentAt: daysAgo(91) });
-      await expect(service.send(input(), NOW)).resolves.toEqual({ status: 'sent' });
-      expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(1);
-      expect(sends).toHaveLength(2);
-      expect(sends[1]).toEqual(expect.objectContaining({ memberUid: 'm1', kind: 'new-roles' }));
+      sends.push(sent('s0', 'team-viewers', daysAgo(8)));
+      await expect(service.send(input({ kind: 'team-viewers', notSeenSince: null }), NOW)).resolves.toEqual({
+        status: 'sent',
+      });
     });
 
     it('does not count another member’s send', async () => {

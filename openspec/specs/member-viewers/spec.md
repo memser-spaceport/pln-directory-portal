@@ -61,11 +61,11 @@ Each viewer SHALL get one role category, and the role mix and its label SHALL be
 
 ### Requirement: MV-4. Who gets M1
 
-M1 SHALL go, through `ActivationEmailService.send` with kind `member-viewers`, `profilePrompt: true`, no team and `notSeenSince: null`, to an approved member (LAB-3565): a member who is not deleted, not `Rejected` (access level) or `REJECTED` (approval), does not have the `job_aspirant` policy, has a `memberApproval` in state `APPROVED` or `VERIFIED` (`M1_APPROVED_STATES`; a `PENDING` member or a member with no approval row SHALL get status `not-approved`), and has at least 3 viewers (`M1_MIN_VIEWERS`) of whom at least 1 is signed in (`M1_MIN_SIGNED_IN_VIEWERS`); visitors who were not signed in count toward the 3 only up to 2 (`M1_MAX_VISITORS_TOWARD_MIN`), because a new cookie id is a new visitor and is cheap to fake (LAB-3555). The email, the page and the report still show the true counts. A member with only visitors, or 1 member and 1 visitor, SHALL get status `too-few-viewers`. The shared send rules apply: the 90-day cap across all activation emails, the opt-out, and the 90-day pause after the member's own profile update; recent LabOS activity SHALL NOT exclude a member (a member who came back to LabOS, even today, SHALL still get it). While `MEMBER_VIEWERS_PAGE_ENABLED` is not `true` M1 SHALL send nothing (status `page-off`), because its primary button opens the viewers page. A member SHALL get at most one M1 per run.
+M1 SHALL go, through `ActivationEmailService.send` with kind `member-viewers`, `profilePrompt: true`, no team and `notSeenSince: null`, to an approved member (LAB-3565): a member who is not deleted, not `Rejected` (access level) or `REJECTED` (approval), does not have the `job_aspirant` policy, has a `memberApproval` in state `APPROVED` or `VERIFIED` (`M1_APPROVED_STATES`; a `PENDING` member or a member with no approval row SHALL get status `not-approved`), and has at least 3 viewers (`M1_MIN_VIEWERS`) of whom at least 1 is signed in (`M1_MIN_SIGNED_IN_VIEWERS`); visitors who were not signed in count toward the 3 only up to 2 (`M1_MAX_VISITORS_TOWARD_MIN`), because a new cookie id is a new visitor and is cheap to fake (LAB-3555). The email, the page and the report still show the true counts. A member with only visitors, or 1 member and 1 visitor, SHALL get status `too-few-viewers`. The shared send rules apply: no M1 within 7 UTC dates of any activation email and within 30 UTC dates of the last M1 (LAB-3566), the opt-out, and the 90-day pause after the member's own profile update; recent LabOS activity SHALL NOT exclude a member (a member who came back to LabOS, even today, SHALL still get it). While `MEMBER_VIEWERS_PAGE_ENABLED` is not `true` M1 SHALL send nothing (status `page-off`), because its primary button opens the viewers page. A member SHALL get at most one M1 per run.
 
 #### Scenario: Three viewers
 
-- **GIVEN** Alex's profile has 5 viewers and Alex got no activation email in 90 days
+- **GIVEN** Alex's profile has 5 viewers and Alex got no activation email in the last 7 UTC dates and no M1 in the last 30
 - **WHEN** M1 runs
 - **THEN** Alex gets M1
 
@@ -110,6 +110,12 @@ M1 SHALL go, through `ActivationEmailService.send` with kind `member-viewers`, `
 - **GIVEN** Alex updated their own profile 20 days ago
 - **WHEN** M1 runs
 - **THEN** Alex is skipped with reason `profile-updated`
+
+#### Scenario: F1 two days ago
+
+- **GIVEN** an approved member with 5 viewers who got F1 two days ago
+- **WHEN** M1 runs
+- **THEN** the member is skipped with reason `cap`, and can get M1 on the next weekly run
 
 ### Requirement: MV-5. The M1 email
 

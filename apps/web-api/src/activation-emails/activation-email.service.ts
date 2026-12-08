@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -11,12 +12,15 @@ import { AwsService } from '../utils/aws/aws.service';
 import { maskEmail } from '../utils/mask-email';
 import { hasActivationEmailTokenSecret, issueActivationEmailStopToken } from './activation-email-token.util';
 import {
-  ACTIVATION_EMAIL_CAP_DAYS,
+  ACTIVATION_EMAIL_GAP_DAYS,
   F1_REPEAT_DAYS,
+  J3_REPEAT_DAYS,
+  M1_REPEAT_DAYS,
   ACTIVATION_EMAIL_UTM,
   DAY_MS,
   PROFILE_UPDATE_PAUSE_DAYS,
   isActivationEmailDryRun,
+  utcDateWindowStart,
   type ActivationEmailKind,
 } from './activation-emails.constants';
 
@@ -71,8 +75,8 @@ type Recipient = { uid: string; email: string };
 /**
  * The one way to send an activation email (LAB-3399, rules from LAB-3506). Checks, in order, right before the
  * send: an email to send to, the member's preference, came back since `notSeenSince`, the 90-day pause after a
- * profile update (profile prompts only), then the 90-day cap across every kind, claimed under a per-member lock
- * before SES is called and released again when SES fails.
+ * profile update (profile prompts only), then the cap (LAB-3566): the 7-day gap across every kind and the email's
+ * own repeat window, claimed under a per-member lock before SES is called and released again when SES fails.
  *
  * `ACTIVATION_EMAIL_DRY_RUN` (on unless `false`) only logs; `IS_EMAIL_ENABLED` off only writes a preview. Neither
  * claims the slot. Without `ACTIVATION_EMAIL_TOKEN_SECRET` anything but a dry run throws: no email goes out
@@ -208,24 +212,22 @@ export class ActivationEmailService {
   }
 
   /**
-   * J3 and any later kind: any activation email in the last 90 days.
-   * F1: the same member and the same team in the last 14 days. A send about another team does not block F1.
+   * Capped by either rule (LAB-3566):
+   * - the gap: any activation email to this member, of any kind, on today's UTC date or the 6 before it;
+   * - the email's own repeat window: M1 and J3 to this member in the last 30 UTC dates; F1 about the same team to
+   *   this member in the last 14 days (a send about another team does not block F1).
    */
   private async capped(
     db: Pick<PrismaService, 'activationEmailSend'>,
     input: ActivationEmailInput,
     now: Date
   ): Promise<boolean> {
-    const teamRepeat = input.kind === 'team-viewers' && input.teamUid;
+    const repeat = repeatWhere(input, now);
     const recent = await db.activationEmailSend.findFirst({
-      where: teamRepeat
-        ? {
-            memberUid: input.memberUid,
-            kind: 'team-viewers',
-            teamUid: input.teamUid,
-            sentAt: { gt: new Date(now.getTime() - F1_REPEAT_DAYS * DAY_MS) },
-          }
-        : { memberUid: input.memberUid, sentAt: { gt: new Date(now.getTime() - ACTIVATION_EMAIL_CAP_DAYS * DAY_MS) } },
+      where: {
+        memberUid: input.memberUid,
+        OR: [{ sentAt: { gte: utcDateWindowStart(now, ACTIVATION_EMAIL_GAP_DAYS) } }, ...(repeat ? [repeat] : [])],
+      },
       select: { uid: true },
     });
     return Boolean(recent);
@@ -309,6 +311,23 @@ export function activationTextFooter(stopUrl: string): string {
 /** The footer's "Manage preferences": the email settings page (LAB-3504). */
 export function activationPreferencesUrl(): string {
   return `${webUiBase()}/settings/email?${ACTIVATION_EMAIL_UTM}`;
+}
+
+/** The send of the same email inside its own repeat window (LAB-3566); null for F1 with no team. */
+function repeatWhere(input: ActivationEmailInput, now: Date): Prisma.ActivationEmailSendWhereInput | null {
+  switch (input.kind) {
+    case 'team-viewers':
+      if (!input.teamUid) return null;
+      return {
+        kind: 'team-viewers',
+        teamUid: input.teamUid,
+        sentAt: { gt: new Date(now.getTime() - F1_REPEAT_DAYS * DAY_MS) },
+      };
+    case 'new-roles':
+      return { kind: 'new-roles', sentAt: { gte: utcDateWindowStart(now, J3_REPEAT_DAYS) } };
+    case 'member-viewers':
+      return { kind: 'member-viewers', sentAt: { gte: utcDateWindowStart(now, M1_REPEAT_DAYS) } };
+  }
 }
 
 function apiBase(): string {

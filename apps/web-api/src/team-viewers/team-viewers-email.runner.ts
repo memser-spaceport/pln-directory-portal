@@ -33,7 +33,8 @@ type Lead = { teamUid: string; memberUid: string; name: string };
  * F1 "Who viewed your team" (LAB-3504, design D6): the team leads of every team with `F1_MIN_VIEWERS` or more viewers in
  * the window (`TEAM_VIEWERS_WINDOW_DAYS`; visitors who were not signed in count under the `meetsF1Minimum` guard,
  * LAB-3556), one email per lead per run. A team mailed in the last `F1_REPEAT_DAYS` is
- * skipped and the lead's next team is tried. Sends go through `ActivationEmailService.send`.
+ * skipped and the lead's next team is tried. Sends go through `ActivationEmailService.send`, so a lead who got any
+ * activation email in the last 7 UTC dates is skipped with `cap` (LAB-3566) and no other team is tried.
  */
 @Injectable()
 export class TeamViewersEmailRunner {
