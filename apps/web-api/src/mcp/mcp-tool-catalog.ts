@@ -40,7 +40,6 @@ import { TeamPitchesService } from '../team-pitches/team-pitches.service';
 import { InvestorProfileService } from '../members/investor-profile.service';
 import { ParticipantsRequestService } from '../participants-request/participants-request.service';
 import { TeamEnrichmentService } from '../team-enrichment/team-enrichment.service';
-import { AskService } from '../asks/asks.service';
 import { EventsService } from '../events/events.service';
 import { ArticleCommentsService } from '../articles/article-comments.service';
 import { ArticleRequestsService } from '../article-requests/article-requests.service';
@@ -133,7 +132,6 @@ export class McpToolCatalog {
     private readonly investorProfiles: InvestorProfileService,
     private readonly participants: ParticipantsRequestService,
     private readonly enrichment: TeamEnrichmentService,
-    private readonly asks: AskService,
     private readonly events: EventsService,
     private readonly articleComments: ArticleCommentsService,
     private readonly articleRequests: ArticleRequestsService,
@@ -220,8 +218,6 @@ export class McpToolCatalog {
         referrals: this.jobReferrals,
         jobMatch: this.jobMatch,
         hiring: this.hiring,
-        asks: this.asks,
-        projects: this.projects,
         upvotes: this.newsUpvotes,
         comments: this.articleComments,
         articleRequests: this.articleRequests,

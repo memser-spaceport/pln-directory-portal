@@ -7,24 +7,6 @@ import { ResponseMemberSchema } from './member';
 
 export const AskStatusEnum = z.enum(['OPEN', 'CLOSED']);
 
-export const CreateAskSchema = z.object({
-  title: z.string().min(7, 'Title must be minimum 7 characters'),
-  description: z.string().min(10, 'Description must be minimum 10 characters'),
-  tags: z.array(z.string()).optional().default([]),
-});
-
-export const UpdateAskSchema = z.object({
-  title: z.string().min(7, 'Title must be minimum 7 characters').optional(),
-  description: z.string().min(10, 'Description must be minimum 10 characters').optional(),
-  tags: z.array(z.string()).optional(),
-});
-
-export const CloseAskSchema = z.object({
-  closedReason: z.string().min(5, 'Closed reason must be minimum 5 characters'),
-  closedComment: z.string().optional(),
-  closedByUid: z.string().optional(),
-});
-
 export const AskSchema = z.object({
   id: z.number().int(),
   uid: z.string(),
@@ -63,9 +45,5 @@ export const AskQueryParams = QueryParams({
   relationalFields: AskRelationalFields,
 });
 
-// DTO Classes for use in controllers
-export class CreateAskDto extends createZodDto(CreateAskSchema) {}
-export class UpdateAskDto extends createZodDto(UpdateAskSchema) {}
-export class CloseAskDto extends createZodDto(CloseAskSchema) {}
 export class ResponseAskDto extends createZodDto(ResponseAskSchema) {}
 export class ResponseAskWithRelationsDto extends createZodDto(ResponseAskSchemaWithRelationsSchema) {}

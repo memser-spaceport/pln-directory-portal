@@ -56,16 +56,6 @@ export const apiTeam = contract.router({
     },
     summary: 'Modify a team',
   },
-  // TODO: Remove this endpoint after frontend integration with new ask api
-  patchTeam: {
-    method: 'PATCH',
-    path: `${getAPIVersionAsPath('1')}/teams/:uid/ask`,
-    body: contract.body<any>(),
-    responses: {
-      200: contract.response<any>(),
-    },
-    summary: "Modify team's Ask",
-  },
   deleteTeam: {
     method: 'DELETE',
     path: `${getAPIVersionAsPath('1')}/teams/:uid`,

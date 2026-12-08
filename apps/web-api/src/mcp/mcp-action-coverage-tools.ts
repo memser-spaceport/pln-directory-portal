@@ -1,10 +1,8 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { AskStatus } from '@prisma/client';
 import { z } from 'zod';
 import { ADMIN_PERMISSIONS, IRL_GATHERINGS_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
 import { ArticleCommentsService } from '../articles/article-comments.service';
 import { ArticleRequestsService } from '../article-requests/article-requests.service';
-import { AskService } from '../asks/asks.service';
 import { ContactSupportService } from '../contact-support/contact-support.service';
 import { DealRequestsService } from '../deal-requests/deal-requests.service';
 import { DealsService } from '../deals/deals.service';
@@ -19,7 +17,6 @@ import { JobMatchService } from '../job-match/job-match.service';
 import { OfficeHoursService } from '../office-hours/office-hours.service';
 import { PLEventGuestsService } from '../pl-events/pl-event-guests.service';
 import { PrismaService } from '../shared/prisma.service';
-import { ProjectsService } from '../projects/projects.service';
 import { PushNotificationsService } from '../push-notifications/push-notifications.service';
 import { SpvSpotlightsService } from '../spv-spotlights/spv-spotlights.service';
 import { TeamHiringService } from '../team-hiring/team-hiring.service';
@@ -44,7 +41,7 @@ function emailOf(ctx: McpActorContext): string {
   return assertOwnEmail(ctx);
 }
 
-/** Events, jobs, asks, guides, office hours, demo day, deals, and other member actions. */
+/** Events, jobs, guides, office hours, demo day, deals, and other member actions. */
 export function actionCoverageTools(deps: {
   events: EventsService;
   eventWrite: PLEventWriteService;
@@ -55,8 +52,6 @@ export function actionCoverageTools(deps: {
   referrals: JobOpeningsReferralService;
   jobMatch: JobMatchService;
   hiring: TeamHiringService;
-  asks: AskService;
-  projects: ProjectsService;
   upvotes: TeamNewsUpvotesService;
   comments: ArticleCommentsService;
   articleRequests: ArticleRequestsService;
@@ -305,101 +300,6 @@ export function actionCoverageTools(deps: {
           throw new BadRequestException('kind must be applications or interests');
         }
         return d.hiring.markSeen(args.kind, requiredUid(args, 'uid'), emailOf(ctx));
-      },
-    },
-    {
-      name: 'create_team_ask',
-      description: 'Post an ask for a team you belong to.',
-      visibility: 'always',
-      keepUnknownArgs: true,
-      inputSchema: {
-        teamUid: z.string(),
-        title: z.string(),
-        description: z.string(),
-        tags: z.array(z.string()).optional(),
-      },
-      execute: async (ctx, args = {}) => {
-        refuseUnknown(args, ['teamUid', 'title', 'description', 'tags']);
-        const created = await d.asks.createForTeam(requiredUid(args, 'teamUid'), emailOf(ctx), {
-          title: requiredUid(args, 'title'),
-          description: requiredUid(args, 'description'),
-          tags: Array.isArray(args.tags) ? args.tags.map(String) : [],
-        });
-        return { askUid: created.uid, teamUid: args.teamUid };
-      },
-    },
-    {
-      name: 'update_ask',
-      description: 'Edit an open ask you can edit on the team page.',
-      visibility: 'always',
-      keepUnknownArgs: true,
-      inputSchema: {
-        askUid: z.string(),
-        title: z.string().optional(),
-        description: z.string().optional(),
-        tags: z.array(z.string()).optional(),
-      },
-      execute: async (ctx, args = {}) => {
-        refuseUnknown(args, ['askUid', 'title', 'description', 'tags']);
-        const askUid = requiredUid(args, 'askUid');
-        const updated = await d.asks.update(askUid, emailOf(ctx), {
-          title: typeof args.title === 'string' ? args.title : undefined,
-          description: typeof args.description === 'string' ? args.description : undefined,
-          tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
-        });
-        return { askUid: updated.uid };
-      },
-    },
-    {
-      name: 'close_ask',
-      description: 'Close an open ask you can edit.',
-      visibility: 'always',
-      keepUnknownArgs: true,
-      inputSchema: { askUid: z.string(), closedReason: z.string().optional(), closedComment: z.string().optional() },
-      execute: async (ctx, args = {}) => {
-        refuseUnknown(args, ['askUid', 'closedReason', 'closedComment']);
-        const askUid = requiredUid(args, 'askUid');
-        await d.asks.update(askUid, emailOf(ctx), {
-          status: AskStatus.CLOSED,
-          closedReason: typeof args.closedReason === 'string' ? args.closedReason : undefined,
-          closedComment: typeof args.closedComment === 'string' ? args.closedComment : undefined,
-          closedByUid: ctx.memberUid,
-        });
-        return { askUid, closed: true };
-      },
-    },
-    {
-      name: 'delete_ask',
-      description: 'Delete an ask you can edit.',
-      visibility: 'always',
-      keepUnknownArgs: true,
-      inputSchema: { askUid: z.string() },
-      execute: async (ctx, args = {}) => {
-        refuseUnknown(args, ['askUid']);
-        const askUid = requiredUid(args, 'askUid');
-        await d.asks.delete(askUid, emailOf(ctx));
-        return { askUid, deleted: true };
-      },
-    },
-    {
-      name: 'update_project_ask',
-      description: 'Add or edit the ask on a project you can edit.',
-      visibility: 'always',
-      keepUnknownArgs: true,
-      inputSchema: {
-        projectUid: z.string(),
-        title: z.string(),
-        description: z.string(),
-        askUid: z.string().optional(),
-      },
-      execute: async (ctx, args = {}) => {
-        refuseUnknown(args, ['projectUid', 'title', 'description', 'askUid']);
-        await d.projects.addEditProjectAsk(requiredUid(args, 'projectUid'), emailOf(ctx), {
-          uid: args.askUid,
-          title: requiredUid(args, 'title'),
-          description: requiredUid(args, 'description'),
-        });
-        return { projectUid: args.projectUid };
       },
     },
     {

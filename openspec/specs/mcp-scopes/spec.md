@@ -423,7 +423,7 @@ The connected agent SHALL be able to do the member actions LabOS allows by hand,
 
 The `profile` scope SHALL offer investor profile, privacy, role on a team the member already belongs to, an existing project contribution, the profile role label, photo delete, recommendation notification settings, job apply and interest, guide comments, office hours, Demo Day and pitch actions that are not file uploads, deal submit and request, support, notification delete, and roadmap create, edit, pin and unpin when the member has that roadmap permission.
 
-The `directory` scope SHALL offer team fund profile, membership sources (directory admins only), community tags, roster edits, team create, enrichment review, project create and delete, and team and project asks.
+The `directory` scope SHALL offer team fund profile, membership sources (directory admins only), community tags, roster edits, team create, enrichment review, and project create and delete. The directory scope SHALL NOT offer a tool that creates, updates, closes, or deletes an ask.
 
 The `events` scope SHALL offer event submit, an update of the member's own RSVP details, and a presence request.
 

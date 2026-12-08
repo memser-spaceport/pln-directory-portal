@@ -1,4 +1,4 @@
-import { Req, Controller, Body, Param, UsePipes, NotFoundException, UseGuards } from '@nestjs/common';
+import { Req, Controller, Param, UsePipes, NotFoundException, UseGuards } from '@nestjs/common';
 import { ApiParam } from '@nestjs/swagger';
 import { Api, ApiDecorator, initNestServer } from '@ts-rest/nest';
 import { ApiOkResponseFromZod } from '../decorators/api-response-from-zod';
@@ -108,11 +108,5 @@ export class ProjectsController {
   @UseGuards(UserTokenValidation)
   remove(@Param('uid') uid: string, @Req() request) {
     return this.projectsService.removeProjectByUid(uid, request.userEmail);
-  }
-
-  @Api(server.route.patchAskProject)
-  @UseGuards(UserTokenValidation)
-  async addEditAsk(@Param('uid') projectUid, @Body() body, @Req() req) {
-    return await this.projectsService.addEditProjectAsk(projectUid, req.userEmail, body);
   }
 }

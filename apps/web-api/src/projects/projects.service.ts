@@ -563,57 +563,6 @@ export class ProjectsService {
     return Object.entries(propertyCounts).map(([value, count]) => ({ value, count }));
   }
 
-  async addEditProjectAsk(projectUid, requestorEmail, data) {
-    let res;
-    try {
-      //checking if the member has edit access
-      const member: any = await this.memberService.findMemberByEmail(requestorEmail);
-      const existingData: any = await this.getProjectByUid(projectUid);
-      const contributingTeamsUid = existingData?.contributingTeams?.map((team) => team.uid) || [];
-      await this.isMemberAllowedToEdit(
-        member,
-        [existingData?.maintainingTeamUid, ...contributingTeamsUid],
-        existingData
-      );
-
-      // Ownership fields are never taken from the client: the ask is bound to the authorized path project.
-      const { uid, isDeleted, ...rest } = data;
-      const fields = { ...rest, projectUid: undefined, teamUid: undefined };
-      if (uid) {
-        // The authZ check above covers the path project only, so the target ask must belong to it.
-        const ask = await this.prisma.ask.findFirst({ where: { uid, projectUid }, select: { uid: true } });
-        if (!ask) {
-          throw new ForbiddenException(`Ask ${uid} does not belong to project ${projectUid}`);
-        }
-        if (isDeleted) {
-          //deleting asks
-          res = await this.prisma.ask.delete({
-            where: { uid },
-          });
-        } else {
-          //updating asks
-          res = await this.prisma.ask.update({
-            where: { uid },
-            data: fields,
-          });
-        }
-      } else {
-        //creating asks
-        res = await this.prisma.ask.create({
-          data: {
-            ...fields,
-            projectUid,
-          },
-        });
-      }
-      await this.cacheService.reset({ service: 'projects' });
-      return res;
-    } catch (err) {
-      console.error(err);
-      throw err;
-    }
-  }
-
   /**
    * Executes post-create actions such as resetting the cache and triggering Airtable sync.
    * This ensures that the system is up-to-date with the latest changes.
