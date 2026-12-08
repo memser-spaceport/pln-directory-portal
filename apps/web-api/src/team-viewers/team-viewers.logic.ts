@@ -4,7 +4,12 @@ import {
   type TeamViewerRoleCount,
 } from 'libs/contracts/src/schema/team-viewers';
 import { DAY_MS } from '../activation-emails/activation-emails.constants';
-import { TEAM_VIEWERS_WINDOW_DAYS } from './team-viewers.constants';
+import {
+  F1_MAX_VISITORS_TOWARD_MIN,
+  F1_MIN_SIGNED_IN_VIEWERS,
+  F1_MIN_VIEWERS,
+  TEAM_VIEWERS_WINDOW_DAYS,
+} from './team-viewers.constants';
 
 /**
  * Pure helpers of F1 "Who viewed your team" (LAB-3504): the window, the role of a viewer, the role mix and its label.
@@ -77,14 +82,19 @@ export function roleMixOf(roles: TeamViewerRole[]): TeamViewerRoleCount[] {
     .sort((a, b) => b.count - a.count || TEAM_VIEWER_ROLES.indexOf(a.role) - TEAM_VIEWER_ROLES.indexOf(b.role));
 }
 
-function roleWords(role: TeamViewerRole, count: number): string {
+export interface RoleMixLabelOptions {
+  /** Say "1 member" / "3 members" for viewers with no known role, instead of "1 other" (M1; F1 keeps "other"). */
+  otherAsMember?: boolean;
+}
+
+function roleWords(role: TeamViewerRole, count: number, options?: RoleMixLabelOptions): string {
   switch (role) {
     case 'product':
       return `${count} in product`;
     case 'operations':
       return `${count} in operations`;
     case 'other':
-      return `${count} other`;
+      return options?.otherAsMember ? `${count} member${count === 1 ? '' : 's'}` : `${count} other`;
     default:
       return `${count} ${role}${count === 1 ? '' : 's'}`;
   }
@@ -94,10 +104,10 @@ function roleWords(role: TeamViewerRole, count: number): string {
  * "1 investor · 2 founders · 1 in product". The email and the viewers API (`roleMixLabel`) both use this, so the
  * page shows the same words as the email (agreed with FE). '' for no viewers.
  */
-export function roleMixLabel(mix: TeamViewerRoleCount[]): string {
+export function roleMixLabel(mix: TeamViewerRoleCount[], options?: RoleMixLabelOptions): string {
   return mix
     .filter((item) => item.count > 0)
-    .map((item) => roleWords(item.role, item.count))
+    .map((item) => roleWords(item.role, item.count, options))
     .join(' · ');
 }
 
@@ -115,4 +125,16 @@ export function parseInactiveDays(value: string | undefined): number | null {
   if (value === undefined || value.trim() === '') return null;
   const days = Number(value);
   return Number.isInteger(days) && days > 0 ? days : null;
+}
+
+/**
+ * Whether a team has enough viewers for F1 (LAB-3556): at least `F1_MIN_SIGNED_IN_VIEWERS` signed-in viewer, and
+ * signed-in viewers plus visitors who were not signed in (counted up to `F1_MAX_VISITORS_TOWARD_MIN`) reach
+ * `F1_MIN_VIEWERS`. Anonymous visits are cheap to fake, so they alone never trigger the email.
+ */
+export function meetsF1Minimum(signedInViewers: number, outsideVisitors: number): boolean {
+  return (
+    signedInViewers >= F1_MIN_SIGNED_IN_VIEWERS &&
+    signedInViewers + Math.min(outsideVisitors, F1_MAX_VISITORS_TOWARD_MIN) >= F1_MIN_VIEWERS
+  );
 }

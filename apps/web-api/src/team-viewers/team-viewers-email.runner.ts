@@ -14,8 +14,8 @@ import { hasActivationEmailTokenSecret } from '../activation-emails/activation-e
 import { PrismaService } from '../shared/prisma.service';
 import { AwsService } from '../utils/aws/aws.service';
 import { f1Email } from './team-viewers-email';
-import { F1_MIN_VIEWERS, isTeamViewersPageEnabled } from './team-viewers.constants';
-import { parseInactiveDays, parseTeamUidList } from './team-viewers.logic';
+import { F1_MAX_VISITORS_TOWARD_MIN, F1_MIN_VIEWERS, isTeamViewersPageEnabled } from './team-viewers.constants';
+import { meetsF1Minimum, parseInactiveDays, parseTeamUidList } from './team-viewers.logic';
 import { TeamViewersService, type TeamViewersSummary, type TeamViewersTeam } from './team-viewers.service';
 
 export type F1RunOptions = {
@@ -31,8 +31,10 @@ type Lead = { teamUid: string; memberUid: string; name: string };
 
 /**
  * F1 "Who viewed your team" (LAB-3504, design D6): the team leads of every team with `F1_MIN_VIEWERS` or more viewers in
- * the window (`TEAM_VIEWERS_WINDOW_DAYS`), one email per lead per run. A team mailed in the last `F1_REPEAT_DAYS` is
- * skipped and the lead's next team is tried. Sends go through `ActivationEmailService.send`.
+ * the window (`TEAM_VIEWERS_WINDOW_DAYS`; visitors who were not signed in count under the `meetsF1Minimum` guard,
+ * LAB-3556), one email per lead per run. A team mailed in the last `F1_REPEAT_DAYS` is
+ * skipped and the lead's next team is tried. Sends go through `ActivationEmailService.send`, so a lead who got any
+ * activation email in the last 7 UTC dates is skipped with `cap` (LAB-3566) and no other team is tried.
  */
 @Injectable()
 export class TeamViewersEmailRunner {
@@ -54,11 +56,29 @@ export class TeamViewersEmailRunner {
     }
     const notSeenSince = inactiveDays ? new Date(now.getTime() - inactiveDays * DAY_MS) : null;
 
-    const viewerCounts = new Map<string, number>();
+    const signedInCounts = new Map<string, number>();
     for (const row of await this.teamViewers.viewerRows(scope, now)) {
-      viewerCounts.set(row.teamUid, (viewerCounts.get(row.teamUid) ?? 0) + 1);
+      signedInCounts.set(row.teamUid, (signedInCounts.get(row.teamUid) ?? 0) + 1);
     }
-    const qualifying = [...viewerCounts.keys()].filter((uid) => (viewerCounts.get(uid) ?? 0) >= F1_MIN_VIEWERS);
+    // Visitors who were not signed in count too (LAB-3556): toward the minimum, with the abuse guard, and in the counts.
+    const outsideCounts = new Map<string, number>();
+    for (const row of await this.teamViewers.outsideRows(scope, now)) {
+      outsideCounts.set(row.teamUid, row.count);
+    }
+    const viewerCounts = new Map<string, number>();
+    for (const uid of new Set([...signedInCounts.keys(), ...outsideCounts.keys()])) {
+      viewerCounts.set(uid, (signedInCounts.get(uid) ?? 0) + (outsideCounts.get(uid) ?? 0));
+    }
+    // A lead's teams are ranked by the same capped count the guard uses, so fake visitors cannot pick the team.
+    const rankCounts = new Map<string, number>();
+    for (const uid of viewerCounts.keys()) {
+      rankCounts.set(
+        uid,
+        (signedInCounts.get(uid) ?? 0) + Math.min(outsideCounts.get(uid) ?? 0, F1_MAX_VISITORS_TOWARD_MIN)
+      );
+    }
+    const eligible = (uid: string) => meetsF1Minimum(signedInCounts.get(uid) ?? 0, outsideCounts.get(uid) ?? 0);
+    const qualifying = [...viewerCounts.keys()].filter(eligible);
     const recentTeams = options.renderOnly ? new Set<string>() : await this.teamsEmailedRecently(qualifying, now);
     const candidates = requested ?? qualifying;
     const teams = await this.liveTeams(candidates);
@@ -69,10 +89,9 @@ export class TeamViewersEmailRunner {
     const report = new Map<string, RunTeam>();
     for (const uid of candidates) {
       const team = teams.get(uid);
-      const viewerCount = viewerCounts.get(uid) ?? 0;
       const status: RunTeam['status'] = !team
         ? 'unknown-team'
-        : viewerCount < F1_MIN_VIEWERS
+        : !eligible(uid)
         ? 'too-few-viewers'
         : leads.some((lead) => lead.teamUid === uid)
         ? 'ran'
@@ -81,7 +100,8 @@ export class TeamViewersEmailRunner {
         teamUid: uid,
         teamName: team?.name ?? null,
         status,
-        viewerCount,
+        viewerCount: viewerCounts.get(uid) ?? 0,
+        outsideNetworkCount: outsideCounts.get(uid) ?? 0,
         investorCount: 0,
         roleMix: [],
         roleMixLabel: '',
@@ -100,6 +120,7 @@ export class TeamViewersEmailRunner {
         if (entry) {
           Object.assign(entry, {
             viewerCount: summary.total,
+            outsideNetworkCount: summary.outsideNetwork.count,
             investorCount: summary.investorCount,
             roleMix: summary.roleMix,
             roleMixLabel: summary.roleMixLabel,
@@ -134,7 +155,7 @@ export class TeamViewersEmailRunner {
     }
 
     const tally: Record<string, number> = {};
-    for (const [memberUid, own] of this.byLead(leads, viewerCounts, teams)) {
+    for (const [memberUid, own] of this.byLead(leads, rankCounts, teams)) {
       // One email per lead, about their most viewed team. A team already mailed in the last 14 days is skipped
       // and the next team is tried. Any other skip is about the person, so no other team is tried.
       let sent = false;
@@ -205,6 +226,7 @@ export class TeamViewersEmailRunner {
       team: summary.team,
       leadName: lead.name,
       viewerCount: summary.total,
+      outsideNetworkCount: summary.outsideNetwork.count,
       investorCount: summary.investorCount,
       roleMixLabel: summary.roleMixLabel,
       missing: summary.missing,
@@ -223,20 +245,21 @@ export class TeamViewersEmailRunner {
       text: () => email.text,
       trackProperties: {
         viewerCount: summary.total,
+        outsideNetworkCount: summary.outsideNetwork.count,
         investorCount: summary.investorCount,
         missing: summary.missing,
       },
     };
   }
 
-  /** Each lead's teams, most viewers first, then by team name. */
-  private byLead(leads: Lead[], viewerCounts: Map<string, number>, teams: Map<string, TeamViewersTeam>) {
+  /** Each lead's teams, most viewers first (visitors who were not signed in capped as in the guard), then by team name. */
+  private byLead(leads: Lead[], rankCounts: Map<string, number>, teams: Map<string, TeamViewersTeam>) {
     const byMember = new Map<string, Lead[]>();
     for (const lead of leads) byMember.set(lead.memberUid, [...(byMember.get(lead.memberUid) ?? []), lead]);
     for (const own of byMember.values()) {
       own.sort(
         (a, b) =>
-          (viewerCounts.get(b.teamUid) ?? 0) - (viewerCounts.get(a.teamUid) ?? 0) ||
+          (rankCounts.get(b.teamUid) ?? 0) - (rankCounts.get(a.teamUid) ?? 0) ||
           (teams.get(a.teamUid)?.name ?? '').localeCompare(teams.get(b.teamUid)?.name ?? '')
       );
     }

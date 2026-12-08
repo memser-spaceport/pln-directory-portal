@@ -16,30 +16,9 @@ Every activation email (LAB-3399: F1, J3 and any later one) SHALL be sent throug
 - **WHEN** an activation email is sent for an eligible member
 - **THEN** the email is logged, SES is not called and no send is recorded
 
-### Requirement: One activation email per person per 90 days
-
-A member SHALL get at most one activation email, of any kind, in any 90 days, except F1. F1 SHALL repeat for the same member and the same team only after 14 days. A send about another team SHALL NOT block F1, and the 90-day rule SHALL NOT apply to F1. J3 SHALL still be blocked by an F1 send inside 90 days. Each sent email SHALL be recorded as an `ActivationEmailSend` row (`memberUid`, `kind`, optional `teamUid`, `sentAt`). The check and the record SHALL happen in one transaction under a per-member lock, before SES is called, so two senders cannot both send. If SES fails, the row SHALL be deleted. There SHALL be no per-email 30-day or same-week rule. An F1 send SHALL BCC `LABOS_EMAIL` when that value is set and it is not the recipient address.
-
-#### Scenario: A second kind within 90 days
-
-- **GIVEN** a member got F1 40 days ago
-- **WHEN** J3 is sent for that member
-- **THEN** it is skipped with reason `cap`
-
-#### Scenario: After 90 days
-
-- **GIVEN** a member's last activation email was 91 days ago
-- **WHEN** an activation email is sent for that member
-- **THEN** it is sent and recorded
-
-#### Scenario: SES fails
-
-- **WHEN** SES rejects an activation email
-- **THEN** the result is `failed` and no send row is left for it
-
 ### Requirement: 90-day pause after a profile update
 
-For a profile-prompt email (`profilePrompt: true`, today J3), a member whose `profileUpdatedAt` is within 90 days SHALL be skipped with reason `profile-updated`. For a profile-prompt email about a team (`teamUid` given), the team's `profileUpdatedAt` within 90 days SHALL also skip it. F1 is not a profile-prompt email (LAB-3534): a recent update of the lead's profile or of the team profile SHALL NOT skip it. `MemberActivity.profileUpdatedAt` SHALL be set when the signed-in member edits their own profile through the app: `PUT v1/member/:uid`, `PATCH v1/members/:uid`, `PATCH members/:uid/self-role`, `DELETE members/:uid/image`, `PUT members/:uid/investor-profile`, the `v1/member-experiences` create, update and delete routes, and `POST members/:uid/cv-imports/apply`. `TeamActivity.profileUpdatedAt` SHALL be set when a signed-in member of the team (any team role) edits the team through the app: `PUT v1/teams/:uid`, `PATCH v1/teams/:uid/profile-update`, the team asks route, a deal submission for the team, and an IRL guest add or edit that carries the team. Background jobs, the back office, MCP tools, an admin editing another member's profile and a directory admin editing a team they are not a member of SHALL NOT set them.
+For a profile-prompt email (`profilePrompt: true`, today J3 and M1), a member whose `profileUpdatedAt` is within 90 days SHALL be skipped with reason `profile-updated`. For a profile-prompt email about a team (`teamUid` given), the team's `profileUpdatedAt` within 90 days SHALL also skip it. F1 is not a profile-prompt email (LAB-3534): a recent update of the lead's profile or of the team profile SHALL NOT skip it. `MemberActivity.profileUpdatedAt` SHALL be set when the signed-in member edits their own profile through the app: `PUT v1/member/:uid`, `PATCH v1/members/:uid`, `PATCH members/:uid/self-role`, `DELETE members/:uid/image`, `PUT members/:uid/investor-profile`, the `v1/member-experiences` create, update and delete routes, and `POST members/:uid/cv-imports/apply`. `TeamActivity.profileUpdatedAt` SHALL be set when a signed-in member of the team (any team role) edits the team through the app: `PUT v1/teams/:uid`, `PATCH v1/teams/:uid/profile-update`, the team asks route, a deal submission for the team, and an IRL guest add or edit that carries the team. Background jobs, the back office, MCP tools, an admin editing another member's profile and a directory admin editing a team they are not a member of SHALL NOT set them.
 
 #### Scenario: Member updated last month
 
@@ -129,7 +108,7 @@ Every activation email SHALL end with the footer "Cheers, The LabOS Team", "You 
 
 - **GIVEN** a member stopped activation emails
 - **WHEN** the page posts the same token to `v1/activation-emails/resume`
-- **THEN** activation emails are on again, still under the 90-day cap
+- **THEN** activation emails are on again, still under the 7-day gap and each email’s repeat window
 
 ### Requirement: Preference in email settings
 
@@ -142,12 +121,12 @@ Every activation email SHALL end with the footer "Cheers, The LabOS Team", "You 
 
 ### Requirement: A sent activation email is tracked
 
-After SES accepts an activation email, PostHog SHALL get `activation-email-sent` with the recipient's member uid as the distinct id and the properties `kind`, `teamUid` and the caller's `trackProperties` (for F1: `viewerCount`, `investorCount`, `missing`; for J3, `kind: new-roles`: `roleCount`, the count of all new matching roles, `shownCount`, the role cards in the email, and `locationFilterApplied`, whether the J3 location filter was on). A dry run, a preview, a skip or an SES failure SHALL track nothing. A tracking failure SHALL be logged and SHALL not change the send result.
+After SES accepts an activation email, PostHog SHALL get `activation-email-sent` with the recipient's member uid as the distinct id and the properties `kind`, `teamUid` and the caller's `trackProperties` (for F1: `viewerCount`, `outsideNetworkCount` (the part of `viewerCount` that was not signed in, LAB-3556), `investorCount`, `missing`; for J3, `kind: new-roles`: `roleCount`, the count of all new matching roles, `shownCount`, the role cards in the email, and `locationFilterApplied`, whether the J3 location filter was on; for M1, `kind: member-viewers`: `viewerCount`, `investorCount`, `missing`). A dry run, a preview, a skip or an SES failure SHALL track nothing. A tracking failure SHALL be logged and SHALL not change the send result.
 
 #### Scenario: F1 sent
 
 - **WHEN** F1 is sent to a team lead about Acme with 5 viewers, 1 investor and missing focus areas
-- **THEN** PostHog gets `activation-email-sent` with `kind: team-viewers`, Acme's uid, `viewerCount: 5`, `investorCount: 1` and `missing: ["focusAreas"]`
+- **THEN** PostHog gets `activation-email-sent` with `kind: team-viewers`, Acme's uid, `viewerCount: 5`, `outsideNetworkCount: 0`, `investorCount: 1` and `missing: ["focusAreas"]`
 
 #### Scenario: J3 sent
 
@@ -243,3 +222,60 @@ J3 SHALL run from a cron (`ACTIVATION_J3_CRON`, default Tuesday 09:00 UTC) only 
 - **GIVEN** `ACTIVATION_J3_ENABLED` is unset
 - **WHEN** the cron fires
 - **THEN** no member is read and no email is sent
+
+### Requirement: Seven days between activation emails, and a repeat window per email
+
+A member SHALL get no activation email, of any kind (F1, J3, M1 and any later one), when an activation email was sent to them on today's UTC date or on one of the 6 UTC dates before it (`ACTIVATION_EMAIL_GAP_DAYS`, LAB-3566). The gap SHALL be counted in UTC dates, not as 7 x 24 hours: the weekly runs start at 09:00 UTC and each send is recorded a few seconds or minutes later, so a rolling 7 x 24 hours would block the next week's run and move every weekly email to every other week. On top of the gap, each email SHALL have its own repeat window: F1 for the same member and the same team only after 14 days (`F1_REPEAT_DAYS`, counted from `sentAt`; a send about another team SHALL NOT block it); J3 (`J3_REPEAT_DAYS`) and M1 (`M1_REPEAT_DAYS`, equal to the M1 viewers window, so each M1 covers new views) for the same member only when no email of that kind went out on today's UTC date or the 29 UTC dates before it. There SHALL be no 90-day cap across kinds. An email skipped by the gap or its repeat window SHALL return skipped with reason `cap`, and the next weekly run SHALL send it when the member still qualifies. Which email goes first when several are due is left to the cron days (F1 Monday, J3 Tuesday, M1 Wednesday, 09:00 UTC). Each sent email SHALL be recorded as an `ActivationEmailSend` row (`memberUid`, `kind`, optional `teamUid`, `sentAt`). The check and the record SHALL happen in one transaction under a per-member lock, before SES is called, so two senders cannot both send. If SES fails, the row SHALL be deleted. An F1 send SHALL BCC `LABOS_EMAIL` when that value is set and it is not the recipient address; no other kind is copied.
+
+#### Scenario: F1 yesterday, M1 today
+
+- **GIVEN** a member got F1 yesterday
+- **WHEN** M1 is sent for that member today
+- **THEN** it is skipped with reason `cap`
+
+#### Scenario: M1 yesterday, F1 today
+
+- **GIVEN** a member got M1 yesterday
+- **WHEN** F1 is sent for that member today
+- **THEN** it is skipped with reason `cap`
+
+#### Scenario: Next week's run
+
+- **GIVEN** a member got F1 on Monday at 09:00:40 UTC, and M1 was skipped with `cap` on Wednesday
+- **WHEN** the runs of the next week start at 09:00:00 UTC
+- **THEN** F1 about another team goes out on Monday, and M1, skipped again on Wednesday by that F1, goes out the Wednesday after
+
+#### Scenario: Seven days minus one minute
+
+- **GIVEN** a member's last activation email went out 7 days minus 1 minute ago, 7 UTC dates before today
+- **WHEN** an activation email is sent for that member
+- **THEN** it is sent
+
+#### Scenario: Six days and 23 hours over midnight
+
+- **GIVEN** a member's last activation email went out at 00:30 UTC 6 UTC dates ago
+- **WHEN** an activation email is sent for that member at 23:30 UTC today
+- **THEN** it is skipped with reason `cap`
+
+#### Scenario: Opted out before the next run
+
+- **GIVEN** M1 was skipped with `cap` this week, and the member turns activation emails off
+- **WHEN** M1 runs next week
+- **THEN** it is skipped with reason `opted-out`
+
+#### Scenario: M1 eight days after the last M1
+
+- **GIVEN** a member got M1 8 days ago and no other activation email since
+- **WHEN** M1 is sent for that member
+- **THEN** it is skipped with reason `cap`; J3 8 days after a J3 is skipped the same way
+
+#### Scenario: No 90-day cap
+
+- **GIVEN** a member got F1 40 days ago
+- **WHEN** J3 or M1 is sent for that member
+- **THEN** it is sent
+
+#### Scenario: SES fails
+
+- **WHEN** SES rejects an activation email
+- **THEN** the result is `failed` and no send row is left for it

@@ -6,7 +6,8 @@ import { NestFactory } from '@nestjs/core';
 import axios from 'axios';
 import cookieParser from 'cookie-parser';
 import request from 'supertest';
-import { UserTokenValidation } from '../guards/user-token-validation.guard';
+import { ANON_NEW_VISITORS_PER_PROFILE_PER_DAY, hashVisitorId } from '../anon-views/anon-views.util';
+import { OptionalUserTokenCheckGuard } from '../guards/user-token-check.guard';
 import { ContentTypeMiddleware } from '../middlewares/content-type.middleware';
 import { DUPLICATE_WINDOW_SECONDS } from '../scripts/backfill-team-page-views.util';
 import { TeamPageViewsController } from './team-page-views.controller';
@@ -27,6 +28,7 @@ const prisma = {
   team: { update: jest.fn(), updateMany: jest.fn() },
   $executeRaw: jest.fn<Promise<number>, unknown[]>(async () => 1),
 };
+(prisma.team as Record<string, unknown>).count = jest.fn(async () => 1);
 
 /** The SQL text of the last `$executeRaw` call, with its values in order. */
 const lastRaw = () => {
@@ -64,16 +66,16 @@ describe('POST /v1/teams/:uid/views (LAB-3507)', () => {
     prisma.$executeRaw.mockResolvedValue(1);
   });
 
-  it('is a POST behind the member session guard that answers 204 and is never cached', () => {
+  it('is a POST behind the optional session guard that answers 204 and is never cached', () => {
     const handler = TeamPageViewsController.prototype.recordView;
     expect(Reflect.getMetadata(PATH_METADATA, handler)).toBe('v1/teams/:uid/views');
     expect(Reflect.getMetadata(METHOD_METADATA, handler)).toBe(RequestMethod.POST);
     expect(Reflect.getMetadata(HTTP_CODE_METADATA, handler)).toBe(204);
-    expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([UserTokenValidation]);
+    expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([OptionalUserTokenCheckGuard]);
     expect(Reflect.getMetadata('ignoreCaching', handler)).toBe(true);
   });
 
-  it('answers 401 without a session and stores nothing', async () => {
+  it('answers 401 without a session or a visitor id and stores nothing', async () => {
     await post().expect(401);
     expect(axios.post).not.toHaveBeenCalled();
     expect(prisma.$executeRaw).not.toHaveBeenCalled();
@@ -183,5 +185,98 @@ describe('POST /v1/teams/:uid/views behind the JSON-only middleware (LAB-3507)',
   it('answers 415 without the JSON Content-Type, so the frontend must send it', async () => {
     await request(app.getHttpServer()).post('/v1/teams/team-1/views').set('Authorization', 'Bearer t').expect(415);
     expect(prisma.$executeRaw).not.toHaveBeenCalled();
+  });
+});
+
+describe('team views by visitors who are not signed in (LAB-3554)', () => {
+  let app: INestApplication;
+  const VISITOR = '3f2b8c1e-5d4a-4b7e-9a10-2c6d8e0f1a23';
+  const BROWSER = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120.0 Safari/537.36';
+  const post = (uid = 'team-1') => request(app.getHttpServer()).post(`/v1/teams/${uid}/views`);
+
+  beforeAll(async () => {
+    @Module({
+      controllers: [TeamPageViewsController],
+      providers: [{ provide: TeamPageViewsService, useValue: new TeamPageViewsService(prisma as never) }],
+    })
+    class AnonTestModule {}
+
+    app = await NestFactory.create(AnonTestModule, { logger: false });
+    app.use(cookieParser());
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    prisma.$executeRaw.mockResolvedValue(1);
+  });
+
+  it('writes one row into TeamPageAnonViewDay keyed by the hashed visitor id, never the raw id', async () => {
+    await post().set('X-Visitor-Id', VISITOR).set('User-Agent', BROWSER).expect(204);
+
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+    const { sql, values } = lastRaw();
+    expect(sql).toContain(
+      'INSERT INTO "TeamPageAnonViewDay" ("teamUid", "visitorHash", "day", "views", "lastViewedAt")'
+    );
+    expect(sql).toContain('ON CONFLICT ("teamUid", "visitorHash", "day")');
+    expect(values).toEqual([
+      hashVisitorId(VISITOR),
+      'team-1',
+      hashVisitorId(VISITOR),
+      ANON_NEW_VISITORS_PER_PROFILE_PER_DAY,
+    ]);
+    expect(JSON.stringify(values)).not.toContain(VISITOR);
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it('adds a view only when the row was last viewed at least 10 seconds ago', async () => {
+    await post().set('X-Visitor-Id', VISITOR).set('User-Agent', BROWSER).expect(204);
+    expect(lastRaw().sql).toContain(
+      `DO UPDATE SET "views" = CASE WHEN "TeamPageAnonViewDay"."lastViewedAt" <= EXCLUDED."lastViewedAt" - interval '10 seconds' THEN "TeamPageAnonViewDay"."views" + 1 ELSE "TeamPageAnonViewDay"."views" END`
+    );
+  });
+
+  it('answers 401 with no session and no visitor id, and with a malformed visitor id', async () => {
+    await post().set('User-Agent', BROWSER).expect(401);
+    await post().set('X-Visitor-Id', 'not-a-uuid').set('User-Agent', BROWSER).expect(401);
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it.each(['Googlebot/2.1 (+http://www.google.com/bot.html)', 'curl/8.4.0', 'HeadlessChrome/120.0', ''])(
+    'answers 204 and stores nothing for the bot User-Agent "%s"',
+    async (agent) => {
+      await post().set('X-Visitor-Id', VISITOR).set('User-Agent', agent).expect(204);
+      expect(prisma.$executeRaw).not.toHaveBeenCalled();
+    }
+  );
+
+  it('caps the new visitors of one profile per day: over the cap it answers 204 and stores nothing more', async () => {
+    prisma.$executeRaw.mockResolvedValue(0);
+    (prisma.team as unknown as { count: jest.Mock }).count.mockResolvedValueOnce(1);
+    await post().set('X-Visitor-Id', VISITOR).set('User-Agent', BROWSER).expect(204);
+
+    const { sql } = lastRaw();
+    expect(ANON_NEW_VISITORS_PER_PROFILE_PER_DAY).toBe(100);
+    expect(sql).toContain(') OR ( SELECT COUNT(*) FROM "TeamPageAnonViewDay" c');
+    expect(sql).toContain('< ?');
+    // A visitor already recorded today is exempt from the cap.
+    expect(sql).toContain('EXISTS ( SELECT 1 FROM "TeamPageAnonViewDay" e');
+  });
+
+  it('answers 404 when no row was written: unknown or deleted', async () => {
+    prisma.$executeRaw.mockResolvedValue(0);
+    (prisma.team as unknown as { count: jest.Mock }).count.mockResolvedValueOnce(0);
+    await post('missing').set('X-Visitor-Id', VISITOR).set('User-Agent', BROWSER).expect(404);
+  });
+
+  it('writes a signed-in view to the member table only, even when a visitor id is sent', async () => {
+    signIn('ada@example.com');
+    await post().set('Authorization', 'Bearer t').set('X-Visitor-Id', VISITOR).set('User-Agent', BROWSER).expect(204);
+    expect(lastRaw().sql).not.toContain('AnonViewDay');
   });
 });

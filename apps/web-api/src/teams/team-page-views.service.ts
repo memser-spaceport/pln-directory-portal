@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ANON_NEW_VISITORS_PER_PROFILE_PER_DAY, hashVisitorId, isBotUserAgent } from '../anon-views/anon-views.util';
 import { PrismaService } from '../shared/prisma.service';
 
 /**
@@ -36,6 +37,44 @@ export class TeamPageViewsService {
     `;
     if (recorded === 0) {
       throw new NotFoundException(`Team not found with uid ${teamUid}.`);
+    }
+  }
+
+  /**
+   * Counts one view of the team by a visitor who is not signed in (LAB-3554), into `TeamPageAnonViewDay` keyed by
+   * the hashed visitor id. Bots answer success and store nothing. Same 10-second rule and 404 as the signed-in path.
+   */
+  async recordAnonView(visitorId: string, userAgent: string | undefined, teamUid: string): Promise<void> {
+    if (isBotUserAgent(userAgent)) return;
+    const visitorHash = hashVisitorId(visitorId);
+    const recorded = await this.prisma.$executeRaw`
+      INSERT INTO "TeamPageAnonViewDay" ("teamUid", "visitorHash", "day", "views", "lastViewedAt")
+      SELECT t.uid, ${visitorHash}, (now() AT TIME ZONE 'UTC')::date, 1, now() AT TIME ZONE 'UTC'
+      FROM "Team" t
+      WHERE t.uid = ${teamUid} AND t.status <> 'INACTIVE'
+        AND (
+          EXISTS (
+            SELECT 1 FROM "TeamPageAnonViewDay" e
+            WHERE e."teamUid" = t.uid AND e."visitorHash" = ${visitorHash} AND e."day" = (now() AT TIME ZONE 'UTC')::date
+          )
+          OR (
+            SELECT COUNT(*) FROM "TeamPageAnonViewDay" c
+            WHERE c."teamUid" = t.uid AND c."day" = (now() AT TIME ZONE 'UTC')::date
+          ) < ${ANON_NEW_VISITORS_PER_PROFILE_PER_DAY}
+        )
+      ON CONFLICT ("teamUid", "visitorHash", "day")
+      DO UPDATE SET
+        "views" = CASE
+          WHEN "TeamPageAnonViewDay"."lastViewedAt" <= EXCLUDED."lastViewedAt" - interval '10 seconds'
+          THEN "TeamPageAnonViewDay"."views" + 1
+          ELSE "TeamPageAnonViewDay"."views"
+        END,
+        "lastViewedAt" = EXCLUDED."lastViewedAt"
+    `;
+    if (recorded === 0) {
+      // 0 rows: no live team (404), or the team is over its daily cap of new anonymous visitors (204, stored nothing).
+      const live = await this.prisma.team.count({ where: { uid: teamUid, status: { not: 'INACTIVE' } } });
+      if (!live) throw new NotFoundException(`Team not found with uid ${teamUid}.`);
     }
   }
 

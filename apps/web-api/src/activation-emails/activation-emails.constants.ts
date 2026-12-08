@@ -9,14 +9,30 @@ export const ACTIVATION_EMAIL_KINDS = [
   'team-viewers',
   /** J3 "New roles for you", to Job Aspirants (LAB-3505). */
   'new-roles',
+  /** M1 "Who viewed your profile", to members (LAB-3547). The gap and `M1_REPEAT_DAYS`, not copied to `LABOS_EMAIL`. */
+  'member-viewers',
 ] as const;
 export type ActivationEmailKind = typeof ACTIVATION_EMAIL_KINDS[number];
 
-/** One activation email, of any kind, per member in this many days. F1 does not use this cap. */
-export const ACTIVATION_EMAIL_CAP_DAYS = 90;
+/**
+ * The gap between any two activation emails to one member, every kind (LAB-3566): none sent on today's UTC date or
+ * the 6 UTC dates before it. Counted in UTC dates, not hours: last week's 09:00 send went out a few seconds or
+ * minutes after 09:00, so a rolling 7 x 24 h would block next week's 09:00 run and every weekly email would slip
+ * to every other week.
+ */
+export const ACTIVATION_EMAIL_GAP_DAYS = 7;
 
-/** The same team gets F1 again only after this many days. Other teams are not blocked. */
+/** The same team gets F1 again only after this many days (rolling, from `sentAt`). Other teams are not blocked. */
 export const F1_REPEAT_DAYS = 14;
+
+/**
+ * A member gets M1 again only after this many UTC dates (LAB-3566), as for the gap. Equal to
+ * `MEMBER_VIEWERS_WINDOW_DAYS`, so each M1 covers views the last one did not.
+ */
+export const M1_REPEAT_DAYS = 30;
+
+/** A member gets J3 again only after this many UTC dates (LAB-3566), as for the gap. */
+export const J3_REPEAT_DAYS = 30;
 
 /** A profile-prompt email waits this many days after a member's (or the team's) last profile update. */
 export const PROFILE_UPDATE_PAUSE_DAYS = 90;
@@ -41,3 +57,12 @@ export function isActivationEmailDryRun(value: string | undefined): boolean {
 export const ACTIVATION_EMAIL_UTM = 'utm_source=activation_email&utm_medium=email';
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * 00:00 UTC of the first date of a window of `days` UTC dates that ends with `now`'s date (today included). A send at
+ * or after it falls inside the window.
+ */
+export function utcDateWindowStart(now: Date, days: number): Date {
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return new Date(today - (days - 1) * DAY_MS);
+}
