@@ -1,4 +1,4 @@
-import { Req, Controller, Param, UsePipes, NotFoundException, UseGuards } from '@nestjs/common';
+import { Req, Controller, Body, Param, UsePipes, NotFoundException, UseGuards } from '@nestjs/common';
 import { ApiParam } from '@nestjs/swagger';
 import { Api, ApiDecorator, initNestServer } from '@ts-rest/nest';
 import { ApiOkResponseFromZod } from '../decorators/api-response-from-zod';
