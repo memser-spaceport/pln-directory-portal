@@ -109,10 +109,4 @@ export class ProjectsController {
   remove(@Param('uid') uid: string, @Req() request) {
     return this.projectsService.removeProjectByUid(uid, request.userEmail);
   }
-
-  @Api(server.route.patchAskProject)
-  @UseGuards(UserTokenValidation)
-  async addEditAsk(@Param('uid') projectUid, @Body() body, @Req() req) {
-    return await this.projectsService.addEditProjectAsk(projectUid, req.userEmail, body);
-  }
 }

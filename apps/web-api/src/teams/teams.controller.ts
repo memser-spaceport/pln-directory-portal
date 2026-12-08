@@ -251,16 +251,6 @@ export class TeamsController {
     return updated;
   }
 
-  // TODO: Remove this endpoint after frontend integration with new ask api
-  @Api(server.route.patchTeam)
-  @UseGuards(UserTokenValidation)
-  async addAsk(@Param('uid') teamUid, @Body() body, @Req() req) {
-    await this.teamsService.isTeamMemberOrAdmin(req.userEmail, teamUid);
-    const res = await this.teamsService.addEditTeamAsk(teamUid, body.teamName, req.userEmail, body.ask);
-    await this.profileActivity.teamEdited(teamUid, req.userEmail);
-    return res;
-  }
-
   /* Allows a team member to self-update their role within a team.
     - Any authenticated user: can upsert their TeamMemberRole (role, investmentTeam).
     - Team lead only: can also update team.isFund and team investor profile.*/

@@ -1,6 +1,8 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { MemberController } from './members.controller';
 import { MembersService } from './members.service';
+import { MemberProfileViewsController } from './member-profile-views.controller';
+import { MemberProfileViewsService } from './member-profile-views.service';
 import { MembersHooksService } from './members.hooks.service';
 import { InvestorProfileService } from './investor-profile.service';
 import { MemberJobAspirantFlagsService } from './member-job-aspirant-flags.service';
@@ -41,8 +43,9 @@ import { ActivationEmailsCoreModule } from '../activation-emails/activation-emai
     MemberJobAspirantFlagsService,
     OnboardingRemindersJob,
     NewsTagVocabularyService,
+    MemberProfileViewsService,
   ],
-  controllers: [MemberController],
+  controllers: [MemberController, MemberProfileViewsController],
   exports: [MembersService, MembersHooksService, InvestorProfileService, OnboardingRemindersJob],
 })
 export class MembersModule {}

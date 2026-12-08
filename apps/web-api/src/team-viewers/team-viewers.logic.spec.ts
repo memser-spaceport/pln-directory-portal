@@ -1,4 +1,5 @@
 import {
+  meetsF1Minimum,
   parseInactiveDays,
   parseTeamUidList,
   primaryRole,
@@ -142,6 +143,18 @@ describe('team viewers logic (LAB-3504)', () => {
       ).toBe('2 investors · 3 designers · 2 in product · 2 in operations · 4 other');
     });
 
+    it('says "member(s)" for other only when asked (M1), and keeps "other" by default (F1)', () => {
+      const one = [{ role: 'other' as const, count: 1 }];
+      const many = [
+        { role: 'founder' as const, count: 2 },
+        { role: 'other' as const, count: 3 },
+      ];
+      expect(roleMixLabel(one)).toBe('1 other');
+      expect(roleMixLabel(one, { otherAsMember: true })).toBe('1 member');
+      expect(roleMixLabel(many, { otherAsMember: true })).toBe('2 founders · 3 members');
+      expect(roleMixLabel(many, { otherAsMember: false })).toBe('2 founders · 3 other');
+    });
+
     it("is '' with no viewers", () => {
       expect(roleMixLabel(roleMixOf([]))).toBe('');
     });
@@ -163,5 +176,20 @@ describe('team viewers logic (LAB-3504)', () => {
       expect(parseInactiveDays('7.5')).toBeNull();
       expect(parseInactiveDays('abc')).toBeNull();
     });
+  });
+});
+
+describe('F1 minimum with visitors outside the network (LAB-3556)', () => {
+  it('needs 1 signed-in viewer, and counts visitors only up to 2 toward the 4', () => {
+    expect(meetsF1Minimum(4, 0)).toBe(true);
+    expect(meetsF1Minimum(3, 1)).toBe(true);
+    expect(meetsF1Minimum(2, 2)).toBe(true);
+    expect(meetsF1Minimum(2, 500)).toBe(true);
+    expect(meetsF1Minimum(3, 0)).toBe(false);
+    expect(meetsF1Minimum(2, 1)).toBe(false);
+    expect(meetsF1Minimum(1, 2)).toBe(false);
+    expect(meetsF1Minimum(1, 10000)).toBe(false);
+    expect(meetsF1Minimum(0, 4)).toBe(false);
+    expect(meetsF1Minimum(0, 10000)).toBe(false);
   });
 });

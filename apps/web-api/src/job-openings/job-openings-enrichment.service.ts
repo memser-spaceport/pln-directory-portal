@@ -7,9 +7,7 @@ import {
   BatchUpdateEnrichmentResponse,
   UpdateTeamEnrichmentDto,
 } from 'libs/contracts/src/schema/team-job-enrichment';
-import { PL_PORTFOLIO_COMMUNITY_AFFILIATION } from '../teams/team-affiliation.constants';
-
-const DISCONTINUED_INDUSTRY_TAG = 'Discontinued';
+import { DISCONTINUED_INDUSTRY_TAG, PL_PORTFOLIO_COMMUNITY_AFFILIATION } from '../teams/team-affiliation.constants';
 
 @Injectable()
 export class JobOpeningsEnrichmentService {
@@ -20,8 +18,9 @@ export class JobOpeningsEnrichmentService {
   async getTeamsWithEnrichment(page = 1, limit = 100, priorityFilter?: number[]): Promise<TeamsWithEnrichmentResponse> {
     const skip = (page - 1) * limit;
 
-    const priorities = priorityFilter?.length ? priorityFilter : [1, 2, 3, 4];
-    const where = { priority: { in: priorities } };
+    // No filter means every team, whatever its priority (LAB-3553): the crawler picks its own
+    // cohort (PL Portfolio, not Discontinued) from the full list.
+    const where = priorityFilter?.length ? { priority: { in: priorityFilter } } : {};
 
     const [teams, total] = await Promise.all([
       this.prisma.team.findMany({
@@ -81,6 +80,7 @@ export class JobOpeningsEnrichmentService {
                 careersPageUrl: team.jobEnrichment.careersPageUrl ?? null,
                 openRolesCount: team.jobEnrichment.openRolesCount ?? null,
                 lastEnrichmentDate: team.jobEnrichment.lastEnrichmentDate?.toISOString() ?? null,
+                lastSuccessfulRefreshAt: team.jobEnrichment.lastSuccessfulRefreshAt?.toISOString() ?? null,
                 enrichmentSource: team.jobEnrichment.enrichmentSource ?? null,
                 dataDiscrepancyFlag: team.jobEnrichment.dataDiscrepancyFlag ?? null,
                 discrepancyDetails: team.jobEnrichment.discrepancyDetails ?? null,
@@ -166,6 +166,8 @@ export class JobOpeningsEnrichmentService {
           dataDiscrepancyFlag: (item.dataDiscrepancyFlag as DataDiscrepancyFlag | null) ?? null,
           discrepancyDetails: item.discrepancyDetails ?? null,
           needsReview,
+          // Absent means the run's read failed: keep the stored value.
+          ...(item.lastSuccessfulRefreshAt ? { lastSuccessfulRefreshAt: new Date(item.lastSuccessfulRefreshAt) } : {}),
         };
 
         if (existing) {

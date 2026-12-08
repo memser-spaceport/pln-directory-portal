@@ -11,7 +11,7 @@ import {
 import * as path from 'path';
 import { z } from 'zod';
 import { isEmpty } from 'lodash';
-import { AskStatus, Member, Prisma, Team, TeamStatus } from '@prisma/client';
+import { Member, Prisma, Team, TeamStatus } from '@prisma/client';
 import { PrismaService } from '../shared/prisma.service';
 import { AirtableTeamSchema } from '../utils/airtable/schema/airtable-team.schema';
 import { FileMigrationService } from '../utils/file-migration/file-migration.service';
@@ -1509,73 +1509,6 @@ export class TeamsService {
       };
     }
     return {};
-  }
-
-  // TODO: Remove this endpoint after frontend integration with new ask api
-  async addEditTeamAsk(teamUid, teamName, requesterEmailId, data) {
-    let addEditResponse;
-
-    // Ownership fields are never taken from the client: the ask is bound to the authorized path team.
-    // Checked before the try block below, which swallows errors.
-    const { uid, isDeleted, ...rest } = data;
-    const fields = { ...rest, teamUid: undefined, projectUid: undefined };
-    if (uid) {
-      const ask = await this.prisma.ask.findFirst({ where: { uid, teamUid }, select: { uid: true } });
-      if (!ask) {
-        throw new ForbiddenException(`Ask ${uid} does not belong to team ${teamUid}`);
-      }
-    }
-
-    try {
-      //get existing asks related to teamuid
-      const teamAsks = await this.prisma.ask.findMany({
-        where: { teamUid },
-      });
-
-      await this.prisma.$transaction(async (tx) => {
-        if (uid) {
-          if (isDeleted) {
-            //deleting asks
-            addEditResponse = await this.prisma.ask.delete({
-              where: { uid },
-            });
-          } else {
-            //updating asks
-            addEditResponse = await this.prisma.ask.update({
-              where: { uid },
-              data: {
-                ...fields,
-                closedAt: data.status === AskStatus.CLOSED ? new Date() : null,
-              },
-            });
-          }
-        } else {
-          //inserting asks
-          addEditResponse = await tx.ask.create({
-            data: {
-              ...fields,
-              teamUid: teamUid,
-            },
-          });
-        }
-
-        const teamAsksAfter = await tx.ask.findMany({
-          where: { teamUid },
-        });
-      });
-
-      //notifying the team edit
-      // this.notificationService.notifyForTeamEditApproval(teamName, teamUid, requesterEmailId);
-
-      //reseting cache
-      await this.cacheService.reset({ service: 'teams' });
-
-      //syncing up to airtable
-      await this.forestadminService.triggerAirtableSync();
-    } catch (err) {
-      console.error(err);
-    }
-    return addEditResponse;
   }
 
   /**
