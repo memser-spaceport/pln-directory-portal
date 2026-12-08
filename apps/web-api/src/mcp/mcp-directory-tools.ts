@@ -17,6 +17,34 @@ import {
 import { McpToolDef } from './mcp-tools';
 import { contactViewerFromPermissions } from '../members/member-contact-visibility';
 
+/** Writes the same daily view rows as a page open. Omitted in tests that do not record views. */
+export type DirectoryViewRecorder = {
+  recordViews(userEmail: string | undefined, uids: string[]): Promise<void>;
+};
+
+/**
+ * Records the lookup after it succeeds. A failed write, or no recorder, leaves the tool result unchanged.
+ */
+async function recordLookup(
+  recorder: DirectoryViewRecorder | undefined,
+  email: string | null | undefined,
+  uids: Array<string | null | undefined>
+): Promise<void> {
+  const present = uids.filter((uid): uid is string => typeof uid === 'string' && uid.length > 0);
+  if (!recorder || present.length === 0) return;
+  try {
+    await recorder.recordViews(email ?? undefined, present);
+  } catch {
+    // The member still gets the lookup.
+  }
+}
+
+function rowUid(row: unknown): string | undefined {
+  if (!row || typeof row !== 'object') return undefined;
+  const uid = (row as { uid?: unknown }).uid;
+  return typeof uid === 'string' ? uid : undefined;
+}
+
 const DIRECTORY_SEARCH_LIMIT_MAX = 50;
 const DIRECTORY_SEARCH_LIMIT_DEFAULT = 20;
 
@@ -45,7 +73,9 @@ export function directoryTools(
   members: MembersService,
   teams: TeamsService,
   projects: ProjectsService,
-  events: PLEventsService
+  events: PLEventsService,
+  memberViews?: DirectoryViewRecorder,
+  teamViews?: DirectoryViewRecorder
 ): McpToolDef[] {
   return [
     {
@@ -54,11 +84,13 @@ export function directoryTools(
         'Search Directory members by name (also matches team name). Returns compact rows only (uid, name, image, mainTeam, location). Then call get_member with a uid for the full profile.',
       visibility: 'always',
       inputSchema: searchInputSchema,
-      execute: async (_ctx, args = {}) => {
+      execute: async (ctx, args = {}) => {
         const limit = clampLimit(args.limit);
         const result = await members.searchMembers({ search: stringArg(args.q), limit });
+        const found = result.members ?? [];
+        await recordLookup(memberViews, ctx.email, found.map(rowUid));
         return {
-          results: (result.members ?? []).map((member) => compactMemberRow(member as Record<string, unknown>)),
+          results: found.map((member) => compactMemberRow(member as Record<string, unknown>)),
           limit,
         };
       },
@@ -72,6 +104,7 @@ export function directoryTools(
       execute: async (ctx, args = {}) => {
         const uid = stringArg(args.uid) ?? '';
         const member = await members.findOne(uid, {});
+        await recordLookup(memberViews, ctx.email, [member.uid]);
         const canSeeJobSearchStatus = await canViewJobSearchStatus(members, ctx, member.uid);
         return formatMemberForViewer(
           member as unknown as Record<string, unknown>,
@@ -86,11 +119,13 @@ export function directoryTools(
         'Search Directory teams by name. Returns compact rows only (uid, name, image, shortDescription). Then call get_team with a uid for the full team page.',
       visibility: 'always',
       inputSchema: searchInputSchema,
-      execute: async (_ctx, args = {}) => {
+      execute: async (ctx, args = {}) => {
         const limit = clampLimit(args.limit);
         const result = await teams.searchTeams({ searchBy: stringArg(args.q), limit });
+        const found = result.teams ?? [];
+        await recordLookup(teamViews, ctx.email, found.map(rowUid));
         return {
-          results: (result.teams ?? []).map((team) => compactTeamRow(team as Record<string, unknown>)),
+          results: found.map((team) => compactTeamRow(team as Record<string, unknown>)),
           limit,
         };
       },
@@ -104,6 +139,7 @@ export function directoryTools(
       execute: async (ctx, args = {}) => {
         const uid = stringArg(args.uid) ?? '';
         const team = await teams.findTeamByUid(uid, ctx.email ?? undefined);
+        await recordLookup(teamViews, ctx.email, [rowUid(team)]);
         return formatTeamForViewer(team as unknown as Record<string, unknown>);
       },
     },

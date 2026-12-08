@@ -2,7 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { MasterProfileService } from '../master-profile/master-profile.service';
 import { WarmIntrosV2Service } from '../warm-intros-v2/warm-intros-v2.service';
 import { MembersService } from '../members/members.service';
+import { MemberProfileViewsService } from '../members/member-profile-views.service';
 import { TeamsService } from '../teams/teams.service';
+import { TeamPageViewsService } from '../teams/team-page-views.service';
 import { ProjectsService } from '../projects/projects.service';
 import { PLEventGuestsService } from '../pl-events/pl-event-guests.service';
 import { PLEventWriteService } from '../pl-events/pl-event-write.service';
@@ -156,7 +158,9 @@ export class McpToolCatalog {
     private readonly memberProofs: McpMemberProofService,
     private readonly images: ImagesService,
     private readonly labosDigest: LabosDigestService,
-    private readonly eventWrite: PLEventWriteService
+    private readonly eventWrite: PLEventWriteService,
+    private readonly memberViews: MemberProfileViewsService,
+    private readonly teamViews: TeamPageViewsService
   ) {}
 
   /** Every tool, before RBAC. A new list each call: the tool objects hold no request state. */
@@ -164,7 +168,7 @@ export class McpToolCatalog {
     return [
       WHOAMI_TOOL,
       ...warmIntroTools(this.masterProfiles, this.warmIntros),
-      ...directoryTools(this.members, this.teams, this.projects, this.plEvents),
+      ...directoryTools(this.members, this.teams, this.projects, this.plEvents, this.memberViews, this.teamViews),
       ...forumTools(this.memberProofs),
       ...forumImageTools(this.images),
       ...aiAppFeedbackTools(this.aiApps),

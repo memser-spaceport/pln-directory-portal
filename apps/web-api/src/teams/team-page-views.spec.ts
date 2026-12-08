@@ -280,3 +280,34 @@ describe('team views by visitors who are not signed in (LAB-3554)', () => {
     expect(lastRaw().sql).not.toContain('AnonViewDay');
   });
 });
+
+describe('TeamPageViewsService.recordViews', () => {
+  const service = new TeamPageViewsService(prisma as never);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    prisma.$executeRaw.mockResolvedValue(1);
+  });
+
+  it('resolves the member once and upserts each team, including the member’s own team', async () => {
+    await service.recordViews('ada@example.com', ['acme', 'beta', 'acme']);
+
+    expect(prisma.member.findUnique).toHaveBeenCalledTimes(1);
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(lastRaw().sql).toContain('INSERT INTO "TeamPageViewDay"');
+    expect(lastRaw().values).toEqual(['ada', 'beta']);
+  });
+
+  it('stores nothing for an empty list', async () => {
+    await service.recordViews('ada@example.com', []);
+    expect(prisma.member.findUnique).not.toHaveBeenCalled();
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it('skips a team that was not written and does not throw', async () => {
+    prisma.$executeRaw.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+
+    await expect(service.recordViews('ada@example.com', ['gone', 'acme'])).resolves.toBeUndefined();
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
+  });
+});

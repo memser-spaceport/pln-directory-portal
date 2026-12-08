@@ -114,3 +114,34 @@ The backfill SHALL write nothing without `--apply`. On an existing row it SHALL 
 - **GIVEN** a `$pageview` on `/members/<uid>` whose `distinct_id` matches no member
 - **WHEN** the anonymous backfill runs with `--apply`
 - **THEN** one row exists for that profile, the hash of the distinct id and that UTC day
+
+### Requirement: MPV-8. An MCP member lookup is recorded the same way
+
+A successful MCP lookup of one member (`get_member`) and each member in a successful MCP member search (`search_members`) SHALL write `MemberProfileViewDay` with the same upsert, the same 10-second rule and the same own-profile rule as `POST /v1/members/:uid/views`. The viewer's own profile, a profile that does not exist or is deleted, and an empty search SHALL store nothing. A failed write SHALL still return the lookup. A project lookup and an event lookup SHALL store nothing here. Lookups from before this requirement SHALL not be filled in.
+
+#### Scenario: A full member lookup
+
+- **GIVEN** a connected member who is not the profile member
+- **WHEN** that member's agent loads the other member's full profile
+- **THEN** one view is stored for that profile, that member and today (UTC), the same as a page open
+
+#### Scenario: A member search
+
+- **GIVEN** a search that returns two other members
+- **WHEN** the connected member's agent runs it
+- **THEN** each of those two profiles gains one view by that member
+
+#### Scenario: The member's own profile
+
+- **WHEN** the connected member's agent loads that member's own profile
+- **THEN** nothing is stored and the profile is still returned
+
+#### Scenario: An empty search
+
+- **WHEN** a member search returns no members
+- **THEN** nothing is stored
+
+#### Scenario: A failed write
+
+- **WHEN** the view write fails after a profile was found
+- **THEN** the lookup is still returned
