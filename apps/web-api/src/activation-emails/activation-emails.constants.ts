@@ -9,7 +9,7 @@ export const ACTIVATION_EMAIL_KINDS = [
   'team-viewers',
   /** J3 "New roles for you", to Job Aspirants (LAB-3505). */
   'new-roles',
-  /** M1 "Who viewed your profile", to members (LAB-3547). The gap and `M1_REPEAT_DAYS`, not copied to `LABOS_EMAIL`. */
+  /** M1 "Who viewed your profile", to members (LAB-3547). The gap and `M1_REPEAT_DAYS`. Copied to `LABOS_EMAIL`, same as F1. */
   'member-viewers',
 ] as const;
 export type ActivationEmailKind = typeof ACTIVATION_EMAIL_KINDS[number];
