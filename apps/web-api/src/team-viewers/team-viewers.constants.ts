@@ -30,12 +30,12 @@ export const F1_UTM_CAMPAIGN = 'utm_campaign=f1';
 
 /** `GET v1/teams/:uid/viewers` and the email's "See who viewed" link exist only while this is `true`. */
 export function isTeamViewersPageEnabled(): boolean {
-  return process.env.TEAM_VIEWERS_PAGE_ENABLED === 'true';
+  return process.env.TEAM_VIEWERS_PAGE_ENABLED?.toLowerCase() === 'true';
 }
 
-/** The weekly F1 cron runs only while this is `true`. */
+/** The weekly F1 cron runs only while this is `true` in any letter case. */
 export function isF1Enabled(): boolean {
-  return process.env.ACTIVATION_F1_ENABLED === 'true';
+  return process.env.ACTIVATION_F1_ENABLED?.toLowerCase() === 'true';
 }
 
 /** Default: Monday 09:00 US Eastern. The clock stays 09:00 through daylight saving. */
