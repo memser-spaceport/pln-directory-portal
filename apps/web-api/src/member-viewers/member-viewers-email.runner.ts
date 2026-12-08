@@ -45,7 +45,7 @@ type Candidate = {
 
 /**
  * M1 "Who viewed your profile" (LAB-3547): every approved member (approval `APPROVED` or `VERIFIED`, LAB-3565) whose
- * profile has `M1_MIN_VIEWERS` or more distinct viewers in the window (`MEMBER_VIEWERS_WINDOW_DAYS`) gets one email per
+ * profile has at least 1 signed-in viewer in the window (`MEMBER_VIEWERS_WINDOW_DAYS`) gets one email per
  * run, except deleted, rejected (access level or approval) and Job Aspirant members. The secondary link opens the
  * LabOS agent only for a member with agent access, else the own profile (LAB-3565 R3, R4). Sends go through
  * `ActivationEmailService.send` (LAB-3506): the 7-day gap after any activation email, no M1 within 30 UTC dates of

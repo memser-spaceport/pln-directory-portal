@@ -125,8 +125,8 @@ describe('MemberViewersEmailRunner (LAB-3547)', () => {
     process.env = { ...env };
   });
 
-  it('mails every member with 3+ viewers once, and nobody under 3 (AC1)', async () => {
-    const { runner, sent } = setup({ viewers: { alex: 5, bea: 3, cid: 2 } });
+  it('mails every member with at least 1 signed-in viewer (AC1)', async () => {
+    const { runner, sent } = setup({ viewers: { alex: 5, bea: 1 } });
     const result = await runner.run({}, NOW);
     expect(sent.map((input) => input.memberUid).sort()).toEqual(['alex', 'bea']);
     expect(result.mode).toBe('send');
@@ -143,30 +143,31 @@ describe('MemberViewersEmailRunner (LAB-3547)', () => {
       members: ['alex', 'bea', 'cid', 'dan', 'eve'].map((uid) => ({ uid, name: uid })),
     });
     const result = await runner.run({}, NOW);
-    // alex: 1 member + 2 visitors. dan: 2 members + 1 visitor. eve: 1 member + 40 visitors, counted up to 2.
-    expect(sent.map((input) => input.memberUid).sort()).toEqual(['alex', 'dan', 'eve']);
+    // One signed-in viewer is enough. bea has only visitors, so bea is not mailed.
+    expect(sent.map((input) => input.memberUid).sort()).toEqual(['alex', 'cid', 'dan', 'eve']);
     expect(result.members.map((m) => [m.memberUid, m.viewerCount, m.outsideNetworkCount])).toEqual([
       ['alex', 3, 2],
+      ['cid', 2, 1],
       ['dan', 3, 1],
       ['eve', 41, 40],
     ]);
     expect(sent[0].trackProperties).toEqual(expect.objectContaining({ viewerCount: 3, outsideNetworkCount: 2 }));
   });
 
-  it('never mails a member whose viewers are all visitors, or who has 1 member and 1 visitor (abuse guard)', async () => {
+  it('mails a member with 1 signed-in viewer and skips a profile that has only visitors', async () => {
     const { runner, sent } = setup({
       viewers: { bea: 0, cid: 1 },
-      outside: { bea: 500, cid: 1 },
+      outside: { bea: 500, cid: 0 },
       members: [
         { uid: 'bea', name: 'Bea' },
         { uid: 'cid', name: 'Cid' },
       ],
     });
     const result = await runner.run({ memberUids: ['bea', 'cid'] }, NOW);
-    expect(sent).toEqual([]);
+    expect(sent.map((input) => input.memberUid)).toEqual(['cid']);
     expect(result.members.map((m) => [m.memberUid, m.status, m.viewerCount])).toEqual([
       ['bea', 'too-few-viewers', 500],
-      ['cid', 'too-few-viewers', 2],
+      ['cid', 'ran', 1],
     ]);
   });
 
@@ -381,7 +382,7 @@ describe('MemberViewersEmailRunner (LAB-3547)', () => {
     expect(result.mode).toBe('render');
     const [alex, asp, nobody] = result.members;
     expect(alex).toEqual(
-      expect.objectContaining({ status: 'too-few-viewers', recipient: { status: 'rendered' }, viewerCount: 2 })
+      expect.objectContaining({ status: 'page-off', recipient: { status: 'rendered' }, viewerCount: 2 })
     );
     expect(alex.email?.subject).toBe('2 people viewed your profile this month');
     expect(alex.email?.html).toContain('Hi Alex,');

@@ -33,6 +33,7 @@
     "api:backfill-ai-app-views": "ts-node --transpile-only apps/web-api/src/scripts/backfill-ai-app-views.ts",
     "api:backfill-team-page-views": "ts-node --transpile-only apps/web-api/src/scripts/backfill-team-page-views.ts",
     "api:backfill-member-profile-views": "ts-node --transpile-only apps/web-api/src/scripts/backfill-member-profile-views.ts",
+    "api:backfill-member-profile-anon-views": "ts-node --transpile-only apps/web-api/src/scripts/backfill-member-profile-anon-views.ts",
     "api:backfill-member-last-seen": "ts-node --transpile-only apps/web-api/src/scripts/backfill-member-last-seen.ts",
     "api:backfill-ai-app-feedback-pins": "ts-node --transpile-only apps/web-api/src/scripts/backfill-ai-app-feedback-pins.ts",
     "api:sanitize-member-html": "ts-node --transpile-only apps/web-api/src/scripts/sanitize-member-html.ts",

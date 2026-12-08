@@ -98,3 +98,19 @@ The backfill SHALL write nothing without `--apply`. On an existing row it SHALL 
 
 - **WHEN** a call has neither a session nor a valid `X-Visitor-Id`
 - **THEN** the answer is 401 and nothing is stored
+
+### Requirement: MPV-7. The PostHog backfill reads 30 days of signed-out profile views
+
+`yarn api:backfill-member-profile-anon-views` SHALL read the same PostHog `$pageview` events as MPV-4. A `distinct_id` that matches any member uid SHALL be dropped. Each other distinct id SHALL be stored as `visitorHash`, the salted SHA-256 from MPV-6, never the raw id. The 10-second rule, the 30 UTC days, the live-profile check and the idempotent upsert SHALL match MPV-4 and MPV-5. One profile SHALL keep at most 100 visitors per UTC day, the same cap as MPV-6, chosen in distinct-id order so a rerun writes the same rows. It SHALL write nothing without `--apply`.
+
+#### Scenario: A signed-in distinct id
+
+- **GIVEN** a `$pageview` whose `distinct_id` is a member uid
+- **WHEN** the anonymous backfill runs
+- **THEN** that event is not written to `MemberProfileAnonViewDay`
+
+#### Scenario: A signed-out distinct id
+
+- **GIVEN** a `$pageview` on `/members/<uid>` whose `distinct_id` matches no member
+- **WHEN** the anonymous backfill runs with `--apply`
+- **THEN** one row exists for that profile, the hash of the distinct id and that UTC day
