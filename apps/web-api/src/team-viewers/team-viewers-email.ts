@@ -34,7 +34,7 @@ export type F1EmailArgs = {
   investorCount: number;
   roleMixLabel: string;
   missing: TeamProfileMissingField[];
-  /** `TEAM_VIEWERS_PAGE_ENABLED`: the "See who viewed" link and its note only while the page exists. */
+  /** `TEAM_VIEWERS_PAGE_ENABLED` (on unless `false`): the "See who viewed" link and its note only while the page exists. */
   viewersPageEnabled: boolean;
 };
 

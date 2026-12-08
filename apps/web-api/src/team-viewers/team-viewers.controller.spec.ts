@@ -123,12 +123,18 @@ describe('GET v1/teams/:uid/viewers (LAB-3504)', () => {
     await expect(controller.getViewers('ghost', req)).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it.each([undefined, 'false', '1'])('is 404 while TEAM_VIEWERS_PAGE_ENABLED is %s', async (value) => {
-    if (value === undefined) delete process.env.TEAM_VIEWERS_PAGE_ENABLED;
-    else process.env.TEAM_VIEWERS_PAGE_ENABLED = value;
+  it.each(['false', 'FALSE', 'False'])('is 404 while TEAM_VIEWERS_PAGE_ENABLED is %s', async (value) => {
+    process.env.TEAM_VIEWERS_PAGE_ENABLED = value;
     const { controller, teamViewers } = setup(lead);
     await expect(controller.getViewers('acme', req)).rejects.toBeInstanceOf(NotFoundException);
     expect(teamViewers.liveTeam).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 'true', '1'])('is on while TEAM_VIEWERS_PAGE_ENABLED is %s (on unless false)', async (value) => {
+    if (value === undefined) delete process.env.TEAM_VIEWERS_PAGE_ENABLED;
+    else process.env.TEAM_VIEWERS_PAGE_ENABLED = value;
+    const { controller } = setup(lead);
+    await expect(controller.getViewers('acme', req)).resolves.toEqual(expect.objectContaining({ total: 1 }));
   });
 });
 

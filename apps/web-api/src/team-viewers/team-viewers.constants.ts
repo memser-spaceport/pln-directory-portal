@@ -38,9 +38,12 @@ export const TEAM_VIEWERS_WINDOW_PHRASE = 'the last 2 weeks';
 /** Every F1 link carries these, on top of the shared activation parameters. */
 export const F1_UTM_CAMPAIGN = 'utm_campaign=f1';
 
-/** `GET v1/teams/:uid/viewers` and the email's "See who viewed" link exist only while this is `true`. */
+/**
+ * `GET v1/teams/:uid/viewers` and the email's "See who viewed" link exist unless `TEAM_VIEWERS_PAGE_ENABLED` is `false`
+ * in any letter case (on by default).
+ */
 export function isTeamViewersPageEnabled(): boolean {
-  return process.env.TEAM_VIEWERS_PAGE_ENABLED?.toLowerCase() === 'true';
+  return process.env.TEAM_VIEWERS_PAGE_ENABLED?.toLowerCase() !== 'false';
 }
 
 /** The weekly F1 cron runs only while this is `true` in any letter case. */

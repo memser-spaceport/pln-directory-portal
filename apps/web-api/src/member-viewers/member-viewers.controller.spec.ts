@@ -86,11 +86,16 @@ describe('GET v1/members/:uid/viewers (LAB-3547)', () => {
     expect(summary).toHaveBeenCalledWith(ALEX);
   });
 
-  it('is 404 while MEMBER_VIEWERS_PAGE_ENABLED is not true', async () => {
-    process.env.MEMBER_VIEWERS_PAGE_ENABLED = 'false';
+  it.each(['false', 'FALSE'])('is 404 while MEMBER_VIEWERS_PAGE_ENABLED is %s', async (value) => {
+    process.env.MEMBER_VIEWERS_PAGE_ENABLED = value;
     await expect(setup().controller.getViewers('alex', as('alex@example.com'))).rejects.toBeInstanceOf(
       NotFoundException
     );
+  });
+
+  it('is on while MEMBER_VIEWERS_PAGE_ENABLED is unset (on unless false)', async () => {
+    delete process.env.MEMBER_VIEWERS_PAGE_ENABLED;
+    await expect(setup().controller.getViewers('alex', as('alex@example.com'))).resolves.toBeDefined();
   });
 
   it('is 404 for an unknown or deleted member', async () => {

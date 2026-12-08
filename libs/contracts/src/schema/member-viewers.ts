@@ -15,7 +15,7 @@ export type MemberProfileMissingField = typeof MEMBER_PROFILE_MISSING_FIELDS[num
 
 /**
  * `GET v1/members/:uid/viewers`: signed in, only the member `:uid` (no directory-admin access). 404 while
- * `MEMBER_VIEWERS_PAGE_ENABLED` is not `true` and for an unknown or deleted member; 403 for any other caller.
+ * `MEMBER_VIEWERS_PAGE_ENABLED` is `false` and for an unknown or deleted member; 403 for any other caller.
  */
 export const MemberViewersResponseSchema = z.object({
   member: z.object({ uid: z.string(), name: z.string() }),
@@ -50,7 +50,7 @@ export type MemberViewersEmailRunRequest = z.infer<typeof MemberViewersEmailRunR
 /**
  * Why a member is or is not a recipient: `unknown-member` (none or deleted), `rejected` (access level or approval),
  * `job-aspirant`, `not-approved` (approval `PENDING` or no approval row; LAB-3565), `too-few-viewers` (under 3),
- * `page-off` (`MEMBER_VIEWERS_PAGE_ENABLED` is not `true`, so the primary button would 404; a render still shows the
+ * `page-off` (`MEMBER_VIEWERS_PAGE_ENABLED` is `false`, so the primary button would 404; a render still shows the
  * email), `ran` (the send was tried; see `recipient`).
  */
 export const MEMBER_VIEWERS_RUN_MEMBER_STATUSES = [

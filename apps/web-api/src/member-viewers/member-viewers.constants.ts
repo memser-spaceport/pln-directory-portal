@@ -29,9 +29,12 @@ export const M1_APPROVED_STATES: readonly string[] = ['APPROVED', 'VERIFIED'];
 /** Every M1 link carries this, on top of the shared activation parameters. */
 export const M1_UTM_CAMPAIGN = 'utm_campaign=m1';
 
-/** `GET v1/members/:uid/viewers` exists, and M1 is sent, only while this is `true` (the email's button opens it). */
+/**
+ * `GET v1/members/:uid/viewers` exists, and M1 can be sent, unless `MEMBER_VIEWERS_PAGE_ENABLED` is `false` in any letter
+ * case (on by default; the email's button opens the page).
+ */
 export function isMemberViewersPageEnabled(): boolean {
-  return process.env.MEMBER_VIEWERS_PAGE_ENABLED === 'true';
+  return process.env.MEMBER_VIEWERS_PAGE_ENABLED?.toLowerCase() !== 'false';
 }
 
 /** The weekly M1 cron runs only while this is `true`. */

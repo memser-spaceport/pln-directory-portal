@@ -69,7 +69,7 @@ export class MemberViewersEmailRunner {
     const scope = requested ?? parseTeamUidList(process.env.ACTIVATION_M1_MEMBER_UIDS);
     const pageEnabled = isMemberViewersPageEnabled();
     if (!options.renderOnly && !pageEnabled) {
-      this.logger.warn('M1 sends nothing: MEMBER_VIEWERS_PAGE_ENABLED is not true, so "See who viewed you" would 404');
+      this.logger.warn('M1 sends nothing: MEMBER_VIEWERS_PAGE_ENABLED is false, so "See who viewed you" would 404');
     }
 
     const signedInCounts = new Map<string, number>();

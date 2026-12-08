@@ -13,7 +13,7 @@ export class MemberViewersController {
   /**
    * `GET v1/members/:uid/viewers` (LAB-3547): who viewed the member's profile in the window
    * (`MEMBER_VIEWERS_WINDOW_DAYS`), for that member only. Unlike F1, directory admins get 403 too (R6). 404 while
-   * `MEMBER_VIEWERS_PAGE_ENABLED` is off, and for an unknown or deleted member.
+   * `MEMBER_VIEWERS_PAGE_ENABLED` is `false`, and for an unknown or deleted member.
    */
   @Get('v1/members/:uid/viewers')
   @NoCache()
