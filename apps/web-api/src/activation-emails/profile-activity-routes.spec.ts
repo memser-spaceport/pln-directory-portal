@@ -186,7 +186,6 @@ describe('team edit routes stamp TeamActivity.profileUpdatedAt', () => {
       validateRequestor: jest.fn().mockResolvedValue(undefined),
       updateTeamFromParticipantsRequest: jest.fn().mockResolvedValue({ uid: 't1' }),
       isTeamMemberOrAdmin: jest.fn().mockResolvedValue(undefined),
-      addEditTeamAsk: jest.fn().mockResolvedValue({ uid: 't1' }),
       updateTeamMemberRoleAndInvestorProfile: jest.fn().mockResolvedValue({ uid: 't1' }),
     };
     const stamps = activity();
@@ -204,12 +203,6 @@ describe('team edit routes stamp TeamActivity.profileUpdatedAt', () => {
   it('PUT v1/teams/:uid', async () => {
     const { controller, stamps } = teams();
     await controller.updateOne('t1', {}, req);
-    expect(stamps.teamEdited).toHaveBeenCalledWith('t1', 'ada@example.com');
-  });
-
-  it('the team asks route', async () => {
-    const { controller, stamps } = teams();
-    await controller.addAsk('t1', { teamName: 'T', ask: {} }, req);
     expect(stamps.teamEdited).toHaveBeenCalledWith('t1', 'ada@example.com');
   });
 

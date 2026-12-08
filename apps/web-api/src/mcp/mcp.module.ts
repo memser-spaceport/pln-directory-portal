@@ -29,7 +29,6 @@ import { MemberFollowUpsModule } from '../member-follow-ups/member-follow-ups.mo
 import { OfficeHoursModule } from '../office-hours/office-hours.module';
 import { ParticipantsRequestModule } from '../participants-request/participants-request.module';
 import { TeamEnrichmentModule } from '../team-enrichment/team-enrichment.module';
-import { AskModule } from '../asks/asks.module';
 import { EventsModule } from '../events/events.module';
 import { ArticleRequestsModule } from '../article-requests/article-requests.module';
 import { DealRequestsModule } from '../deal-requests/deal-requests.module';
@@ -90,7 +89,6 @@ import { JwtService } from '../utils/jwt/jwt.service';
     OfficeHoursModule,
     ParticipantsRequestModule,
     TeamEnrichmentModule,
-    AskModule,
     EventsModule,
     ArticleRequestsModule,
     DealRequestsModule,
