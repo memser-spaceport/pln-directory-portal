@@ -5,7 +5,7 @@ import { TeamViewersEmailRunner } from './team-viewers-email.runner';
 
 /**
  * The weekly F1 run (LAB-3504). Off unless `ACTIVATION_F1_ENABLED=true`. Every pod fires it; in send mode the
- * LAB-3506 claim (per-member lock and 90-day cap) lets only one pod send to a lead.
+ * LAB-3506 claim (per-member lock, the 7-day gap and the repeat window, LAB-3566) lets only one pod send to a lead.
  */
 @Injectable()
 export class TeamViewersEmailJob {

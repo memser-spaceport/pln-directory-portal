@@ -79,7 +79,8 @@ type Evaluated = {
 /**
  * J3 "New roles for you" (LAB-3505): Job Aspirants not seen for 30 days, with a saved role, marked interest or
  * application in the last 90 days and no live job alert, get one email about the new roles like those, through
- * `ActivationEmailService.send` (LAB-3506 send rules). No email without a new matching role.
+ * `ActivationEmailService.send` (LAB-3506 send rules; LAB-3566: the 7-day gap after any activation email and no J3
+ * within 30 UTC dates of the last one, `J3_REPEAT_DAYS`). No email without a new matching role.
  */
 @Injectable()
 export class NewRolesEmailRunner {

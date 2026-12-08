@@ -5,7 +5,7 @@ import { MemberViewersEmailRunner } from './member-viewers-email.runner';
 
 /**
  * The weekly M1 run (LAB-3547). Off unless `ACTIVATION_M1_ENABLED=true`. Every pod fires it; in send mode the
- * LAB-3506 claim (per-member lock and 90-day cap) lets only one pod send to a member.
+ * LAB-3506 claim (per-member lock, the 7-day gap and the repeat window, LAB-3566) lets only one pod send to a member.
  */
 @Injectable()
 export class MemberViewersEmailJob {
