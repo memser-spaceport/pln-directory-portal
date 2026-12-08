@@ -88,6 +88,7 @@ import { MemberSignalsModule } from './member-signals/member-signals.module';
 import { MemberInterestProfileModule } from './member-interest-profile/member-interest-profile.module';
 import { AnonViewsModule } from './anon-views/anon-views.module';
 import { TeamClosureReviewModule } from './team-closure-review/team-closure-review.module';
+import { JobBoardUnreadableModule } from './job-board-unreadable/job-board-unreadable.module';
 import { InvestorOutreachModule } from './investor-outreach/investor-outreach.module';
 import { PathfinderModule } from './pathfinder/pathfinder.module';
 import { MasterProfileModule } from './master-profile/master-profile.module';
@@ -213,6 +214,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     MemberInterestProfileModule,
     TeamClosureReviewModule,
     AnonViewsModule,
+    JobBoardUnreadableModule,
     InvestorOutreachModule,
     PathfinderModule,
     MasterProfileModule,

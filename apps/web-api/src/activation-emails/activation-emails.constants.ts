@@ -49,9 +49,9 @@ export const LAST_SEEN_CACHE_MAX_ENTRIES = 10_000;
  */
 export const LAST_SEEN_SKIPPED_PATH_PREFIXES = ['/mcp', '/v1/mcp', '/v1/service', '/v1/integrations'] as const;
 
-/** `ACTIVATION_EMAIL_DRY_RUN` is on unless it is exactly `false`. */
+/** `ACTIVATION_EMAIL_DRY_RUN` is on unless the value is `false` in any letter case. */
 export function isActivationEmailDryRun(value: string | undefined): boolean {
-  return value !== 'false';
+  return value?.toLowerCase() !== 'false';
 }
 
 export const ACTIVATION_EMAIL_UTM = 'utm_source=activation_email&utm_medium=email';

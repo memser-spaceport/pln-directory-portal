@@ -168,12 +168,20 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       expect(sends).toHaveLength(0);
     });
 
-    it('treats any value but exactly false as a dry run', async () => {
-      process.env.ACTIVATION_EMAIL_DRY_RUN = 'FALSE';
+    it('treats any value but false as a dry run', async () => {
+      process.env.ACTIVATION_EMAIL_DRY_RUN = 'yes';
       const { service, aws, addMember } = setup();
       addMember('m1');
       await expect(service.send(input(), NOW)).resolves.toEqual({ status: 'dry-run' });
       expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
+    });
+
+    it('treats False as sending on', async () => {
+      process.env.ACTIVATION_EMAIL_DRY_RUN = 'False';
+      const { service, aws, addMember } = setup();
+      addMember('m1');
+      await expect(service.send(input(), NOW)).resolves.toEqual({ status: 'sent' });
+      expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(1);
     });
 
     it('a dry run still applies the rules and the cap, without claiming', async () => {

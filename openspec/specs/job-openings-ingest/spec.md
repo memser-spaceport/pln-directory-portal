@@ -51,3 +51,23 @@ An item MAY carry `boardGroup`, the name of a source board listed as its own gro
 - **GIVEN** a stored MetaMask role with `boardGroup` "MetaMask"
 - **WHEN** an item for it arrives without `boardGroup`
 - **THEN** the role keeps `boardGroup` "MetaMask"
+
+### Requirement: JI-5. Last successful refresh per team
+
+The team enrichment batch (`POST /v1/service/team-enrichment/batch`) MAY carry `lastSuccessfulRefreshAt` per item; the crawler sends it only after it read the team's board successfully. An item with the field SHALL store it on `TeamJobEnrichment`. An item without it SHALL leave the stored value unchanged, so a failed run never clears it. `GET /v1/service/teams-with-enrichment` SHALL return it (or `null`).
+
+#### Scenario: A failed run after a good one
+
+- **GIVEN** a team whose stored `lastSuccessfulRefreshAt` is 1 December
+- **WHEN** a run on 7 December fails to read the board and sends no `lastSuccessfulRefreshAt`
+- **THEN** the stored value stays 1 December
+
+### Requirement: JI-6. The crawler gets every team
+
+`GET /v1/service/teams-with-enrichment` without a `priority` filter SHALL return teams of every priority, including teams with none. The crawler chooses its own set (PL Portfolio, not Discontinued). A `priority` filter SHALL still narrow the list.
+
+#### Scenario: A priority 5 portfolio team
+
+- **GIVEN** a PL Portfolio team with priority 5
+- **WHEN** the crawler pages through `teams-with-enrichment` with no filter
+- **THEN** the team is in the list

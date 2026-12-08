@@ -165,12 +165,19 @@ describe('F1 cron (LAB-3504)', () => {
     process.env = { ...env };
   });
 
-  it.each([undefined, 'false', 'TRUE'])('does nothing while ACTIVATION_F1_ENABLED is %s', async (value) => {
+  it.each([undefined, 'false'])('does nothing while ACTIVATION_F1_ENABLED is %s', async (value) => {
     if (value === undefined) delete process.env.ACTIVATION_F1_ENABLED;
     else process.env.ACTIVATION_F1_ENABLED = value;
     const runner = { run: jest.fn() };
     await new TeamViewersEmailJob(runner as never).run();
     expect(runner.run).not.toHaveBeenCalled();
+  });
+
+  it.each(['true', 'True'])('runs when ACTIVATION_F1_ENABLED is %s', async (value) => {
+    process.env.ACTIVATION_F1_ENABLED = value;
+    const runner = { run: jest.fn().mockResolvedValue(undefined) };
+    await new TeamViewersEmailJob(runner as never).run();
+    expect(runner.run).toHaveBeenCalledTimes(1);
   });
 
   it('runs once when on, and skips a tick while the previous run is going', async () => {

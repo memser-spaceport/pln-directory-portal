@@ -21,9 +21,9 @@ export const J3_MAX_TOPICS = 2;
 /** Every J3 link carries this, on top of the shared activation parameters. */
 export const J3_UTM_CAMPAIGN = 'utm_campaign=j3';
 
-/** The weekly J3 cron runs only while this is `true`. */
+/** The weekly J3 cron runs only while this is `true` in any letter case. */
 export function isJ3Enabled(): boolean {
-  return process.env.ACTIVATION_J3_ENABLED === 'true';
+  return process.env.ACTIVATION_J3_ENABLED?.toLowerCase() === 'true';
 }
 
 /** Default: Tuesday 09:00 UTC, the day after F1. */
