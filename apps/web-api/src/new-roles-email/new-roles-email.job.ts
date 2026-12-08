@@ -5,7 +5,7 @@ import { NewRolesEmailRunner } from './new-roles-email.runner';
 
 /**
  * The weekly J3 run (LAB-3505). Off unless `ACTIVATION_J3_ENABLED=true`. Every pod fires it; in send mode the
- * LAB-3506 claim (per-member lock and 90-day cap) lets only one pod send to a member.
+ * LAB-3506 claim (per-member lock, the 7-day gap and the repeat window, LAB-3566) lets only one pod send to a member.
  */
 @Injectable()
 export class NewRolesEmailJob {

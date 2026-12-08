@@ -86,6 +86,7 @@ import { FeedModule } from './feed/feed.module';
 import { FollowsModule } from './follows/follows.module';
 import { MemberSignalsModule } from './member-signals/member-signals.module';
 import { MemberInterestProfileModule } from './member-interest-profile/member-interest-profile.module';
+import { AnonViewsModule } from './anon-views/anon-views.module';
 import { TeamClosureReviewModule } from './team-closure-review/team-closure-review.module';
 import { JobBoardUnreadableModule } from './job-board-unreadable/job-board-unreadable.module';
 import { InvestorOutreachModule } from './investor-outreach/investor-outreach.module';
@@ -104,6 +105,7 @@ import { MemberInvitesModule } from './member-invites/member-invites.module';
 import { ActivationEmailsModule } from './activation-emails/activation-emails.module';
 import { TeamViewersModule } from './team-viewers/team-viewers.module';
 import { NewRolesEmailModule } from './new-roles-email/new-roles-email.module';
+import { MemberViewersModule } from './member-viewers/member-viewers.module';
 import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
 
 @Module({
@@ -211,6 +213,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     MemberSignalsModule,
     MemberInterestProfileModule,
     TeamClosureReviewModule,
+    AnonViewsModule,
     JobBoardUnreadableModule,
     InvestorOutreachModule,
     PathfinderModule,
@@ -228,6 +231,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     ActivationEmailsModule,
     TeamViewersModule,
     NewRolesEmailModule,
+    MemberViewersModule,
   ],
   providers: [
     {

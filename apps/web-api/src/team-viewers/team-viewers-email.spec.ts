@@ -207,3 +207,49 @@ describe('F1 email (LAB-3504)', () => {
     ]);
   });
 });
+
+describe('F1 email with visitors outside the network (LAB-3556)', () => {
+  const env = { ...process.env };
+  beforeEach(() => {
+    process.env.WEB_UI_BASE_URL = 'https://ui.example.com';
+  });
+  afterEach(() => {
+    process.env = { ...env };
+  });
+
+  const intro = (viewerCount: number, outsideNetworkCount?: number) =>
+    f1Email(args({ viewerCount, outsideNetworkCount })).text.split('\n')[2];
+
+  it('names members and visitors outside the network in the intro, and keeps the true count elsewhere', () => {
+    const email = f1Email(
+      args({ viewerCount: 7, outsideNetworkCount: 2, roleMixLabel: '1 investor · 4 other · 2 outside the network' })
+    );
+    expect(email.subject).toBe('7 people viewed Acme in the last 2 weeks');
+    const text = visible(email.html);
+    expect(text).toContain(
+      '5 members and 2 visitors outside the network viewed Acme’s profile in the last 2 weeks. Make sure what they see is up to date'
+    );
+    expect(email.html).toContain(
+      '<strong style="font-weight: 700;">5 members and 2 visitors outside the network</strong>'
+    );
+    expect(text).toContain('7 viewers in the last 2 weeks 1 investor · 4 other · 2 outside the network');
+    expect(email.text.split('\n')[2]).toBe(
+      '5 members and 2 visitors outside the network viewed Acme’s profile in the last 2 weeks. Make sure what they see is up to date: company description, events you’re going to, and any deals, like discounts on your product, for network teams.'
+    );
+    expect(email.text).toContain('\n7 viewers in the last 2 weeks\n');
+  });
+
+  it('uses singular words and drops the members part when only visitors came', () => {
+    expect(intro(4, 1)).toMatch(/^3 members and 1 visitor outside the network viewed Acme’s profile/);
+    expect(intro(4, 3)).toMatch(/^1 member and 3 visitors outside the network viewed/);
+    expect(intro(3, 3)).toMatch(/^3 visitors outside the network viewed Acme’s profile/);
+    expect(intro(1, 1)).toMatch(/^1 visitor outside the network viewed/);
+  });
+
+  it('reads exactly as before with no visitor, and with no viewer at all', () => {
+    const before = f1Email(args());
+    expect(f1Email(args({ outsideNetworkCount: 0 }))).toEqual(before);
+    expect(intro(5)).toMatch(/^5 people viewed Acme’s profile/);
+    expect(intro(0)).toMatch(/^0 people viewed Acme’s profile/);
+  });
+});

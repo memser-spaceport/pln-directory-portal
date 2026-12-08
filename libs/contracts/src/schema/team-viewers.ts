@@ -50,11 +50,20 @@ export const TeamViewersResponseSchema = z.object({
   team: z.object({ uid: z.string(), name: z.string(), logoUrl: z.string().nullable() }),
   /** Views of the last 60 UTC days count, today included (`TEAM_VIEWERS_WINDOW_DAYS` in web-api). */
   windowDays: z.literal(60),
-  /** Distinct viewers: `viewers.length`. */
+  /** Distinct viewers: `viewers.length` plus `outsideNetwork.count` (LAB-3556). */
   total: z.number().int(),
+  /**
+   * Visitors who were not signed in (LAB-3554, `TeamPageAnonViewDay`), distinct by visitor id, in the window.
+   * `lastViewedAt` is the latest of their views, null when `count` is 0. They have no name, so they are one aggregated
+   * row, never part of `viewers` or `roleMix`.
+   */
+  outsideNetwork: z.object({ count: z.number().int(), lastViewedAt: z.string().nullable() }),
   /** Only roles with viewers; by count desc, then in `TEAM_VIEWER_ROLES` order. */
   roleMix: z.array(TeamViewerRoleCountSchema),
-  /** The email's label, e.g. "1 investor · 1 founder · 1 engineer"; '' when `total` is 0. The FE shows it as is. */
+  /**
+   * The email's label, e.g. "1 investor · 1 founder · 1 other · 12 outside the network"; '' when `total` is 0. The FE
+   * shows it as is.
+   */
   roleMixLabel: z.string(),
   /** Latest view first. */
   viewers: z.array(TeamViewerSchema),
@@ -89,6 +98,8 @@ export const TeamViewersEmailRunResponseSchema = z.object({
       teamName: z.string().nullable(),
       status: z.enum(TEAM_VIEWERS_RUN_TEAM_STATUSES),
       viewerCount: z.number().int(),
+      /** Of `viewerCount`, the visitors who were not signed in (LAB-3556). */
+      outsideNetworkCount: z.number().int(),
       investorCount: z.number().int(),
       roleMix: z.array(TeamViewerRoleCountSchema),
       roleMixLabel: z.string(),
