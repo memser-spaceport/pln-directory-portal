@@ -83,7 +83,7 @@ const ROLES: Record<keyof typeof BEFORE, string[]> = {
 };
 
 describe('McpToolCatalog (LAB-3299)', () => {
-  const catalog = new McpToolCatalog(...(Array(62).fill({}) as ConstructorParameters<typeof McpToolCatalog>));
+  const catalog = new McpToolCatalog(...(Array(64).fill({}) as ConstructorParameters<typeof McpToolCatalog>));
 
   it.each(Object.keys(ROLES) as Array<keyof typeof BEFORE>)('lists the same tools as before for role %s', (role) => {
     const names = catalog.forPermissions(new Set(ROLES[role])).map((tool) => tool.name);

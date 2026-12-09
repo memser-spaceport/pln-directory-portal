@@ -11,8 +11,11 @@ import { PLEventWriteService } from '../pl-events/pl-event-write.service';
 import { PLEventLocationsService } from '../pl-events/pl-event-locations.service';
 import { PLEventsService } from '../pl-events/pl-events.service';
 import { AiAppsService } from '../ai-apps/ai-apps.service';
+import { AnalyticsService } from '../analytics/service/analytics.service';
 import { PlNetworkPortfolioService } from '../spv-spotlights/pl-network-portfolio.service';
 import { aiAppFeedbackTools, aiAppWriteTools } from './mcp-ai-app-feedback-tools';
+import { callAiAppTools } from './mcp-ai-app-call-tools';
+import { McpAppSessionService } from './mcp-app-session.service';
 import { forumTools } from './mcp-forum-tools';
 import { forumImageTools } from './mcp-forum-image-tools';
 import { ImagesService } from '../images/images.service';
@@ -160,7 +163,9 @@ export class McpToolCatalog {
     private readonly labosDigest: LabosDigestService,
     private readonly eventWrite: PLEventWriteService,
     private readonly memberViews: MemberProfileViewsService,
-    private readonly teamViews: TeamPageViewsService
+    private readonly teamViews: TeamPageViewsService,
+    private readonly appSessions: McpAppSessionService,
+    private readonly analytics: AnalyticsService
   ) {}
 
   /** Every tool, before RBAC. A new list each call: the tool objects hold no request state. */
@@ -173,6 +178,7 @@ export class McpToolCatalog {
       ...forumImageTools(this.images),
       ...aiAppFeedbackTools(this.aiApps),
       ...aiAppWriteTools(this.aiApps),
+      ...callAiAppTools(this.appSessions, this.analytics),
       ...portfolioTools(this.portfolio),
       ...newsTools(this.newsQuery, this.newsSuggestions),
       ...digestAdminNewsTools(this.labosDigest),

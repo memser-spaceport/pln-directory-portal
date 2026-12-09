@@ -61,6 +61,14 @@ export function aiAppFeedbackTools(aiApps: AiAppsService): McpToolDef[] {
       execute: async (ctx) => ({ apps: await aiApps.listOwnAppsForMcp(ctx.memberUid) }),
     },
     {
+      name: 'list_ai_apps',
+      description:
+        'List the AI Apps this member can open now. Each item has appId, name, and access: "open" or "private". ' +
+        'An app the member cannot open is omitted. Use appId with call_ai_app. This is not the list of apps you created.',
+      visibility: 'always',
+      execute: async (ctx) => ({ apps: await aiApps.listVisibleAppsForMcp(ctx.memberUid) }),
+    },
+    {
       name: 'list_ai_app_feedback',
       description:
         'List feedback on one AI App you created, newest first. Each item has the full text (HTML), screenshotUrls, the annotation pins and the conversation. Filter by status and by a createdAt date range. Page with limit (max 50) and offset; nextOffset is null on the last page.',

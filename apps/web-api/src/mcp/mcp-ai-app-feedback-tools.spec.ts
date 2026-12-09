@@ -13,6 +13,7 @@ jest.mock('../analytics/service/analytics.service', () => ({
 import { AiAppsService } from '../ai-apps/ai-apps.service';
 import { aiAppFeedbackTools, feedbackScreenshotUrls } from './mcp-ai-app-feedback-tools';
 import { mcpToolOperation } from './mcp-analytics';
+import { MCP_TOOL_SCOPES } from './mcp-scopes.registry';
 import { McpActorContext, McpToolDef, toolsForPermissions } from './mcp-tools';
 
 const APP = { uid: 'app-1', memberUid: 'owner-1', appId: 'demo', name: 'Demo', access: 'OPEN', status: 'READY' };
@@ -77,12 +78,33 @@ function buildTools(app: any = APP) {
 }
 
 describe('MCP AI App feedback tools', () => {
-  it('registers the three tools for every signed-in member, with update counted as a write', () => {
+  it('registers the feedback tools for every signed-in member, with update counted as a write', () => {
     const { tools } = buildTools();
-    expect([...tools.keys()]).toEqual(['list_my_ai_apps', 'list_ai_app_feedback', 'update_ai_app_feedback_status']);
-    expect(toolsForPermissions(new Set(), [...tools.values()])).toHaveLength(3);
+    expect([...tools.keys()]).toEqual([
+      'list_my_ai_apps',
+      'list_ai_apps',
+      'list_ai_app_feedback',
+      'update_ai_app_feedback_status',
+    ]);
+    expect(toolsForPermissions(new Set(), [...tools.values()])).toHaveLength(4);
     expect(mcpToolOperation('update_ai_app_feedback_status')).toBe('write');
     expect(mcpToolOperation('list_ai_app_feedback')).toBe('read');
+    expect(MCP_TOOL_SCOPES.list_ai_apps).toEqual({ scope: 'ai_apps', level: 'read' });
+    expect(mcpToolOperation('list_ai_apps')).toBe('read');
+  });
+
+  describe('list_ai_apps', () => {
+    it('returns the apps the member can open', async () => {
+      const apps = [
+        { appId: 'open-tool', name: 'Open tool', access: 'open' as const },
+        { appId: 'secret-tool', name: 'Secret tool', access: 'private' as const },
+      ];
+      const listed = jest.spyOn(AiAppsService.prototype, 'listVisibleAppsForMcp').mockResolvedValue(apps);
+      const { tool } = buildTools();
+      await expect(tool('list_ai_apps').execute(ctx('friend-1'), {})).resolves.toEqual({ apps });
+      expect(listed).toHaveBeenCalledWith('friend-1');
+      listed.mockRestore();
+    });
   });
 
   describe('list_my_ai_apps', () => {

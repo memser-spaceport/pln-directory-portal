@@ -149,7 +149,7 @@ describe('AiAppsStarterKitService buildZip', () => {
   });
 
   it('kit 1.15: deploys answer 202 and the agent polls statusEndpoint for the real outcome', () => {
-    expect(AI_APPS_STARTER_KIT_VERSION).toBe('1.20');
+    expect(AI_APPS_STARTER_KIT_VERSION).toBe('1.21');
     const config = JSON.parse(entries.get('pln-app.config.json') as string);
     expect(config.statusEndpoint).toContain('/v1/ai-apps/{appUid}/deployments/{deploymentId}');
     expect(config.notes).toContain('poll statusEndpoint');
@@ -186,7 +186,7 @@ describe('AiAppsStarterKitService buildZip', () => {
   });
 
   it('kit 1.14: member context comes from same-origin /_pln/me, with the Bearer fallback for older gates', () => {
-    expect(AI_APPS_STARTER_KIT_VERSION).toBe('1.20');
+    expect(AI_APPS_STARTER_KIT_VERSION).toBe('1.21');
     const skill = entries.get('.claude/skills/pln-member-context/SKILL.md') as string;
     expect(skill).toContain("fetch('/_pln/me', { credentials: 'same-origin' })");
     expect(skill).toContain('memberContextEndpoint + "?appId=<appId>"');
@@ -198,6 +198,15 @@ describe('AiAppsStarterKitService buildZip', () => {
     const snippet = skill.split('```js')[1].split('```')[0];
     expect(() => new Function(snippet)).not.toThrow();
     expect(snippet).toContain('(?:^|;\\s*)authToken=');
+  });
+
+  it('tells the agent to serve GET /api', () => {
+    const skill = entries.get('.claude/skills/pln-member-context/SKILL.md') as string;
+    const readme = entries.get('README.md') as string;
+    expect(skill).toContain('GET /api');
+    expect(skill).toContain('POST /api/standups');
+    expect(skill).toContain('who may call it');
+    expect(readme).toContain('GET /api');
   });
 
   it('points the agent at the member-context skill from CLAUDE.md/AGENTS.md', () => {
@@ -283,9 +292,9 @@ describe('AiAppsStarterKitService buildZip', () => {
   });
 
   it('kit 1.15: writes the feedback endpoint templates and teaches the feedback flow', () => {
-    expect(AI_APPS_STARTER_KIT_VERSION).toBe('1.20');
+    expect(AI_APPS_STARTER_KIT_VERSION).toBe('1.21');
     const config = JSON.parse(entries.get('pln-app.config.json') as string);
-    expect(config.kitVersion).toBe('1.20');
+    expect(config.kitVersion).toBe('1.21');
     expect(config.feedbackEndpoint).toContain('/v1/ai-apps/{appUid}/agent/feedback');
     expect(config.feedbackStatusEndpoint).toContain('/v1/ai-apps/{appUid}/agent/feedback/{feedbackUid}');
 
@@ -304,7 +313,7 @@ describe('AiAppsStarterKitService buildZip', () => {
   });
 
   it('kit 1.16: teaches written feedback, replies and the closing note, and never public comments', () => {
-    expect(AI_APPS_STARTER_KIT_VERSION).toBe('1.20');
+    expect(AI_APPS_STARTER_KIT_VERSION).toBe('1.21');
     const skill = entries.get('.claude/skills/app-feedback/SKILL.md') as string;
     expect(skill).toContain('`kind: "FEEDBACK"`');
     expect(skill).toContain('"kind": "FEEDBACK"');
@@ -526,7 +535,7 @@ describe('AiAppsStarterKitService buildZip', () => {
   });
 
   it('defaults apps to all PL Infra members and asks about private access before the first deploy (kit 1.13+)', () => {
-    expect(AI_APPS_STARTER_KIT_VERSION).toBe('1.20');
+    expect(AI_APPS_STARTER_KIT_VERSION).toBe('1.21');
     const readme = entries.get('README.md') as string;
     expect(readme).toContain('New apps are open to **all PL Infra members**');
     expect(readme).toContain('**Manage access**');
@@ -546,7 +555,7 @@ describe('AiAppsStarterKitService buildZip', () => {
   });
 
   it('kit 1.16: ships a short Preview testing-users skill, listed in the kit README only', () => {
-    expect(AI_APPS_STARTER_KIT_VERSION).toBe('1.20');
+    expect(AI_APPS_STARTER_KIT_VERSION).toBe('1.21');
     const skill = entries.get('.claude/skills/preview-testing-users/SKILL.md') as string;
     expect(skill).toContain('name: preview-testing-users');
     expect(skill).toContain('Preview only');
@@ -567,7 +576,7 @@ describe('AiAppsStarterKitService buildZip', () => {
   });
 
   it('documents public endpoints and that the app must secure them (kit 1.13+)', () => {
-    expect(AI_APPS_STARTER_KIT_VERSION).toBe('1.20');
+    expect(AI_APPS_STARTER_KIT_VERSION).toBe('1.21');
     const deploySkill = entries.get('.claude/skills/deploy-to-labs/SKILL.md') as string;
     expect(deploySkill).toContain('## Public endpoints (paths without LabOS sign-in)');
     expect(deploySkill).toContain(
@@ -802,8 +811,7 @@ describe('AiAppsStarterKitService: apps build on Node 22', () => {
   });
 
   it('kit 1.20: the member-context skill documents roles and permissions with a role-based view', () => {
-    expect(AI_APPS_STARTER_KIT_VERSION).toBe('1.20');
-    expect(AI_APPS_STARTER_KIT_WHATS_NEW).toEqual([expect.stringContaining('LabOS roles and permissions')]);
+    expect(AI_APPS_STARTER_KIT_VERSION).toBe('1.21');
     const skill = entries.get('.claude/skills/pln-member-context/SKILL.md') as string;
     expect(skill).toContain(
       '{ "uid": "…", "code": "directory_admin_pl_internal", "name": "Directory Admin / PL Internal", "description": "…" }'
@@ -813,5 +821,27 @@ describe('AiAppsStarterKitService: apps build on Node 22', () => {
     expect(skill).toContain('## Roles and permissions');
     expect(skill).toContain("roles.some((role) => role.code === 'directory_admin_pl_internal')");
     expect(skill).toContain('renderDefaultView(member)');
+  });
+
+  it('kit 1.21: the member-context skill tells the server to refuse a change from a read-only agent', () => {
+    expect(AI_APPS_STARTER_KIT_VERSION).toBe('1.21');
+    expect(AI_APPS_STARTER_KIT_WHATS_NEW).toEqual([
+      expect.stringContaining('refuse changes from read-only agents'),
+    ]);
+    const skill = entries.get('.claude/skills/pln-member-context/SKILL.md') as string;
+    expect(skill).toContain('Refuse a change from a read-only agent');
+    expect(skill).toContain('isAgent');
+    expect(skill).toContain('agentAccess');
+    expect(skill).toContain('not exactly `"write"`');
+    expect(skill).toContain('missing, empty, or unknown');
+    expect(skill).toContain('A browser visit has no `isAgent`');
+    expect(skill).toContain('authToken');
+    expect(skill).toContain('does not read the Authorization header');
+    expect(skill).not.toContain('gate sensitive or destructive actions');
+    for (const path of ['CLAUDE.md', 'AGENTS.md']) {
+      const text = entries.get(path) as string;
+      expect(text).toContain('refuses a change unless `agentAccess` is');
+      expect(text).not.toContain('never gate sensitive/destructive actions');
+    }
   });
 });

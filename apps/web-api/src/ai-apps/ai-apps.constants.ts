@@ -11,7 +11,7 @@
  */
 
 /** Starter kit version shown in the README, ZIP filename, and LabOS UI. Bump when the kit contents or flow change. */
-export const AI_APPS_STARTER_KIT_VERSION = '1.20';
+export const AI_APPS_STARTER_KIT_VERSION = '1.21';
 
 /** Base image for Node apps built from the kit: the scaffold `app/Dockerfile` and the agent instructions. */
 export const AI_APPS_APP_NODE_IMAGE = 'node:22.23.4-bookworm-slim';
@@ -22,7 +22,7 @@ export const AI_APPS_APP_NODE_IMAGE = 'node:22.23.4-bookworm-slim';
  * before offering it. Replace (don't append) when bumping the version.
  */
 export const AI_APPS_STARTER_KIT_WHATS_NEW: string[] = [
-  "Your app can now see the signed-in member's LabOS roles and permissions, so it can show a different view to each role. Ask your agent to use them.",
+  'Apps can refuse changes from read-only agents. Ask your agent to update the server so a read-only agent cannot change data.',
 ];
 
 /** Max members on one private app's whitelist (the owner and directory admins never count). */

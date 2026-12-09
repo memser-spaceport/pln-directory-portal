@@ -759,8 +759,12 @@ A deployed AI app does not use the LabOS member `authToken`. The app signs the m
   (the "light MCP" extension point); never point apps at internal endpoints.
 - The kit's `pln-app.config.json` carries the URL as `memberContextEndpoint`,
   and `.claude/skills/pln-member-context/SKILL.md` tells the agent how to use it
-  (client-side fetch, handle 401/403/local-dev gracefully, personalization only —
-  never auth for sensitive actions, never store/log tokens).
+  (client-side fetch, handle 401/403/local-dev gracefully, personalization for
+  the page, never store/log tokens). The skill also tells the app server to
+  refuse a change when `isAgent` is true and `agentAccess` is not `write`. A
+  missing or unknown `agentAccess` is treated as read. A browser visit has no
+  `isAgent`. The server learns both fields from `/me`, using the `authToken`
+  cookie the gate sets from the app session.
 
 ## App-scoped sessions (LAB-2695)
 
@@ -784,6 +788,13 @@ A deployed app signs the member in with a **session bound to one app**. A token 
   write, otherwise `read`; see `docs/MCP_SCOPES.md`; `/me` returns both), stores the MCP authorization that minted it (revoking the
   agent ends it), and lasts a fixed 1 hour from mint (`AI_APPS_AGENT_SESSION_MAX_MS`, no env override): use does not
   extend it, and the agent mints a new one when it ends.
+  `call_ai_app` mints that session on the server and calls `https://<appId>.<AI_APPS_APP_DOMAIN><path>` with it as
+  `Authorization: Bearer`. The agent does not see the session. A read connection can send GET and HEAD. A write
+  connection can also send POST, PUT, PATCH and DELETE. An app can publish its endpoints at `GET /api` as plain text
+  or Markdown. The platform does not require that page. The starter kit tells the
+  app server to refuse a change unless `agentAccess` is `write`. The gate copies
+  the agent bearer into the `authToken` cookie, and the server reads `isAgent`
+  and `agentAccess` from `/me` with that cookie.
 - **Using one.** Only on `GET /v1/ai-apps/me` (`AiAppMemberContextGuard`: live for the app it names, and `Origin`, if
   sent, must be one of that app's prod/dev origins), `POST /v1/ai-apps/track` (attributed only when the session
   matches the origin), and `GET /v1/ai-apps/access-check` via the gate's `X-AI-App-Session` header (same permission
