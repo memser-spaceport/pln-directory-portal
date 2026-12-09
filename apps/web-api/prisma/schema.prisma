@@ -2676,6 +2676,8 @@ model JobOpeningSubmission {
   workMode            String
   location            String[]                    @default([])
   descriptionHtml     String
+  /// Optional careers-page URL. Copied to JobOpening.sourceLink on approve. Null keeps in-app apply.
+  sourceLink          String?
   status              JobOpeningSubmissionStatus  @default(OPEN)
   jobOpeningUid       String?                     @unique
   jobOpening          JobOpening?                 @relation(fields: [jobOpeningUid], references: [uid], onDelete: SetNull)

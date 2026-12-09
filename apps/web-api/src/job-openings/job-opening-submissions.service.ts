@@ -17,6 +17,7 @@ import {
   JobSubmissionListItem,
   JobSubmissionViewStatus,
   PatchJobSubmission,
+  ROLE_APPLY_URL_MAX,
   ROLE_DESCRIPTION_MAX,
 } from 'libs/contracts/src/schema/job-opening-submission';
 import { JOB_ASPIRANT_POLICY_CODE } from '../access-control-v2/access-control-v2.constants';
@@ -41,6 +42,7 @@ const submissionInclude = {
       workMode: true,
       location: true,
       descriptionHtml: true,
+      sourceLink: true,
       updatedAt: true,
     },
   },
@@ -61,6 +63,7 @@ const managedJobSelect = {
   workMode: true,
   location: true,
   descriptionHtml: true,
+  sourceLink: true,
   updatedAt: true,
   team: { select: { uid: true, name: true } },
 } as const;
@@ -124,6 +127,7 @@ export class JobOpeningSubmissionsService {
       throw new NotFoundException('Team not found');
     }
     const descriptionHtml = this.descriptionOrThrow(body.descriptionHtml);
+    const sourceLink = this.postingLinkOrThrow(body.applyUrl);
     const created = await this.prisma.jobOpeningSubmission.create({
       data: {
         teamUid: team.uid,
@@ -134,6 +138,7 @@ export class JobOpeningSubmissionsService {
         workMode: body.workMode,
         location: body.location,
         descriptionHtml,
+        sourceLink,
         status: JobOpeningSubmissionStatus.OPEN,
       },
       include: submissionInclude,
@@ -217,7 +222,7 @@ export class JobOpeningSubmissionsService {
               managedBy: JobOpeningManagedBy.MANUAL,
               status: JobOpeningStatus.CONFIRMED,
               publishedAt: now,
-              sourceLink: null,
+              sourceLink: existing.sourceLink ?? null,
               companyName: existing.team.name,
               signalType: 'manual',
               roleTitle: existing.roleTitle,
@@ -273,6 +278,7 @@ export class JobOpeningSubmissionsService {
       throw new ForbiddenException('Only a team lead or a Directory Admin can edit this role');
     }
     const descriptionHtml = this.descriptionOrThrow(body.descriptionHtml);
+    const sourceLink = body.applyUrl === undefined ? existing.sourceLink : this.postingLinkOrThrow(body.applyUrl);
     const fields = {
       roleTitle: body.roleTitle,
       roleCategory: body.roleCategory,
@@ -280,6 +286,7 @@ export class JobOpeningSubmissionsService {
       workMode: body.workMode,
       location: body.location,
       descriptionHtml,
+      sourceLink,
     };
     const updated = await this.prisma.$transaction(async (tx) => {
       if (existing.jobOpeningUid) {
@@ -305,6 +312,24 @@ export class JobOpeningSubmissionsService {
     if (!actor.memberships.some((row) => row.teamUid === teamUid)) {
       throw new ForbiddenException('Not a member of this team');
     }
+  }
+
+  private postingLinkOrThrow(value: string | null | undefined): string | null {
+    const trimmed = value?.trim() ?? '';
+    if (!trimmed) return null;
+    if (trimmed.length > ROLE_APPLY_URL_MAX) {
+      throw new UnprocessableEntityException('Link is too long');
+    }
+    let url: URL;
+    try {
+      url = new URL(trimmed);
+    } catch {
+      throw new UnprocessableEntityException('Enter an http or https link');
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      throw new UnprocessableEntityException('Enter an http or https link');
+    }
+    return trimmed;
   }
 
   private descriptionOrThrow(html: string): string {
@@ -389,6 +414,7 @@ export class JobOpeningSubmissionsService {
       workMode: job?.workMode ?? row.workMode,
       location: job?.location ?? row.location,
       descriptionHtml: job?.descriptionHtml ?? row.descriptionHtml,
+      applyUrl: job?.sourceLink ?? row.sourceLink ?? null,
       isManual: true,
       canEdit: manage,
       canDecide: actor.isAdmin && status === 'IN_REVIEW',
@@ -416,6 +442,7 @@ export class JobOpeningSubmissionsService {
       workMode: job.workMode,
       location: job.location,
       descriptionHtml: job.descriptionHtml,
+      applyUrl: job.sourceLink ?? null,
       isManual: job.managedBy === JobOpeningManagedBy.MANUAL,
       canEdit: false,
       canDecide: false,

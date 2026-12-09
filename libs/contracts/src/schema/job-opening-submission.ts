@@ -3,6 +3,22 @@ import { WorkModeSchema } from './publishable-job';
 
 export const ROLE_TITLE_MAX = 100;
 export const ROLE_DESCRIPTION_MAX = 4000;
+export const ROLE_APPLY_URL_MAX = 2000;
+
+/** Empty stays empty. A value must be an http or https URL. */
+export const ApplyUrlSchema = z
+  .string()
+  .trim()
+  .max(ROLE_APPLY_URL_MAX)
+  .refine((value) => {
+    if (!value) return true;
+    try {
+      const url = new URL(value);
+      return url.protocol === 'http:' || url.protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }, 'Enter an http or https link');
 
 /** The board's seniority vocabulary. A free-text value would miss the filter rail. */
 export const ROLE_SENIORITY_VALUES = [
@@ -29,6 +45,7 @@ export const JobSubmissionFieldsSchema = z.object({
   workMode: WorkModeSchema,
   location: z.array(z.string().trim().min(1).max(200)).min(1).max(20),
   descriptionHtml: z.string().trim().min(1),
+  applyUrl: ApplyUrlSchema.optional().nullable(),
 });
 
 export const CreateJobSubmissionSchema = JobSubmissionFieldsSchema.extend({
@@ -81,6 +98,7 @@ export const JobSubmissionListItemSchema = z.object({
   workMode: z.string().nullable(),
   location: z.array(z.string()),
   descriptionHtml: z.string().nullable(),
+  applyUrl: z.string().nullable(),
   isManual: z.boolean(),
   canEdit: z.boolean(),
   canDecide: z.boolean(),

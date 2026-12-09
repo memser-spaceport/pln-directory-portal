@@ -221,11 +221,62 @@ describe('JobOpeningSubmissionsService', () => {
         }),
       })
     );
-    expect(approved).toMatchObject({ status: 'LIVE', jobOpeningUid: 'job-1', isManual: true });
+    expect(approved).toMatchObject({ status: 'LIVE', jobOpeningUid: 'job-1', isManual: true, applyUrl: null });
 
     submissionFindUnique.mockResolvedValue(approvedRow);
     await service.patch(EMAIL, 'sub-1', { status: 'APPROVED' });
     expect(jobCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('stores a posting link and copies it onto the job when approved', async () => {
+    const created = await service.create(EMAIL, {
+      ...fields,
+      teamUid: 'team-1',
+      applyUrl: ' https://jobs.example/engineer ',
+    });
+
+    expect(created.applyUrl).toBe('https://jobs.example/engineer');
+    expect(submissionCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ sourceLink: 'https://jobs.example/engineer' }) })
+    );
+
+    memberCount.mockResolvedValue(1);
+    submissionFindUnique.mockResolvedValue(submission({ sourceLink: 'https://jobs.example/engineer' }));
+    jobCreate.mockResolvedValue({ uid: 'job-1' });
+    submissionUpdate.mockResolvedValue(
+      submission({
+        status: JobOpeningSubmissionStatus.APPROVED,
+        sourceLink: 'https://jobs.example/engineer',
+        jobOpeningUid: 'job-1',
+        jobOpening: {
+          uid: 'job-1',
+          status: JobOpeningStatus.CONFIRMED,
+          inactiveAt: null,
+          sourceLink: 'https://jobs.example/engineer',
+          managedBy: JobOpeningManagedBy.MANUAL,
+          roleTitle: 'Engineer',
+          roleCategory: 'Engineering',
+          seniority: 'Senior (L4)',
+          workMode: 'remote',
+          location: ['Remote'],
+          descriptionHtml: '<p>Build it.</p>',
+          updatedAt: new Date('2026-12-03T00:00:00.000Z'),
+        },
+      })
+    );
+
+    const approved = await service.patch(EMAIL, 'sub-1', { status: 'APPROVED' });
+
+    expect(jobCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ sourceLink: 'https://jobs.example/engineer' }) })
+    );
+    expect(approved.applyUrl).toBe('https://jobs.example/engineer');
+  });
+
+  it('refuses a posting link that is not http or https', async () => {
+    await expect(
+      service.create(EMAIL, { ...fields, teamUid: 'team-1', applyUrl: 'javascript:alert(1)' })
+    ).rejects.toBeInstanceOf(UnprocessableEntityException);
   });
 
   it('rejects without creating a job, and a member cannot review', async () => {
@@ -283,6 +334,11 @@ describe('JobOpeningSubmissionsService', () => {
     );
     expect(submissionUpdate.mock.calls[0][0].data).not.toHaveProperty('status');
     expect(edited.status).toBe('LIVE');
+
+    await service.patch(EMAIL, 'sub-1', { ...fields, applyUrl: '' });
+    expect(jobUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ sourceLink: null }) })
+    );
   });
 
   it('refuses an edit from a member who is not a lead', async () => {

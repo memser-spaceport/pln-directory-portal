@@ -8,7 +8,7 @@ Approved members submit a role for review. A Directory Admin approves or rejects
 
 ### Requirement: JS-1. Submit a role
 
-`POST /v1/job-openings/submissions` SHALL require a signed-in member. A caller who is not a Directory Admin SHALL be refused unless member approval is `APPROVED`, the caller is not a Job Aspirant, and the caller has a current membership on `teamUid`. A Directory Admin SHALL submit for any existing team. Access level SHALL NOT be checked. A missing team SHALL be 404. An empty or too-long description, after sanitizing, SHALL be 422. The row SHALL be stored as `OPEN` and SHALL NOT create a `JobOpening`.
+`POST /v1/job-openings/submissions` SHALL require a signed-in member. A caller who is not a Directory Admin SHALL be refused unless member approval is `APPROVED`, the caller is not a Job Aspirant, and the caller has a current membership on `teamUid`. A Directory Admin SHALL submit for any existing team. Access level SHALL NOT be checked. A missing team SHALL be 404. An empty or too-long description, after sanitizing, SHALL be 422. The row SHALL be stored as `OPEN` and SHALL NOT create a `JobOpening`. `applyUrl` SHALL be optional. An empty value SHALL store no link. A value SHALL be an http or https URL of at most 2000 characters, and any other value SHALL be 422.
 
 #### Scenario: An approved member who is not a lead
 
@@ -36,7 +36,7 @@ Approved members submit a role for review. A Directory Admin approves or rejects
 
 ### Requirement: JS-3. Approve or reject
 
-`PATCH /v1/job-openings/submissions/:uid` with `{ status: APPROVED | REJECTED }` SHALL be Directory Admin only, and only while the submission is `OPEN`. Approve SHALL create one `JobOpening` with `managedBy MANUAL`, `status CONFIRMED`, `publishedAt` now, `sourceLink` null, and `dedupKey` `manual:<submissionUid>`. A second approve SHALL NOT create a second job. Reject SHALL store `REJECTED` and SHALL create no job. A conflicting second decision SHALL be 409.
+`PATCH /v1/job-openings/submissions/:uid` with `{ status: APPROVED | REJECTED }` SHALL be Directory Admin only, and only while the submission is `OPEN`. Approve SHALL create one `JobOpening` with `managedBy MANUAL`, `status CONFIRMED`, `publishedAt` now, `sourceLink` equal to the submission's posting link (or null when the link was omitted), and `dedupKey` `manual:<submissionUid>`. A second approve SHALL NOT create a second job. Reject SHALL store `REJECTED` and SHALL create no job. A conflicting second decision SHALL be 409.
 
 The public role DTO SHALL include `isManual`, true only when `managedBy` is `MANUAL`.
 
@@ -48,7 +48,7 @@ The public role DTO SHALL include `isManual`, true only when `managedBy` is `MAN
 
 ### Requirement: JS-4. Edit
 
-A current team lead or a Directory Admin SHALL edit the six form fields on a submission. The submission status SHALL NOT change. When a job is linked, the same six fields SHALL update on that job, and `managedBy`, `sourceLink`, `status`, and `inactiveAt` SHALL stay as they are. A member who is not a lead and not a Directory Admin SHALL receive 403. Enriched and integration rows SHALL have no edit.
+A current team lead or a Directory Admin SHALL edit the six form fields and the optional posting link on a submission. The submission status SHALL NOT change. When a job is linked, the same fields SHALL update on that job. An empty posting link SHALL set `sourceLink` to null. `managedBy`, `status`, and `inactiveAt` SHALL stay as they are. A member who is not a lead and not a Directory Admin SHALL receive 403. Enriched and integration rows SHALL have no edit.
 
 #### Scenario: A live role stays live
 
