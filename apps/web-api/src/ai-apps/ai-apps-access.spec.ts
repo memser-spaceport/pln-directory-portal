@@ -193,7 +193,10 @@ function buildPrisma(apps: Row[] = [PRIVATE_APP, OPEN_APP], allowed: Row[] = [],
 function buildServices(
   prisma = buildPrisma(),
   membersWithAccess: string[] = [OWNER, VIEWER, ADMIN, 'friend-1'],
-  extras?: { testingUsersService?: { authorizePreviewSession: jest.Mock } }
+  extras?: {
+    testingUsersService?: { authorizePreviewSession: jest.Mock };
+    audienceService?: { listPublishedFor: jest.Mock };
+  }
 ) {
   const pushNotifications = { create: jest.fn().mockResolvedValue({}) };
   const aws = { uploadFileToS3: jest.fn().mockResolvedValue(undefined) };
@@ -221,7 +224,8 @@ function buildServices(
     aiAppsService,
     rbacService as any,
     accessControl as any,
-    extras?.testingUsersService as any
+    extras?.testingUsersService as any,
+    extras?.audienceService as any
   );
   return { prisma, aiAppsService, accessService, pushNotifications, accessControl };
 }
@@ -256,7 +260,7 @@ describe('canViewApp (the visibility rule)', () => {
 });
 
 describe('catalog and feed filtering', () => {
-  it('listVisibleAppsForMcp returns open and private apps the member can open', async () => {
+  it('listOpenableAppsForMcp returns open and private apps the member can open', async () => {
     const open = { ...OPEN_APP, name: 'Open tool' };
     const mine = { ...PRIVATE_APP, name: 'Secret tool' };
     const hidden = {
@@ -272,9 +276,9 @@ describe('catalog and feed filtering', () => {
       [mine, open, hidden, deleted],
       [{ appUid: 'app-private', memberUid: 'friend-1', environment: 'prod' }]
     );
-    const { aiAppsService } = buildServices(prisma);
+    const { accessService } = buildServices(prisma);
 
-    const forFriend = await aiAppsService.listVisibleAppsForMcp('friend-1');
+    const forFriend = await accessService.listOpenableAppsForMcp('friend-1');
     expect(forFriend).toEqual(
       expect.arrayContaining([
         { appId: 'open-tool', name: 'Open tool', access: 'open' },
@@ -283,15 +287,29 @@ describe('catalog and feed filtering', () => {
     );
     expect(forFriend).toHaveLength(2);
     expect(forFriend.every((app) => !('url' in app) && !('description' in app))).toBe(true);
-    await expect(aiAppsService.listVisibleAppsForMcp(VIEWER)).resolves.toEqual([
+    await expect(accessService.listOpenableAppsForMcp(VIEWER)).resolves.toEqual([
       { appId: 'open-tool', name: 'Open tool', access: 'open' },
     ]);
     const none = buildServices(buildPrisma([hidden]));
-    await expect(none.aiAppsService.listVisibleAppsForMcp(VIEWER)).resolves.toEqual([]);
+    await expect(none.accessService.listOpenableAppsForMcp(VIEWER)).resolves.toEqual([]);
     const previewOnly = buildServices(
       buildPrisma([mine], [{ appUid: 'app-private', memberUid: 'friend-1', environment: 'preview' }])
     );
-    await expect(previewOnly.aiAppsService.listVisibleAppsForMcp('friend-1')).resolves.toEqual([]);
+    await expect(previewOnly.accessService.listOpenableAppsForMcp('friend-1')).resolves.toEqual([]);
+    await expect(accessService.listOpenableAppsForMcp('outsider')).resolves.toEqual([]);
+  });
+
+  it('listOpenableAppsForMcp includes an audience app when the member has no AI Apps permission', async () => {
+    const open = { ...OPEN_APP, name: 'Open tool' };
+    const audienceService = {
+      listPublishedFor: jest.fn(async () => [{ uid: open.uid, appId: open.appId, name: open.name }]),
+    };
+    const { accessService } = buildServices(buildPrisma([open, PRIVATE_APP]), [OWNER], { audienceService });
+
+    await expect(accessService.listOpenableAppsForMcp('outsider')).resolves.toEqual([
+      { appId: 'open-tool', name: 'Open tool', access: 'open' },
+    ]);
+    expect(audienceService.listPublishedFor).toHaveBeenCalledWith('outsider');
   });
 
   it('listApps hides private apps from non-allowed members only', async () => {

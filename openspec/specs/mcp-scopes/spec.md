@@ -282,7 +282,7 @@ The `ai_apps` scope SHALL also offer `redeploy_ai_app`, `rename_ai_app` and `upd
 
 ### Requirement: Agents list the AI Apps the member can open
 
-The `ai_apps` scope SHALL offer `list_ai_apps` at `read`. The tool SHALL return the production AI Apps the member can open now: open apps, apps the member created, and private apps on the member's production whitelist. A directory admin SHALL receive every non-deleted app. Each item SHALL include `appId`, `name`, and `access` (`open` or `private`). The tool SHALL omit a deleted app and an app the member cannot open. The tool SHALL NOT include the app description or URL.
+The `ai_apps` scope SHALL offer `list_ai_apps` at `read`. The tool SHALL return the production AI Apps a GET access check allows for this member. When the member has `ai_apps.read` or `ai_apps.write`, that is the open apps, the apps the member created, and the private apps on the member's production whitelist. A directory admin with that permission SHALL receive every non-deleted app. An app whose production audience includes the member SHALL be included even when the member has no AI Apps permission. Each item SHALL include `appId`, `name`, and `access` (`open` or `private`). The tool SHALL omit a deleted app and an app the member cannot open, including an open app when the member has no AI Apps permission and is not in that app's audience. The tool SHALL NOT include the app description or URL.
 
 #### Scenario: Open and private apps the member can open
 
@@ -303,6 +303,16 @@ The `ai_apps` scope SHALL offer `list_ai_apps` at `read`. The tool SHALL return 
 
 - **WHEN** the connection has `ai_apps: read` and the agent calls `list_ai_apps`
 - **THEN** the agent receives the list
+
+#### Scenario: A member with no AI Apps permission
+
+- **WHEN** the member has no AI Apps permission, is not in an open app's audience, and the agent calls `list_ai_apps`
+- **THEN** that open app is not in the list
+
+#### Scenario: An audience app without AI Apps permission
+
+- **WHEN** the member has no AI Apps permission, is in an app's production audience, and the agent calls `list_ai_apps`
+- **THEN** that app is in the list
 
 ### Requirement: Agents call an AI App as the member
 

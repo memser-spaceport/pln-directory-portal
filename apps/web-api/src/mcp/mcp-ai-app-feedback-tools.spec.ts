@@ -72,9 +72,10 @@ function buildTools(app: any = APP) {
   };
   const analytics = { trackEvent: jest.fn() };
   const service = new AiAppsService(prisma as any, {} as any, { create: jest.fn() } as any, analytics as any);
-  const tools = new Map(aiAppFeedbackTools(service).map((tool) => [tool.name, tool]));
+  const aiAccess = { listOpenableAppsForMcp: jest.fn().mockResolvedValue([]) };
+  const tools = new Map(aiAppFeedbackTools(service, aiAccess).map((tool) => [tool.name, tool]));
   const tool = (name: string) => tools.get(name) as McpToolDef;
-  return { tool, tools, prisma };
+  return { tool, tools, prisma, aiAccess };
 }
 
 describe('MCP AI App feedback tools', () => {
@@ -99,11 +100,10 @@ describe('MCP AI App feedback tools', () => {
         { appId: 'open-tool', name: 'Open tool', access: 'open' as const },
         { appId: 'secret-tool', name: 'Secret tool', access: 'private' as const },
       ];
-      const listed = jest.spyOn(AiAppsService.prototype, 'listVisibleAppsForMcp').mockResolvedValue(apps);
-      const { tool } = buildTools();
+      const { tool, aiAccess } = buildTools();
+      aiAccess.listOpenableAppsForMcp.mockResolvedValue(apps);
       await expect(tool('list_ai_apps').execute(ctx('friend-1'), {})).resolves.toEqual({ apps });
-      expect(listed).toHaveBeenCalledWith('friend-1');
-      listed.mockRestore();
+      expect(aiAccess.listOpenableAppsForMcp).toHaveBeenCalledWith('friend-1');
     });
   });
 

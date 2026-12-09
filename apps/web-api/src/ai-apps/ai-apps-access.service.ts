@@ -289,6 +289,42 @@ export class AiAppsAccessService {
     return { allowed: true };
   }
 
+  /**
+   * Production apps this member can open, matching `checkAccess` for GET.
+   * AI Apps permission uses the dashboard rule. Without that permission, only
+   * an app whose production audience includes the member is included.
+   */
+  async listOpenableAppsForMcp(
+    memberUid: string
+  ): Promise<Array<{ appId: string; name: string; access: 'open' | 'private' }>> {
+    const hasPermission = await memberHasAnyPermission(
+      this.rbacService,
+      this.accessControlV2Service,
+      memberUid,
+      READ_PERMISSIONS
+    );
+    const dashboard = hasPermission ? await this.aiAppsService.listVisibleAppsForMcp(memberUid) : [];
+    const published = this.audienceService ? await this.audienceService.listPublishedFor(memberUid) : [];
+    const known = new Set(dashboard.map((app) => app.appId));
+    const extraIds = published.map((app) => app.appId).filter((appId) => !known.has(appId));
+    const extras = extraIds.length
+      ? await this.prisma.aiApp.findMany({
+          where: { appId: { in: extraIds }, status: { not: 'DELETED' } },
+          select: { appId: true, name: true, access: true },
+        })
+      : [];
+    const apps = [
+      ...dashboard,
+      ...extras.map((app) => ({
+        appId: app.appId,
+        name: app.name,
+        access: (app.access === 'OPEN' ? 'open' : 'private') as 'open' | 'private',
+      })),
+    ];
+    apps.sort((a, b) => a.name.localeCompare(b.name) || a.appId.localeCompare(b.appId));
+    return apps;
+  }
+
   /** Live apps published to the member (LAB-3200); empty for a member in no app's audience. */
   async listPublishedApps(memberUid: string): Promise<PublishedAiApp[]> {
     return this.audienceService ? this.audienceService.listPublishedFor(memberUid) : [];

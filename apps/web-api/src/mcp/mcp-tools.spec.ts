@@ -173,7 +173,7 @@ describe('scope registry', () => {
     ...directoryTools(stub, stub, stub, stub),
     ...forumTools(stub),
     ...forumImageTools(stub),
-    ...aiAppFeedbackTools(stub),
+    ...aiAppFeedbackTools(stub, stub),
     ...aiAppWriteTools(stub),
     ...callAiAppTools(stub, stub),
     ...portfolioTools(stub),
