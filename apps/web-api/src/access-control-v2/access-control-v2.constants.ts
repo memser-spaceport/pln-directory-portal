@@ -67,6 +67,18 @@ export const ATS_PERMISSIONS = {
 /** Assign in Back Office to grant ATS entry. Holds {@link ATS_PERMISSIONS.USER}. */
 export const ATS_POLICY_CODE = 'pl_ats_user';
 
+/** Neuro Atlas, a partner app that signs readers in through LabOS (LAB-3563). */
+export const NEURO_ATLAS_PERMISSIONS = {
+  /** Leave comments on Neuro Atlas charts. Atlas reads it from the sign-in redeem response. */
+  COMMENT: 'neuro_atlas.comment',
+} as const;
+
+/**
+ * Assigned on sign-up from Neuro Atlas, including to members who are not approved yet. Holds
+ * {@link NEURO_ATLAS_PERMISSIONS.COMMENT} and nothing from the directory.
+ */
+export const NEURO_ATLAS_READER_POLICY_CODE = 'neuro_atlas_reader';
+
 // ── LabOS agent (LAB-3344, D1 option A) ───────────────────────────────────
 
 export const LABOS_AGENT_PERMISSIONS = {
@@ -281,6 +293,7 @@ export const ALL_PERMISSION_CODES = [
 
   // ATS
   ATS_PERMISSIONS.USER,
+  NEURO_ATLAS_PERMISSIONS.COMMENT,
 
   // LabOS agent
   LABOS_AGENT_PERMISSIONS.USE,
