@@ -107,4 +107,27 @@ describe('McpAppSessionService', () => {
     expect(sessions.openAgentSession).not.toHaveBeenCalled();
     expect(analytics.trackEvent).not.toHaveBeenCalled();
   });
+
+  it('mints for a tool call with the request method', async () => {
+    const { service, access, sessions, analytics, oauth } = build();
+    const actor = { memberUid: 'member-1', authorizationUid: 'auth-1', agentAccess: 'write' as const };
+    await expect(service.mintForActor(actor, 'foo', 'POST')).resolves.toEqual(GRANT);
+    expect(oauth.authenticateAccessToken).not.toHaveBeenCalled();
+    expect(access.checkAccess).toHaveBeenCalledWith('member-1', 'foo', 'POST', { app: APP }, 'prod');
+    expect(sessions.openAgentSession).toHaveBeenCalledWith('member-1', 'foo', 'auth-1', 'write');
+    expect(analytics.trackEvent).toHaveBeenCalledWith({
+      name: 'mcp-app-session-open',
+      distinctId: 'member-1',
+      properties: { memberUid: 'member-1', appId: 'foo' },
+    });
+  });
+
+  it('refuses a tool mint when the member cannot use that method', async () => {
+    const { service, access, sessions, analytics } = build();
+    access.checkAccess.mockRejectedValue(new ForbiddenException({ allowed: false, reason: 'permission' }));
+    const actor = { memberUid: 'member-1', authorizationUid: 'auth-1', agentAccess: 'write' as const };
+    await expect(service.mintForActor(actor, 'foo', 'POST')).rejects.toBeInstanceOf(ForbiddenException);
+    expect(sessions.openAgentSession).not.toHaveBeenCalled();
+    expect(analytics.trackEvent).not.toHaveBeenCalled();
+  });
 });

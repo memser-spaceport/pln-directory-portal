@@ -184,6 +184,8 @@ to the Protocol Labs Network sandbox with a single instruction.
   leave on your app in LabOS and marks items viewed / implemented.
 - \`.claude/skills/pl-design-system/\` — how to build on-brand UI with the PL Design System.
 - \`.claude/skills/pln-member-context/\` — how your app can know which PL member is using it.
+  Serve \`GET /api\` as plain text or Markdown so an agent can learn how to call
+  the app. The skill has the template. LabOS does not check that the page exists.
 - \`.claude/skills/app-analytics/\` — baseline usage tracking (automatic on
   every app) plus optional custom events (button clicks, feature usage) to
   help the PL team understand how AI Apps get used.
@@ -1377,6 +1379,19 @@ browser visit has neither field. The response deliberately contains **no contact
 info** (no email, no office-hours link) — don't build features that assume a
 way to reach the member, and don't ask them to type contact details in to
 compensate.
+
+## How an agent calls this app
+
+Serve **\`GET /api\`** as plain text or Markdown. An agent reads it to learn
+your endpoints. List the base path, then each endpoint with its method, path,
+one line on what it does, and who may call it:
+
+\`\`\`
+GET /api — this page — anyone who can open the app
+POST /api/standups — create a standup page — members whose agent has write access
+\`\`\`
+
+LabOS does not require this page. An app with no \`/api\` page still works.
 
 ## Rules
 

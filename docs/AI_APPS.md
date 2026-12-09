@@ -784,6 +784,10 @@ A deployed app signs the member in with a **session bound to one app**. A token 
   write, otherwise `read`; see `docs/MCP_SCOPES.md`; `/me` returns both), stores the MCP authorization that minted it (revoking the
   agent ends it), and lasts a fixed 1 hour from mint (`AI_APPS_AGENT_SESSION_MAX_MS`, no env override): use does not
   extend it, and the agent mints a new one when it ends.
+  `call_ai_app` mints that session on the server and calls `https://<appId>.<AI_APPS_APP_DOMAIN><path>` with it as
+  `Authorization: Bearer`. The agent does not see the session. A read connection can send GET and HEAD. A write
+  connection can also send POST, PUT, PATCH and DELETE. An app can publish its endpoints at `GET /api` as plain text
+  or Markdown. The platform does not require that page.
 - **Using one.** Only on `GET /v1/ai-apps/me` (`AiAppMemberContextGuard`: live for the app it names, and `Origin`, if
   sent, must be one of that app's prod/dev origins), `POST /v1/ai-apps/track` (attributed only when the session
   matches the origin), and `GET /v1/ai-apps/access-check` via the gate's `X-AI-App-Session` header (same permission

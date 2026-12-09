@@ -376,6 +376,7 @@ export const ANALYTICS_EVENTS = {
     MEMBER_PROOF_ISSUED: 'mcp-member-proof-issued',
     MEMBER_PROOF_REDEEMED: 'mcp-member-proof-redeemed',
     APP_SESSION_OPEN: 'mcp-app-session-open',
+    AI_APP_CALLED: 'mcp-ai-app-called',
     APP_SESSION_REVOKED: 'mcp-app-session-revoked',
     REFRESH_TOKEN_REUSE: 'mcp-refresh-token-reuse',
     TOOL_REFUSED: 'mcp-tool-refused',

@@ -32,6 +32,24 @@ function fieldCount(value: unknown): number | undefined {
   return Object.keys(value).length;
 }
 
+function callAiAppMethodClass(method: unknown): 'read' | 'write' | undefined {
+  const normalized = stringProp(method)?.toUpperCase();
+  if (!normalized) return undefined;
+  return normalized === 'GET' || normalized === 'HEAD' ? 'read' : 'write';
+}
+
+function callAiAppStatusClass(result: McpToolResult): string | undefined {
+  if (!result) return undefined;
+  if (result.timedOut === true) return 'timeout';
+  if (typeof result.status !== 'number') return 'error';
+  const status = result.status;
+  if (status >= 200 && status < 300) return '2xx';
+  if (status >= 300 && status < 400) return '3xx';
+  if (status >= 400 && status < 500) return '4xx';
+  if (status >= 500 && status < 600) return '5xx';
+  return 'error';
+}
+
 function compact(props: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(props).filter(([, value]) => value !== undefined));
 }
@@ -270,6 +288,11 @@ export const MCP_TOOL_PROPERTY_BUILDERS: Readonly<Record<string, McpToolProperty
   }),
   rename_ai_app: fieldsOnly('appUid'),
   update_ai_app_description: fieldsOnly('appUid'),
+  call_ai_app: (args, result) => ({
+    appId: stringProp(args.appId),
+    methodClass: callAiAppMethodClass(args.method),
+    statusClass: callAiAppStatusClass(result),
+  }),
 
   list_my_notifications: (args, result) => ({
     unreadOnly: args.unreadOnly === true,

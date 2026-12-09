@@ -18,7 +18,7 @@ has no entry. Adding a tool to MCP means adding it there.
 | `events` | Events | `get_event` | `rsvp_event`, `cancel_event_rsvp`, `update_my_event_rsvp`, `submit_event`, `request_event_presence` |
 | `investors` | Investors and warm intros | master-profile and warm-intro reads | `submit_warm_path_feedback`, `submit_warm_path_note`, `clear_warm_path_refer`, `update_master_profile`, `update_connection_edge`, `update_warm_path`, `regenerate_warm_intro`, investor list add and remove, pathfinder correction and crosswalk resolve, `review_sourced_founder` |
 | `profile` | Your profile | `get_my_profile`, `list_my_experiences`, `get_my_job_alert`, `get_my_email_preferences`, `list_my_notifications`, `list_deals`, `list_my_office_hours_followups`, `list_my_job_applications`, `list_my_job_interests` | `update_my_profile` (bio, moreDetails, social handles including bluesky, officeHours, openToWork, jobSearchStatus, skills, name, currentCompany, teamOrProjectURL, plnFriend, plnStartDate, city, region, country; not email); `update_my_investor_profile`; `update_my_privacy`; `update_my_team_membership`; `update_my_project_contribution`; `update_my_self_role`; `delete_my_image`; `update_notification_settings`; join/leave team and project; experiences; follow; saved jobs; job alert; email preferences; Demo Day save; notifications; deals used/report (no redeem); `submit_deal`; `request_deal`; guide likes and comments; office hours request, close and broken-link report; Demo Day and pitch confidentiality, apply and express interest; jobs apply, interest and refer; support; roadmap create, edit, pin and unpin when the member has that permission |
-| `ai_apps` | AI Apps | `list_my_ai_apps`, `list_ai_app_feedback` | `update_ai_app_feedback_status`; `submit_ai_app_feedback`; `redeploy_ai_app` (stored bundle + stored secrets), `rename_ai_app`, `update_ai_app_description`, `delete_ai_app`, `delete_ai_app_deployment`, `update_ai_app_access`, `update_ai_app_public_paths` (app creator or directory admin, `ai_apps.write`). No deploy keys |
+| `ai_apps` | AI Apps | `list_my_ai_apps`, `list_ai_app_feedback`, `call_ai_app` (calls the app as the member: GET and HEAD at read; POST, PUT, PATCH and DELETE when the connection is write) | `update_ai_app_feedback_status`; `submit_ai_app_feedback`; `redeploy_ai_app` (stored bundle + stored secrets), `rename_ai_app`, `update_ai_app_description`, `delete_ai_app`, `delete_ai_app_deployment`, `update_ai_app_access`, `update_ai_app_public_paths` (app creator or directory admin, `ai_apps.write`). No deploy keys |
 
 Member RBAC still applies on top (investor DB tools need `investor_db.view` / `.edit`, forum tools `forum.read`, forum posting tools `forum.write`).
 
@@ -31,7 +31,7 @@ Member RBAC still applies on top (investor DB tools need `investor_db.view` / `.
   `GET` / `PUT /v1/admin/mcp/scopes` (`AdminAuthGuard`, body `{ scopes: { [scope]: level } }`). There is no admin UI yet.
 - **Effective level** = the lower of the stored level, the admin cap, and what the scope's tools allow. Read on every
   MCP request, so a change applies to the next call without reconnecting. Lowering a cap does not rewrite stored levels.
-- **AI-app sessions and member proofs** take `agentAccess` / `access` from the effective `ai_apps` level.
+- **AI-app sessions and member proofs** take `agentAccess` / `access` from the effective `ai_apps` level. `call_ai_app` mints that session on the server and sends it to the app. The agent does not see the session.
 
 ## What the agent sees
 
@@ -189,6 +189,7 @@ one entry per tool; a spec fails when a registry tool has none, so a new tool ne
 | `mcp-request-event-presence-called` | an agent calls `request_event_presence` | none |
 | `mcp-upvote-team-news-called` | an agent calls `upvote_team_news` | `newsUid` |
 | `mcp-remove-team-news-upvote-called` | an agent calls `remove_team_news_upvote` | `newsUid` |
+| `mcp-ai-app-called` | an agent calls an AI App through `call_ai_app` | `appId`, `methodClass`, `statusClass`, `memberUid` |
 | `mcp-list-my-ai-apps-called` | an agent calls `list_my_ai_apps` | `resultCount` |
 | `mcp-list-ai-app-feedback-called` | an agent calls `list_ai_app_feedback` | `appUid`, `status`, `limit`, `offset`, `resultCount`, `total` |
 | `mcp-update-ai-app-feedback-status-called` | an agent calls `update_ai_app_feedback_status` | `appUid`, `feedbackUid`, `status`, `hasNote` |

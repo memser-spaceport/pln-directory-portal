@@ -200,6 +200,15 @@ describe('AiAppsStarterKitService buildZip', () => {
     expect(snippet).toContain('(?:^|;\\s*)authToken=');
   });
 
+  it('tells the agent to serve GET /api', () => {
+    const skill = entries.get('.claude/skills/pln-member-context/SKILL.md') as string;
+    const readme = entries.get('README.md') as string;
+    expect(skill).toContain('GET /api');
+    expect(skill).toContain('POST /api/standups');
+    expect(skill).toContain('who may call it');
+    expect(readme).toContain('GET /api');
+  });
+
   it('points the agent at the member-context skill from CLAUDE.md/AGENTS.md', () => {
     for (const path of ['CLAUDE.md', 'AGENTS.md']) {
       const content = entries.get(path) as string;

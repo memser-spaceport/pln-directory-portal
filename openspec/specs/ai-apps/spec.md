@@ -115,3 +115,13 @@ The system SHALL include `member.roles`, `member.permissions` and `member.permis
 - **WHEN** an AI app calls `GET /v1/ai-apps/me`
 - **THEN** the request fails
 - **AND** the response does not carry empty role and permission lists
+
+### Requirement: An app can publish how to call it at /api
+
+An AI App MAY serve `GET /api` as plain text or Markdown. The page SHOULD list the base path, then each endpoint with its method, path, one line on what it does, and who may call it. The platform SHALL NOT check that the page exists. An agent reads the page with `call_ai_app`.
+
+#### Scenario: An app does not serve /api
+
+- **WHEN** an app has no `/api` page
+- **THEN** the app still runs
+- **AND** the platform does not reject the app for the missing page
