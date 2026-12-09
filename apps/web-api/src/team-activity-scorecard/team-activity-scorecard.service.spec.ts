@@ -1,0 +1,308 @@
+// The AI SDK pulls an ESM-only dependency the jest runtime cannot parse; both collaborators are stubbed below.
+jest.mock('./team-activity-ai.service', () => ({ TeamActivityAiService: class {} }));
+jest.mock('../team-closure-review/team-closure-review.service', () => ({ TeamClosureReviewService: class {} }));
+jest.mock('p-limit', () => ({ __esModule: true, default: () => (fn: () => unknown) => fn() }));
+jest.mock('./alive-signals', () => ({
+  ...jest.requireActual('./alive-signals'),
+  findAliveSignals: jest.fn(),
+}));
+jest.mock('./website-probe', () => ({
+  ...jest.requireActual('./website-probe'),
+  probeWebsite: jest.fn(),
+}));
+
+import { findAliveSignals } from './alive-signals';
+import { probeWebsite } from './website-probe';
+import { CLAIM_LEASE_MS, TeamActivityScorecardService } from './team-activity-scorecard.service';
+
+const mockAlive = findAliveSignals as jest.Mock;
+const mockProbe = probeWebsite as jest.Mock;
+const DAY = 24 * 60 * 60 * 1000;
+
+const probe = (outcome: string, extra: Record<string, unknown> = {}) => ({
+  outcome,
+  httpStatus: outcome === 'OK' ? 200 : null,
+  finalUrl: null,
+  matchedPhrase: null,
+  ...extra,
+});
+
+const team = (uid: string, scorecard: Record<string, unknown> | null = null, extra: Record<string, unknown> = {}) => ({
+  uid,
+  name: `Team ${uid}`,
+  website: `https://${uid}.io`,
+  linkedinHandler: null,
+  twitterHandler: null,
+  shortDescription: null,
+  activityScorecard: scorecard
+    ? { score: null, website: null, consecutiveWebsiteFailures: 0, aiScoredAt: null, ...scorecard }
+    : null,
+  ...extra,
+});
+
+function setup(teams: ReturnType<typeof team>[]) {
+  const tx = {
+    $queryRaw: jest.fn().mockResolvedValue([]),
+    team: {
+      findMany: jest
+        .fn()
+        .mockResolvedValueOnce(
+          teams.map((t) => ({ uid: t.uid, activityScorecard: t.activityScorecard ? { checkedAt: null } : null }))
+        )
+        .mockResolvedValueOnce(teams),
+    },
+    teamActivityScorecard: {
+      createMany: jest.fn().mockResolvedValue({ count: 0 }),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
+  };
+  const prisma = {
+    $transaction: jest.fn((fn: (client: typeof tx) => unknown) => fn(tx)),
+    teamActivityScorecard: {
+      update: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
+    },
+  };
+  const ai = { score: jest.fn() };
+  const closureReview = { routeActivityScore: jest.fn().mockResolvedValue('noop') };
+  const service = new TeamActivityScorecardService(prisma as any, ai as any, closureReview as any);
+  return { service, prisma, tx, ai, closureReview };
+}
+
+const updateFor = (prisma: ReturnType<typeof setup>['prisma'], uid: string) =>
+  prisma.teamActivityScorecard.update.mock.calls.find((call: any[]) => call[0].where.teamUid === uid)?.[0].data;
+
+describe('TeamActivityScorecardService.run', () => {
+  const env = process.env;
+  beforeEach(() => {
+    process.env = { ...env };
+    delete process.env.TEAM_ACTIVITY_AI_MAX_PER_RUN;
+    delete process.env.TEAM_ACTIVITY_RESCORE_DAYS;
+    mockAlive.mockReset().mockResolvedValue(new Map());
+    mockProbe.mockReset().mockResolvedValue(probe('OK'));
+  });
+  afterAll(() => {
+    process.env = env;
+  });
+
+  it('claims under the advisory lock with a lease, skipping teams with an open Affinity candidate', async () => {
+    const { service, tx } = setup([]);
+    await service.run();
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    const where = tx.team.findMany.mock.calls[0][0].where;
+    expect(where.status).toBe('ACTIVE');
+    expect(where.closureCandidates).toEqual({ none: { state: 'OPEN', source: 'AFFINITY' } });
+    const leaseCutoff = where.OR[2].activityScorecard.is.claimedAt.lt as Date;
+    expect(Date.now() - leaseCutoff.getTime()).toBeGreaterThanOrEqual(CLAIM_LEASE_MS - 1000);
+  });
+
+  it('claims never-checked teams first', async () => {
+    const { service, tx, ai } = setup([]);
+    tx.team.findMany.mockReset();
+    tx.team.findMany
+      .mockResolvedValueOnce([
+        { uid: 'old', activityScorecard: { checkedAt: new Date('2026-01-01') } },
+        { uid: 'new', activityScorecard: null },
+      ])
+      .mockResolvedValueOnce([]);
+    ai.score.mockResolvedValue(null);
+    await service.run();
+    expect(tx.teamActivityScorecard.updateMany.mock.calls[0][0].where.teamUid.in).toEqual(['new', 'old']);
+  });
+
+  it('settles an alive team with score 5 and makes no probe or AI call', async () => {
+    const { service, prisma, ai, closureReview } = setup([team('t1', {})]);
+    mockAlive.mockResolvedValue(new Map([['t1', { kind: 'news', at: new Date('2026-11-20T00:00:00Z') }]]));
+
+    const result = await service.run();
+
+    expect(result).toMatchObject({ claimed: 1, alive: 1, probed: 0, aiCalls: 0 });
+    expect(mockProbe).not.toHaveBeenCalled();
+    expect(ai.score).not.toHaveBeenCalled();
+    expect(updateFor(prisma, 't1')).toMatchObject({
+      score: 5,
+      stage: 'ALIVE_SIGNAL',
+      aliveSignal: { kind: 'news', at: '2026-11-20T00:00:00.000Z' },
+      claimedAt: null,
+    });
+    expect(closureReview.routeActivityScore).toHaveBeenCalledWith('t1', expect.objectContaining({ score: 5 }));
+  });
+
+  it('does not make a team AI-eligible on one website failure when it was scored recently', async () => {
+    const { service, prisma, ai } = setup([team('t1', { aiScoredAt: new Date(Date.now() - 5 * DAY), score: 10 })]);
+    mockProbe.mockResolvedValue(probe('HTTP_ERROR', { httpStatus: 503 }));
+
+    const result = await service.run();
+
+    expect(result).toMatchObject({ probed: 1, aiEligible: 0, aiCalls: 0 });
+    expect(ai.score).not.toHaveBeenCalled();
+    expect(updateFor(prisma, 't1')).toMatchObject({ stage: 'WEBSITE', consecutiveWebsiteFailures: 1, claimedAt: null });
+    expect(updateFor(prisma, 't1')).not.toHaveProperty('score');
+  });
+
+  it('makes a recently scored team eligible after two failures in a row', async () => {
+    const { service, ai, closureReview } = setup([
+      team('t1', { aiScoredAt: new Date(Date.now() - 5 * DAY), consecutiveWebsiteFailures: 1 }),
+    ]);
+    mockProbe.mockResolvedValue(probe('DNS_FAILURE'));
+    ai.score.mockResolvedValue({ score: 70, summary: 's', evidence: [], model: 'm', usage: { costUsd: 0.02 } });
+
+    const result = await service.run();
+
+    expect(result).toMatchObject({ aiEligible: 1, aiCalls: 1, aiScored: 1, costUsd: 0.02 });
+    expect(ai.score).toHaveBeenCalledWith(
+      expect.objectContaining({ websiteProbe: expect.objectContaining({ outcome: 'DNS_FAILURE' }) })
+    );
+    expect(closureReview.routeActivityScore).toHaveBeenCalledWith(
+      't1',
+      expect.objectContaining({ score: 70, websiteOutcome: 'DNS_FAILURE' })
+    );
+  });
+
+  it('does not rescore within the window when the suspicion is unchanged', async () => {
+    const { service, ai } = setup([
+      team('t1', {
+        aiScoredAt: new Date(Date.now() - 10 * DAY),
+        website: { outcome: 'PARKED', aiClass: 'parked' },
+      }),
+    ]);
+    mockProbe.mockResolvedValue(probe('PARKED'));
+    await service.run();
+    expect(ai.score).not.toHaveBeenCalled();
+  });
+
+  it('scores a team with no alive signal and no recent AI score, storing evidence and usage', async () => {
+    const { service, prisma, ai } = setup([team('t1', {})]);
+    const evidence = [{ kind: 'NEWS_REPORT', strength: 'WEAK', url: 'https://x.io/a', date: null, quote: null }];
+    ai.score.mockResolvedValue({ score: 40, summary: 'Quiet', evidence, model: 'gpt-4o', usage: { costUsd: 0.01 } });
+
+    await service.run();
+
+    expect(updateFor(prisma, 't1')).toMatchObject({
+      score: 40,
+      stage: 'AI',
+      aiSummary: 'Quiet',
+      aiEvidence: evidence,
+      aiModel: 'gpt-4o',
+      aiScoredAt: expect.any(Date),
+      claimedAt: null,
+    });
+  });
+
+  it('caps AI calls per run, suspicious teams first, and leaves the rest unscored', async () => {
+    process.env.TEAM_ACTIVITY_AI_MAX_PER_RUN = '1';
+    const { service, prisma, ai } = setup([team('quiet', {}), team('parked', {})]);
+    mockProbe.mockImplementation(async (url: string) => (url.includes('parked') ? probe('PARKED') : probe('OK')));
+    ai.score.mockResolvedValue({ score: 60, summary: null, evidence: [], model: 'm', usage: null });
+
+    const result = await service.run();
+
+    expect(result).toMatchObject({ aiEligible: 2, aiCalls: 1, overCap: 1 });
+    expect(ai.score).toHaveBeenCalledWith(expect.objectContaining({ name: 'Team parked' }));
+    expect(updateFor(prisma, 'quiet')).toMatchObject({ stage: 'WEBSITE' });
+    expect(updateFor(prisma, 'quiet')).not.toHaveProperty('score');
+  });
+
+  it('keeps the old score and aiScoredAt when the AI call fails', async () => {
+    const { service, prisma, ai, closureReview } = setup([team('t1', { score: 30 })]);
+    ai.score.mockResolvedValue(null);
+
+    const result = await service.run();
+
+    expect(result).toMatchObject({ aiCalls: 1, aiFailed: 1, aiScored: 0 });
+    const data = updateFor(prisma, 't1');
+    expect(data).not.toHaveProperty('score');
+    expect(data).not.toHaveProperty('aiScoredAt');
+    expect(closureReview.routeActivityScore).not.toHaveBeenCalled();
+  });
+
+  it('releases the claims when the run fails midway', async () => {
+    const { service, prisma } = setup([team('t1', {})]);
+    mockAlive.mockRejectedValue(new Error('db down'));
+
+    await expect(service.run()).rejects.toThrow('db down');
+
+    expect(prisma.teamActivityScorecard.updateMany).toHaveBeenCalledWith({
+      where: { teamUid: { in: ['t1'] } },
+      data: { claimedAt: null },
+    });
+  });
+
+  it('does nothing when no team can be claimed', async () => {
+    const { service, ai } = setup([]);
+    expect(await service.run()).toMatchObject({ claimed: 0 });
+    expect(ai.score).not.toHaveBeenCalled();
+  });
+
+  it('runs one team on demand', async () => {
+    const { service, tx } = setup([]);
+    await service.run({ teamUid: 'abc' });
+    expect(tx.team.findMany.mock.calls[0][0].where.uid).toBe('abc');
+  });
+});
+
+describe('TeamActivityScorecardService.list', () => {
+  const row = (uid: string, score: number | null) => ({
+    score,
+    stage: 'AI',
+    aliveSignal: null,
+    website: null,
+    consecutiveWebsiteFailures: 0,
+    aiSummary: null,
+    aiEvidence: null,
+    aiModel: null,
+    checkedAt: null,
+    aiScoredAt: null,
+    team: { uid, name: uid, status: 'ACTIVE', logo: null },
+  });
+
+  it('returns scored rows by score desc, then not-scored rows', async () => {
+    const { service, prisma } = setup([]);
+    prisma.teamActivityScorecard.count.mockResolvedValueOnce(3).mockResolvedValueOnce(1);
+    prisma.teamActivityScorecard.findMany
+      .mockResolvedValueOnce([row('a', 97), row('b', 60), row('c', 5)])
+      .mockResolvedValueOnce([row('d', null)]);
+
+    const result = await service.list({ sort: 'score', page: 1, pageSize: 10 });
+
+    expect(result.items.map((item) => item.score)).toEqual([97, 60, 5, null]);
+    expect(result.total).toBe(4);
+    expect(prisma.teamActivityScorecard.findMany.mock.calls[0][0]).toMatchObject({
+      where: { score: { not: null } },
+      orderBy: [{ score: 'desc' }, { checkedAt: 'desc' }],
+      skip: 0,
+      take: 10,
+    });
+    expect(prisma.teamActivityScorecard.findMany.mock.calls[1][0]).toMatchObject({
+      where: { score: null },
+      skip: 0,
+      take: 7,
+    });
+  });
+
+  it('offsets into not-scored rows on a later page', async () => {
+    const { service, prisma } = setup([]);
+    prisma.teamActivityScorecard.count.mockResolvedValueOnce(3).mockResolvedValueOnce(5);
+    prisma.teamActivityScorecard.findMany.mockResolvedValueOnce([row('x', null)]);
+
+    await service.list({ sort: 'score', page: 2, pageSize: 4 });
+
+    expect(prisma.teamActivityScorecard.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.teamActivityScorecard.findMany.mock.calls[0][0]).toMatchObject({
+      where: { score: null },
+      skip: 1,
+      take: 4,
+    });
+  });
+
+  it('filters by name and minimum score', async () => {
+    const { service, prisma } = setup([]);
+    await service.list({ sort: 'score', page: 1, pageSize: 20, q: 'acme', minScore: 50 });
+    expect(prisma.teamActivityScorecard.findMany.mock.calls[0][0].where).toEqual({
+      team: { status: 'ACTIVE', name: { contains: 'acme', mode: 'insensitive' } },
+      score: { gte: 50 },
+    });
+  });
+});

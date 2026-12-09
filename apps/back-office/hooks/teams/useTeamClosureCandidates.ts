@@ -2,12 +2,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../../utils/api';
 import { TeamsQueryKeys } from './constants/queryKeys';
 
-// Mirrors the web-api team closure review response (LAB-3393).
-export type ClosureCandidateState = 'OPEN' | 'CONFIRMED' | 'DISMISSED';
+// Mirrors the web-api team closure review response (LAB-3393, LAB-3567).
+export type ClosureCandidateState = 'OPEN' | 'CONFIRMED' | 'DISMISSED' | 'REACTIVATED';
+export type ClosureCandidateSource = 'AFFINITY' | 'ACTIVITY_SCORECARD';
 
-export type ClosureSignal = { type: 'keyword'; field: 'dealStatus' | 'tags'; value: string; keyword: string };
+export type AffinitySignal = { type: 'keyword'; field: 'dealStatus' | 'tags'; value: string; keyword: string };
+export type ActivitySignals = { type: 'activity'; strongUrls: string[]; websiteOutcome: string | null };
 
-export type ClosureEvidence = {
+export type AffinityEvidence = {
   affinityOrgId: string;
   affinityCompanyName: string;
   dealStatus: string | null;
@@ -18,61 +20,142 @@ export type ClosureEvidence = {
   pulledAt: string;
 };
 
-export type ClosureCandidate = {
+export type ActivityEvidenceItem = {
+  kind: string;
+  strength: 'STRONG' | 'WEAK';
+  url: string | null;
+  date: string | null;
+  quote: string | null;
+};
+
+export type ActivityEvidence = {
+  score: number | null;
+  summary: string | null;
+  evidence: ActivityEvidenceItem[];
+  websiteOutcome: string | null;
+  model: string | null;
+  scoredAt: string | null;
+};
+
+type CandidateBase = {
   uid: string;
   state: ClosureCandidateState;
-  signals: ClosureSignal[];
-  evidence: ClosureEvidence;
+  autoConfirmed: boolean;
+  score: number | null;
   detectedAt: string;
   reviewedAt: string | null;
   reviewedByEmail: string | null;
   reviewNote: string | null;
+  reactivatedAt: string | null;
+  reactivatedByEmail: string | null;
   team: { uid: string; name: string; status: 'ACTIVE' | 'INACTIVE'; logoUrl: string | null };
+};
+
+export type ClosureCandidate =
+  | (CandidateBase & { source: 'AFFINITY'; signals: AffinitySignal[]; evidence: AffinityEvidence })
+  | (CandidateBase & { source: 'ACTIVITY_SCORECARD'; signals: ActivitySignals; evidence: ActivityEvidence });
+
+export type ClosureOutcomeCounts = {
+  open: number;
+  adminConfirmed: number;
+  autoConfirmed: number;
+  adminDismissed: number;
+  systemDismissed: number;
+  reactivated: number;
 };
 
 type ClosureCandidatesResponse = { items: ClosureCandidate[]; total: number; page: number; pageSize: number };
 
 const authConfig = (authToken: string) => ({ headers: { authorization: `Bearer ${authToken}` } });
 
-async function fetchClosureCandidates(authToken: string, state: ClosureCandidateState) {
+async function fetchClosureCandidates(
+  authToken: string,
+  state: ClosureCandidateState,
+  source: ClosureCandidateSource | null
+) {
+  const params = new URLSearchParams({ state, pageSize: '100' });
+  if (source) params.set('source', source);
   const { data } = await api.get<ClosureCandidatesResponse>(
-    `/v1/admin/team-closure-candidates?state=${state}&pageSize=100`,
+    `/v1/admin/team-closure-candidates?${params.toString()}`,
     authConfig(authToken)
   );
   return data;
 }
 
-export function useTeamClosureCandidates(authToken: string | undefined | null, state: ClosureCandidateState) {
+export function useTeamClosureCandidates(
+  authToken: string | undefined | null,
+  state: ClosureCandidateState,
+  source: ClosureCandidateSource | null = null
+) {
   return useQuery({
-    queryKey: [TeamsQueryKeys.CLOSURE_CANDIDATES, state],
+    queryKey: [TeamsQueryKeys.CLOSURE_CANDIDATES, state, source],
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    queryFn: () => fetchClosureCandidates(authToken!, state),
+    queryFn: () => fetchClosureCandidates(authToken!, state, source),
+    enabled: !!authToken,
+  });
+}
+
+export function useTeamClosureStats(authToken: string | undefined | null) {
+  return useQuery({
+    queryKey: [TeamsQueryKeys.CLOSURE_STATS],
+    queryFn: async () => {
+      const { data } = await api.get<Record<ClosureCandidateSource, ClosureOutcomeCounts>>(
+        '/v1/admin/team-closure-candidates/stats',
+        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+        authConfig(authToken!)
+      );
+      return data;
+    },
     enabled: !!authToken,
   });
 }
 
 type ReviewParams = { authToken: string; candidateUid: string; note?: string };
 
-export function useConfirmTeamClosure() {
+function useInvalidateClosure() {
   const queryClient = useQueryClient();
+  return () => {
+    queryClient.invalidateQueries({ queryKey: [TeamsQueryKeys.CLOSURE_CANDIDATES] });
+    queryClient.invalidateQueries({ queryKey: [TeamsQueryKeys.CLOSURE_STATS] });
+  };
+}
+
+const noteBody = (note?: string) => (note?.trim() ? { note: note.trim() } : {});
+
+export function useConfirmTeamClosure() {
+  const invalidate = useInvalidateClosure();
   return useMutation({
     mutationFn: async ({ authToken, candidateUid }: ReviewParams) => {
       await api.post(`/v1/admin/team-closure-candidates/${candidateUid}/confirm`, {}, authConfig(authToken));
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: [TeamsQueryKeys.CLOSURE_CANDIDATES] }),
+    onSuccess: invalidate,
   });
 }
 
 export function useDismissTeamClosure() {
-  const queryClient = useQueryClient();
+  const invalidate = useInvalidateClosure();
   return useMutation({
     mutationFn: async ({ authToken, candidateUid, note }: ReviewParams) => {
       await api.post(
         `/v1/admin/team-closure-candidates/${candidateUid}/dismiss`,
-        note?.trim() ? { note: note.trim() } : {},
+        noteBody(note),
         authConfig(authToken)
       );
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: [TeamsQueryKeys.CLOSURE_CANDIDATES] }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useReactivateTeamClosure() {
+  const invalidate = useInvalidateClosure();
+  return useMutation({
+    mutationFn: async ({ authToken, candidateUid, note }: ReviewParams) => {
+      await api.post(
+        `/v1/admin/team-closure-candidates/${candidateUid}/reactivate`,
+        noteBody(note),
+        authConfig(authToken)
+      );
+    },
+    onSuccess: invalidate,
   });
 }
