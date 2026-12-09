@@ -125,3 +125,27 @@ An AI App MAY serve `GET /api` as plain text or Markdown. The page SHOULD list t
 - **WHEN** an app has no `/api` page
 - **THEN** the app still runs
 - **AND** the platform does not reject the app for the missing page
+
+### Requirement: The starter kit tells app servers to refuse writes from read-only agents
+
+The member-context skill SHALL tell the app server to refuse a change when the member-context response has `isAgent` true and `agentAccess` is not `write`. A missing, empty, or unknown `agentAccess` SHALL be treated as not write. A change SHALL mean a create, update, or delete. The skill SHALL say a browser visit has no `isAgent` and the agent rule does not apply. The skill SHALL say the server reads `isAgent` and `agentAccess` from member context using the `authToken` cookie. The auth gate copies an agent `Authorization: Bearer` session into that cookie. The skill SHALL say a write agent may change data only when that member could make the same change. The skill SHALL NOT say that member identity must not gate changes.
+
+#### Scenario: A read-only agent sends a change
+
+- **WHEN** the member-context response has `isAgent` true and `agentAccess` `read`
+- **THEN** the skill tells the server to refuse the change and write nothing
+
+#### Scenario: An agent with write access sends a change
+
+- **WHEN** the member-context response has `isAgent` true and `agentAccess` `write`
+- **THEN** the skill tells the server to allow the change when that member could make it
+
+#### Scenario: A member uses the app in a browser
+
+- **WHEN** the member-context response has no `isAgent`
+- **THEN** the skill says the agent rule does not apply
+
+#### Scenario: An agent session has no agentAccess
+
+- **WHEN** the member-context response has `isAgent` true and no `agentAccess`
+- **THEN** the skill tells the server to refuse the change

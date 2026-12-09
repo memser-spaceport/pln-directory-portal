@@ -440,8 +440,11 @@ endpoint URL into the app's frontend as a constant — the config file itself is
 not shipped inside \`app/\`.
 - Handle the signed-out case gracefully (401/403/local dev): show a friendly
   note and keep the app usable without identity. Never hard-fail on it.
-- Personalization only: never gate sensitive/destructive actions on it, never
-  store or log tokens, and never forward member data to third parties.
+- Use the identity to personalize. Do not build your own login. When
+  \`isAgent\` is true, the server refuses a change unless \`agentAccess\` is
+  exactly \`"write"\`. A missing or unknown \`agentAccess\` is the same as
+  \`"read"\`. A browser visit has no \`isAgent\`, and this rule does not apply.
+  Never store or log tokens, and never forward member data to third parties.
 
 ## Product analytics (baseline is automatic, custom events are on request)
 Load the **app-analytics** skill (\`.claude/skills/app-analytics/SKILL.md\`)
@@ -1368,14 +1371,15 @@ if (roles.some((role) => role.code === 'directory_admin_pl_internal')) {
 Ask the member which roles or permissions should see which view; don't guess
 codes. This changes what the app **shows**. LabOS does not enforce it inside
 the app, and a browser-side check can be bypassed, so data that only some
-roles may read must be checked on your server too (see "Call it client-side"
-below for how the server learns who the member is).
+roles may read must be checked on your server too (see Rules below for how
+the server learns who the member is).
 
 When the member's own AI agent opens the app for them (through LabOS MCP), the
-response also has \`"isAgent": true\` and \`"agentAccess"\`: \`"read"\` means the
-member gave their agent read-only access, so the app should not let that
-caller change data; \`"write"\` means the member allowed changes. A normal
-browser visit has neither field. The response deliberately contains **no contact
+response also has \`"isAgent": true\` and \`"agentAccess"\`. \`"write"\` means the
+member allowed that agent to change data. \`"read"\`, a missing field, or any
+other value means the agent is read-only. Your server must refuse a change
+from a read-only agent (see Rules). A normal browser visit has neither field,
+and this rule does not apply. The response deliberately contains **no contact
 info** (no email, no office-hours link) — don't build features that assume a
 way to reach the member, and don't ask them to type contact details in to
 compensate.
@@ -1400,18 +1404,32 @@ LabOS does not require this page. An app with no \`/api\` page still works.
   locally (\`npm start\` — there is no auth gate or PLN cookie on localhost). Show a friendly note like
   *"Open this app from the LabOS → AI Apps dashboard to personalize it"* and keep
   the rest of the app working. Never crash or block on missing identity.
-- **Personalization only, not authentication.** Use the identity to greet the
-  member, tag feedback/content with who wrote it, or tailor behavior. Do not
-  gate sensitive or destructive actions on it, and don't build your own
-  session/auth system on top.
-- Call it client-side. If you must know the member on your server, the
-  \`authToken\` cookie arrives on every request to the app: decode it (URL-decode,
-  strip the surrounding double quotes) and forward it to
+- **Personalization, plus one agent check.** Use the identity to greet the
+  member, tag feedback/content with who wrote it, or tailor what the app shows.
+  Do not build your own session or login. A browser visit has no \`isAgent\`.
+  That visit is the member, and the agent rule does not apply. The member's
+  browser identity does not decide who may change data.
+- **Refuse a change from a read-only agent.** When your server handles a change
+  (a create, update, or delete — POST, PUT, PATCH, DELETE, or the same action
+  under another method), load the member context first. If \`isAgent\` is true
+  and \`agentAccess\` is not exactly \`"write"\`, refuse the change and write
+  nothing. Answer 403. A missing, empty, or unknown \`agentAccess\` is not
+  write: refuse it the same way as \`"read"\`. If \`agentAccess\` is
+  \`"write"\`, allow the change only when that member could make it. A read of
+  data the member can see stays allowed.
+- Call member context client-side for the page. When the server must know the
+  member, read the \`authToken\` cookie on the incoming request. The auth gate
+  puts the app session in that cookie. An agent that sends
+  \`Authorization: Bearer\` arrives as that same session in \`authToken\`, so
+  the server does not read the Authorization header. Decode the cookie
+  (URL-decode, strip the surrounding double quotes) and send it to
   \`memberContextEndpoint + "?appId=<appId>"\` (your \`appId\` from
-  \`pln-app.config.json\`) as \`Authorization: Bearer <token>\`. It is a session
-  for this app only — it works for this endpoint and nothing else, and naming
-  your \`appId\` makes LabOS refuse (401) a session minted for another app. Never store or log the token, and
-  never send it — or the member's data — to any third-party service.
+  \`pln-app.config.json\`) as \`Authorization: Bearer <token>\`. Read
+  \`isAgent\` and \`agentAccess\` from that response before any change. The
+  token is a session for this app only — it works for this endpoint and nothing
+  else, and naming your \`appId\` makes LabOS refuse (401) a session minted for
+  another app. Never store or log the token, and never send it — or the
+  member's data — to any third-party service.
 - Keep the token in memory for the current page only — don't persist it to
   localStorage, files, or your own backend.
 - This is the only PLN member API available to apps. Don't call other internal
