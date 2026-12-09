@@ -296,7 +296,7 @@ describe('TeamActivityScorecardService.list', () => {
     expect(result.total).toBe(4);
     expect(prisma.teamActivityScorecard.findMany.mock.calls[0][0]).toMatchObject({
       where: { score: { not: null } },
-      orderBy: [{ score: 'desc' }, { checkedAt: 'desc' }],
+      orderBy: [{ score: 'desc' }, { checkedAt: 'desc' }, { teamUid: 'asc' }],
       skip: 0,
       take: 10,
     });

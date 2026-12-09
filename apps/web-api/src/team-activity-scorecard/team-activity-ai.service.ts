@@ -44,6 +44,9 @@ Rules:
 - An unreachable or parked website, a dormant social account, or a LinkedIn page that says inactive is WEAK.
 - Recent activity (new posts, releases, hiring, news in the last six months) lowers the score.
 - If you find nothing either way, give a moderate score (around 30-50) and say so in the summary.
+- "date" is the date the source itself shows (post, article, announcement). For an item that comes only from our
+  website check or LinkedIn scrape, leave the URL null and use today's date from the request. If the source shows
+  no date, use null. Never guess a date.
 - Never invent URLs.`;
 
 export type TeamActivityAiInput = {
@@ -68,13 +71,20 @@ const KIND_SET = new Set<string>(ACTIVITY_EVIDENCE_KINDS);
 const str = (value: unknown, max: number): string | null =>
   typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null;
 
-/** Validates and normalizes one evidence item; strength is re-checked server-side. */
-export function normalizeEvidenceItem(raw: unknown): ActivityEvidenceItem | null {
+/** Kinds our own checks observe today; without a source URL their date is the check date, not the model's. */
+const CHECK_OBSERVED_KINDS = new Set<ActivityEvidenceKind>(['WEBSITE_DOWN', 'PARKED_DOMAIN', 'LINKEDIN_INACTIVE']);
+
+/**
+ * Validates and normalizes one evidence item; strength is re-checked server-side. A date after `today` is dropped,
+ * and a check-observed item without a URL gets `today`, so a model-made-up date never reaches an admin.
+ */
+export function normalizeEvidenceItem(raw: unknown, today: string): ActivityEvidenceItem | null {
   if (!raw || typeof raw !== 'object') return null;
   const item = raw as Record<string, unknown>;
   const kind = (typeof item.kind === 'string' && KIND_SET.has(item.kind) ? item.kind : 'OTHER') as ActivityEvidenceKind;
   const url = str(item.url, 2000);
-  const date = typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? item.date : null;
+  const stated = typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? item.date : null;
+  const date = !url && CHECK_OBSERVED_KINDS.has(kind) ? today : stated && stated <= today ? stated : null;
   const claimedStrong = typeof item.strength === 'string' && item.strength.toUpperCase() === 'STRONG';
   const strength = claimedStrong && qualifiesAsStrong({ kind, url }) ? 'STRONG' : 'WEAK';
   return { kind, strength, url, date, quote: str(item.quote, MAX_QUOTE_CHARS) };
@@ -82,7 +92,8 @@ export function normalizeEvidenceItem(raw: unknown): ActivityEvidenceItem | null
 
 /** Parses the model's JSON answer (an optional ```json fence is tolerated). Null when it is not usable. */
 export function parseActivityAnswer(
-  text: string | null | undefined
+  text: string | null | undefined,
+  today: string = new Date().toISOString().slice(0, 10)
 ): { score: number; summary: string | null; evidence: ActivityEvidenceItem[] } | null {
   if (!text || !text.trim()) return null;
   const trimmed = text
@@ -102,7 +113,7 @@ export function parseActivityAnswer(
   if (!Number.isFinite(rawScore)) return null;
   const score = Math.min(100, Math.max(0, Math.round(rawScore)));
   const evidence = (Array.isArray(parsed.evidence) ? parsed.evidence : [])
-    .map(normalizeEvidenceItem)
+    .map((item) => normalizeEvidenceItem(item, today))
     .filter((item): item is ActivityEvidenceItem => item !== null)
     .slice(0, MAX_EVIDENCE_ITEMS);
   return { score, summary: str(parsed.summary, MAX_SUMMARY_CHARS), evidence };
@@ -187,6 +198,7 @@ export class TeamActivityAiService {
   private buildPrompt(input: TeamActivityAiInput, linkedinContext: string | null): string {
     const probe = input.websiteProbe;
     const lines = [
+      `Today: ${new Date().toISOString().slice(0, 10)}`,
       `Team: ${input.name}`,
       input.website && `Website: ${input.website}`,
       input.linkedinHandler && `LinkedIn: ${input.linkedinHandler}`,

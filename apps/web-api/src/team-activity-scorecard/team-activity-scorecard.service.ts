@@ -305,7 +305,9 @@ export class TeamActivityScorecardService {
         ...(query.minScore !== undefined ? { score: { gte: query.minScore } } : {}),
       };
       const orderBy: Prisma.TeamActivityScorecardOrderByWithRelationInput[] =
-        query.sort === 'score' ? [{ score: 'desc' }, { checkedAt: 'desc' }] : [{ checkedAt: 'desc' }];
+        query.sort === 'score'
+          ? [{ score: 'desc' }, { checkedAt: 'desc' }, { teamUid: 'asc' }]
+          : [{ checkedAt: 'desc' }, { teamUid: 'asc' }];
       const [rows, total] = await Promise.all([
         this.prisma.teamActivityScorecard.findMany({ where, select: SCORECARD_SELECT, orderBy, skip, take }),
         this.prisma.teamActivityScorecard.count({ where }),
@@ -326,7 +328,7 @@ export class TeamActivityScorecardService {
         ...(await this.prisma.teamActivityScorecard.findMany({
           where: scoredWhere,
           select: SCORECARD_SELECT,
-          orderBy: [{ score: 'desc' }, { checkedAt: 'desc' }],
+          orderBy: [{ score: 'desc' }, { checkedAt: 'desc' }, { teamUid: 'asc' }],
           skip,
           take,
         }))
@@ -338,7 +340,7 @@ export class TeamActivityScorecardService {
         ...(await this.prisma.teamActivityScorecard.findMany({
           where: unscoredWhere,
           select: SCORECARD_SELECT,
-          orderBy: [{ checkedAt: 'desc' }],
+          orderBy: [{ checkedAt: 'desc' }, { teamUid: 'asc' }],
           skip: Math.max(0, skip - scoredTotal),
           take: remaining,
         }))

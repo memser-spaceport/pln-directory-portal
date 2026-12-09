@@ -95,6 +95,29 @@ describe('parseActivityAnswer', () => {
     expect(parsed?.evidence[1]).toMatchObject({ kind: 'OTHER', date: null });
   });
 
+  it('keeps a stated source date, drops a future one, and dates check-observed items without a URL today', () => {
+    const parsed = parseActivityAnswer(
+      answer({
+        probabilityInactive: 60,
+        evidence: [
+          { kind: 'NEWS_REPORT', strength: 'WEAK', url: 'https://news.example.com/a', date: '2025-03-04' },
+          { kind: 'NEWS_REPORT', strength: 'WEAK', url: 'https://news.example.com/b', date: '2027-01-01' },
+          { kind: 'WEBSITE_DOWN', strength: 'WEAK', url: null, date: '2025-01-30' },
+          { kind: 'PARKED_DOMAIN', strength: 'WEAK', url: null, date: null },
+          { kind: 'WEBSITE_DOWN', strength: 'WEAK', url: 'https://status.example.com/acme', date: '2026-11-02' },
+        ],
+      }),
+      '2026-12-09'
+    );
+    expect(parsed?.evidence.map((item) => item.date)).toEqual([
+      '2025-03-04',
+      null,
+      '2026-12-09',
+      '2026-12-09',
+      '2026-11-02',
+    ]);
+  });
+
   it('parses a fenced answer and surrounding prose', () => {
     expect(parseActivityAnswer('```json\n{"probabilityInactive": 12, "evidence": []}\n```')?.score).toBe(12);
     expect(parseActivityAnswer('Here you go: {"probabilityInactive": 40} done')?.score).toBe(40);
@@ -123,6 +146,7 @@ describe('TeamActivityAiService', () => {
     expect(result).toMatchObject({ score: 20, summary: 'Active', evidence: [], model: 'gpt-4o' });
     expect(result?.usage).toMatchObject({ inputTokens: 100, outputTokens: 20, aiModel: 'gpt-4o' });
     expect(mockGenerate.mock.calls[0][0].prompt).toContain('Our website check today: OK (HTTP 200)');
+    expect(mockGenerate.mock.calls[0][0].prompt).toMatch(/^Today: \d{4}-\d{2}-\d{2}$/m);
   });
 
   it('returns null when the provider throws', async () => {
