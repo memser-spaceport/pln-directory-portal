@@ -42,9 +42,9 @@ export function memberMissingFields(member: {
 }
 
 /**
- * Whether a profile has enough viewers for M1 (LAB-3555): at least `M1_MIN_SIGNED_IN_VIEWERS` signed-in viewer, and
+ * Whether a profile has enough viewers for M1: at least `M1_MIN_SIGNED_IN_VIEWERS` signed-in viewers, and
  * signed-in viewers plus visitors who were not signed in (counted up to `M1_MAX_VISITORS_TOWARD_MIN`) reach
- * `M1_MIN_VIEWERS`. Anonymous visits are cheap to fake, so they alone never trigger the email.
+ * `M1_MIN_VIEWERS`. One signed-in viewer is enough. Anonymous visits alone never trigger the email.
  */
 export function meetsM1Minimum(signedInViewers: number, outsideVisitors: number): boolean {
   return (

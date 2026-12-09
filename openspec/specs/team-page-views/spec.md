@@ -121,3 +121,35 @@ The backfill SHALL write nothing without `--apply`. On an existing row it SHALL 
 
 - **WHEN** a call has neither a session nor a valid `X-Visitor-Id`
 - **THEN** the answer is 401 and nothing is stored
+
+### Requirement: TPV-7. An MCP team lookup is recorded the same way
+
+A successful MCP lookup of one team (`get_team`) and each team in a successful MCP team search (`search_teams`) SHALL write `TeamPageViewDay` with the same upsert and the same 10-second rule as `POST /v1/teams/:uid/views`. A team that does not exist or is `INACTIVE`, and an empty search, SHALL store nothing. The viewer's own team SHALL be stored, and F1 SHALL exclude it when it reads, the same as a page open. A failed write SHALL still return the lookup. A project lookup and an event lookup SHALL store nothing here. Lookups from before this requirement SHALL not be filled in.
+
+#### Scenario: A full team lookup
+
+- **GIVEN** a connected member
+- **WHEN** that member's agent loads a live team's full page
+- **THEN** one view is stored for that team, that member and today (UTC), the same as a page open
+
+#### Scenario: A team search
+
+- **GIVEN** a search that returns two teams
+- **WHEN** the connected member's agent runs it
+- **THEN** each of those two teams gains one view by that member
+
+#### Scenario: The member's own team
+
+- **GIVEN** a connected member of the team
+- **WHEN** that member's agent loads the team page
+- **THEN** the view is stored, and F1 leaves that member off the viewers list
+
+#### Scenario: An empty search
+
+- **WHEN** a team search returns no teams
+- **THEN** nothing is stored
+
+#### Scenario: A failed write
+
+- **WHEN** the view write fails after a team was found
+- **THEN** the lookup is still returned

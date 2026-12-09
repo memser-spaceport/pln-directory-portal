@@ -289,3 +289,36 @@ describe('member views by visitors who are not signed in (LAB-3554)', () => {
     expect(lastRaw().sql).not.toContain('AnonViewDay');
   });
 });
+
+describe('MemberProfileViewsService.recordViews', () => {
+  const service = new MemberProfileViewsService(prisma as never);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    prisma.$executeRaw.mockResolvedValue(1);
+  });
+
+  it('resolves the viewer once and upserts each other profile with the same statement', async () => {
+    await service.recordViews('Ada@Example.com ', ['bea', 'cy', 'bea']);
+
+    expect(prisma.member.findUnique).toHaveBeenCalledTimes(1);
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(lastRaw().sql).toContain('INSERT INTO "MemberProfileViewDay"');
+    expect(lastRaw().values).toEqual(['ada', 'cy']);
+  });
+
+  it("stores nothing for the viewer's own profile or an empty list", async () => {
+    await service.recordViews('ada@example.com', ['ada']);
+    await service.recordViews('ada@example.com', []);
+
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
+    expect(prisma.member.findUnique).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips a profile that was not written and does not throw', async () => {
+    prisma.$executeRaw.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+
+    await expect(service.recordViews('ada@example.com', ['missing', 'bea'])).resolves.toBeUndefined();
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
+  });
+});

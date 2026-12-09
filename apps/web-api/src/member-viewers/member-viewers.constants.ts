@@ -9,13 +9,17 @@
  */
 export const MEMBER_VIEWERS_WINDOW_DAYS = 30;
 
-/** A member gets M1 when their profile has at least this many distinct viewers in the window. */
-export const M1_MIN_VIEWERS = 3;
+/**
+ * A member gets M1 with at least this many viewers in the window. At 1, one signed-in viewer is enough.
+ * Visitors who were not signed in still show in the count. They do not qualify a member on their own.
+ */
+export const M1_MIN_VIEWERS = 1;
 
 /**
  * Abuse guard (LAB-3555): visitors who were not signed in are cheap to fake (any new cookie id is a new visitor), so
- * M1 needs at least this many signed-in viewers, and the visitors count toward the minimum only up to
- * `M1_MAX_VISITORS_TOWARD_MIN`. The email and the page still show the true counts.
+ * M1 needs at least this many signed-in viewers. They count toward `M1_MIN_VIEWERS` only up to
+ * `M1_MAX_VISITORS_TOWARD_MIN`. With both minimums at 1, that cap does not raise the bar. The email and the page
+ * still show the true counts.
  */
 export const M1_MIN_SIGNED_IN_VIEWERS = 1;
 export const M1_MAX_VISITORS_TOWARD_MIN = 2;

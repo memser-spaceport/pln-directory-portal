@@ -2,15 +2,20 @@ import { Injectable } from '@nestjs/common';
 import { MasterProfileService } from '../master-profile/master-profile.service';
 import { WarmIntrosV2Service } from '../warm-intros-v2/warm-intros-v2.service';
 import { MembersService } from '../members/members.service';
+import { MemberProfileViewsService } from '../members/member-profile-views.service';
 import { TeamsService } from '../teams/teams.service';
+import { TeamPageViewsService } from '../teams/team-page-views.service';
 import { ProjectsService } from '../projects/projects.service';
 import { PLEventGuestsService } from '../pl-events/pl-event-guests.service';
 import { PLEventWriteService } from '../pl-events/pl-event-write.service';
 import { PLEventLocationsService } from '../pl-events/pl-event-locations.service';
 import { PLEventsService } from '../pl-events/pl-events.service';
 import { AiAppsService } from '../ai-apps/ai-apps.service';
+import { AnalyticsService } from '../analytics/service/analytics.service';
 import { PlNetworkPortfolioService } from '../spv-spotlights/pl-network-portfolio.service';
 import { aiAppFeedbackTools, aiAppWriteTools } from './mcp-ai-app-feedback-tools';
+import { callAiAppTools } from './mcp-ai-app-call-tools';
+import { McpAppSessionService } from './mcp-app-session.service';
 import { forumTools } from './mcp-forum-tools';
 import { forumImageTools } from './mcp-forum-image-tools';
 import { ImagesService } from '../images/images.service';
@@ -156,7 +161,11 @@ export class McpToolCatalog {
     private readonly memberProofs: McpMemberProofService,
     private readonly images: ImagesService,
     private readonly labosDigest: LabosDigestService,
-    private readonly eventWrite: PLEventWriteService
+    private readonly eventWrite: PLEventWriteService,
+    private readonly memberViews: MemberProfileViewsService,
+    private readonly teamViews: TeamPageViewsService,
+    private readonly appSessions: McpAppSessionService,
+    private readonly analytics: AnalyticsService
   ) {}
 
   /** Every tool, before RBAC. A new list each call: the tool objects hold no request state. */
@@ -164,11 +173,12 @@ export class McpToolCatalog {
     return [
       WHOAMI_TOOL,
       ...warmIntroTools(this.masterProfiles, this.warmIntros),
-      ...directoryTools(this.members, this.teams, this.projects, this.plEvents),
+      ...directoryTools(this.members, this.teams, this.projects, this.plEvents, this.memberViews, this.teamViews),
       ...forumTools(this.memberProofs),
       ...forumImageTools(this.images),
       ...aiAppFeedbackTools(this.aiApps),
       ...aiAppWriteTools(this.aiApps),
+      ...callAiAppTools(this.appSessions, this.analytics),
       ...portfolioTools(this.portfolio),
       ...newsTools(this.newsQuery, this.newsSuggestions),
       ...digestAdminNewsTools(this.labosDigest),

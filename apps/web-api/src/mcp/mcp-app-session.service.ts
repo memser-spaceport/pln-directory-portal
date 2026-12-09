@@ -41,4 +41,28 @@ export class McpAppSessionService {
     });
     return grant;
   }
+
+  async mintForActor(
+    actor: { memberUid: string; authorizationUid: string; agentAccess: 'read' | 'write' },
+    appId: string,
+    method: string
+  ): Promise<AiAppSessionGrant> {
+    const app = await this.access.findAppForAccessCheck(appId);
+    if (!app) {
+      throw new NotFoundException('Unknown app');
+    }
+    await this.access.checkAccess(actor.memberUid, appId, method, { app }, 'prod');
+    const grant = await this.sessions.openAgentSession(
+      actor.memberUid,
+      appId,
+      actor.authorizationUid,
+      actor.agentAccess
+    );
+    void this.analytics.trackEvent({
+      name: ANALYTICS_EVENTS.MCP.APP_SESSION_OPEN,
+      distinctId: actor.memberUid,
+      properties: { memberUid: actor.memberUid, appId },
+    });
+    return grant;
+  }
 }

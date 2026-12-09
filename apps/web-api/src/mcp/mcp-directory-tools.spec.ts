@@ -1,5 +1,6 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { FORUM_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
+import { MemberProfileViewsService } from '../members/member-profile-views.service';
 import { MembersService } from '../members/members.service';
 import { TeamsService } from '../teams/teams.service';
 import { ProjectsService } from '../projects/projects.service';
@@ -319,5 +320,130 @@ describe('directoryTools search tools return whitelisted compact rows', () => {
     expect(row).not.toHaveProperty('telegramHandler');
     expect(row).not.toHaveProperty('accessLevel');
     expect(row).not.toHaveProperty('permissions');
+  });
+});
+
+describe('directoryTools profile views', () => {
+  const memberViews = { recordViews: jest.fn(async () => undefined) };
+  const teamViews = { recordViews: jest.fn(async () => undefined) };
+  const members = {
+    searchMembers: jest.fn(),
+    findOne: jest.fn(),
+    findMemberByEmail: jest.fn().mockResolvedValue({ uid: 'ada', isDirectoryAdmin: false }),
+  } as unknown as MembersService;
+  const teams = {
+    searchTeams: jest.fn(),
+    findTeamByUid: jest.fn(),
+  } as unknown as TeamsService;
+  const projects = {
+    searchProjects: jest.fn(),
+    getProjectByUid: jest.fn(),
+  } as unknown as ProjectsService;
+  const events = {
+    searchPLEvents: jest.fn(),
+    getPLEventForViewer: jest.fn(),
+  } as unknown as PLEventsService;
+  const catalog = directoryTools(members, teams, projects, events, memberViews, teamViews);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    memberViews.recordViews.mockResolvedValue(undefined);
+    teamViews.recordViews.mockResolvedValue(undefined);
+    (members.findMemberByEmail as jest.Mock).mockResolvedValue({ uid: 'ada', isDirectoryAdmin: false });
+  });
+
+  it('records a full member lookup', async () => {
+    (members.findOne as jest.Mock).mockResolvedValue({ uid: 'bea' });
+
+    const result = await tool(catalog, 'get_member').execute(ctxFor('ada', 'ada@example.com'), { uid: 'bea' });
+
+    expect(result).toMatchObject({ uid: 'bea' });
+    expect(memberViews.recordViews).toHaveBeenCalledWith('ada@example.com', ['bea']);
+    expect(teamViews.recordViews).not.toHaveBeenCalled();
+  });
+
+  it('records each member search result and nothing for an empty search', async () => {
+    (members.searchMembers as jest.Mock).mockResolvedValue({ members: [{ uid: 'bea' }, { uid: 'cy' }] });
+    await tool(catalog, 'search_members').execute(ctxFor('ada', 'ada@example.com'), { q: 'b' });
+    expect(memberViews.recordViews).toHaveBeenCalledWith('ada@example.com', ['bea', 'cy']);
+
+    memberViews.recordViews.mockClear();
+    (members.searchMembers as jest.Mock).mockResolvedValue({ members: [] });
+    const empty = await tool(catalog, 'search_members').execute(ctxFor('ada', 'ada@example.com'), { q: 'none' });
+    expect(empty.results).toEqual([]);
+    expect(memberViews.recordViews).not.toHaveBeenCalled();
+  });
+
+  it('still returns the member when the view write throws', async () => {
+    (members.findOne as jest.Mock).mockResolvedValue({ uid: 'bea' });
+    memberViews.recordViews.mockRejectedValue(new Error('db down'));
+
+    const result = await tool(catalog, 'get_member').execute(ctxFor('ada', 'ada@example.com'), { uid: 'bea' });
+
+    expect(result).toMatchObject({ uid: 'bea' });
+  });
+
+  it('does not record a lookup that found no member', async () => {
+    (members.findOne as jest.Mock).mockRejectedValue(new NotFoundException('missing'));
+
+    await expect(tool(catalog, 'get_member').execute(ctxFor('ada'), { uid: 'missing' })).rejects.toBeInstanceOf(
+      NotFoundException
+    );
+    expect(memberViews.recordViews).not.toHaveBeenCalled();
+  });
+
+  it('records a full team lookup and each team search result', async () => {
+    (teams.findTeamByUid as jest.Mock).mockResolvedValue({ uid: 'acme', name: 'Acme' });
+    await tool(catalog, 'get_team').execute(ctxFor('ada', 'ada@example.com'), { uid: 'acme' });
+    expect(teamViews.recordViews).toHaveBeenCalledWith('ada@example.com', ['acme']);
+
+    (teams.searchTeams as jest.Mock).mockResolvedValue({ teams: [] });
+    await tool(catalog, 'search_teams').execute(ctxFor('ada', 'ada@example.com'), { q: 'none' });
+    expect(teamViews.recordViews).toHaveBeenCalledTimes(1);
+
+    (teams.searchTeams as jest.Mock).mockResolvedValue({ teams: [{ uid: 'acme' }, { uid: 'beta' }] });
+    await tool(catalog, 'search_teams').execute(ctxFor('ada', 'ada@example.com'), { q: 'a' });
+    expect(teamViews.recordViews).toHaveBeenCalledWith('ada@example.com', ['acme', 'beta']);
+  });
+
+  it('does not record a project or event lookup', async () => {
+    (projects.getProjectByUid as jest.Mock).mockResolvedValue({ uid: 'p1', isDeleted: false });
+    (projects.searchProjects as jest.Mock).mockResolvedValue({ projects: [{ uid: 'p1' }] });
+    (events.getPLEventForViewer as jest.Mock).mockResolvedValue({ uid: 'e1' });
+    (events.searchPLEvents as jest.Mock).mockResolvedValue({ events: [{ uid: 'e1' }] });
+
+    await tool(catalog, 'get_project').execute(ctxFor('ada'), { uid: 'p1' });
+    await tool(catalog, 'search_projects').execute(ctxFor('ada'), { q: 'p' });
+    await tool(catalog, 'get_event').execute(ctxFor('ada'), { uid: 'e1' });
+    await tool(catalog, 'search_events').execute(ctxFor('ada'), { q: 'e' });
+
+    expect(memberViews.recordViews).not.toHaveBeenCalled();
+    expect(teamViews.recordViews).not.toHaveBeenCalled();
+  });
+
+  it("writes no row when the lookup is the connected member's own profile", async () => {
+    const prisma = {
+      member: {
+        findUnique: jest.fn(async () => ({ uid: 'ada', deletedAt: null, accessLevel: 'L4' })),
+      },
+      $executeRaw: jest.fn(async () => 1),
+    };
+    const selfMembers = {
+      findOne: jest.fn(async () => ({ uid: 'ada' })),
+      findMemberByEmail: jest.fn(),
+      searchMembers: jest.fn(),
+    } as unknown as MembersService;
+    const selfCatalog = directoryTools(
+      selfMembers,
+      {} as TeamsService,
+      {} as ProjectsService,
+      {} as PLEventsService,
+      new MemberProfileViewsService(prisma as never)
+    );
+
+    const result = await tool(selfCatalog, 'get_member').execute(ctxFor('ada', 'ada@example.com'), { uid: 'ada' });
+
+    expect(result).toMatchObject({ uid: 'ada' });
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
   });
 });

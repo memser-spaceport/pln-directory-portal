@@ -46,6 +46,12 @@ import { ActivationEmailsCoreModule } from '../activation-emails/activation-emai
     MemberProfileViewsService,
   ],
   controllers: [MemberController, MemberProfileViewsController],
-  exports: [MembersService, MembersHooksService, InvestorProfileService, OnboardingRemindersJob],
+  exports: [
+    MembersService,
+    MembersHooksService,
+    InvestorProfileService,
+    OnboardingRemindersJob,
+    MemberProfileViewsService,
+  ],
 })
 export class MembersModule {}

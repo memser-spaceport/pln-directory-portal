@@ -29,6 +29,7 @@ import {
 import { MasterProfileService } from '../master-profile/master-profile.service';
 import { WarmIntrosV2Service } from '../warm-intros-v2/warm-intros-v2.service';
 import { aiAppFeedbackTools, aiAppWriteTools } from './mcp-ai-app-feedback-tools';
+import { callAiAppTools } from './mcp-ai-app-call-tools';
 import { directoryTools } from './mcp-directory-tools';
 import { forumTools } from './mcp-forum-tools';
 import { forumImageTools } from './mcp-forum-image-tools';
@@ -174,6 +175,7 @@ describe('scope registry', () => {
     ...forumImageTools(stub),
     ...aiAppFeedbackTools(stub),
     ...aiAppWriteTools(stub),
+    ...callAiAppTools(stub, stub),
     ...portfolioTools(stub),
     ...newsTools(stub, stub),
     ...digestAdminNewsTools(stub),

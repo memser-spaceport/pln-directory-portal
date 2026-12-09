@@ -22,7 +22,29 @@ export class MemberProfileViewsService {
   async recordView(userEmail: string | undefined, profileUid: string): Promise<void> {
     const viewerUid = await this.resolveViewerUid(userEmail);
     if (viewerUid === profileUid) return;
-    const recorded = await this.prisma.$executeRaw`
+    const recorded = await this.upsertProfileView(viewerUid, profileUid);
+    if (recorded === 0) {
+      throw new NotFoundException(`Member not found with uid ${profileUid}.`);
+    }
+  }
+
+  /**
+   * Counts one view of each profile by the same member (an MCP lookup of several profiles). Resolves the viewer
+   * once. Skips the viewer's own profile and a profile that does not exist or is deleted, and does not throw for
+   * those. The upsert is the same one `recordView` uses, including the 10-second rule.
+   */
+  async recordViews(userEmail: string | undefined, profileUids: string[]): Promise<void> {
+    const uids = [...new Set(profileUids.filter((uid) => uid.length > 0))];
+    if (uids.length === 0) return;
+    const viewerUid = await this.resolveViewerUid(userEmail);
+    for (const profileUid of uids) {
+      if (viewerUid === profileUid) continue;
+      await this.upsertProfileView(viewerUid, profileUid);
+    }
+  }
+
+  private upsertProfileView(viewerUid: string, profileUid: string): PromiseLike<number> {
+    return this.prisma.$executeRaw`
       INSERT INTO "MemberProfileViewDay" ("profileUid", "viewerUid", "day", "views", "lastViewedAt")
       SELECT m.uid, ${viewerUid}, (now() AT TIME ZONE 'UTC')::date, 1, now() AT TIME ZONE 'UTC'
       FROM "Member" m
@@ -36,9 +58,6 @@ export class MemberProfileViewsService {
         END,
         "lastViewedAt" = EXCLUDED."lastViewedAt"
     `;
-    if (recorded === 0) {
-      throw new NotFoundException(`Member not found with uid ${profileUid}.`);
-    }
   }
 
   /**

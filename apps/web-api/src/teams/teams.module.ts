@@ -31,6 +31,6 @@ import { ActivationEmailsCoreModule } from '../activation-emails/activation-emai
   ],
   controllers: [TeamsController, TeamPageViewsController],
   providers: [TeamsService, TeamsHooksService, TeamPageViewsService, JwtService],
-  exports: [TeamsService, TeamsHooksService],
+  exports: [TeamsService, TeamsHooksService, TeamPageViewsService],
 })
 export class TeamsModule {}

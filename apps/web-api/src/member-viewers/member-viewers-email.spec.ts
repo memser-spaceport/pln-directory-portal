@@ -112,6 +112,10 @@ describe('M1 email with visitors outside the network (LAB-3555)', () => {
     }
   });
 
+  it('says person when one viewer is in the subject', () => {
+    expect(m1Email({ ...ARGS, viewerCount: 1 }).subject).toBe('1 person viewed your profile this month');
+  });
+
   it('uses singular words and drops the members part when only visitors came', () => {
     expect(intro(3, 1)).toContain('2 members and 1 visitor outside the network viewed');
     expect(intro(4, 3)).toContain('1 member and 3 visitors outside the network viewed');

@@ -78,7 +78,8 @@ export function m1Email(args: M1EmailArgs): M1EmailContent {
     who || `${args.viewerCount} members`
   } viewed your profile this month. Keep it up to date so they can see what you work on.`;
 
-  const subject = `${args.viewerCount} people viewed your profile this month`;
+  const people = args.viewerCount === 1 ? 'person' : 'people';
+  const subject = `${args.viewerCount} ${people} viewed your profile this month`;
   const preheader = 'See who they are, and finish your profile.';
 
   const blocks = [

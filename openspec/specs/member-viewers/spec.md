@@ -61,7 +61,7 @@ Each viewer SHALL get one role category, and the role mix and its label SHALL be
 
 ### Requirement: MV-4. Who gets M1
 
-M1 SHALL go, through `ActivationEmailService.send` with kind `member-viewers`, `profilePrompt: true`, no team and `notSeenSince: null`, to an approved member (LAB-3565): a member who is not deleted, not `Rejected` (access level) or `REJECTED` (approval), does not have the `job_aspirant` policy, has a `memberApproval` in state `APPROVED` or `VERIFIED` (`M1_APPROVED_STATES`; a `PENDING` member or a member with no approval row SHALL get status `not-approved`), and has at least 3 viewers (`M1_MIN_VIEWERS`) of whom at least 1 is signed in (`M1_MIN_SIGNED_IN_VIEWERS`); visitors who were not signed in count toward the 3 only up to 2 (`M1_MAX_VISITORS_TOWARD_MIN`), because a new cookie id is a new visitor and is cheap to fake (LAB-3555). The email, the page and the report still show the true counts. A member with only visitors, or 1 member and 1 visitor, SHALL get status `too-few-viewers`. The shared send rules apply: no M1 within 7 UTC dates of any activation email and within 30 UTC dates of the last M1 (LAB-3566), the opt-out, and the 90-day pause after the member's own profile update; recent LabOS activity SHALL NOT exclude a member (a member who came back to LabOS, even today, SHALL still get it). While `MEMBER_VIEWERS_PAGE_ENABLED` is `false` M1 SHALL send nothing (status `page-off`), because its primary button opens the viewers page. A member SHALL get at most one M1 per run.
+M1 SHALL go, through `ActivationEmailService.send` with kind `member-viewers`, `profilePrompt: true`, no team and `notSeenSince: null`, to an approved member (LAB-3565): a member who is not deleted, not `Rejected` (access level) or `REJECTED` (approval), does not have the `job_aspirant` policy, has a `memberApproval` in state `APPROVED` or `VERIFIED` (`M1_APPROVED_STATES`; a `PENDING` member or a member with no approval row SHALL get status `not-approved`), and has at least 1 signed-in viewer (`M1_MIN_VIEWERS` and `M1_MIN_SIGNED_IN_VIEWERS`). Visitors who were not signed in still count in the email, the page and the report, up to 2 toward a higher minimum (`M1_MAX_VISITORS_TOWARD_MIN`, LAB-3555). They do not qualify a member on their own. A member with only visitors SHALL get status `too-few-viewers`. The shared send rules apply: no M1 within 7 UTC dates of any activation email and within 30 UTC dates of the last M1 (LAB-3566), the opt-out, and the 90-day pause after the member's own profile update; recent LabOS activity SHALL NOT exclude a member (a member who came back to LabOS, even today, SHALL still get it). While `MEMBER_VIEWERS_PAGE_ENABLED` is `false` M1 SHALL send nothing (status `page-off`), because its primary button opens the viewers page. A member SHALL get at most one M1 per run.
 
 #### Scenario: Three viewers
 
@@ -69,11 +69,17 @@ M1 SHALL go, through `ActivationEmailService.send` with kind `member-viewers`, `
 - **WHEN** M1 runs
 - **THEN** Alex gets M1
 
-#### Scenario: Two viewers
+#### Scenario: One signed-in viewer
 
-- **GIVEN** a profile with 2 viewers
+- **GIVEN** a profile with 1 signed-in viewer and no visitors
 - **WHEN** M1 runs
-- **THEN** no email is sent
+- **THEN** the member gets M1
+
+#### Scenario: Visitors only
+
+- **GIVEN** a profile whose viewers were all not signed in
+- **WHEN** M1 runs
+- **THEN** no email is sent (`too-few-viewers`)
 
 #### Scenario: Job Aspirant
 
@@ -119,7 +125,7 @@ M1 SHALL go, through `ActivationEmailService.send` with kind `member-viewers`, `
 
 ### Requirement: MV-5. The M1 email
 
-M1 SHALL have the subject "{N} people viewed your profile this month" and the preview text "See who they are, and finish your profile.", where N is the number of viewers, signed-in or not. The body SHALL be, top to bottom: "Hi {first name},"; "{N} members viewed your profile this month. Keep it up to date so they can see what you work on."; a card "{N} viewers this month" with the role mix label (N counts visitors who were not signed in); when some viewers were not signed in the sentence names both ("{M} members and {V} visitors outside the network viewed your profile this month.", singular "1 member" and "1 visitor", the members part left out when M is 0); a card "Missing from your profile" with the labels of the empty fields joined by " · " (Bio, Skills, Office hours), left out when no field is empty; the primary button "See who viewed you" to `/members/<uid>/viewers`; one secondary link, chosen per recipient (LAB-3565): for a member with LabOS agent access (`LabosAgentAccessService.isEnabled`: on production the `labos_agent.use` permission, direct or through the `labos_agent_pilot` policy; every live member outside production) the link "Keep your profile up to date with LabOS agent" to `/members/<uid>?agent=profile`, else the link "Keep your profile up to date" to the member's own profile `/members/<uid>`; then the shared sign-off and footer. When the access check fails, the member SHALL get the profile link and the send SHALL go on. A rendered email (`renderOnly`) SHALL use the same rule. Every link SHALL carry the activation UTM parameters and `utm_campaign=m1`. The email SHALL name no viewer. A real M1 send SHALL BCC `LABOS_EMAIL` when that variable is set and it is not the recipient, the same rule as F1.
+M1 SHALL have the subject "{N} people viewed your profile this month" ("1 person" when N is 1) and the preview text "See who they are, and finish your profile.", where N is the number of viewers, signed-in or not. The body SHALL be, top to bottom: "Hi {first name},"; "{N} members viewed your profile this month. Keep it up to date so they can see what you work on."; a card "{N} viewers this month" with the role mix label (N counts visitors who were not signed in); when some viewers were not signed in the sentence names both ("{M} members and {V} visitors outside the network viewed your profile this month.", singular "1 member" and "1 visitor", the members part left out when M is 0); a card "Missing from your profile" with the labels of the empty fields joined by " · " (Bio, Skills, Office hours), left out when no field is empty; the primary button "See who viewed you" to `/members/<uid>/viewers`; one secondary link, chosen per recipient (LAB-3565): for a member with LabOS agent access (`LabosAgentAccessService.isEnabled`: on production the `labos_agent.use` permission, direct or through the `labos_agent_pilot` policy; every live member outside production) the link "Keep your profile up to date with LabOS agent" to `/members/<uid>?agent=profile`, else the link "Keep your profile up to date" to the member's own profile `/members/<uid>`; then the shared sign-off and footer. When the access check fails, the member SHALL get the profile link and the send SHALL go on. A rendered email (`renderOnly`) SHALL use the same rule. Every link SHALL carry the activation UTM parameters and `utm_campaign=m1`. The email SHALL name no viewer. A real M1 send SHALL BCC `LABOS_EMAIL` when that variable is set and it is not the recipient, the same rule as F1.
 
 #### Scenario: Member with agent access
 

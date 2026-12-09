@@ -21,7 +21,28 @@ export class TeamPageViewsService {
    */
   async recordView(userEmail: string | undefined, teamUid: string): Promise<void> {
     const memberUid = await this.resolveMemberUid(userEmail);
-    const recorded = await this.prisma.$executeRaw`
+    const recorded = await this.upsertTeamView(memberUid, teamUid);
+    if (recorded === 0) {
+      throw new NotFoundException(`Team not found with uid ${teamUid}.`);
+    }
+  }
+
+  /**
+   * Counts one view of each team by the same member (an MCP lookup of several teams). Resolves the member once.
+   * Skips a team that does not exist or is `INACTIVE`, and does not throw for that. The viewer's own team is stored:
+   * F1 drops it when it reads. The upsert is the same one `recordView` uses, including the 10-second rule.
+   */
+  async recordViews(userEmail: string | undefined, teamUids: string[]): Promise<void> {
+    const uids = [...new Set(teamUids.filter((uid) => uid.length > 0))];
+    if (uids.length === 0) return;
+    const memberUid = await this.resolveMemberUid(userEmail);
+    for (const teamUid of uids) {
+      await this.upsertTeamView(memberUid, teamUid);
+    }
+  }
+
+  private upsertTeamView(memberUid: string, teamUid: string): PromiseLike<number> {
+    return this.prisma.$executeRaw`
       INSERT INTO "TeamPageViewDay" ("teamUid", "memberUid", "day", "views", "lastViewedAt")
       SELECT t.uid, ${memberUid}, (now() AT TIME ZONE 'UTC')::date, 1, now() AT TIME ZONE 'UTC'
       FROM "Team" t
@@ -35,9 +56,6 @@ export class TeamPageViewsService {
         END,
         "lastViewedAt" = EXCLUDED."lastViewedAt"
     `;
-    if (recorded === 0) {
-      throw new NotFoundException(`Team not found with uid ${teamUid}.`);
-    }
   }
 
   /**
