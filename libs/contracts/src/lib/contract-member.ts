@@ -211,6 +211,20 @@ export const apiMembers = contract.router({
     },
     summary: 'Search members with advanced filters',
   },
+  searchMembersStats: {
+    method: 'GET',
+    path: `${getAPIVersionAsPath('1')}/members-search/stats`,
+    query: MemberFilterQueryParams,
+    responses: {
+      200: z.object({
+        members: z.number(),
+        teams: z.number(),
+        officeHoursHeld: z.number(),
+        projects: z.number(),
+      }),
+    },
+    summary: 'Counts for the member set /members-search lists with the same filters',
+  },
   autocompleteTopics: {
     method: 'GET',
     path: `${getAPIVersionAsPath('1')}/members/autocomplete/topics`,
