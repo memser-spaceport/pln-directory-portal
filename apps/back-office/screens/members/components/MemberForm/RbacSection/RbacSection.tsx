@@ -184,7 +184,7 @@ export const RbacSection = ({ policyOptions, exceptionsOptions, isLoadingOptions
           }}
         />
         {errors.memberStateStatus && <p className={s.errorMsg}>{errors.memberStateStatus.message}</p>}
-        <p className={s.hint}>Pending and Verified members can only have the Job Aspirant policy. Rejected members have none.</p>
+        <p className={s.hint}>Pending and Verified members can only have the Job Aspirant and Neuro Atlas Reader policies. Rejected members have none.</p>
       </div>
 
       <div className={s.field}>

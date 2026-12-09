@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { z } from 'zod';
+import type { AiAppsAccessService } from '../ai-apps/ai-apps-access.service';
 import type { AiAppsService } from '../ai-apps/ai-apps.service';
 import { FEEDBACK_COMMENT_MAX_LENGTH } from '../ai-apps/dto/feedback-comment.dto';
 import { AI_APPS_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
@@ -51,7 +52,10 @@ export function feedbackScreenshotUrls(item: { text?: unknown; pins?: Array<{ cr
   return Array.from(new Set(urls));
 }
 
-export function aiAppFeedbackTools(aiApps: AiAppsService): McpToolDef[] {
+export function aiAppFeedbackTools(
+  aiApps: AiAppsService,
+  aiAccess: Pick<AiAppsAccessService, 'listOpenableAppsForMcp'>
+): McpToolDef[] {
   return [
     {
       name: 'list_my_ai_apps',
@@ -66,7 +70,7 @@ export function aiAppFeedbackTools(aiApps: AiAppsService): McpToolDef[] {
         'List the AI Apps this member can open now. Each item has appId, name, and access: "open" or "private". ' +
         'An app the member cannot open is omitted. Use appId with call_ai_app. This is not the list of apps you created.',
       visibility: 'always',
-      execute: async (ctx) => ({ apps: await aiApps.listVisibleAppsForMcp(ctx.memberUid) }),
+      execute: async (ctx) => ({ apps: await aiAccess.listOpenableAppsForMcp(ctx.memberUid) }),
     },
     {
       name: 'list_ai_app_feedback',

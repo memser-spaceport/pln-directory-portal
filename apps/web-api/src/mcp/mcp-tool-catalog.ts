@@ -176,7 +176,7 @@ export class McpToolCatalog {
       ...directoryTools(this.members, this.teams, this.projects, this.plEvents, this.memberViews, this.teamViews),
       ...forumTools(this.memberProofs),
       ...forumImageTools(this.images),
-      ...aiAppFeedbackTools(this.aiApps),
+      ...aiAppFeedbackTools(this.aiApps, this.aiAccess),
       ...aiAppWriteTools(this.aiApps),
       ...callAiAppTools(this.appSessions, this.analytics),
       ...portfolioTools(this.portfolio),

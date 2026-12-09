@@ -145,6 +145,9 @@ export const ADMIN_PERMISSIONS = {
 /** Must match JOB_ASPIRANT_POLICY_CODE in apps/web-api/src/access-control-v2/access-control-v2.constants.ts */
 export const JOB_ASPIRANT_POLICY_CODE = 'job_aspirant';
 
+/** Must match NEURO_ATLAS_READER_POLICY_CODE in apps/web-api/src/access-control-v2/access-control-v2.constants.ts */
+export const NEURO_ATLAS_READER_POLICY_CODE = 'neuro_atlas_reader';
+
 export const AI_APPS_PERMISSIONS = {
   RESOURCES_MANAGE: 'ai_apps.resources.manage',
 } as const;

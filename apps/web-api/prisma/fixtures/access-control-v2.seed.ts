@@ -18,6 +18,7 @@ type PermissionSeed = {
 
 const permissionSeeds: PermissionSeed[] = [
   { code: 'mcp.connect', module: 'MCP' },
+  { code: 'neuro_atlas.comment', module: 'Neuro Atlas' },
   { code: 'plaa.access', module: 'PLAA' },
   { code: 'plaa.guest', module: 'PLAA' },
   { code: 'plaa.member', module: 'PLAA' },
@@ -406,6 +407,14 @@ const policies: PolicySeed[] = [
     role: 'Job Aspirant',
     group: 'Job Board',
     permissions: ['member.profile.visible'],
+  },
+  {
+    code: 'neuro_atlas_reader',
+    name: 'Neuro Atlas Reader',
+    description: 'Readers who signed up from Neuro Atlas. They can comment on Atlas charts; no directory access.',
+    role: 'Neuro Atlas Reader',
+    group: 'Neuro Atlas',
+    permissions: ['neuro_atlas.comment'],
   },
 ];
 
