@@ -31,6 +31,7 @@ import { recentMemberWhere } from './member-recent-where';
 import { MemberSearchFilters } from './member-search-filters';
 import { memberSearchWhere } from './member-search-where';
 import { memberSearchStats } from './member-search-stats';
+import { MEMBER_SEARCH_MAX_RESULTS } from './member-search.constants';
 import { NewsTagVocabularyService } from '../team-news/news-tag-vocabulary.service';
 import { resolveNewsTags } from '../team-news/utils/news-tags';
 import { defaultCategoryTagsForTagSave, resolveNewsCategoryTags } from '../team-news/utils/news-category-tags';
@@ -2314,7 +2315,7 @@ export class MembersService {
       // When search is provided, use relevance-based sorting
       if (filters.search && filters.search.trim()) {
         const searchTerm = filters.search.trim();
-        const maxResults = 500; // Reasonable max for in-memory sorting
+        const maxResults = MEMBER_SEARCH_MAX_RESULTS;
 
         // Fetch results without pagination (up to maxResults) for relevance sorting
         const [allMatches, total] = await Promise.all([
@@ -2394,8 +2395,14 @@ export class MembersService {
   }
 
   async searchMembersStats(filters: MemberSearchFilters) {
-    const where = await memberSearchWhere(this.prisma, filters);
-    return memberSearchStats(this.prisma, where);
+    try {
+      const where = await memberSearchWhere(this.prisma, filters);
+      const stats = await memberSearchStats(this.prisma, where);
+      const hasSearch = Boolean(filters.search && filters.search.trim());
+      return { ...stats, members: hasSearch ? Math.min(stats.members, MEMBER_SEARCH_MAX_RESULTS) : stats.members };
+    } catch (error) {
+      return this.handleErrors(error);
+    }
   }
 
   /**

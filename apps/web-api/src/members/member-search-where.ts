@@ -8,6 +8,8 @@ import { recentMemberWhere } from './member-recent-where';
 
 type RawQueryPrisma = Pick<PrismaService, '$queryRaw'>;
 
+const TOPIC_COLUMNS = ['ohInterest', 'ohHelpWith', 'customSkills'] as const;
+
 /**
  * The member set `GET /v1/members-search` lists and `GET /v1/members-search/stats` counts. Both must use this one
  * where, so the stats never count a member the list would not show.
@@ -63,27 +65,34 @@ async function topicsWhere(prisma: RawQueryPrisma, topics?: string[]): Promise<P
 
 async function topicMemberIds(prisma: RawQueryPrisma, topics: string[]): Promise<number[]> {
   const rows = await Promise.all(
-    ['ohInterest', 'ohHelpWith', 'customSkills'].map((column) => memberIdsWithArrayItemLike(prisma, column, topics))
+    TOPIC_COLUMNS.map((column) => memberIdsWithArrayItemLike({ prisma, column, patterns: topics }))
   );
   return rows.flat().map((row) => row.id);
 }
 
-function memberIdsWithArrayItemLike(prisma: RawQueryPrisma, column: string, topics: string[]) {
+interface Input {
+  prisma: RawQueryPrisma;
+  column: typeof TOPIC_COLUMNS[number];
+  patterns: string[];
+}
+
+function memberIdsWithArrayItemLike(input: Input) {
+  const { prisma, column, patterns } = input;
+  const matches = patterns.map(
+    (pattern) => Prisma.sql`EXISTS (
+      SELECT 1 FROM unnest(${Prisma.raw(`"${column}"`)}) AS item
+      WHERE LOWER(item) LIKE LOWER(${containsPattern(pattern)})
+    )`
+  );
   return prisma.$queryRaw<{ id: number }[]>`
     SELECT DISTINCT id FROM "Member"
-    WHERE ${Prisma.raw(
-      topics
-        .map(
-          (topic) => `
-          EXISTS (
-            SELECT 1 FROM unnest("${column}") AS item
-            WHERE LOWER(item) LIKE LOWER('%${topic.replace(/'/g, "''")}%')
-          )
-        `
-        )
-        .join(' OR ')
-    )}
+    WHERE ${Prisma.join(matches, ' OR ')}
   `;
+}
+
+// `%` and `_` in the value stay wildcards, as they were before the value became a parameter.
+function containsPattern(value: string) {
+  return `%${value}%`;
 }
 
 function rolesWhere(roles?: string[]): Prisma.MemberWhereInput | undefined {
@@ -140,21 +149,16 @@ async function investmentFocusWhere(
   if (!investmentFocus || investmentFocus.length === 0) {
     return undefined;
   }
+  const matches = toArray(investmentFocus).map(
+    (focus) => Prisma.sql`EXISTS (
+      SELECT 1 FROM unnest(ip."investmentFocus") AS focus_item
+      WHERE LOWER(focus_item) LIKE LOWER(${containsPattern(focus)})
+    )`
+  );
   const rows = await prisma.$queryRaw<{ id: number }[]>`
     SELECT DISTINCT m.id FROM "Member" m
     INNER JOIN "InvestorProfile" ip ON m."investorProfileId" = ip.uid
-    WHERE ${Prisma.raw(
-      toArray(investmentFocus)
-        .map(
-          (focus) => `
-          EXISTS (
-            SELECT 1 FROM unnest(ip."investmentFocus") AS focus_item
-            WHERE LOWER(focus_item) LIKE LOWER('%${focus.replace(/'/g, "''")}%')
-          )
-        `
-        )
-        .join(' OR ')
-    )}
+    WHERE ${Prisma.join(matches, ' OR ')}
   `;
   return { id: { in: rows.map((row) => row.id) } };
 }
