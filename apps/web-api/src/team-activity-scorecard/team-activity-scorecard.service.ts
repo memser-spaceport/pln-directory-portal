@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { Prisma, TeamClosureCandidateSource, TeamClosureCandidateState, TeamStatus } from '@prisma/client';
 import pLimit from 'p-limit';
 import { PrismaService } from '../shared/prisma.service';
@@ -104,6 +104,7 @@ const toScorecardResponse = (row: ScorecardRow) => ({
 @Injectable()
 export class TeamActivityScorecardService {
   private readonly logger = new Logger(TeamActivityScorecardService.name);
+  private fullRunActive = false;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -111,7 +112,31 @@ export class TeamActivityScorecardService {
     private readonly closureReview: TeamClosureReviewService
   ) {}
 
+  /**
+   * Starts a full run in the background and returns at once: a full run takes minutes, longer than the
+   * gateway keeps a request open. The result is logged. A second full run while one is active in this
+   * process is refused; claim leases keep runs in other processes from doing the same teams.
+   */
+  startFullRun(): { started: true } {
+    if (this.fullRunActive) throw new ConflictException('A full team activity scorecard run is already in progress');
+    this.run().catch((error) =>
+      this.logger.error(`Team activity scorecard run failed: ${error instanceof Error ? error.message : error}`)
+    );
+    return { started: true };
+  }
+
   async run(options: { teamUid?: string } = {}): Promise<ScorecardRunResult> {
+    if (options.teamUid) return this.runClaimed(options.teamUid);
+    if (this.fullRunActive) throw new ConflictException('A full team activity scorecard run is already in progress');
+    this.fullRunActive = true;
+    try {
+      return await this.runClaimed();
+    } finally {
+      this.fullRunActive = false;
+    }
+  }
+
+  private async runClaimed(teamUid?: string): Promise<ScorecardRunResult> {
     const stats: ScorecardRunResult = {
       claimed: 0,
       alive: 0,
@@ -124,7 +149,7 @@ export class TeamActivityScorecardService {
       costUsd: 0,
       routed: {},
     };
-    const teams = await this.claim(options.teamUid);
+    const teams = await this.claim(teamUid);
     stats.claimed = teams.length;
     if (teams.length === 0) return stats;
 

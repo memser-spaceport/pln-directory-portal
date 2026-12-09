@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 // The AI SDK pulls an ESM-only dependency the jest runtime cannot parse; both collaborators are stubbed below.
 jest.mock('./team-activity-ai.service', () => ({ TeamActivityAiService: class {} }));
 jest.mock('../team-closure-review/team-closure-review.service', () => ({ TeamClosureReviewService: class {} }));
@@ -240,6 +241,30 @@ describe('TeamActivityScorecardService.run', () => {
     const { service, tx } = setup([]);
     await service.run({ teamUid: 'abc' });
     expect(tx.team.findMany.mock.calls[0][0].where.uid).toBe('abc');
+  });
+
+  it('refuses a second full run while one is active, and allows one again after it ends', async () => {
+    const { service } = setup([team('t1', {})]);
+    let release: (value: Map<string, unknown>) => void = () => undefined;
+    mockAlive.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+
+    expect(service.startFullRun()).toEqual({ started: true });
+    expect(() => service.startFullRun()).toThrow(ConflictException);
+    await expect(service.run()).rejects.toThrow(ConflictException);
+
+    release(new Map());
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(service.startFullRun()).toEqual({ started: true });
+  });
+
+  it('runs a single team while a full run is active', async () => {
+    const { service, tx } = setup([team('t1', {})]);
+    mockAlive.mockReturnValueOnce(new Promise(() => undefined));
+    service.startFullRun();
+    tx.team.findMany.mockResolvedValue([]);
+    await expect(service.run({ teamUid: 'abc' })).resolves.toMatchObject({ claimed: 0 });
+    expect(tx.team.findMany.mock.calls.some(([args]: any[]) => args.where.uid === 'abc')).toBe(true);
   });
 });
 

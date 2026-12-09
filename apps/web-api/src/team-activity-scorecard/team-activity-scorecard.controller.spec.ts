@@ -25,10 +25,23 @@ describe('TeamActivityScorecardController', () => {
     expect(Reflect.getMetadata(METHOD_METADATA, (proto as any)[handler])).toBe(method);
   });
 
-  it('passes the team uid to a run', async () => {
-    const scorecard = { run: jest.fn() };
-    await new TeamActivityScorecardController(scorecard as any).run({ teamUid: 't1' });
+  it('runs one team and returns its result with 200', async () => {
+    const scorecard = { run: jest.fn().mockResolvedValue({ claimed: 1 }), startFullRun: jest.fn() };
+    const res = { status: jest.fn() };
+    const result = await new TeamActivityScorecardController(scorecard as any).run({ teamUid: 't1' }, res as any);
     expect(scorecard.run).toHaveBeenCalledWith({ teamUid: 't1' });
+    expect(scorecard.startFullRun).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(result).toEqual({ claimed: 1 });
+  });
+
+  it('starts a full run in the background with 202', async () => {
+    const scorecard = { run: jest.fn(), startFullRun: jest.fn().mockReturnValue({ started: true }) };
+    const res = { status: jest.fn() };
+    const result = await new TeamActivityScorecardController(scorecard as any).run({}, res as any);
+    expect(scorecard.run).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(202);
+    expect(result).toEqual({ started: true });
   });
 
   describe('validation', () => {
