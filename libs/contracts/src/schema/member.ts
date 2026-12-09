@@ -199,6 +199,7 @@ export const MemberFilterQueryParams = z.object({
   maxTypicalCheckSize: z.number().min(0).optional(),
   investmentFocus: z.array(z.string()).optional(),
   isPortCoFounder: z.boolean().optional(),
+  isRecent: z.boolean().optional(),
 });
 
 export const AutocompleteQueryParams = z.object({

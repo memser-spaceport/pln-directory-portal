@@ -29,6 +29,7 @@ import { CacheService } from '../utils/cache/cache.service';
 import { MembersHooksService } from './members.hooks.service';
 import { toPreferencePatch } from './member-preferences';
 import { investorMemberWhere } from './member-investor-where';
+import { recentMemberWhere } from './member-recent-where';
 import { NewsTagVocabularyService } from '../team-news/news-tag-vocabulary.service';
 import { resolveNewsTags } from '../team-news/utils/news-tags';
 import { defaultCategoryTagsForTagSave, resolveNewsCategoryTags } from '../team-news/utils/news-category-tags';
@@ -2045,13 +2046,7 @@ export class MembersService {
   buildRecentMembersFilter(queryParams) {
     const { isRecent } = queryParams;
     if (isRecent === 'true') {
-      return {
-        createdAt: {
-          gte: new Date(
-            Date.now() - parseInt(process.env.RECENT_RECORD_DURATION_IN_DAYS || '30') * 24 * 60 * 60 * 1000
-          ),
-        },
-      };
+      return recentMemberWhere();
     }
     return {};
   }
@@ -2242,6 +2237,7 @@ export class MembersService {
     maxTypicalCheckSize?: number;
     investmentFocus?: string[];
     isPortCoFounder?: boolean;
+    isRecent?: boolean;
   }) {
     const page = filters.page || 1;
     const limit = Math.min(filters.limit || 20, 100);
@@ -2534,6 +2530,10 @@ export class MembersService {
           },
         },
       });
+    }
+
+    if (filters.isRecent === true || (filters as { isRecent?: string }).isRecent === 'true') {
+      whereConditions.push(recentMemberWhere());
     }
 
     const where: Prisma.MemberWhereInput = {
