@@ -2110,6 +2110,23 @@ export class AiAppsService {
     });
   }
 
+  async listVisibleAppsForMcp(
+    memberUid: string
+  ): Promise<Array<{ appId: string; name: string; access: 'open' | 'private' }>> {
+    const isAdmin = await this.isRequesterDirectoryAdmin(memberUid);
+    const visible = await this.visibleAppsWhere(memberUid, isAdmin);
+    const apps = await this.prisma.aiApp.findMany({
+      where: { status: { not: 'DELETED' }, ...(visible ? { AND: [visible] } : {}) },
+      orderBy: [{ name: 'asc' }, { appId: 'asc' }],
+      select: { appId: true, name: true, access: true },
+    });
+    return apps.map((app) => ({
+      appId: app.appId,
+      name: app.name,
+      access: app.access === 'OPEN' ? 'open' : 'private',
+    }));
+  }
+
   /**
    * One page of an app's feedback for the Directory MCP, newest first, with
    * pins and the conversation. Creator-only: a directory admin who did not

@@ -280,6 +280,30 @@ The `ai_apps` scope SHALL also offer `redeploy_ai_app`, `rename_ai_app` and `upd
 - **WHEN** an agent of a member who did not create the app, and is not a directory admin, calls `redeploy_ai_app`
 - **THEN** the call fails as not allowed and no deploy starts
 
+### Requirement: Agents list the AI Apps the member can open
+
+The `ai_apps` scope SHALL offer `list_ai_apps` at `read`. The tool SHALL return the production AI Apps the member can open now: open apps, apps the member created, and private apps on the member's production whitelist. A directory admin SHALL receive every non-deleted app. Each item SHALL include `appId`, `name`, and `access` (`open` or `private`). The tool SHALL omit a deleted app and an app the member cannot open. The tool SHALL NOT include the app description or URL.
+
+#### Scenario: Open and private apps the member can open
+
+- **WHEN** a member can open one open app and one private app, and the agent calls `list_ai_apps`
+- **THEN** both apps are in the list, one with `access: open` and one with `access: private`
+
+#### Scenario: A private app the member cannot open
+
+- **WHEN** a private app exists that the member cannot open, and the agent calls `list_ai_apps`
+- **THEN** that app is not in the list
+
+#### Scenario: The member can open no apps
+
+- **WHEN** the member can open no apps and the agent calls `list_ai_apps`
+- **THEN** the list is empty
+
+#### Scenario: A read connection
+
+- **WHEN** the connection has `ai_apps: read` and the agent calls `list_ai_apps`
+- **THEN** the agent receives the list
+
 ### Requirement: Agents call an AI App as the member
 
 The `ai_apps` scope SHALL offer `call_ai_app` at `read`. The tool SHALL call `https://<appId>.<AI_APPS_APP_DOMAIN><path>` as the member. It SHALL mint the app session through `McpAppSessionService` and SHALL send that session as `Authorization: Bearer`. The session SHALL stay out of the tool result, the logs and the analytics event.

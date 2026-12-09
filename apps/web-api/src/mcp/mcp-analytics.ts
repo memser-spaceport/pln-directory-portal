@@ -268,6 +268,7 @@ export const MCP_TOOL_PROPERTY_BUILDERS: Readonly<Record<string, McpToolProperty
   unsave_demo_day_team: uidsOnly('demoDay', 'teamUid'),
 
   list_my_ai_apps: (_args, result) => ({ resultCount: countOf(result?.apps) }),
+  list_ai_apps: (_args, result) => ({ resultCount: countOf(result?.apps) }),
   list_ai_app_feedback: (args, result) => ({
     appUid: stringProp(args.appUid),
     status: stringProp(args.status),
