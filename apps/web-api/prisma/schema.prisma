@@ -5267,13 +5267,15 @@ model MemberInterestProfileRun {
 /// One row per activation email sent (LAB-3506). J3's 90-day cap reads any kind. F1 reads the same team inside 14 days.
 /// Written as a claim before SES is called and deleted again when SES fails.
 model ActivationEmailSend {
-  uid       String   @id @default(cuid())
-  memberUid String
+  uid            String   @id @default(cuid())
+  memberUid      String
   /// The email: `team-viewers` (F1), `new-roles` (J3), ... (`ACTIVATION_EMAIL_KINDS`).
-  kind      String
+  kind           String
   /// The team an email is about (F1); null otherwise.
-  teamUid   String?
-  sentAt    DateTime @default(now())
+  teamUid        String?
+  /// The member an email is about (T2, LAB-3600): T2 goes out once per viewer and viewed member. Null otherwise.
+  aboutMemberUid String?
+  sentAt         DateTime @default(now())
 
   @@index([memberUid, sentAt])
 }

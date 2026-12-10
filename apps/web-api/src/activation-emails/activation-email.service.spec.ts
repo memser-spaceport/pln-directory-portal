@@ -17,22 +17,33 @@ type FakeMember = {
   profileUpdatedAt: Date | null;
   notificationSetting: { activationEmailsEnabled: boolean } | null;
 };
-type FakeSend = { uid: string; memberUid: string; kind: string; teamUid: string | null; sentAt: Date };
+type FakeSend = {
+  uid: string;
+  memberUid: string;
+  kind: string;
+  teamUid: string | null;
+  aboutMemberUid?: string | null;
+  sentAt: Date;
+};
 type SendWhere = {
   memberUid?: string;
   kind?: string;
   teamUid?: string | null;
+  aboutMemberUid?: string | null;
   sentAt?: { gt?: Date; gte?: Date };
   OR?: SendWhere[];
 };
 
 /** The `ActivationEmailSendWhereInput` subset the cap uses; any other key throws, so the fake never ignores a filter. */
 function sendMatches(send: FakeSend, where: SendWhere): boolean {
-  const unknown = Object.keys(where).filter((key) => !['memberUid', 'kind', 'teamUid', 'sentAt', 'OR'].includes(key));
+  const unknown = Object.keys(where).filter(
+    (key) => !['memberUid', 'kind', 'teamUid', 'aboutMemberUid', 'sentAt', 'OR'].includes(key)
+  );
   if (unknown.length) throw new Error(`fake activationEmailSend.findFirst: unsupported where ${unknown.join(', ')}`);
   if (where.memberUid !== undefined && send.memberUid !== where.memberUid) return false;
   if (where.kind !== undefined && send.kind !== where.kind) return false;
   if (where.teamUid !== undefined && send.teamUid !== where.teamUid) return false;
+  if (where.aboutMemberUid !== undefined && send.aboutMemberUid !== where.aboutMemberUid) return false;
   if (where.sentAt?.gt && !(send.sentAt.getTime() > where.sentAt.gt.getTime())) return false;
   if (where.sentAt?.gte && !(send.sentAt.getTime() >= where.sentAt.gte.getTime())) return false;
   if (where.OR && !where.OR.some((branch) => sendMatches(send, branch))) return false;
@@ -272,7 +283,7 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       );
     });
 
-    it('BCCs LABOS_EMAIL on an F1 or M1 send, and not when it is unset, it is the recipient, or the email is J3 or F4', async () => {
+    it('BCCs LABOS_EMAIL on an F1 or M1 send, and not when it is unset, it is the recipient, or the email is J3, F4 or T2', async () => {
       const { service, aws, addMember } = setup();
       addMember('m1');
       addMember('m2');
@@ -300,6 +311,11 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       aws.sendHtmlEmail.mockClear();
       addMember('m6');
       await service.send(input({ memberUid: 'm6', kind: 'office-hours', notSeenSince: null }), NOW);
+      expect(aws.sendHtmlEmail).toHaveBeenCalledWith(expect.objectContaining({ bcc: [] }));
+
+      aws.sendHtmlEmail.mockClear();
+      addMember('m7');
+      await service.send(input({ memberUid: 'm7', kind: 'viewed-member', aboutMemberUid: 'maya' }), NOW);
       expect(aws.sendHtmlEmail).toHaveBeenCalledWith(expect.objectContaining({ bcc: [] }));
 
       aws.sendHtmlEmail.mockClear();
@@ -630,6 +646,23 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       await expect(service.skipReason(f2('nobody'), NOW)).resolves.toBe('no-email');
       expect(sends).toHaveLength(1);
       expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
+    });
+
+    it('sends T2 once per viewer and viewed member, ever, and records the viewed member (LAB-3600)', async () => {
+      const t2 = (aboutMemberUid?: string) => input({ kind: 'viewed-member', aboutMemberUid });
+      const { service, sends, addMember } = setup();
+      addMember('m1');
+      addMember('m2');
+      await expect(service.send(t2('maya'), daysAgo(400))).resolves.toEqual({ status: 'sent' });
+      expect(sends[0]).toEqual(
+        expect.objectContaining({ kind: 'viewed-member', aboutMemberUid: 'maya', teamUid: null })
+      );
+
+      await expect(service.send(t2('maya'), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      // With no viewed member the rule cannot tell them apart, so any earlier T2 blocks.
+      await expect(service.send(t2(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      await expect(service.send({ ...t2('maya'), memberUid: 'm2' }, NOW)).resolves.toEqual({ status: 'sent' });
+      await expect(service.send(t2('sam'), NOW)).resolves.toEqual({ status: 'sent' });
     });
 
     it('does not repeat-cap M1 or J3 on the other kind past the gap', async () => {
