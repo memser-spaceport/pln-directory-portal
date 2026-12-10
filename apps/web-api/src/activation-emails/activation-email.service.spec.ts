@@ -608,6 +608,18 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       await expect(service.send({ ...f3('t1'), memberUid: 'm2' }, NOW)).resolves.toEqual({ status: 'sent' });
     });
 
+    it('sends F2 once per member and team, ever (LAB-3598)', async () => {
+      const f2 = (teamUid?: string) => input({ kind: 'add-deal', teamUid });
+      const { service, sends, addMember } = setup();
+      addMember('m1');
+      sends.push(sent('s0', 'add-deal', daysAgo(2000), 't1'));
+      await expect(service.send(f2('t1'), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      await expect(service.send(f2('t2'), NOW)).resolves.toEqual({ status: 'sent' });
+
+      addMember('m2');
+      await expect(service.send({ ...f2('t1'), memberUid: 'm2' }, NOW)).resolves.toEqual({ status: 'sent' });
+    });
+
     it('does not repeat-cap M1 or J3 on the other kind past the gap', async () => {
       const { service, sends, addMember } = setup();
       addMember('m1');

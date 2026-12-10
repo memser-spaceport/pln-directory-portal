@@ -5,7 +5,7 @@
  *
  * Supported: equality, `not`, `in`, `gt`, `gte`, `lt`, `lte`, `contains`, `startsWith` (with `mode: 'insensitive'`),
  * `has`, `hasSome`; `OR`, `AND`, `NOT`; to-one relation filters and nested objects; `some` / `none` / `every` on
- * to-many relations; `select` with nested `select`; `orderBy` on a field or a to-one relation's field; `distinct`;
+ * to-many relations; `select` with nested `select`, and `where` / `take` on a to-many relation in it; `orderBy` on a field or a to-one relation's field; `distinct`;
  * `skip`; `take`; `count`; `groupBy` with `by`.
  *
  * Writes for the event write path specs: `create`, `createMany`, `update`, `deleteMany` and `$transaction` (the callback
@@ -30,6 +30,10 @@ export type InMemoryTables = {
   teamMemberRole?: Row[];
   demoDay?: Row[];
   demoDayParticipant?: Row[];
+  project?: Row[];
+  deal?: Row[];
+  dealSubmission?: Row[];
+  activationEmailSend?: Row[];
 };
 
 const RELATIONS: Record<string, Record<string, Relation>> = {
@@ -46,6 +50,12 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     eventGuests: { model: 'pLEventGuest', local: 'uid', foreign: 'eventUid', many: true },
     eventAssociations: { model: 'pLEventAssociation', local: 'uid', foreign: 'eventUid', many: true },
     submitter: { model: 'member', local: 'submitterUid', foreign: 'uid' },
+  },
+  team: {
+    maintainingProjects: { model: 'project', local: 'uid', foreign: 'maintainingTeamUid', many: true },
+    vendorDeals: { model: 'deal', local: 'uid', foreign: 'vendorTeamUid', many: true },
+    dealSubmissionsAsAuthor: { model: 'dealSubmission', local: 'uid', foreign: 'authorTeamUid', many: true },
+    dealSubmissionsAsVendor: { model: 'dealSubmission', local: 'uid', foreign: 'vendorTeamUid', many: true },
   },
   teamMemberRole: { member: { model: 'member', local: 'memberUid', foreign: 'uid' } },
   demoDay: { participants: { model: 'demoDayParticipant', local: 'uid', foreign: 'demoDayUid', many: true } },
@@ -184,7 +194,10 @@ export class InMemoryPrisma {
       if (isPlainObject(spec) && spec.select) {
         const child = this.modelOf(model, key);
         out[key] = Array.isArray(value)
-          ? value.map((item) => this.project(child, item, spec.select))
+          ? value
+              .filter((item) => this.matches(child, item, spec.where))
+              .slice(0, spec.take)
+              .map((item) => this.project(child, item, spec.select))
           : this.project(child, value as Row | null, spec.select);
       } else {
         out[key] = value;
@@ -323,6 +336,7 @@ export class InMemoryPrisma {
       pLEventAssociation: this.delegate('pLEventAssociation'),
       teamMemberRole: this.delegate('teamMemberRole'),
       demoDay: this.delegate('demoDay'),
+      activationEmailSend: this.delegate('activationEmailSend'),
     };
   }
 }
