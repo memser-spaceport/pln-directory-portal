@@ -36,6 +36,7 @@ const view = (memberUid: string, viewedMemberUid: string, over: Partial<ViewedMe
   lastViewedAt: daysAgo(32),
   viewedAgain: false,
   requestedOfficeHours: false,
+  requestedIntro: false,
   sameTeam: false,
   alreadySent: false,
   ...over,
@@ -236,6 +237,7 @@ describe('ViewedMemberEmailRunner (LAB-3600)', () => {
         view('a', 'teammate', { sameTeam: true }),
         view('b', 'again', { viewedAgain: true }),
         view('c', 'booked', { requestedOfficeHours: true }),
+        view('h', 'introduced', { requestedIntro: true }),
         view('d', 'mailed', { alreadySent: true }),
         view('e', 'gone'),
         view('f', 'level'),
@@ -251,6 +253,7 @@ describe('ViewedMemberEmailRunner (LAB-3600)', () => {
       ['a', 'teammate', 'same-team'],
       ['b', 'again', 'viewed-again'],
       ['c', 'booked', 'requested-office-hours'],
+      ['h', 'introduced', 'requested-intro'],
       ['d', 'mailed', 'already-sent'],
       ['e', 'gone', 'viewed-member-hidden'],
       ['f', 'level', 'viewed-member-hidden'],
@@ -258,8 +261,8 @@ describe('ViewedMemberEmailRunner (LAB-3600)', () => {
     ]);
     expect(sent.map((input) => input.memberUid)).toEqual(['g']);
     expect(log).toHaveBeenCalledWith(
-      'T2 run: 7 views checked, 1 eligible; excluded: same-team=1, viewed-again=1, requested-office-hours=1, ' +
-        'already-sent=1, viewed-member-hidden=2; sent=1'
+      'T2 run: 8 views checked, 1 eligible; excluded: same-team=1, viewed-again=1, requested-office-hours=1, ' +
+        'requested-intro=1, already-sent=1, viewed-member-hidden=2; sent=1'
     );
     log.mockRestore();
   });

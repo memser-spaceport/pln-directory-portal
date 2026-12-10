@@ -589,11 +589,11 @@ F2 SHALL have no cron. `POST v1/service/activation-emails/add-deal/run` (service
 
 ### Requirement: T2 Viewed a member
 
-T2 (LAB-3600) SHALL go, through `ActivationEmailService.send` with kind `viewed-member`, `aboutMemberUid` the viewed member, `profilePrompt: false`, no team and `notSeenSince: null`, to a member (the viewer) who opened another member from a team page 30 to 36 UTC dates before the run and did not come back to them.
+T2 (LAB-3600) SHALL go, through `ActivationEmailService.send` with kind `viewed-member`, `aboutMemberUid` the viewed member, `profilePrompt: false`, no team and `notSeenSince: null`, to a member (the viewer) who opened another member from a team page 30 to 36 UTC dates before the run and has no later view of them, no Office Hours request and no intro request to them since.
 
-Profile views do not record where they came from, so "from a team page" SHALL be inferred: on the same UTC day the viewer opened the page of a team that is not `INACTIVE` (`TeamPageViewDay`) and the profile (`MemberProfileViewDay`) of a current member of that team, a role with no end date or one in the future. The window is 7 UTC dates wide, so with the weekly run each view date falls into one run. With several such days in the window the last one SHALL count. With several teams on that day the email SHALL name the viewed member's main team, else the team the viewer opened last.
+Profile views do not record where they came from, so "from a team page" SHALL be inferred: on the same UTC day the viewer opened the page (`TeamPageViewDay`) of a team that is not `INACTIVE` and not `L0` (hidden from the public) and the profile (`MemberProfileViewDay`) of a current member of that team, a role with no end date or one in the future. The window is 7 UTC dates wide, so with the weekly run each view date falls into one run. With several such days in the window the last one SHALL count. With several teams on that day the email SHALL name the viewed member's main team, else the team the viewer opened last.
 
-The viewer and the viewed member SHALL pass these checks, in this order: the viewer exists and is not deleted (else `unknown-member`); is not `Rejected` (access level) or `REJECTED` (approval) (else `rejected`); is approved, `APPROVED` or `VERIFIED` (else `not-approved`); has such a view (else `no-view`, only for members given to the service route); the viewed member is not deleted, not rejected and shown in the directory (else `viewed-member-hidden`); the two share no team where both have a current role (else `same-team`); the viewer has no view of that member on a later UTC day (else `viewed-again`); the viewer made no Office Hours request to that member since 00:00 UTC of the view's day, a `TimeRequest`, or a `MemberInteraction` of type `SCHEDULE_MEETING` or `BROKEN_OH_BOOKING_ATTEMPT` (else `requested-office-hours`); no T2 about that member went to the viewer before (else `already-sent`). A viewer SHALL get at most one T2 per run, about the member they viewed last; the others are `not-picked`.
+The viewer and the viewed member SHALL pass these checks, in this order: the viewer exists and is not deleted (else `unknown-member`); is not `Rejected` (access level) or `REJECTED` (approval) (else `rejected`); is approved, `APPROVED` or `VERIFIED` (else `not-approved`); has such a view (else `no-view`, only for members given to the service route); the viewed member is not deleted, not rejected and shown in the directory (else `viewed-member-hidden`); the two share no team where both have a current role (else `same-team`); the viewer has no view of that member on a later UTC day (else `viewed-again`); the viewer made no Office Hours request to that member since 00:00 UTC of the view's day, a `TimeRequest`, or a `MemberInteraction` of type `SCHEDULE_MEETING` or `BROKEN_OH_BOOKING_ATTEMPT` (else `requested-office-hours`); the viewer made no intro request for that member since then, an `IntroRequest` of type `MEMBER` (else `requested-intro`); no T2 about that member went to the viewer before (else `already-sent`). A viewer SHALL get at most one T2 per run, about the member they viewed last; the others are `not-picked`.
 
 T2 is about a view of one week, so a T2 that the 7-day gap skips SHALL NOT be sent by a later run.
 
@@ -640,6 +640,18 @@ T2 SHALL run from a cron (`ACTIVATION_T2_CRON`, default Saturday 09:00 UTC) only
 - **GIVEN** a qualifying view, and the viewer booked Maya's Office Hours, tried a broken booking link or sent a time request on that day or later
 - **WHEN** T2 runs
 - **THEN** no email is sent (`requested-office-hours`)
+
+#### Scenario: Asked for an intro
+
+- **GIVEN** a qualifying view, and the viewer requested an intro to Maya on that day or later
+- **WHEN** T2 runs
+- **THEN** no email is sent (`requested-intro`); an intro request to Maya's team, or one before that day, does not count
+
+#### Scenario: L0 team
+
+- **GIVEN** a view of Maya on the day the viewer opened the page of her only team, which is `L0` now
+- **WHEN** T2 runs
+- **THEN** they get no T2 about her
 
 #### Scenario: Teammates
 

@@ -168,6 +168,7 @@ export class ViewedMemberEmailRunner {
     if (view.sameTeam) return 'same-team';
     if (view.viewedAgain) return 'viewed-again';
     if (view.requestedOfficeHours) return 'requested-office-hours';
+    if (view.requestedIntro) return 'requested-intro';
     if (view.alreadySent) return 'already-sent';
     if (alreadyPicked) return 'not-picked';
     return 'ran';

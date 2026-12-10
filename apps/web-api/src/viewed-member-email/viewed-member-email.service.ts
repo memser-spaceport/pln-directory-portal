@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { DAY_MS } from '../activation-emails/activation-emails.constants';
 import { PrismaService } from '../shared/prisma.service';
+import { PUBLICLY_HIDDEN_TEAM_ACCESS_LEVEL } from '../teams/team-public-visibility';
 import {
   T2_MAX_VIEW_AGE_DAYS,
   T2_MIN_VIEW_AGE_DAYS,
@@ -24,6 +25,8 @@ export type ViewedMemberRow = {
   viewedAgain: boolean;
   /** The viewer asked for the member's Office Hours on the day of the view or later. */
   requestedOfficeHours: boolean;
+  /** The viewer asked for an intro to the member on the day of the view or later. */
+  requestedIntro: boolean;
   /** Both have a current role on one team, this one or another. */
   sameTeam: boolean;
   /** T2 about this member already went to the viewer. */
@@ -46,8 +49,8 @@ export class ViewedMemberEmailService {
    * the pair, so the run can count each reason.
    *
    * Profile views do not record where they came from. "Opened a member from a team page" is inferred: on the same UTC
-   * day the viewer opened a live team's page (`TeamPageViewDay`) and the profile (`MemberProfileViewDay`) of a current
-   * member of that team. Several such days in the window: the last one. Several teams on that day: the member's main
+   * day the viewer opened the page (`TeamPageViewDay`) of a live team that is public (not `L0`) and the profile
+   * (`MemberProfileViewDay`) of a current member of that team. Several such days in the window: the last one. Several teams on that day: the member's main
    * team, else the team opened last.
    *
    * Raw SQL (rule 21): the view tables have no Prisma relations, and Prisma cannot join them on the day.
@@ -78,6 +81,11 @@ export class ViewedMemberEmailService {
           )
         ) AS "requestedOfficeHours",
         EXISTS (
+          SELECT 1 FROM "IntroRequest" n
+          WHERE n."requesterUid" = v."viewerUid" AND n."type" = 'MEMBER' AND n."targetUid" = v."profileUid"
+            AND n."createdAt" >= v."day"
+        ) AS "requestedIntro",
+        EXISTS (
           SELECT 1 FROM "TeamMemberRole" own
           JOIN "TeamMemberRole" theirs ON theirs."teamUid" = own."teamUid" AND theirs."memberUid" = v."profileUid"
           WHERE own."memberUid" = v."viewerUid"
@@ -93,6 +101,7 @@ export class ViewedMemberEmailService {
       JOIN "TeamMemberRole" r ON r."teamUid" = p."teamUid" AND r."memberUid" = v."profileUid"
         AND (r."endDate" IS NULL OR r."endDate" > ${at}::timestamp)
       JOIN "Team" t ON t."uid" = p."teamUid" AND t."status" <> 'INACTIVE'
+        AND t."accessLevel" IS DISTINCT FROM ${PUBLICLY_HIDDEN_TEAM_ACCESS_LEVEL}
       WHERE v."day" BETWEEN ${from}::date AND ${to}::date
         AND v."viewerUid" <> v."profileUid"
         ${viewerFilter}

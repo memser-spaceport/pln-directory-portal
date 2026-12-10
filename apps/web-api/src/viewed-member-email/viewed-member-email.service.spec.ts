@@ -32,12 +32,17 @@ describe('ViewedMemberEmailService (LAB-3600)', () => {
 
   /** The semantics were checked on a real Postgres engine; Jest has none, so this pins the conditions by text. */
   it.each([
+    ['one row per viewer and viewed member', 'SELECT DISTINCT ON (v."viewerUid", v."profileUid") v."viewerUid"'],
     ['the team page on the same UTC day', 'p."memberUid" = v."viewerUid" AND p."day" = v."day"'],
     [
       'a current member of that team',
       'r."teamUid" = p."teamUid" AND r."memberUid" = v."profileUid" AND (r."endDate" IS NULL OR r."endDate" > ?::timestamp)',
     ],
     ['a live team', `t."status" <> 'INACTIVE'`],
+    [
+      'a team that is not L0, null included',
+      `JOIN "Team" t ON t."uid" = p."teamUid" AND t."status" <> 'INACTIVE' AND t."accessLevel" IS DISTINCT FROM ?`,
+    ],
     ['not the own profile', 'v."viewerUid" <> v."profileUid"'],
     [
       'a later view of the same member',
@@ -50,6 +55,14 @@ describe('ViewedMemberEmailService (LAB-3600)', () => {
     [
       'a booking since the view',
       'i."targetMemberUid" = v."profileUid" AND i."type" IN (?) AND i."createdAt" >= v."day"',
+    ],
+    [
+      'either kind of Office Hours request',
+      'q."createdAt" >= v."day" ) OR EXISTS ( SELECT 1 FROM "MemberInteraction" i',
+    ],
+    [
+      'an intro request since the view',
+      `EXISTS ( SELECT 1 FROM "IntroRequest" n WHERE n."requesterUid" = v."viewerUid" AND n."type" = 'MEMBER' AND n."targetUid" = v."profileUid" AND n."createdAt" >= v."day" ) AS "requestedIntro"`,
     ],
     [
       'a shared current team',
@@ -68,6 +81,17 @@ describe('ViewedMemberEmailService (LAB-3600)', () => {
     await new ViewedMemberEmailService({ $queryRaw } as never).viewRows(null);
     const sql = ($queryRaw.mock.calls[0][0] as string[]).join('?').replace(/\s+/g, ' ');
     expect(sql).toContain(condition);
+  });
+
+  it('reads current roles at the time of the run, and hides L0 teams', async () => {
+    const $queryRaw = jest.fn(async (..._args: unknown[]) => []);
+    await new ViewedMemberEmailService({ $queryRaw } as never).viewRows(null, new Date('2026-12-12T09:00:00Z'));
+    const [strings, ...values] = $queryRaw.mock.calls[0] as [string[], ...unknown[]];
+    const after = (text: string) => values.filter((_value, index) => strings[index].endsWith(text));
+    for (const role of ['own', 'theirs', 'r']) {
+      expect(after(`${role}."endDate" > `)).toEqual(['2026-12-12T09:00:00.000Z']);
+    }
+    expect(after('t."accessLevel" IS DISTINCT FROM ')).toEqual(['L0']);
   });
 
   it('counts a booking and a booking on a broken link as Office Hours requests', async () => {

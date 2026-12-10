@@ -34,6 +34,7 @@ export const VIEWED_MEMBER_RUN_STATUSES = [
   'same-team',
   'viewed-again',
   'requested-office-hours',
+  'requested-intro',
   'already-sent',
   /** This run mails the viewer about another member they viewed more recently: one T2 per viewer and run. */
   'not-picked',
