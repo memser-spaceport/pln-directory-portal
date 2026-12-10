@@ -1,5 +1,7 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { JobOpeningSubmissionsService } from './job-opening-submissions.service';
+import { JobSubmissionTelegramAlert } from './job-submission-telegram-alert';
+import { IntroRequestTelegram } from '../intro-requests/intro-request-telegram';
 import { JobOpeningsController } from './job-openings.controller';
 import { JobOpeningsQueryService } from './job-openings-query.service';
 import { JobOpeningsForYouService } from './job-openings-for-you.service';
@@ -40,6 +42,9 @@ import { MemberSignUpNotificationsModule } from '../member-sign-up-notifications
     JobOpeningsInterestService,
     JobOpeningsSavedService,
     JobOpeningSubmissionsService,
+    // LAB-3603 R10: the existing Telegram Asks transport, with no state of its own.
+    IntroRequestTelegram,
+    JobSubmissionTelegramAlert,
   ],
   exports: [
     JobOpeningsQueryService,

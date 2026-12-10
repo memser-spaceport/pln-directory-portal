@@ -29,6 +29,7 @@ import { PrismaService } from '../shared/prisma.service';
 import { sanitizeJobDescriptionHtml } from './job-description-html.util';
 import { isVisibleStatus } from './job-opening-visibility';
 import { HIDDEN_JOB_OPENING_STATUSES } from './job-openings-query.service';
+import { JobSubmissionTelegramAlert } from './job-submission-telegram-alert';
 
 const submissionInclude = {
   team: { select: { uid: true, name: true } },
@@ -107,7 +108,7 @@ const canManageTeam = (actor: Actor, teamUid: string): boolean => actor.isAdmin 
 
 @Injectable()
 export class JobOpeningSubmissionsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly alert: JobSubmissionTelegramAlert) {}
 
   async listTeams(email: string | undefined) {
     const actor = await this.requireActor(email);
@@ -161,6 +162,8 @@ export class JobOpeningSubmissionsService {
       },
       include: submissionInclude,
     });
+    // LAB-3603 R10: do not wait for Telegram. The alert never fails the submission.
+    void this.alert.notifyNewSubmission({ teamUid: team.uid, teamName: team.name, title: created.roleTitle });
     return this.toSubmissionItem(created, actor);
   }
 

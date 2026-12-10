@@ -64,7 +64,10 @@ describe('JobOpeningSubmissionsService', () => {
     $transaction: transaction,
   };
 
-  const service = new JobOpeningSubmissionsService(prisma as never);
+  const notifyNewSubmission = jest.fn();
+  const alert = { notifyNewSubmission };
+
+  const service = new JobOpeningSubmissionsService(prisma as never, alert as never);
 
   const fields = {
     roleTitle: 'Engineer',
@@ -77,6 +80,7 @@ describe('JobOpeningSubmissionsService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    notifyNewSubmission.mockResolvedValue(undefined);
     memberFindUnique.mockResolvedValue(member());
     memberCount.mockResolvedValue(0);
     teamFindUnique.mockResolvedValue({ uid: 'team-1', name: 'Acme' });
@@ -598,6 +602,32 @@ describe('JobOpeningSubmissionsService', () => {
       );
       expect(jobFindMany.mock.calls[0][0].where.teamUid).toEqual({ in: ['team-1'] });
       expect(listed.items.map((item) => item.status)).toEqual(['IN_REVIEW', 'REJECTED']);
+    });
+  });
+
+  describe('LAB-3603 R10: Telegram Asks alert', () => {
+    it('a new submission sends one alert with the title and team, and no member data', async () => {
+      await service.create(EMAIL, { ...fields, teamUid: 'team-1' });
+
+      expect(notifyNewSubmission).toHaveBeenCalledTimes(1);
+      expect(notifyNewSubmission).toHaveBeenCalledWith({ teamUid: 'team-1', teamName: 'Acme', title: 'Engineer' });
+    });
+
+    it('a refused submission sends no alert', async () => {
+      memberFindUnique.mockResolvedValue(member({ policyAssignmentsV2: [{ uid: 'policy-1' }] }));
+      await expect(service.create(EMAIL, { ...fields, teamUid: 'team-1' })).rejects.toBeInstanceOf(ForbiddenException);
+      expect(notifyNewSubmission).not.toHaveBeenCalled();
+    });
+
+    it('an edit, a decision and a send back to review send no alert', async () => {
+      memberCount.mockResolvedValue(1);
+      submissionFindUnique.mockResolvedValue(submission({ status: JobOpeningSubmissionStatus.REJECTED }));
+      submissionUpdate.mockResolvedValue(submission());
+
+      await service.patch(EMAIL, 'sub-1', { status: 'OPEN' });
+      await service.patch(EMAIL, 'sub-1', fields);
+
+      expect(notifyNewSubmission).not.toHaveBeenCalled();
     });
   });
 });
