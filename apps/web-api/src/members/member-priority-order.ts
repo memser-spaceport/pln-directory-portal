@@ -1,5 +1,6 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, TeamStatus } from '@prisma/client';
 import { PrismaService } from '../shared/prisma.service';
+import { PUBLICLY_HIDDEN_TEAM_ACCESS_LEVEL } from '../teams/team-public-visibility';
 
 interface Input {
   prisma: Pick<PrismaService, '$queryRaw'>;
@@ -26,6 +27,7 @@ export async function memberPriorityOrder(input: Input): Promise<string[]> {
   return rows.map((row) => row.uid);
 }
 
+// A hidden main team (L0 or inactive) doesn't rank its member: the list doesn't show it.
 // `TeamMemberRole.endDate` is `timestamp` without zone holding UTC; an ISO string cast to `timestamp` keeps the UTC
 // wall time whatever the session time zone is. A role that ends today still counts (`>=`).
 function mainTeamPrioritySql(input: { uids: string[]; now: Date }) {
@@ -37,6 +39,8 @@ function mainTeamPrioritySql(input: { uids: string[]; now: Date }) {
     WHERE tmr."memberUid" = ANY(${uids}::text[])
       AND tmr."mainTeam" = true
       AND (tmr."endDate" IS NULL OR tmr."endDate" >= ${now.toISOString()}::timestamp)
+      AND t."accessLevel" IS DISTINCT FROM ${PUBLICLY_HIDDEN_TEAM_ACCESS_LEVEL}
+      AND t.status <> ${TeamStatus.INACTIVE}::"TeamStatus"
     GROUP BY tmr."memberUid"
   `;
 }

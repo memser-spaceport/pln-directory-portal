@@ -57,6 +57,12 @@ describe('memberPriorityOrder', () => {
     expect(sql).toContain(`(tmr."endDate" IS NULL OR tmr."endDate" >= '2026-12-10T12:00:00.000Z'::timestamp)`);
   });
 
+  it('ignores a main team the list hides (L0 or inactive)', async () => {
+    const { sql } = await run();
+    expect(sql).toContain(`t."accessLevel" IS DISTINCT FROM 'L0'`);
+    expect(sql).toContain(`t.status <> 'INACTIVE'::"TeamStatus"`);
+  });
+
   it('gives one priority per member, the lowest, should a member have two current main teams', async () => {
     const { sql } = await run();
     expect(sql).toContain('MIN(t.priority) AS priority');
