@@ -17,33 +17,52 @@ import { TeamViewersEmailRunner, type Lead } from '../team-viewers/team-viewers-
 import { isTeamHiddenFromPublic } from '../teams/team-public-visibility';
 import { AwsService } from '../utils/aws/aws.service';
 import { f2Email } from './add-deal-email';
-import { isF2Enabled, LISTED_DEAL_WHERE, LIVE_PROJECT_WHERE, OPEN_SUBMISSION_WHERE } from './add-deal-email.constants';
+import {
+  AUTHOR_SUBMISSION_WHERE,
+  isF2Enabled,
+  LISTED_DEAL_WHERE,
+  LIVE_PROJECT_WHERE,
+  OPEN_SUBMISSION_WHERE,
+  UNLINKED_VENDOR_WHERE,
+  vendorNameKey,
+} from './add-deal-email.constants';
 
 export type F2RunOptions = {
-  /** Only these teams. Unset: every live team with a product. */
-  teamUids?: string[];
   /** Send and record nothing; return each team's rendered email (QA). */
   renderOnly?: boolean;
-};
+} & (
+  | { teamUids: string[]; allTeams?: undefined }
+  /** Every live team with a product. */
+  | { allTeams: true; teamUids?: undefined }
+);
 
 type RunTeam = AddDealEmailRunResponse['teams'][number];
 type Recipient = RunTeam['recipients'][number];
 
-/** A live team with at most one row of each relation: only whether there is one matters. */
+/** A live team, with the first check it fails (`failedCheck`). */
 type Candidate = {
   uid: string;
   name: string;
   shortDescription: string | null;
+  failed: AddDealRunTeamStatus | null;
+};
+
+/** The relations hold at most one row each where only whether there is one matters. */
+type TeamRow = {
+  name: string;
   accessLevel: string | null;
   maintainingProjects: { uid: string }[];
   vendorDeals: { uid: string }[];
-  dealSubmissionsAsAuthor: { uid: string }[];
+  dealSubmissionsAsAuthor: { status: string }[];
   dealSubmissionsAsVendor: { uid: string }[];
 };
 
+/** Vendor names of listed deals and open submissions that are linked to no team. */
+type VendorNames = { listed: Set<string>; submitted: Set<string> };
+
 /**
  * F2 "Add a deal" (LAB-3598): the leads (F1's rule) of every network team (live and not L0) that maintains a project
- * and has no listed deal and no submission waiting for review. A one-off run from the service route: no cron. Each
+ * and has neither listed nor submitted a deal. A one-off run from the service route: no cron. Each
  * lead gets F2 about a team once, ever, and one email per run. Sends go through `ActivationEmailService.send`
  * (LAB-3506): the 7-day gap after any activation email, the once-ever rule and the opt-out. So a later run reaches
  * only the leads that an earlier one skipped.
@@ -59,10 +78,10 @@ export class AddDealEmailRunner {
     private readonly awsService: AwsService
   ) {}
 
-  async run(options: F2RunOptions = {}, now = new Date()): Promise<AddDealEmailRunResponse> {
+  async run(options: F2RunOptions, now = new Date()): Promise<AddDealEmailRunResponse> {
     const requested = options.teamUids ? [...new Set(options.teamUids)] : null;
     const teams = await this.teams(requested);
-    const qualifying = [...teams.values()].filter((team) => failedCheck(team) === null).map((team) => team.uid);
+    const qualifying = [...teams.values()].filter((team) => team.failed === null).map((team) => team.uid);
     // A rendered preview shows every team that was asked for (`status` says why it would not run); a send never does.
     const rendered = requested ? [...teams.keys()] : qualifying;
     const leads = await this.f1.leads(options.renderOnly ? rendered : qualifying, now, null);
@@ -97,12 +116,13 @@ export class AddDealEmailRunner {
           recipient = { memberUid, status: 'not-sent', reason: 'other-team' };
         } else {
           tried = true;
-          recipient = enabled
-            ? await this.sendOne(lead, team, now)
-            : { memberUid, status: 'not-sent', reason: 'disabled' };
+          recipient = await this.sendOne(lead, team, enabled, now);
         }
         report.get(team.uid)?.recipients.push(recipient);
-        add(tally, recipient.reason ? `${recipient.status}:${recipient.reason}` : recipient.status);
+        const outcome = recipient.reason ? `${recipient.status}:${recipient.reason}` : recipient.status;
+        // Logged as it happens: a run that outlives the HTTP request loses its response, not this.
+        this.logger.log(`F2 lead ${memberUid} about team ${team.uid}: ${outcome}`);
+        add(tally, outcome);
       }
     }
 
@@ -131,12 +151,36 @@ export class AddDealEmailRunner {
         accessLevel: true,
         maintainingProjects: { where: LIVE_PROJECT_WHERE, select: { uid: true }, take: 1 },
         vendorDeals: { where: LISTED_DEAL_WHERE, select: { uid: true }, take: 1 },
-        dealSubmissionsAsAuthor: { where: OPEN_SUBMISSION_WHERE, select: { uid: true }, take: 1 },
+        dealSubmissionsAsAuthor: { where: AUTHOR_SUBMISSION_WHERE, select: { status: true } },
         dealSubmissionsAsVendor: { where: OPEN_SUBMISSION_WHERE, select: { uid: true }, take: 1 },
       },
       orderBy: { name: 'asc' },
     });
-    return new Map(rows.map((team) => [team.uid, team]));
+    const names = await this.unlinkedVendorNames();
+    return new Map(
+      rows.map((row) => [
+        row.uid,
+        { uid: row.uid, name: row.name, shortDescription: row.shortDescription, failed: failedCheck(row, names) },
+      ])
+    );
+  }
+
+  /** Compared in code: Prisma cannot trim a column, and there are few of these rows. */
+  private async unlinkedVendorNames(): Promise<VendorNames> {
+    const [deals, submissions] = await Promise.all([
+      this.prisma.deal.findMany({
+        where: { ...LISTED_DEAL_WHERE, ...UNLINKED_VENDOR_WHERE },
+        select: { vendorName: true },
+      }),
+      this.prisma.dealSubmission.findMany({
+        where: { ...OPEN_SUBMISSION_WHERE, ...UNLINKED_VENDOR_WHERE },
+        select: { vendorName: true },
+      }),
+    ]);
+    return {
+      listed: new Set(deals.map((deal) => vendorNameKey(deal.vendorName))),
+      submitted: new Set(submissions.map((submission) => vendorNameKey(submission.vendorName))),
+    };
   }
 
   private async render(entry: RunTeam, team: Candidate, leads: Lead[], now: Date): Promise<void> {
@@ -161,9 +205,16 @@ export class AddDealEmailRunner {
     return new Set(rows.map(pairKey));
   }
 
-  private async sendOne(lead: Lead, team: Candidate, now: Date): Promise<Recipient> {
+  /** Sends F2, or, while F2 is off, runs only the read-only send checks, so the list names who a send would reach. */
+  private async sendOne(lead: Lead, team: Candidate, enabled: boolean, now: Date): Promise<Recipient> {
     let result: ActivationEmailResult;
     try {
+      if (!enabled) {
+        const reason = await this.activationEmails.skipReason(this.input(lead, team), now);
+        return reason
+          ? { memberUid: lead.memberUid, status: 'skipped', reason }
+          : { memberUid: lead.memberUid, status: 'not-sent', reason: 'disabled' };
+      }
       result = await this.activationEmails.send(this.input(lead, team), now);
     } catch (error) {
       this.logger.error(
@@ -211,17 +262,21 @@ export class AddDealEmailRunner {
 }
 
 /** The first check a live team fails, in report order; null when its leads can get F2. */
-function failedCheck(team: Candidate): AddDealRunTeamStatus | null {
+function failedCheck(team: TeamRow, names: VendorNames): AddDealRunTeamStatus | null {
+  const name = vendorNameKey(team.name);
+  const submissions = team.dealSubmissionsAsAuthor.map((submission) => submission.status);
   if (isTeamHiddenFromPublic(team.accessLevel)) return 'not-network-team';
   if (!team.maintainingProjects.length) return 'no-product';
-  if (team.vendorDeals.length) return 'deal-listed';
-  if (team.dealSubmissionsAsAuthor.length || team.dealSubmissionsAsVendor.length) return 'deal-submitted';
+  if (team.vendorDeals.length || names.listed.has(name) || submissions.includes('APPROVED')) return 'deal-listed';
+  if (submissions.includes('OPEN') || team.dealSubmissionsAsVendor.length || names.submitted.has(name)) {
+    return 'deal-submitted';
+  }
   return null;
 }
 
 function status(team: Candidate | undefined, leads: Lead[]): AddDealRunTeamStatus {
   if (!team) return 'unknown-team';
-  return failedCheck(team) ?? (leads.some((lead) => lead.teamUid === team.uid) ? 'ran' : 'no-leads');
+  return team.failed ?? (leads.some((lead) => lead.teamUid === team.uid) ? 'ran' : 'no-leads');
 }
 
 function pairKey(pair: { memberUid: string; teamUid: string | null }): string {

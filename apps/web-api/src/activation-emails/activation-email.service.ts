@@ -155,6 +155,16 @@ export class ActivationEmailService {
     return { status: 'sent' };
   }
 
+  /**
+   * Read-only: why `send` would skip this email now, null when it would go out. For a run that is switched off and only
+   * lists who would get the email (F2, LAB-3598). Sends, records and claims nothing.
+   */
+  async skipReason(input: ActivationEmailInput, now = new Date()): Promise<ActivationEmailSkipReason | null> {
+    const checked = await this.check(input, now);
+    if ('skip' in checked) return checked.skip;
+    return (await this.capped(this.prisma, input, now)) ? 'cap' : null;
+  }
+
   /** `activation-email-sent` in PostHog (LAB-3504 goal metric). Fire-and-forget: a failure is only logged. */
   private trackSent(input: ActivationEmailInput): void {
     const fail = (error: unknown) =>

@@ -7,20 +7,26 @@ import { z } from 'zod';
  * answers 400 itself; there is no ts-rest router for it.
  */
 
-/** `POST v1/service/activation-emails/add-deal/run`: run F2 now. No `teamUids`: every team with a product. */
+/** `POST v1/service/activation-emails/add-deal/run`: run F2 now, for `teamUids` or, with `allTeams`, every team with a product. */
 export const AddDealEmailRunRequestSchema = z
   .object({
     teamUids: z.array(z.string().trim().min(1)).min(1).max(20).optional(),
+    /** Every team with a product. Explicit, so that an empty body never mails everyone. */
+    allTeams: z.literal(true).optional(),
     /** Send and record nothing; return each team's rendered email. */
     renderOnly: z.boolean().optional(),
   })
-  // A misspelled key (`teamUid`) is a 400, not a run for every team.
-  .strict();
+  // A misspelled key (`teamUid`) is a 400.
+  .strict()
+  .refine((body) => (body.teamUids === undefined) !== (body.allTeams === undefined), {
+    message: 'Give either teamUids or allTeams: true',
+  });
 export type AddDealEmailRunRequest = z.infer<typeof AddDealEmailRunRequestSchema>;
 
 /**
  * Why a team's leads do (`ran`) or do not get F2, the first failing check in this order. `unknown-team` also covers an
- * `INACTIVE` team, `not-network-team` is an L0 team, `deal-submitted` has a submission waiting for review.
+ * `INACTIVE` team, `not-network-team` is an L0 team, `deal-listed` has a draft or active deal or an approved submission,
+ * `deal-submitted` has a submission waiting for review.
  */
 export const ADD_DEAL_RUN_TEAM_STATUSES = [
   'unknown-team',
@@ -52,8 +58,8 @@ export const AddDealEmailRunResponseSchema = z.object({
       teamName: z.string().nullable(),
       status: z.enum(ADD_DEAL_RUN_TEAM_STATUSES),
       /**
-       * `reason` of `skipped`: the send-rule reason (`cap`, `opted-out`, ...). `reason` of `not-sent`: `disabled`, or
-       * `other-team` when this run already picked another team of the same lead.
+       * `reason` of `skipped`: the send-rule reason (`cap`, `opted-out`, ...). `reason` of `not-sent`: `disabled` (would
+       * get F2 if it were on), or `other-team` when this run already picked another team of the same lead.
        */
       recipients: z.array(
         z.object({

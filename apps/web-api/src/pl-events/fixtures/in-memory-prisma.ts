@@ -337,6 +337,8 @@ export class InMemoryPrisma {
       teamMemberRole: this.delegate('teamMemberRole'),
       demoDay: this.delegate('demoDay'),
       activationEmailSend: this.delegate('activationEmailSend'),
+      deal: this.delegate('deal'),
+      dealSubmission: this.delegate('dealSubmission'),
     };
   }
 }

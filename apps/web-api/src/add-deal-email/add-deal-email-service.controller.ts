@@ -12,8 +12,8 @@ export class AddDealEmailServiceController {
 
   /**
    * Runs F2 once (LAB-3598), started by hand when the Deals page opens to all network teams: for 1 to 20 given teams,
-   * or without `teamUids` for every team with a product. Unless `ACTIVATION_F2_ENABLED` is `true` it only lists who
-   * would get F2. Every send rule, the dry run and `IS_EMAIL_ENABLED` still apply. `renderOnly` sends and records
+   * or with `allTeams: true` for every team with a product. Neither is a 400: a body the server does not parse arrives
+   * empty and must not mail everyone. Unless `ACTIVATION_F2_ENABLED` is `true` it only lists who would get F2. Every send rule, the dry run and `IS_EMAIL_ENABLED` still apply. `renderOnly` sends and records
    * nothing and returns the rendered emails.
    */
   @Post('activation-emails/add-deal/run')
@@ -21,8 +21,12 @@ export class AddDealEmailServiceController {
   async run(@Body() body?: unknown): Promise<AddDealEmailRunResponse> {
     const parsed = AddDealEmailRunRequestSchema.safeParse(body ?? {});
     if (!parsed.success) {
-      throw new BadRequestException('teamUids must be 1 to 20 non-empty strings when given; renderOnly a boolean');
+      throw new BadRequestException(
+        'Give either teamUids (1 to 20 non-empty strings) or allTeams: true, as a JSON body; renderOnly is a boolean'
+      );
     }
-    return this.runner.run({ teamUids: parsed.data.teamUids, renderOnly: parsed.data.renderOnly === true });
+    const { teamUids } = parsed.data;
+    const renderOnly = parsed.data.renderOnly === true;
+    return this.runner.run(teamUids ? { teamUids, renderOnly } : { allTeams: true, renderOnly });
   }
 }

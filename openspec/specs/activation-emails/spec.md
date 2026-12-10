@@ -517,11 +517,11 @@ F3 SHALL run from a cron (`ACTIVATION_F3_CRON`, default Friday 09:00 UTC) only w
 
 ### Requirement: F2 Add a deal
 
-F2 (LAB-3598) SHALL go, through `ActivationEmailService.send` with kind `add-deal`, the team's uid, `profilePrompt: false` and `notSeenSince: null`, to every current lead (the F1 lead rule) of a team that passes these checks, in this order: the team exists and is not `INACTIVE` (else `unknown-team`); its access level is not `L0` (else `not-network-team`); it maintains at least one project that is not deleted (else `no-product`); no `Deal` with the team as vendor has the status `DRAFT` or `ACTIVE` (else `deal-listed`; a `DEACTIVATED` deal does not count); no `DealSubmission` with the team as author or as vendor has the status `OPEN` (else `deal-submitted`); and it has a current lead (else `no-leads`). A lead who already got F2 about that team SHALL be skipped with reason `cap`. A lead of several such teams SHALL get at most one F2 per run, about the first team by name that they did not get F2 about; the other teams are reported as `not-sent` with reason `other-team`.
+F2 (LAB-3598) SHALL go, through `ActivationEmailService.send` with kind `add-deal`, the team's uid, `profilePrompt: false` and `notSeenSince: null`, to every current lead (the F1 lead rule) of a team that passes these checks, in this order: the team exists and is not `INACTIVE` (else `unknown-team`); its access level is not `L0` (else `not-network-team`); it maintains at least one project that is not deleted (else `no-product`); it has no listed deal (else `deal-listed`); it has no submission waiting for review (else `deal-submitted`); and it has a current lead (else `no-leads`). A listed deal is a `Deal` in `DRAFT` or `ACTIVE` with the team as vendor, or an `APPROVED` `DealSubmission` with the team as author; a `DEACTIVATED` deal does not count. A submission waiting for review is an `OPEN` `DealSubmission` with the team as author or as vendor. A `DRAFT` or `ACTIVE` deal, or an `OPEN` submission, that is linked to no vendor team (`vendorTeamUid` null) SHALL count for the team whose name equals its `vendorName`, both trimmed and without letter case. A lead who already got F2 about that team SHALL be skipped with reason `cap`. A lead of several such teams SHALL get at most one F2 per run, about the first team by name that they did not get F2 about; the other teams are reported as `not-sent` with reason `other-team`.
 
 The subject SHALL be "Put {team} in front of the PL network" and the preheader "List a deal, like 10% off for network teams.". The body SHALL have, in order: "Hi {first name}," ("Hi there," without a name); "The Deals page is now open to network teams. If {team} has a product other teams could use, list a deal there, for example 10% off for network teams."; the caption "How {team}’s deal would look on the Deals page"; an example card with the team's initials, "10% off for network teams" and "{team} · {short description}. First 12 months." (the description is left out when blank and cut at a whole word after 100 characters); a card "Start from a common offer" with "10% off", "3 months free" and "Free onboarding call"; the button "Submit a deal" and the link "See the Deals page"; then the shared activation footer. Both links SHALL open `/deals` with `utm_source=activation_email&utm_medium=email&utm_campaign=f2`. The example card SHALL have no "Network deal" label, because a card on the Deals page has none.
 
-F2 SHALL have no cron. `POST v1/service/activation-emails/add-deal/run` (service auth) SHALL run it for 1 to 20 given teams, or without `teamUids` for every live team with a product. It SHALL report each team's status and each lead's result, and the run SHALL log the count of each. While `ACTIVATION_F2_ENABLED` is not `true`, the run SHALL send and record nothing, answer with mode `disabled`, and still list each lead who would get F2 as `not-sent` with reason `disabled`. With `renderOnly: true` it SHALL send and record nothing, also while F2 is off, and return the rendered email of each given known team, whatever the status, or of each team that qualifies without `teamUids`, with a real stop token for the lead it is written to. A bad body, or one with an unknown key, SHALL get 400.
+F2 SHALL have no cron. `POST v1/service/activation-emails/add-deal/run` (service auth) SHALL run it for 1 to 20 given teams (`teamUids`) or, with `allTeams: true`, for every live team with a product. It SHALL report each team's status and each lead's result. The run SHALL log each lead's result with the member and team uids as it happens, so it survives a run that outlives the request, and at the end the count of each. While `ACTIVATION_F2_ENABLED` is not `true`, the run SHALL send and record nothing, answer with mode `disabled`, and still run the read-only send checks (the once-ever rule, an email address, the opt-out, the 7-day gap): a lead who would get F2 is `not-sent` with reason `disabled`, any other is `skipped` with the reason a send would give. With `renderOnly: true` it SHALL send and record nothing, also while F2 is off, and return the rendered email of each given known team, whatever the status, or of each team that qualifies with `allTeams`, with a real stop token for the lead it is written to. A bad body, one with an unknown key, one with both `teamUids` and `allTeams`, or one with neither (also an empty body, which is how one the server does not parse arrives) SHALL get 400.
 
 #### Scenario: Team with a product and no deal
 
@@ -541,6 +541,18 @@ F2 SHALL have no cron. `POST v1/service/activation-emails/add-deal/run` (service
 - **WHEN** F2 runs
 - **THEN** no email is sent about it (`deal-submitted`); with only a `REJECTED` submission it is sent
 
+#### Scenario: Deal linked to no team
+
+- **GIVEN** a team "Acme" with a product, and an `ACTIVE` deal with the vendor name " acme" and no vendor team
+- **WHEN** F2 runs
+- **THEN** no email is sent about Acme (`deal-listed`); an `OPEN` submission with only that vendor name gives `deal-submitted`
+
+#### Scenario: Approved submission
+
+- **GIVEN** a team with a product whose own submission is `APPROVED`
+- **WHEN** F2 runs
+- **THEN** no email is sent about it (`deal-listed`)
+
 #### Scenario: Not a network team, or no product
 
 - **GIVEN** an `L0` team with a product, and an `L1` team whose only project is deleted
@@ -556,10 +568,15 @@ F2 SHALL have no cron. `POST v1/service/activation-emails/add-deal/run` (service
 #### Scenario: F2 is off
 
 - **GIVEN** `ACTIVATION_F2_ENABLED` is unset
-- **WHEN** the route is called with an empty body
-- **THEN** nothing is sent or recorded, and the response lists who would get F2
+- **WHEN** the route is called with `{ "allTeams": true }`
+- **THEN** nothing is sent or recorded, and the response lists who would get F2, with opted-out leads and leads inside the 7-day gap as `skipped`
 
 #### Scenario: Misspelled body
 
 - **WHEN** the route is called with `{ "teamUid": ["acme"] }`
 - **THEN** it answers 400 and does not run for every team
+
+#### Scenario: Empty body
+
+- **WHEN** the route is called with no body, `{}` or only `renderOnly`
+- **THEN** it answers 400 and runs for no team

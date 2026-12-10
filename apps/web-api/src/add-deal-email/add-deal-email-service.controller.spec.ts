@@ -25,6 +25,13 @@ describe('POST v1/service/activation-emails/add-deal/run (LAB-3598)', () => {
     ['a misspelled team list', { teamUid: ['acme'] }],
     ['an unknown key next to valid ones', { teamUids: ['acme'], renderonly: true }],
     ['a non-object body', 'acme'],
+    ['an empty body, as one the server did not parse', {}],
+    ['no body', undefined],
+    ['a null body', null],
+    ['renderOnly alone', { renderOnly: true }],
+    ['allTeams false', { allTeams: false }],
+    ['allTeams as text', { allTeams: 'true' }],
+    ['both teamUids and allTeams', { teamUids: ['acme'], allTeams: true }],
   ])('is 400 for %s', async (_label, body) => {
     await expect(controller.run(body)).rejects.toBeInstanceOf(BadRequestException);
     expect(runner.run).not.toHaveBeenCalled();
@@ -36,8 +43,8 @@ describe('POST v1/service/activation-emails/add-deal/run (LAB-3598)', () => {
     expect(AddDealEmailRunResponseSchema.parse(response)).toEqual(response);
   });
 
-  it('runs every team with a product without team uids', async () => {
-    await controller.run(undefined);
-    expect(runner.run).toHaveBeenCalledWith({ teamUids: undefined, renderOnly: false });
+  it('runs every team with a product only with allTeams: true', async () => {
+    await controller.run({ allTeams: true });
+    expect(runner.run).toHaveBeenCalledWith({ allTeams: true, renderOnly: false });
   });
 });

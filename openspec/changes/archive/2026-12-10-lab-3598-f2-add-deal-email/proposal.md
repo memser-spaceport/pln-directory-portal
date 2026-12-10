@@ -13,6 +13,7 @@ Assumptions made while building:
 
 - `DealStatus` has no archived or deleted value. `DRAFT` and `ACTIVE` count as listed; `DEACTIVATED` counts as archived.
 - A submission counts for the team it names as author or as vendor, while its status is `OPEN`.
+- Decided in review: a deal or an open submission linked to no vendor team counts for the team with the same name (the public form and the back office often store only the name), and an approved submission counts as a listed deal for the team that sent it.
 - A lead of several such teams gets one F2 per run, about the first team by name. A later run, after the 7-day gap, reaches the next team.
 - F2 is not a profile prompt (no 90-day pause), goes to leads who use LabOS, and is not copied to `LABOS_EMAIL`, as F4.
 - The copy and layout are the Figma frame F2 / Desktop, without the "Network deal" label on the example card: a card on the Deals page has no such label (dropped pending Polina).
@@ -21,7 +22,7 @@ Assumptions made while building:
 ## What Changes
 
 - New module `apps/web-api/src/add-deal-email/`: the template, the run and the service route `POST v1/service/activation-emails/add-deal/run`.
-- `ActivationEmailService`: the kind `add-deal` and its once-ever rule per member and team. No change to the shared rules.
+- `ActivationEmailService`: the kind `add-deal` and its once-ever rule per member and team, and `skipReason`, a read-only answer to whether a send would be skipped. No change to the shared rules.
 - `libs/contracts/src/schema/add-deal-email.ts`: a leaf zod schema for the route.
 - `TeamViewersModule` exports `TeamViewersEmailRunner`, and its `leads` is public, so F2 uses the F1 lead rule. No behaviour change for F1.
 
