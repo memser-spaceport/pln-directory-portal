@@ -26,7 +26,7 @@ import {
   type ActivationEmailKind,
 } from './activation-emails.constants';
 
-/** A copy of an F1 or M1 send, when `LABOS_EMAIL` is set and it is not the recipient. J3 and F4 are not copied. */
+/** A copy of an F1 or M1 send, when `LABOS_EMAIL` is set and it is not the recipient. J3, F4 and F2 are not copied. */
 function labosBcc(to: string, kind: ActivationEmailKind): string[] {
   if (kind !== 'team-viewers' && kind !== 'member-viewers') return [];
   const email = process.env.LABOS_EMAIL?.trim();
@@ -155,6 +155,16 @@ export class ActivationEmailService {
     return { status: 'sent' };
   }
 
+  /**
+   * Read-only: why `send` would skip this email now, null when it would go out. For a run that is switched off and only
+   * lists who would get the email (F2, LAB-3598). Sends, records and claims nothing.
+   */
+  async skipReason(input: ActivationEmailInput, now = new Date()): Promise<ActivationEmailSkipReason | null> {
+    const checked = await this.check(input, now);
+    if ('skip' in checked) return checked.skip;
+    return (await this.capped(this.prisma, input, now)) ? 'cap' : null;
+  }
+
   /** `activation-email-sent` in PostHog (LAB-3504 goal metric). Fire-and-forget: a failure is only logged. */
   private trackSent(input: ActivationEmailInput): void {
     const fail = (error: unknown) =>
@@ -217,7 +227,8 @@ export class ActivationEmailService {
    * Capped by either rule (LAB-3566):
    * - the gap: any activation email to this member, of any kind, on today's UTC date or the 6 before it;
    * - the email's own repeat window: M1, J3 and F4 to this member in the last 30 UTC dates; F1 about the same team to
-   *   this member in the last 14 days, F3 the same in the last 30 UTC dates (another team does not block them).
+   *   this member in the last 14 days, F3 the same in the last 30 UTC dates (another team does not block them); F2 about
+   *   the same team to this member, ever.
    */
   private async capped(
     db: Pick<PrismaService, 'activationEmailSend'>,
@@ -338,6 +349,9 @@ function repeatWhere(input: ActivationEmailInput, now: Date): Prisma.ActivationE
         teamUid: input.teamUid,
         sentAt: { gte: utcDateWindowStart(now, F3_REPEAT_DAYS) },
       };
+    case 'add-deal':
+      // No window: once per lead and team, ever (LAB-3598).
+      return { kind: 'add-deal', teamUid: input.teamUid ?? null };
   }
 }
 

@@ -608,6 +608,30 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       await expect(service.send({ ...f3('t1'), memberUid: 'm2' }, NOW)).resolves.toEqual({ status: 'sent' });
     });
 
+    it('sends F2 once per member and team, ever (LAB-3598)', async () => {
+      const f2 = (teamUid?: string) => input({ kind: 'add-deal', teamUid });
+      const { service, sends, addMember } = setup();
+      addMember('m1');
+      sends.push(sent('s0', 'add-deal', daysAgo(2000), 't1'));
+      await expect(service.send(f2('t1'), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      await expect(service.send(f2('t2'), NOW)).resolves.toEqual({ status: 'sent' });
+
+      addMember('m2');
+      await expect(service.send({ ...f2('t1'), memberUid: 'm2' }, NOW)).resolves.toEqual({ status: 'sent' });
+    });
+
+    it('tells why a send would be skipped, and sends and records nothing (LAB-3598)', async () => {
+      const f2 = (memberUid: string) => input({ kind: 'add-deal', teamUid: 't1', memberUid });
+      const { service, sends, addMember, aws } = setup();
+      for (const uid of ['m1', 'm2']) addMember(uid);
+      sends.push(sent('s0', 'member-viewers', daysAgo(3)));
+      await expect(service.skipReason(f2('m1'), NOW)).resolves.toBe('cap');
+      await expect(service.skipReason(f2('m2'), NOW)).resolves.toBeNull();
+      await expect(service.skipReason(f2('nobody'), NOW)).resolves.toBe('no-email');
+      expect(sends).toHaveLength(1);
+      expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
+    });
+
     it('does not repeat-cap M1 or J3 on the other kind past the gap', async () => {
       const { service, sends, addMember } = setup();
       addMember('m1');

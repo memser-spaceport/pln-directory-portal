@@ -109,6 +109,7 @@ import { TeamEventsEmailModule } from './team-events-email/team-events-email.mod
 import { NewRolesEmailModule } from './new-roles-email/new-roles-email.module';
 import { MemberViewersModule } from './member-viewers/member-viewers.module';
 import { OfficeHoursEmailModule } from './office-hours-email/office-hours-email.module';
+import { AddDealEmailModule } from './add-deal-email/add-deal-email.module';
 import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
 
 @Module({
@@ -238,6 +239,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     NewRolesEmailModule,
     MemberViewersModule,
     OfficeHoursEmailModule,
+    AddDealEmailModule,
   ],
   providers: [
     {
