@@ -189,7 +189,7 @@ export const MemberFilterQueryParams = z.object({
   topics: z.array(z.string()).optional(),
   roles: z.array(z.string()).optional(),
   search: z.string().optional(),
-  sort: z.enum(['name:asc', 'name:desc']).optional(),
+  sort: z.enum(['name:asc', 'name:desc', 'impact:desc']).optional(),
   page: z.number().positive().optional(),
   limit: z.number().positive().max(100).optional(),
   // Investor-related filters

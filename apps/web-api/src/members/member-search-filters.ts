@@ -3,7 +3,7 @@ export interface MemberSearchFilters {
   topics?: string[];
   roles?: string[];
   search?: string;
-  sort?: 'name:asc' | 'name:desc';
+  sort?: 'name:asc' | 'name:desc' | 'impact:desc';
   page?: number;
   limit?: number;
   isInvestor?: boolean;

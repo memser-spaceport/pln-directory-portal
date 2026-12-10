@@ -32,6 +32,8 @@ import { MemberSearchFilters } from './member-search-filters';
 import { memberSearchWhere } from './member-search-where';
 import { memberSearchStats } from './member-search-stats';
 import { MEMBER_SEARCH_MAX_RESULTS } from './member-search.constants';
+import { MEMBER_IMPACT_SORT } from './member-impact.constants';
+import { memberImpactPage } from './member-impact-page';
 import { NewsTagVocabularyService } from '../team-news/news-tag-vocabulary.service';
 import { resolveNewsTags } from '../team-news/utils/news-tags';
 import { defaultCategoryTagsForTagSave, resolveNewsCategoryTags } from '../team-news/utils/news-category-tags';
@@ -2365,16 +2367,26 @@ export class MembersService {
       }
 
       // Standard query path (no search term)
-      const [members, total] = await Promise.all([
-        this.prisma.member.findMany({
-          where,
-          orderBy,
-          skip,
-          take: limit,
-          select: memberSelect,
-        }),
-        this.prisma.member.count({ where }),
-      ]);
+      const [members, total] =
+        filters.sort === MEMBER_IMPACT_SORT
+          ? await memberImpactPage({
+              prisma: this.prisma,
+              where,
+              skip,
+              take: limit,
+              loadMembers: (uids) =>
+                this.prisma.member.findMany({ where: { uid: { in: uids } }, select: memberSelect }),
+            })
+          : await Promise.all([
+              this.prisma.member.findMany({
+                where,
+                orderBy,
+                skip,
+                take: limit,
+                select: memberSelect,
+              }),
+              this.prisma.member.count({ where }),
+            ]);
 
       const filteredMembers = members.map((member) => {
         if (!this.memberHasInvestorPolicyRole(member)) {
