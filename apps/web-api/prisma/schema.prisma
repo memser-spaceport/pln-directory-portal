@@ -193,6 +193,10 @@ model Member {
   signUpSource                       String?
   signUpMedium                       String?
   signUpCampaign                     String?
+  /// Invite code used at sign-up. Set once, only when the code exists on MemberInviteCode.
+  referralCode                       String?
+  /// invite, digest, or job_share. Set with referralCode. Later edits do not change it.
+  referralLinkType                   String?
   isUserConsent                      Boolean?                          @default(false)
   isSubscribedToNewsletter           Boolean?                          @default(false)
   teamOrProjectURL                   String?

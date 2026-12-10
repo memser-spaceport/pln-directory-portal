@@ -40,6 +40,7 @@ import { ParticipantsRequest } from './members.dto';
 import { OpenSearchService } from '../opensearch/opensearch.service';
 import { MEMBER_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
 import { assignJobSearchStatusFromInput, omitJobSearchStatus } from './job-search-status';
+import { parseReferral } from './member-referral';
 import { directoryListedMemberWhere } from './member-visibility';
 import { memberCrawlIndexWhere, toMemberCrawlIndex } from './member-crawl-index';
 import { searchRelevanceScore } from './member-search-relevance';
@@ -1188,6 +1189,23 @@ export class MembersService {
     return isEmailChanged;
   }
 
+  /** Writes referralCode and referralLinkType only when the code is a real invite code. */
+  private async applySignUpReferral(
+    tx: Prisma.TransactionClient,
+    memberData: { referralCode?: unknown; referralLinkType?: unknown },
+    member: { referralCode?: string; referralLinkType?: string }
+  ): Promise<void> {
+    const parsed = parseReferral(memberData);
+    if (!parsed) return;
+    const known = await tx.memberInviteCode.findUnique({
+      where: { code: parsed.referralCode },
+      select: { code: true },
+    });
+    if (!known) return;
+    member.referralCode = known.code;
+    member.referralLinkType = parsed.referralLinkType;
+  }
+
   private static readonly CUSTOM_SKILL_MAX_LENGTH = 64;
 
   private normalizeCustomSkillTitles(titles: string[]): string[] {
@@ -1293,6 +1311,7 @@ export class MembersService {
       'currentCompany',
     ];
     copyObj(memberData, member, directFields);
+    if (type === 'Create') await this.applySignUpReferral(tx, memberData, member);
     assignJobSearchStatusFromInput(memberData, member);
     member.email = member.email.toLowerCase().trim();
     member['image'] = memberData.imageUid
