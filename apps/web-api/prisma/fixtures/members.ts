@@ -67,6 +67,9 @@ const membersFactory = Factory.define<Omit<Member, 'id'>>(({ sequence, onCreate 
     signUpSource: faker.company.name(),
     signUpCampaign: faker.company.name(),
     signUpMedium: faker.company.name(),
+    // Null: a seeded member did not arrive through an invite, digest, or job-share link.
+    referralCode: null,
+    referralLinkType: null,
     isVerified: faker.datatype.boolean(),
     hasInactiveEmail: false,
     isUserConsent: faker.datatype.boolean(),
