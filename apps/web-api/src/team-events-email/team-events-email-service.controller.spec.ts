@@ -1,9 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { NestFactory } from '@nestjs/core';
+import { ScheduleModule, SchedulerRegistry } from '@nestjs/schedule';
 import { TeamEventsEmailRunResponseSchema } from 'libs/contracts/src/schema/team-events-email';
 import { ServiceAuthGuard } from '../guards/service-auth.guard';
-import { F3_DEFAULT_CRON } from './team-events-email.constants';
 import { TeamEventsEmailJob } from './team-events-email.job';
+import { TeamEventsEmailRunner } from './team-events-email.runner';
 import { TeamEventsEmailServiceController } from './team-events-email-service.controller';
 
 describe('POST v1/service/activation-emails/team-events/run (LAB-3599)', () => {
@@ -85,7 +87,20 @@ describe('F3 cron (LAB-3599)', () => {
     await expect(new TeamEventsEmailJob(runner as never).run()).resolves.toBeUndefined();
   });
 
-  it('runs on Friday 09:00 UTC by default', () => {
-    expect(F3_DEFAULT_CRON).toBe('0 9 * * 5');
+  it('is registered for Friday 09:00 UTC', async () => {
+    const app = await NestFactory.createApplicationContext(
+      {
+        module: class CronTestModule {},
+        imports: [ScheduleModule.forRoot()],
+        providers: [TeamEventsEmailJob, { provide: TeamEventsEmailRunner, useValue: { run: jest.fn() } }],
+      },
+      { logger: false, abortOnError: false }
+    );
+    const { cronTime } = app.get(SchedulerRegistry).getCronJob('activation-f3-team-events') as unknown as {
+      cronTime: { source: string; zone?: string; timeZone?: string };
+    };
+    await app.close();
+    expect(cronTime.source).toBe('0 9 * * 5');
+    expect(cronTime.timeZone ?? cronTime.zone).toBe('UTC');
   });
 });
