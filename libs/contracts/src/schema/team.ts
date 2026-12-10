@@ -141,6 +141,7 @@ export const TeamFilterQueryParams = z.object({
   tags: z.string().optional(),
   fundingStage: z.string().optional(),
   isFund: z.boolean().optional(),
+  isRecent: z.boolean().optional(),
   minTypicalCheckSize: z.number().min(0).optional(),
   maxTypicalCheckSize: z.number().min(0).optional(),
   investmentFocus: z.array(z.string()).optional(),
