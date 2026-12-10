@@ -3,6 +3,7 @@ import { DAY_MS } from '../activation-emails/activation-emails.constants';
 import { VISIBLE_PL_EVENT_WHERE } from '../pl-events/pl-event-visibility';
 import { currentTeamMemberRoleWhere, teamUpcomingGuestWhere } from '../pl-events/profile-events';
 import { PrismaService } from '../shared/prisma.service';
+import { LIVE_TEAM_WHERE } from '../team-viewers/team-lead-where';
 import { UID_CHUNK } from '../team-viewers/team-viewers.constants';
 import { F3_EVENT_WINDOW_DAYS } from './team-events-email.constants';
 import type { F3Event, F3Team } from './team-events-email.logic';
@@ -33,8 +34,8 @@ export class TeamEventsEmailService {
         format: true,
         tags: true,
         venueAddress: true,
-        location: { select: { location: true, timezone: true } },
-        pLEventLocationAssociation: { select: { city: true } },
+        location: { select: { location: true, country: true, timezone: true } },
+        pLEventLocationAssociation: { select: { city: true, country: true } },
       },
     });
   }
@@ -42,7 +43,7 @@ export class TeamEventsEmailService {
   /** The teams that are not `INACTIVE`, as for F1; only `uids` when given. */
   async teams(uids: string[] | null): Promise<F3Team[]> {
     return this.prisma.team.findMany({
-      where: { status: { not: 'INACTIVE' }, ...(uids ? { uid: { in: uids } } : {}) },
+      where: { ...LIVE_TEAM_WHERE, ...(uids ? { uid: { in: uids } } : {}) },
       select: {
         uid: true,
         name: true,

@@ -15,7 +15,7 @@ What the dev data looks like (read through the public dev API on Dec 10), and th
 - A gathering (`PLEventLocation.location`) is a city with or without a country ("Lisbon, Portugal", "Bangkok", "zürich") but also a country ("USA", "India"), a region ("South India") or "Others". `country` is mostly empty. For a country gathering, the city is only in `PLEvent.venueAddress` ("415 Mission St, San Francisco, CA 94105, USA").
 - `PLEvent.tags` hold the events portal's codes `FA1` to `FA4` (3 of 676 events), whose names are four of the directory's top-level focus areas, and free text that is sometimes a focus area title ("AI", "Privacy", "DePIN"; about 90 uses).
 
-So cities are compared as normalized names, taken from the gathering and from the venue address, and a country name is never a city. Tags are compared with the titles of the team's focus areas and of their top-level areas, after a code is turned into its name.
+So cities are compared as normalized names with a small alias map, taken from the gathering and from the venue address. A country or a US state is never a city, and two labels that name different countries do not match. Tags are compared with the titles of the team's focus areas and of their top-level areas, after a code is turned into its name.
 
 ## What Changes
 

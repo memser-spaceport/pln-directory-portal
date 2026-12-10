@@ -8,11 +8,14 @@ import { z } from 'zod';
  */
 
 /** `POST v1/service/activation-emails/team-events/run`: run F3 for these teams (QA). */
-export const TeamEventsEmailRunRequestSchema = z.object({
-  teamUids: z.array(z.string().trim().min(1)).min(1).max(20),
-  /** Send and record nothing; return each team's rendered email. */
-  renderOnly: z.boolean().optional(),
-});
+export const TeamEventsEmailRunRequestSchema = z
+  .object({
+    teamUids: z.array(z.string().trim().min(1)).min(1).max(20),
+    /** Send and record nothing; return each team's rendered email. */
+    renderOnly: z.boolean().optional(),
+  })
+  // A misspelled key (`renderonly`) is a 400, not a real run.
+  .strict();
 export type TeamEventsEmailRunRequest = z.infer<typeof TeamEventsEmailRunRequestSchema>;
 
 /**

@@ -23,6 +23,7 @@ describe('POST v1/service/activation-emails/team-events/run (LAB-3599)', () => {
     ['a blank uid', { teamUids: [' '] }],
     ['21 teams', { teamUids: Array.from({ length: 21 }, (_, i) => `t${i}`) }],
     ['a non-boolean renderOnly', { teamUids: ['acme'], renderOnly: 'yes' }],
+    ['a misspelled renderOnly, so it never becomes a real run', { teamUids: ['acme'], renderonly: true }],
     ['a non-object body', 'acme'],
   ])('is 400 for %s', async (_label, body) => {
     await expect(controller.run(body)).rejects.toBeInstanceOf(BadRequestException);

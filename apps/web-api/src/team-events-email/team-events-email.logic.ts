@@ -1,5 +1,13 @@
 import { cityOf } from '../pl-events/pl-event-detail';
 import { EVENT_FOCUS_AREA_NAMES } from './team-events-email.constants';
+import {
+  citiesOfAddress,
+  cityKey,
+  cityOfLabel,
+  isNoPlace,
+  isSameCity,
+  normalizeText,
+} from './team-events-email.places';
 
 /**
  * Pure helpers of F3 (LAB-3599): which events match a team by city or focus area, and how an event's place and dates
@@ -28,83 +36,38 @@ export type F3Event = {
   format: string | null;
   tags: string[];
   venueAddress: string | null;
-  location: { location: string; timezone: string | null } | null;
-  pLEventLocationAssociation: { city: string | null } | null;
+  location: { location: string; country: string | null; timezone: string | null } | null;
+  pLEventLocationAssociation: { city: string | null; country: string | null } | null;
 };
 
 export type F3Match = {
   event: F3Event;
   matchedBy: 'city' | 'focus-area';
-  /** The place the email names: a city when one is known, else the gathering; null for an online event or no place. */
+  /** The place the email names (`placeOf`); null for an online event or no place. */
   place: string | null;
 };
-
-/** "  Zürich " and "zurich" compare equal. */
-function normalize(text: string): string {
-  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
-}
-
-/** Countries that are also one city: their name stays a city. */
-const CITY_STATES = ['Singapore', 'Monaco', 'Luxembourg', 'Gibraltar', 'Djibouti', 'San Marino'].map(normalize);
-
-const COUNTRY_SHORT_NAMES = ['USA', 'US', 'U.S.', 'America', 'United States of America', 'UK', 'U.K.', 'UAE'];
-
-/** English country names, as ICU has them, plus the short forms people type. */
-const COUNTRY_NAMES: ReadonlySet<string> = (() => {
-  const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
-  const regions = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' });
-  const names = letters
-    .flatMap((a) => letters.map((b) => regions.of(`${a}${b}`)))
-    .filter((name): name is string => Boolean(name));
-  const countries = new Set([...names, ...COUNTRY_SHORT_NAMES].map(normalize));
-  CITY_STATES.forEach((name) => countries.delete(name));
-  return countries;
-})();
-
-/** The events app's catch-all gathering. */
-const NO_PLACE = 'others';
-
-/** The comparable city of a place label, up to its first comma; null for none, "Others" or a country. */
-export function cityKey(label: string | null | undefined): string | null {
-  const key = normalize(cityOf(label) ?? '');
-  return !key || key === NO_PLACE || COUNTRY_NAMES.has(key) ? null : key;
-}
-
-/** The city keys in a venue address: every comma-separated part without its words that have a digit (number, postcode). */
-function addressCityKeys(address: string | null): string[] {
-  return (address ?? '')
-    .split(',')
-    .map((part) =>
-      cityKey(
-        part
-          .split(/\s+/)
-          .filter((word) => !/\d/.test(word))
-          .join(' ')
-      )
-    )
-    .filter((key): key is string => key !== null);
-}
 
 /** The team's own spelling of its city, when the event is in it; null when it is not. An online event is in no city. */
 function sharedCity(team: F3Team, event: F3Event): string | null {
   if (event.format === 'VIRTUAL') return null;
-  const eventKeys = new Set([
-    cityKey(event.location?.location),
-    cityKey(event.pLEventLocationAssociation?.city),
-    ...addressCityKeys(event.venueAddress),
-  ]);
-  const label = [team.location, ...team.locations].find((place) => {
-    const key = cityKey(place);
-    return key !== null && eventKeys.has(key);
-  });
+  const gathering = event.location;
+  const place = event.pLEventLocationAssociation;
+  const eventCities = [
+    ...cityOfLabel(gathering?.location, gathering?.country),
+    ...cityOfLabel(place?.city, place?.country),
+    ...citiesOfAddress(event.venueAddress),
+  ];
+  const label = [team.location, ...team.locations].find((own) =>
+    cityOfLabel(own).some((city) => eventCities.some((eventCity) => isSameCity(city, eventCity)))
+  );
   return cityOf(label);
 }
 
 function sharesFocusArea(team: F3Team, event: F3Event): boolean {
   const areas = new Set(
-    team.teamFocusAreas.flatMap((area) => [normalize(area.focusArea.title), normalize(area.ancestorArea.title)])
+    team.teamFocusAreas.flatMap((area) => [normalizeText(area.focusArea.title), normalizeText(area.ancestorArea.title)])
   );
-  return event.tags.some((tag) => areas.has(normalize(EVENT_FOCUS_AREA_NAMES[tag.trim().toUpperCase()] ?? tag)));
+  return event.tags.some((tag) => areas.has(normalizeText(EVENT_FOCUS_AREA_NAMES[tag.trim().toUpperCase()] ?? tag)));
 }
 
 /** "lisbon" → "Lisbon"; a name with any capital stays as it is (the All Events page does the same). */
@@ -112,14 +75,13 @@ function capitalized(name: string): string {
   return name === name.toLowerCase() ? name.replace(/(^|[\s-])(\p{L})/gu, (start) => start.toUpperCase()) : name;
 }
 
+/** The place the email names: the city the team shares, else the gathering, or its city when it is only a country. */
 function placeOf(event: F3Event, teamCity: string | null): string | null {
   if (event.format === 'VIRTUAL') return null;
   const gathering = cityOf(event.location?.location);
-  // A country or "Others" says little: name the city when the event has one.
-  const place = cityKey(gathering)
-    ? gathering
-    : cityOf(event.pLEventLocationAssociation?.city) ?? teamCity ?? gathering;
-  return place && normalize(place) !== NO_PLACE ? capitalized(place) : null;
+  const place =
+    teamCity ?? (cityKey(gathering) ? gathering : cityOf(event.pLEventLocationAssociation?.city) ?? gathering);
+  return place && !isNoPlace(place) ? capitalized(place) : null;
 }
 
 /** The team's matching events: city matches first, each soonest first. */

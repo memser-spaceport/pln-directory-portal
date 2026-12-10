@@ -223,6 +223,20 @@ describe('TeamEventsEmailRunner (LAB-3599)', () => {
         },
       ],
       [
+        'the event it hosts is deleted',
+        {
+          events: [event('e1'), { ...far, isDeleted: true }],
+          associations: [{ eventUid: 'far', teamUid: 'acme', role: 'HOST' }],
+        },
+      ],
+      [
+        'the event it hosts waits for approval',
+        {
+          events: [event('e1'), { ...far, status: 'PENDING' }],
+          associations: [{ eventUid: 'far', teamUid: 'acme', role: 'HOST' }],
+        },
+      ],
+      [
         'it is an event the team hosted in the past',
         { events: [event('e1'), ended], associations: [{ eventUid: 'old', teamUid: 'acme', role: 'HOST' }] },
       ],
@@ -234,6 +248,13 @@ describe('TeamEventsEmailRunner (LAB-3599)', () => {
   });
 
   describe('who gets it: the F1 lead rule', () => {
+    it('a lead who used LabOS today and edited their profile yesterday still gets it', async () => {
+      const activity = { lastSeenAt: NOW, profileUpdatedAt: inDays(-1) };
+      const { runner, mails } = setup({ members: [member('maria', { activity })] });
+      await runner.run({}, NOW);
+      expect(mails()).toEqual(TO_MARIA);
+    });
+
     it.each<[string, Parameters<typeof setup>[0]]>([
       ['a member who is not a lead', { roles: [role('acme', 'maria', { teamLead: false })] }],
       ['a lead whose role ended', { roles: [role('acme', 'maria', { endDate: inDays(-1) })] }],
@@ -319,11 +340,14 @@ describe('TeamEventsEmailRunner (LAB-3599)', () => {
       ]);
     });
 
-    it('sends about the next team when the first one was mailed inside 30 days', async () => {
-      const { runner, mails } = setup({ ...two, sends: [sent('team-events', 'acme', '2026-12-01T09:00:00Z')] });
-      await runner.run({}, NOW);
-      expect(mails()).toEqual([{ to: 'maria@example.com', subject: 'Is beta going to Event e1?' }]);
-    });
+    it.each(['2026-12-01T09:00:00Z', '2026-11-12T00:00:00Z'])(
+      'sends about the next team when the first one was mailed on %s',
+      async (sentAt) => {
+        const { runner, mails } = setup({ ...two, sends: [sent('team-events', 'acme', sentAt)] });
+        await runner.run({}, NOW);
+        expect(mails()).toEqual([{ to: 'maria@example.com', subject: 'Is beta going to Event e1?' }]);
+      }
+    );
 
     it('sends one email to a lead of two teams, about the one with a city match', async () => {
       const neuro = [{ focusArea: { title: 'Neurotech' }, ancestorArea: { title: 'Neurotech' } }];
@@ -346,6 +370,18 @@ describe('TeamEventsEmailRunner (LAB-3599)', () => {
       const result = await runner.run({}, NOW);
       expect(result.teams[0].recipients.map((item) => item.status)).toEqual(['failed', 'sent']);
     });
+  });
+
+  it('greets the lead by name, shows 3 of 4 events and tracks both counts', async () => {
+    const events = [1, 2, 3, 4].map((day) => event(`e${day}`, { startDate: inDays(day), endDate: inDays(day + 1) }));
+    const { runner, aws, analytics } = setup({ events });
+    await runner.run({}, NOW);
+    const { text } = aws.sendHtmlEmail.mock.calls[0][0];
+    expect(text).toContain('Hi maria,');
+    expect(text.match(/Mark as going/g)).toHaveLength(3);
+    expect(analytics.trackEvent.mock.calls[0][0].properties).toEqual(
+      expect.objectContaining({ eventCount: 4, shownCount: 3, cityMatchCount: 4 })
+    );
   });
 
   it('a dry run logs the lead, the team and the events, and sends and records nothing', async () => {

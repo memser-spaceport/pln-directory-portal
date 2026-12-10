@@ -6,7 +6,10 @@ F3 (LAB-3599, kind `team-events`) SHALL go to the team leads F1 picks (a current
 
 A matching event SHALL be approved and not deleted, start after now and within the next 30 days (`F3_EVENT_WINDOW_DAYS`), belong to a gathering (without one nobody can be marked as going), and match the team by city or by focus area:
 
-- City: one of the team's locations (`location`, `locations`), up to its first comma, SHALL equal the gathering's name up to its first comma, the city of the event's place, or one comma-separated part of the venue address without its words that contain a digit. Names SHALL be compared without letter case, accents and repeated spaces. A country name ("USA") and "Others" SHALL NOT be a city, except a city-state such as Singapore. An event with format `VIRTUAL` SHALL NOT match by city.
+- City: the city of one of the team's locations (`location`, `locations`) SHALL be the city of the gathering, of the event's place, or of the venue address. The city of a label is its text up to the first comma; a venue address can give more than one, each comma-separated part without its words that contain a digit. Names SHALL be compared without letter case, accents and repeated spaces, and after a small alias map ("New York City" and "NYC" are New York, "Bengaluru" is Bangalore, "Lisboa" is Lisbon, "DC" is Washington).
+- Not a city: "Others", a country name, also a short, old or common one ("USA", "Turkey", "England"), and a US state. A city-state such as Singapore SHALL stay a city. "New York" and "Washington" SHALL be the city, except as the last part of an address before the country when an earlier part without a number can be the city ("Rochester, New York 14604").
+- Two countries: when both sides name a country and the countries differ, the city SHALL NOT match. The country is the last part of the label that names one, else the one stored with the gathering or the place. A US state means the United States. A side that names no country SHALL match any.
+- Online: an event with format `VIRTUAL` SHALL NOT match by city.
 - Focus area: one of the event's tags SHALL equal, without letter case, the title of one of the team's focus areas or of its top-level area. The events portal's codes SHALL be read as `FA1` Digital Human Rights, `FA2` Economies & Governance, `FA3` AI & Robotics and `FA4` Neurotech.
 
 A team SHALL count as listing an upcoming event when its profile's Events section has one (a current team member going to a visible event that has not ended, with `showOnProfile` true) or when the team itself is associated with such an event (`PLEventAssociation`, for example as host).
@@ -24,6 +27,24 @@ There SHALL be no attendance threshold. F3 SHALL go through `ActivationEmailServ
 - **GIVEN** Acme's location is "San Francisco, United States" and an event of the gathering "USA" at "415 Mission St, San Francisco, CA 94105, USA" starts in 4 days
 - **WHEN** F3 runs
 - **THEN** Acme's leads get F3 about that event, and the leads of a team whose location is "USA" do not
+
+#### Scenario: Same city name in another country
+
+- **GIVEN** Acme's location is "Cambridge, MA" and an event of the gathering "Cambridge, United Kingdom" starts in 10 days
+- **WHEN** F3 runs
+- **THEN** no Acme lead gets F3; a team in "London, Canada" still matches a gathering "London" with no country
+
+#### Scenario: Another name of the city
+
+- **GIVEN** Acme's location is "New York City, NY, United States" and an event of the gathering "new york" starts in 10 days
+- **WHEN** F3 runs
+- **THEN** Acme's leads get F3 about that event
+
+#### Scenario: State in the venue address
+
+- **GIVEN** Acme's location is "New York, United States" and an event of the gathering "USA" at "10 Main St, Rochester, New York 14604, USA" starts in 10 days
+- **WHEN** F3 runs
+- **THEN** no Acme lead gets F3
 
 #### Scenario: Focus area match
 
@@ -63,7 +84,7 @@ There SHALL be no attendance threshold. F3 SHALL go through `ActivationEmailServ
 
 ### Requirement: F3 Add events you're going to, the email
 
-The email SHALL follow Figma 13465:3598. The first matching event is {Event}; city matches SHALL come before focus area matches, each soonest first. The subject SHALL be "Is {Team} going to {Event}?" and the preheader "{Event} is in {City} on {dates}. Is {Team} going?". The body SHALL have, in order: "Hi {first name},"; "{Event} is in {City} on {dates}. If {Team} is going, add it to your team profile so members at the event know to look for you. More events coming up in your network:", without its last sentence when there is one event; a card for each of the first 3 matching events (`F3_MAX_CARDS`, the number the design draws) with the month and day of its start, its name, "{City} · {dates}" and the link "Mark as going"; the button "See all upcoming events"; the link "Add an event that isn’t listed"; then the shared activation footer. "in {City}" and "{City} · " SHALL be left out for an online event and an event with no known place. Dates SHALL be in the event's own time zone, else its gathering's, else UTC. The email SHALL show no count of members.
+The email SHALL follow Figma 13465:3598. The first matching event is {Event}; city matches SHALL come before focus area matches, each soonest first. The subject SHALL be "Is {Team} going to {Event}?" and the preheader "{Event} is in {City} on {dates}. Is {Team} going?". The body SHALL have, in order: "Hi {first name},"; "{Event} is in {City} on {dates}. If {Team} is going, add it to your team profile so members at the event know to look for you. More events coming up in your network:", without its last sentence when there is one event; a card for each of the first 3 matching events (`F3_MAX_CARDS`, the number the design draws) with the month and day of its start, its name, "{City} · {dates}" and the link "Mark as going"; the button "See all upcoming events"; the link "Add an event that isn’t listed"; then the shared activation footer. {City} SHALL be the city the team shares with the event, in the team's spelling; for a focus area match, the gathering, or the city of the event's place when the gathering is not a city. "in {City}" and "{City} · " SHALL be left out for an online event and an event with no known place. Dates SHALL be in the event's own time zone, else its gathering's, else UTC. The email SHALL show no count of members.
 
 "Mark as going" SHALL open the event's drawer on `/events/all?event=<uid>`, the button `/events/all`, and "Add an event that isn’t listed" `/events/submit?team=<uid>`, or `/events/all` while `EVENTS_LOCAL_SUBMIT_ENABLED` is not `true` and that page does not exist. Every link SHALL carry `utm_source=activation_email&utm_medium=email&utm_campaign=f3`.
 
@@ -81,7 +102,7 @@ The email SHALL follow Figma 13465:3598. The first matching event is {Event}; ci
 
 ### Requirement: F3 Add events you're going to, schedule and on-demand run
 
-F3 SHALL run from a cron (`ACTIVATION_F3_CRON`, default Friday 09:00 UTC) only when `ACTIVATION_F3_ENABLED` is `true` in any letter case, for every team or only for those in `ACTIVATION_F3_TEAM_UIDS` when it is set. The run SHALL log, for each lead it tries, the team, the events in the email and the result, also in a dry run, and SHALL log how many matching teams it left out as `team-not-public` and as `lists-events`. `POST v1/service/activation-emails/team-events/run` (service auth) SHALL run F3 for 1 to 20 given teams, ignoring `ACTIVATION_F3_ENABLED` and `ACTIVATION_F3_TEAM_UIDS` and keeping every send rule. It SHALL report each team's status (`unknown-team`, `no-matching-events`, `team-not-public`, `lists-events`, `no-leads`, `ran`), its matching events and its recipient results. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each team that has a matching event. A bad body SHALL get 400. A sent F3 SHALL be tracked with `eventCount` (all matching events), `shownCount` (the cards) and `cityMatchCount`.
+F3 SHALL run from a cron (`ACTIVATION_F3_CRON`, default Friday 09:00 UTC) only when `ACTIVATION_F3_ENABLED` is `true` in any letter case, for every team or only for those in `ACTIVATION_F3_TEAM_UIDS` when it is set. The run SHALL log, for each lead it tries, the team, the events in the email and the result, also in a dry run, and SHALL log how many matching teams it left out as `team-not-public` and as `lists-events`. `POST v1/service/activation-emails/team-events/run` (service auth) SHALL run F3 for 1 to 20 given teams, ignoring `ACTIVATION_F3_ENABLED` and `ACTIVATION_F3_TEAM_UIDS` and keeping every send rule. It SHALL report each team's status (`unknown-team`, `no-matching-events`, `team-not-public`, `lists-events`, `no-leads`, `ran`), its matching events and its recipient results. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each team that has a matching event. A bad body, also one with an unknown key (`renderonly`), SHALL get 400. A sent F3 SHALL be tracked with `eventCount` (all matching events), `shownCount` (the cards) and `cityMatchCount`.
 
 #### Scenario: Cron off by default
 
