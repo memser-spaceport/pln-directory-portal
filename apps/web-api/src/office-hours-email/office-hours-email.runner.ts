@@ -11,10 +11,13 @@ import {
   type ActivationEmailInput,
   type ActivationEmailResult,
 } from '../activation-emails/activation-email.service';
+import { OFFICE_HOURS_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
+import { AccessControlV2Service } from '../access-control-v2/services/access-control-v2.service';
 import { hasActivationEmailTokenSecret } from '../activation-emails/activation-email-token.util';
 import { isActivationEmailDryRun } from '../activation-emails/activation-emails.constants';
 import { isBlankProfileText } from '../member-viewers/member-viewers.logic';
 import { MemberViewersService } from '../member-viewers/member-viewers.service';
+import { directoryAdminMemberWhere } from '../members/member-directory-admin-where';
 import { PrismaService } from '../shared/prisma.service';
 import { currentTeamLeadRoleWhere, LIVE_TEAM_WHERE } from '../team-viewers/team-lead-where';
 import { UID_CHUNK } from '../team-viewers/team-viewers.constants';
@@ -45,11 +48,11 @@ type Candidate = {
 };
 
 /**
- * F4 "Set up Office Hours" (LAB-3596): every current team lead (the F1 rule) with no Office Hours whose profile at
- * least `F4_MIN_VIEWERS` different signed-in members viewed in the M1 window gets one email per run. Sends go through
- * `ActivationEmailService.send` (LAB-3506): the 7-day gap after any activation email, no F4 within 30 UTC dates of the
- * last one (`F4_REPEAT_DAYS`) and the opt-out. F4 asks for a profile update, so `profilePrompt` adds the 90-day pause
- * after the member's own one; `notSeenSince: null`, so members who came back still get it (both as M1).
+ * F4 "Set up Office Hours" (LAB-3596): every current team lead (the F1 rule) with no Office Hours, who can set them up,
+ * and whose profile at least `F4_MIN_VIEWERS` different signed-in members viewed in the M1 window gets one email per
+ * run. Sends go through `ActivationEmailService.send` (LAB-3506): the 7-day gap after any activation email, no F4
+ * within 30 UTC dates of the last one (`F4_REPEAT_DAYS`) and the opt-out. `profilePrompt: false`, so a recent profile
+ * update does not block it (as F1); `notSeenSince: null`, so members who came back still get it (as M1).
  */
 @Injectable()
 export class OfficeHoursEmailRunner {
@@ -59,7 +62,8 @@ export class OfficeHoursEmailRunner {
     private readonly prisma: PrismaService,
     private readonly memberViewers: MemberViewersService,
     private readonly activationEmails: ActivationEmailService,
-    private readonly awsService: AwsService
+    private readonly awsService: AwsService,
+    private readonly accessControl: AccessControlV2Service
   ) {}
 
   async run(options: F4RunOptions = {}, now = new Date()): Promise<OfficeHoursEmailRunResponse> {
@@ -76,11 +80,13 @@ export class OfficeHoursEmailRunner {
     const members = await this.candidates(candidates, now);
 
     const report: RunMember[] = [];
+    const excluded: Record<string, number> = {};
     const tally: Record<string, number> = {};
     for (const uid of candidates) {
       const member = members.get(uid);
       const viewerCount = viewerCounts.get(uid) ?? 0;
-      const status = this.status(member, enoughViewers(uid));
+      const status = await this.status(member, enoughViewers(uid));
+      if (status !== 'ran') excluded[status] = (excluded[status] ?? 0) + 1;
       const entry: RunMember = {
         memberUid: uid,
         memberName: member?.name ?? null,
@@ -112,23 +118,43 @@ export class OfficeHoursEmailRunner {
 
     if (options.renderOnly) return { mode: 'render', members: report };
     this.logger.log(
-      `F4 run: ${candidates.length} members checked, ${report.filter((m) => m.status === 'ran').length} eligible; ${
-        Object.entries(tally)
-          .map(([key, count]) => `${key}=${count}`)
-          .join(', ') || 'nothing sent'
-      }`
+      `F4 run: ${candidates.length} members checked, ${report.filter((m) => m.status === 'ran').length} eligible; ` +
+        `excluded: ${counts(excluded) || 'none'}; ${counts(tally) || 'nothing sent'}`
     );
     return { mode: this.mode(), members: report };
   }
 
   /** Why a member is or is not a recipient: the first failing check, in this order. */
-  private status(member: Candidate | undefined, enoughViewers: boolean): OfficeHoursRunMemberStatus {
+  private async status(member: Candidate | undefined, enoughViewers: boolean): Promise<OfficeHoursRunMemberStatus> {
     if (!member || member.deletedAt) return 'unknown-member';
     if (member.accessLevel === 'Rejected' || member.memberApproval?.state === 'REJECTED') return 'rejected';
     if (!member.teamMemberRoles.length) return 'not-team-lead';
     if (!isBlankProfileText(member.officeHours)) return 'has-office-hours';
     if (!enoughViewers) return 'too-few-viewers';
+    if (!(await this.canSetUpOfficeHours(member.uid))) return 'no-office-hours-access';
     return 'ran';
+  }
+
+  /**
+   * Whether the member's own profile lets them set up Office Hours: the frontend shows that section to an owner with
+   * the effective `oh.supply.write` permission, and to directory admins. Without it the email's only action would fail.
+   * A failed lookup is a no (logged), so the member gets no email this week.
+   */
+  private async canSetUpOfficeHours(memberUid: string): Promise<boolean> {
+    try {
+      const { allowed } = await this.accessControl.hasPermission(memberUid, OFFICE_HOURS_PERMISSIONS.SUPPLY_WRITE);
+      if (allowed) return true;
+      const admin = await this.prisma.member.findFirst({
+        where: { uid: memberUid, ...directoryAdminMemberWhere() },
+        select: { uid: true },
+      });
+      return admin !== null;
+    } catch (error) {
+      this.logger.warn(
+        `F4 access check for member ${memberUid} failed: ${error instanceof Error ? error.message : String(error)}`
+      );
+      return false;
+    }
   }
 
   private async sendOne(input: ActivationEmailInput): Promise<Recipient> {
@@ -150,7 +176,7 @@ export class OfficeHoursEmailRunner {
       memberUid: member.uid,
       kind: 'office-hours',
       notSeenSince: null,
-      profilePrompt: true,
+      profilePrompt: false,
       subject: email.subject,
       preheader: email.preheader,
       html: () => email.html,
@@ -197,4 +223,11 @@ export class OfficeHoursEmailRunner {
     if (isActivationEmailDryRun(process.env.ACTIVATION_EMAIL_DRY_RUN)) return 'dry-run';
     return this.awsService.isEmailServiceEnabled() ? 'send' : 'preview';
   }
+}
+
+/** `{ cap: 2, sent: 5 }` as `cap=2, sent=5`. */
+function counts(tally: Record<string, number>): string {
+  return Object.entries(tally)
+    .map(([key, count]) => `${key}=${count}`)
+    .join(', ');
 }

@@ -1,8 +1,11 @@
+import { Logger } from '@nestjs/common';
+import { OfficeHoursEmailRunResponseSchema } from 'libs/contracts/src/schema/office-hours-email';
 import {
   ActivationEmailService,
   type ActivationEmailInput,
   type ActivationEmailResult,
 } from '../activation-emails/activation-email.service';
+import { directoryAdminMemberWhere } from '../members/member-directory-admin-where';
 import type { MemberViewerRow } from '../member-viewers/member-viewers.service';
 import { OfficeHoursEmailRunner } from './office-hours-email.runner';
 
@@ -18,6 +21,9 @@ type FakeMember = {
   accessLevel?: string | null;
   approval?: string | null;
   officeHours?: string | null;
+  /** Effective permissions. Default: `oh.supply.write`. */
+  permissions?: string[];
+  isDirectoryAdmin?: boolean;
   /** Default: one current lead role on an ACTIVE team. */
   roles?: FakeRole[];
 };
@@ -81,6 +87,11 @@ function setup(opts: {
               .map((_, i) => ({ teamUid: `t${i}` })),
           }))
       ),
+      findFirst: jest.fn(async ({ where }) => {
+        const { uid, ...rest } = where;
+        expect(rest).toEqual(directoryAdminMemberWhere());
+        return members.get(uid)?.isDirectoryAdmin ? { uid } : null;
+      }),
       findUnique: jest.fn(async ({ where }) => ({ email: `${where.uid}@example.com` })),
     },
   };
@@ -94,13 +105,19 @@ function setup(opts: {
     }),
   };
   const aws = { isEmailServiceEnabled: jest.fn(() => true) };
+  const accessControl = {
+    hasPermission: jest.fn(async (uid: string, code: string) => ({
+      allowed: (members.get(uid)?.permissions ?? ['oh.supply.write']).includes(code),
+    })),
+  };
   const runner = new OfficeHoursEmailRunner(
     prisma as never,
     memberViewers as never,
     activationEmails as never,
-    aws as never
+    aws as never,
+    accessControl as never
   );
-  return { runner, memberViewers, prisma, sent };
+  return { runner, memberViewers, prisma, accessControl, sent };
 }
 
 const statuses = (result: Awaited<ReturnType<OfficeHoursEmailRunner['run']>>) =>
@@ -188,7 +205,43 @@ describe('OfficeHoursEmailRunner (LAB-3596)', () => {
     expect(sent.map((input) => input.memberUid)).toEqual(['ok']);
   });
 
-  it('sends kind office-hours, a profile prompt with no came-back check, about no team', async () => {
+  it('skips a lead who cannot set up Office Hours; a directory admin can without the permission', async () => {
+    const { runner, sent } = setup({
+      viewers: { can: 2, cannot: 2, reader: 2, admin: 2 },
+      members: [
+        { uid: 'can', permissions: ['oh.supply.read', 'oh.supply.write'] },
+        { uid: 'cannot', permissions: [] },
+        { uid: 'reader', permissions: ['oh.supply.read', 'oh.demand.write'] },
+        { uid: 'admin', permissions: [], isDirectoryAdmin: true },
+      ],
+    });
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+    const result = await runner.run({}, NOW);
+    expect(statuses(result)).toEqual({
+      can: 'ran',
+      cannot: 'no-office-hours-access',
+      reader: 'no-office-hours-access',
+      admin: 'ran',
+    });
+    expect(OfficeHoursEmailRunResponseSchema.parse(result)).toEqual(result);
+    expect(sent.map((input) => input.memberUid)).toEqual(['can', 'admin']);
+    expect(log).toHaveBeenCalledWith(
+      'F4 run: 4 members checked, 2 eligible; excluded: no-office-hours-access=2; sent=2'
+    );
+    log.mockRestore();
+  });
+
+  it('sends nothing to a member whose access check fails, and goes on', async () => {
+    const { runner, accessControl, sent } = setup({ viewers: { a: 2, b: 2 } });
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    accessControl.hasPermission.mockRejectedValueOnce(new Error('db down'));
+    expect(statuses(await runner.run({}, NOW))).toEqual({ a: 'no-office-hours-access', b: 'ran' });
+    expect(sent.map((input) => input.memberUid)).toEqual(['b']);
+    expect(warn).toHaveBeenCalledWith('F4 access check for member a failed: db down');
+    warn.mockRestore();
+  });
+
+  it('sends kind office-hours, no profile prompt and no came-back check, about no team', async () => {
     const { runner, sent } = setup({ viewers: { maria: 5 }, members: [{ uid: 'maria', name: 'Maria Lopez' }] });
     await runner.run({}, NOW);
     expect(sent[0]).toEqual(
@@ -196,7 +249,7 @@ describe('OfficeHoursEmailRunner (LAB-3596)', () => {
         memberUid: 'maria',
         kind: 'office-hours',
         notSeenSince: null,
-        profilePrompt: true,
+        profilePrompt: false,
         subject: 'Let members book 30 minutes with you',
         preheader: '5 members viewed your profile this month.',
         trackProperties: { viewerCount: 5 },
@@ -295,7 +348,8 @@ describe('OfficeHoursEmailRunner (LAB-3596)', () => {
         base.prisma as never,
         base.memberViewers as never,
         service,
-        aws as never
+        aws as never,
+        base.accessControl as never
       );
       return { aws, recipient: async () => (await runner.run({}, NOW)).members[0].recipient };
     }
@@ -331,9 +385,12 @@ describe('OfficeHoursEmailRunner (LAB-3596)', () => {
       await expect(real(m1(8)).recipient()).resolves.toEqual({ status: 'dry-run' });
     });
 
-    it('pauses after the member’s own profile update, goes to a member seen today, and never after an opt-out', async () => {
-      const updated = { lastSeenAt: null, profileUpdatedAt: daysAgo(20) };
-      await expect(real([], updated).recipient()).resolves.toEqual({ status: 'skipped', reason: 'profile-updated' });
+    it('goes to a lead who edited their bio 60 days ago', async () => {
+      const updated = { lastSeenAt: null, profileUpdatedAt: daysAgo(60) };
+      await expect(real([], updated).recipient()).resolves.toEqual({ status: 'dry-run' });
+    });
+
+    it('goes to a member seen today, and never after an opt-out', async () => {
       const seen = { lastSeenAt: NOW, profileUpdatedAt: null };
       await expect(real([], seen).recipient()).resolves.toEqual({ status: 'dry-run' });
       await expect(real([], seen, false).recipient()).resolves.toEqual({ status: 'skipped', reason: 'opted-out' });

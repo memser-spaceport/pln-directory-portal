@@ -10,6 +10,9 @@
 - [x] 2.3 Runner: audience, per-member status, send through `ActivationEmailService.send`, render-only mode
 - [x] 2.4 Cron (`ACTIVATION_F4_ENABLED`, `ACTIVATION_F4_CRON`) and service route; module wired in `AppModule`
 
+- [x] 2.5 `no-office-hours-access` status: `oh.supply.write` or directory admin
+- [x] 2.6 Unknown keys in the service route's body are a 400
+
 ## 3. Tests and docs
 
 - [x] 3.1 Specs for the audience, the repeat window, the gap, the template, the route and the cron; mutation check of the main conditions

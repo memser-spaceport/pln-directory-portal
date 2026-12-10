@@ -46,7 +46,7 @@ A real send of F1 (`team-viewers`) or M1 (`member-viewers`) SHALL BCC `LABOS_EMA
 
 ### Requirement: 90-day pause after a profile update
 
-For a profile-prompt email (`profilePrompt: true`, today J3, M1 and F4), a member whose `profileUpdatedAt` is within 90 days SHALL be skipped with reason `profile-updated`. For a profile-prompt email about a team (`teamUid` given), the team's `profileUpdatedAt` within 90 days SHALL also skip it. F1 is not a profile-prompt email (LAB-3534): a recent update of the lead's profile or of the team profile SHALL NOT skip it. `MemberActivity.profileUpdatedAt` SHALL be set when the signed-in member edits their own profile through the app: `PUT v1/member/:uid`, `PATCH v1/members/:uid`, `PATCH members/:uid/self-role`, `DELETE members/:uid/image`, `PUT members/:uid/investor-profile`, the `v1/member-experiences` create, update and delete routes, and `POST members/:uid/cv-imports/apply`. `TeamActivity.profileUpdatedAt` SHALL be set when a signed-in member of the team (any team role) edits the team through the app: `PUT v1/teams/:uid`, `PATCH v1/teams/:uid/profile-update`, the team asks route, a deal submission for the team, and an IRL guest add or edit that carries the team. Background jobs, the back office, MCP tools, an admin editing another member's profile and a directory admin editing a team they are not a member of SHALL NOT set them.
+For a profile-prompt email (`profilePrompt: true`, today J3 and M1), a member whose `profileUpdatedAt` is within 90 days SHALL be skipped with reason `profile-updated`. For a profile-prompt email about a team (`teamUid` given), the team's `profileUpdatedAt` within 90 days SHALL also skip it. F1 (LAB-3534) and F4 (LAB-3596) are not profile-prompt emails: a recent update of the lead's profile or of the team profile SHALL NOT skip them. `MemberActivity.profileUpdatedAt` SHALL be set when the signed-in member edits their own profile through the app: `PUT v1/member/:uid`, `PATCH v1/members/:uid`, `PATCH members/:uid/self-role`, `DELETE members/:uid/image`, `PUT members/:uid/investor-profile`, the `v1/member-experiences` create, update and delete routes, and `POST members/:uid/cv-imports/apply`. `TeamActivity.profileUpdatedAt` SHALL be set when a signed-in member of the team (any team role) edits the team through the app: `PUT v1/teams/:uid`, `PATCH v1/teams/:uid/profile-update`, the team asks route, a deal submission for the team, and an IRL guest add or edit that carries the team. Background jobs, the back office, MCP tools, an admin editing another member's profile and a directory admin editing a team they are not a member of SHALL NOT set them.
 
 #### Scenario: Member updated last month
 
@@ -310,11 +310,11 @@ A member SHALL get no activation email, of any kind (F1, J3, M1, F4 and any late
 
 ### Requirement: F4 Set up Office Hours
 
-F4 (LAB-3596) SHALL go, through `ActivationEmailService.send` with kind `office-hours`, `profilePrompt: true`, no team and `notSeenSince: null`, to a member who passes these checks, in this order: the member exists and is not deleted (else `unknown-member`); is not `Rejected` (access level) or `REJECTED` (approval) (else `rejected`); is a current lead of a live team by the F1 rule, a lead role with no end date or one in the future on a team that is not `INACTIVE` (else `not-team-lead`); has no Office Hours, `officeHours` null or blank (else `has-office-hours`); and has at least 2 (`F4_MIN_VIEWERS`) different viewers (else `too-few-viewers`). The viewers SHALL be the signed-in viewers M1 uses (`member-viewers` MV-1: `MemberProfileViewDay` rows of the last 30 UTC days, without the member's own views and without deleted or rejected viewers). Visitors who were not signed in SHALL NOT count, neither toward the minimum nor in the email. A member SHALL get at most one F4 per run, also when they lead several teams.
+F4 (LAB-3596) SHALL go, through `ActivationEmailService.send` with kind `office-hours`, `profilePrompt: false`, no team and `notSeenSince: null`, to a member who passes these checks, in this order: the member exists and is not deleted (else `unknown-member`); is not `Rejected` (access level) or `REJECTED` (approval) (else `rejected`); is a current lead of a live team by the F1 rule, a lead role with no end date or one in the future on a team that is not `INACTIVE` (else `not-team-lead`); has no Office Hours, `officeHours` null or blank (else `has-office-hours`); has at least 2 (`F4_MIN_VIEWERS`) different viewers (else `too-few-viewers`); and can set up Office Hours on their own profile: they hold the effective `oh.supply.write` permission (access-control-v2: policies and direct grants) or are a directory admin (else `no-office-hours-access`, also when that lookup fails). The viewers SHALL be the signed-in viewers M1 uses (`member-viewers` MV-1: `MemberProfileViewDay` rows of the last 30 UTC days, without the member's own views and without deleted or rejected viewers). Visitors who were not signed in SHALL NOT count, neither toward the minimum nor in the email. A member SHALL get at most one F4 per run, also when they lead several teams.
 
-The subject SHALL be "Let members book 30 minutes with you" and the preheader "{N} members viewed your profile this month.", where N is the number of viewers. The body SHALL have, in order: "Hi {first name}," ("Hi there," without a name); "{N} members viewed your profile this month. Set up Office Hours so they can book a slot with you."; a card with three steps, each with an empty circle: "Add your calendar link" with "Calendly, Cal.com or Google Calendar" under it, "Pick a slot length" with "15, 30 or 45 minutes" under it, and "Members book from your profile"; the one button "Set up Office Hours" to the member's own profile `/members/<uid>`, which has the Office Hours section; then the shared activation footer. The link SHALL carry `utm_source=activation_email&utm_medium=email&utm_campaign=f4`. The email SHALL name no viewer.
+The subject SHALL be "Let members book 30 minutes with you" and the preheader "{N} members viewed your profile this month.", where N is the number of viewers. The body SHALL have, in order: "Hi {first name}," ("Hi there," without a name); "{N} members viewed your profile this month. Set up Office Hours so they can book a slot with you."; a card with two steps, each with an empty circle: "Add your calendar link" with "Calendly, Cal.com or Google Calendar" under it, and "Members book from your profile" (the Figma step "Pick a slot length" is left out: LabOS has no such setting); the one button "Set up Office Hours" to the member's own profile `/members/<uid>`, which has the Office Hours section; then the shared activation footer. The link SHALL carry `utm_source=activation_email&utm_medium=email&utm_campaign=f4`. The email SHALL name no viewer.
 
-F4 SHALL run from a cron (`ACTIVATION_F4_CRON`, default Thursday 09:00 UTC) only when `ACTIVATION_F4_ENABLED` is `true`, for every member, or only the members in `ACTIVATION_F4_MEMBER_UIDS` (comma list) when it is set. The run SHALL log how many members have enough viewers, how many are eligible, and the count of each send result. `POST v1/service/activation-emails/office-hours/run` (service auth) SHALL run F4 for 1 to 20 given members, or for the cron's selection without `memberUids`, ignoring `ACTIVATION_F4_ENABLED` and keeping every F4 check and send rule. It SHALL report each member's status, viewer count and recipient result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each known member, whatever the status, with a real stop token for that member. A bad body SHALL get 400.
+F4 SHALL run from a cron (`ACTIVATION_F4_CRON`, default Thursday 09:00 UTC) only when `ACTIVATION_F4_ENABLED` is `true`, for every member, or only the members in `ACTIVATION_F4_MEMBER_UIDS` (comma list) when it is set. The run SHALL log how many members have enough viewers, how many are eligible, the count of each other status, and the count of each send result. `POST v1/service/activation-emails/office-hours/run` (service auth) SHALL run F4 for 1 to 20 given members, or for the cron's selection without `memberUids`, ignoring `ACTIVATION_F4_ENABLED` and keeping every F4 check and send rule. It SHALL report each member's status, viewer count and recipient result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each known member, whatever the status, with a real stop token for that member. A bad body, or one with an unknown key, SHALL get 400.
 
 #### Scenario: Team lead with 2 viewers
 
@@ -339,6 +339,29 @@ F4 SHALL run from a cron (`ACTIVATION_F4_CRON`, default Thursday 09:00 UTC) only
 - **GIVEN** a member with no Office Hours and 5 viewers who leads no team, whose lead role has ended, or whose only team is `INACTIVE`
 - **WHEN** F4 runs
 - **THEN** no email is sent (`not-team-lead`)
+
+#### Scenario: Cannot set up Office Hours
+
+- **GIVEN** a team lead with no Office Hours and 2 viewers, without `oh.supply.write`, who is not a directory admin
+- **WHEN** F4 runs
+- **THEN** no email is sent (`no-office-hours-access`), and the run log counts them
+
+#### Scenario: Directory admin without the permission
+
+- **GIVEN** a directory admin who leads a team, has no Office Hours and 2 viewers, and does not hold `oh.supply.write`
+- **WHEN** F4 runs
+- **THEN** they get F4
+
+#### Scenario: A recent profile update does not block F4
+
+- **GIVEN** a team lead with no Office Hours and 2 viewers who edited their bio 60 days ago
+- **WHEN** F4 runs
+- **THEN** they get F4
+
+#### Scenario: Misspelled key in the service route
+
+- **WHEN** the service route gets `{ "memberUid": ["..."] }`
+- **THEN** it answers 400 and runs nothing
 
 #### Scenario: F4 within 30 days
 

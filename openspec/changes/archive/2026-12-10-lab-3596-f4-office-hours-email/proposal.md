@@ -7,12 +7,13 @@ Decisions (Dec 10, 2026, by the person who owns the ticket):
 - Audience: a current team lead on any team (the F1 rule) with empty `officeHours`, whose profile 2 or more different signed-in members viewed in the last 30 UTC days, read the way M1 reads views. Visitors who were not signed in never count.
 - Kind `office-hours`. The shared 7-day gap applies, and the same member gets F4 again only after 30 UTC dates (`F4_REPEAT_DAYS`).
 - The cron runs on Thursday at 09:00 UTC, after F1, J3 and M1.
-- The copy and layout are the Figma frames F4 / Desktop (13460:2699) and F4 / Mobile (13460:2728), word for word.
+- The copy and layout are the Figma frames F4 / Desktop (13460:2699) and F4 / Mobile (13460:2728), word for word, without the "Pick a slot length" step: LabOS has no slot-length setting (dropped pending Polina).
+- A lead who cannot set up Office Hours gets no F4: the profile shows that section only to an owner with `oh.supply.write` and to directory admins.
+- No 90-day pause after a profile update (`profilePrompt: false`), as F1 since LAB-3534: a lead who edited their bio still has no Office Hours.
 - Not copied to `LABOS_EMAIL`.
 
 Assumptions made while building:
 
-- F4 asks for a profile update, so it is a profile-prompt email like M1: no F4 for 90 days after the member's own profile update (the LAB-3506 rule).
 - A member who came back to LabOS still gets F4, like M1.
 - No frontend link opens the Office Hours form directly, and frontend changes are out of scope. The button opens the member's own profile, which has the Office Hours section with "Add Office Hours". The time-request email's "Set up office hours" link does the same.
 
@@ -27,7 +28,7 @@ Assumptions made while building:
 
 ### Modified Capabilities
 
-- `activation-emails`: new requirement "F4 Set up Office Hours"; the gap, the profile-update pause, the LabOS copy and the tracking requirements name F4.
+- `activation-emails`: new requirement "F4 Set up Office Hours"; the gap, the profile-update pause (F4 is not a profile prompt), the LabOS copy and the tracking requirements name F4.
 
 ## Impact
 

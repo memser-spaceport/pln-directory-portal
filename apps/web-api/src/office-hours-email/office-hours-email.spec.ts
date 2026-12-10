@@ -18,15 +18,13 @@ describe('F4 email (LAB-3596)', () => {
     expect(preheader).toBe('5 members viewed your profile this month.');
   });
 
-  it('has the Figma copy, top to bottom, in the HTML and the text', () => {
+  it('has the copy, top to bottom, in the HTML and the text', () => {
     const { html, text } = f4Email(ARGS);
     const parts = [
       'Hi Maria,',
       '5 members viewed your profile this month. Set up Office Hours so they can book a slot with you.',
       'Add your calendar link',
       'Calendly, Cal.com or Google Calendar',
-      'Pick a slot length',
-      '15, 30 or 45 minutes',
       'Members book from your profile',
     ];
     for (const body of [html, text]) {
@@ -34,6 +32,11 @@ describe('F4 email (LAB-3596)', () => {
       expect(at.every((index) => index >= 0)).toBe(true);
       expect([...at].sort((a, b) => a - b)).toEqual(at);
     }
+  });
+
+  it('has no slot-length step: LabOS has no such setting', () => {
+    const { html, text } = f4Email(ARGS);
+    for (const body of [html, text]) expect(body).not.toMatch(/slot length|45 minutes/);
   });
 
   it('has one link: the button to the member’s own profile with the F4 UTM parameters', () => {

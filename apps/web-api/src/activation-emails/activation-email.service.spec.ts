@@ -470,7 +470,7 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
     const f1 = (teamUid = 't1') => input({ kind: 'team-viewers', teamUid, notSeenSince: null });
     const j3 = () => input({ kind: 'new-roles' });
     const m1 = () => input({ kind: 'member-viewers', notSeenSince: null, profilePrompt: true });
-    const f4 = () => input({ kind: 'office-hours', notSeenSince: null, profilePrompt: true });
+    const f4 = () => input({ kind: 'office-hours', notSeenSince: null, profilePrompt: false });
     const sent = (uid: string, kind: string, sentAt: Date, teamUid: string | null = null): FakeSend => ({
       uid,
       memberUid: 'm1',

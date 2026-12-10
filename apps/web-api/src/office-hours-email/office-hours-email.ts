@@ -20,9 +20,9 @@ export type F4EmailContent = { subject: string; preheader: string; html: string;
 const SUBJECT = 'Let members book 30 minutes with you';
 const BUTTON_TEXT = 'Set up Office Hours';
 
+/** The Figma card without its "Pick a slot length" row: LabOS has no slot-length setting (dropped pending Polina). */
 const STEPS: readonly { title: string; note?: string }[] = [
   { title: 'Add your calendar link', note: 'Calendly, Cal.com or Google Calendar' },
-  { title: 'Pick a slot length', note: '15, 30 or 45 minutes' },
   { title: 'Members book from your profile' },
 ];
 
@@ -71,7 +71,7 @@ export function f4Email(args: F4EmailArgs): F4EmailContent {
   return { subject: SUBJECT, preheader: viewed, html, text };
 }
 
-/** The grey card with the three steps, 14px apart (20px padding; 16px on a phone). */
+/** The grey card with the steps, 14px apart (20px padding; 16px on a phone). */
 function checklist(): string {
   const rows = STEPS.map((step, index) => {
     const top = index ? 'padding-top: 14px;' : 'padding-top: 0;';

@@ -8,16 +8,19 @@ import { z } from 'zod';
  */
 
 /** `POST v1/service/activation-emails/office-hours/run`: run F4 now (QA). No `memberUids`: the cron's own selection. */
-export const OfficeHoursEmailRunRequestSchema = z.object({
-  memberUids: z.array(z.string().trim().min(1)).min(1).max(20).optional(),
-  /** Send and record nothing; return each member's rendered email. */
-  renderOnly: z.boolean().optional(),
-});
+export const OfficeHoursEmailRunRequestSchema = z
+  .object({
+    memberUids: z.array(z.string().trim().min(1)).min(1).max(20).optional(),
+    /** Send and record nothing; return each member's rendered email. */
+    renderOnly: z.boolean().optional(),
+  })
+  // A misspelled key (`memberUid`) is a 400, not a run for every member.
+  .strict();
 export type OfficeHoursEmailRunRequest = z.infer<typeof OfficeHoursEmailRunRequestSchema>;
 
 /**
  * Why a member does (`ran`) or does not get F4, the first failing check in this order. `ran` means the member was
- * sent to `ActivationEmailService.send`, whose own rules (cap, profile-update pause, opt-out) may still skip it.
+ * sent to `ActivationEmailService.send`, whose own rules (cap, opt-out) may still skip it.
  */
 export const OFFICE_HOURS_RUN_MEMBER_STATUSES = [
   'unknown-member',
@@ -25,6 +28,7 @@ export const OFFICE_HOURS_RUN_MEMBER_STATUSES = [
   'not-team-lead',
   'has-office-hours',
   'too-few-viewers',
+  'no-office-hours-access',
   'ran',
 ] as const;
 export type OfficeHoursRunMemberStatus = typeof OFFICE_HOURS_RUN_MEMBER_STATUSES[number];
@@ -47,7 +51,7 @@ export const OfficeHoursEmailRunResponseSchema = z.object({
       status: z.enum(OFFICE_HOURS_RUN_MEMBER_STATUSES),
       /** Different signed-in members who viewed the profile in the last 30 UTC days: the email's {N}. */
       viewerCount: z.number().int(),
-      /** Null when nothing was sent or rendered. `reason` is the send-rule skip reason (`cap`, `profile-updated`, ...). */
+      /** Null when nothing was sent or rendered. `reason` is the send-rule skip reason (`cap`, `opted-out`, ...). */
       recipient: z
         .object({ status: z.enum(OFFICE_HOURS_RUN_RECIPIENT_STATUSES), reason: z.string().optional() })
         .nullable(),
