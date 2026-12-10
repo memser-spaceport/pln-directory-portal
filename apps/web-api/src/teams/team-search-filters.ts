@@ -9,7 +9,7 @@ export interface TeamSearchFilters {
   minTypicalCheckSize?: number | string;
   maxTypicalCheckSize?: number | string;
   investmentFocus?: string[];
-  sort?: 'name:asc' | 'name:desc' | 'impact:desc';
+  sort?: 'name:asc' | 'name:desc';
   page?: number | string;
   limit?: number | string;
   tiers?: string | number[];

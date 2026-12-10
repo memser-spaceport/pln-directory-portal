@@ -145,7 +145,7 @@ export const TeamFilterQueryParams = z.object({
   minTypicalCheckSize: z.number().min(0).optional(),
   maxTypicalCheckSize: z.number().min(0).optional(),
   investmentFocus: z.array(z.string()).optional(),
-  sort: z.enum(['name:asc', 'name:desc', 'impact:desc']).optional(),
+  sort: z.enum(['name:asc', 'name:desc']).optional(),
   page: z.number().positive().optional(),
   limit: z.number().positive().max(100).optional(),
   tiers: z.union([z.string(), z.array(z.number())]).optional(),

@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../shared/prisma.service';
 import { DAY_IN_MS } from '../constants/time';
 import { directoryListedMemberWhere } from '../members/member-visibility';
-import { TEAM_IMPACT_NEWS_WINDOW_DAYS } from './team-impact.constants';
+import { TEAM_STATS_NEWS_WINDOW_DAYS } from './team-search-stats.constants';
 
 interface Input {
   prisma: Pick<PrismaService, 'team' | 'member' | 'project' | 'teamNewsItem'>;
@@ -10,7 +10,7 @@ interface Input {
   now: Date;
 }
 
-/** Counts for the teams `where` matches; members, projects and posts follow the impact order's definitions. */
+/** Counts for the teams `where` matches: current listed members, live projects they maintain or help, recent posts. */
 export async function teamSearchStats(input: Input) {
   const { prisma, where, now } = input;
   const [teams, members, projects, postsThisMonth] = await Promise.all([
@@ -29,7 +29,7 @@ export async function teamSearchStats(input: Input) {
     prisma.teamNewsItem.count({
       where: {
         team: where,
-        eventDate: { gte: new Date(now.getTime() - TEAM_IMPACT_NEWS_WINDOW_DAYS * DAY_IN_MS), lte: now },
+        eventDate: { gte: new Date(now.getTime() - TEAM_STATS_NEWS_WINDOW_DAYS * DAY_IN_MS), lte: now },
       },
     }),
   ]);

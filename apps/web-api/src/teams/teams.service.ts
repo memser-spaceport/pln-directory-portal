@@ -39,9 +39,7 @@ import { OpenSearchService } from '../opensearch/opensearch.service';
 import { TeamEnrichmentService } from '../team-enrichment/team-enrichment.service';
 import { ENRICHABLE_TEAM_FIELDS } from '../team-enrichment/team-enrichment.types';
 import { MEMBER_PERMISSIONS, TEAM_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
-import { TEAM_IMPACT_SORT } from './team-impact.constants';
 import { TEAM_SEARCH_SELECT } from './team-search-select';
-import { teamImpactPage } from './team-impact-page';
 import { TeamSearchFilters, TeamSearchOptions } from './team-search-filters';
 import { teamSearchWhere } from './team-search-where';
 import { teamSearchStats } from './team-search-stats';
@@ -1776,20 +1774,9 @@ export class TeamsService {
     }
 
     try {
-      const [[teams, total], followingTotal] = await Promise.all([
-        filters.sort === TEAM_IMPACT_SORT
-          ? teamImpactPage({
-              prisma: this.prisma,
-              where,
-              skip,
-              take: limit,
-              loadTeams: (uids) =>
-                this.prisma.team.findMany({ where: { uid: { in: uids } }, select: TEAM_SEARCH_SELECT }),
-            })
-          : Promise.all([
-              this.prisma.team.findMany({ where, orderBy, skip, take: limit, select: TEAM_SEARCH_SELECT }),
-              this.prisma.team.count({ where }),
-            ]),
+      const [teams, total, followingTotal] = await Promise.all([
+        this.prisma.team.findMany({ where, orderBy, skip, take: limit, select: TEAM_SEARCH_SELECT }),
+        this.prisma.team.count({ where }),
         followingWhere ? this.prisma.team.count({ where: followingWhere }) : Promise.resolve(0),
       ]);
 

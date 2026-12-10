@@ -24,9 +24,9 @@ const ROWS: Row[] = [
   { uid: 'uid-bob', name: 'Bob' },
   { uid: 'uid-cy', name: 'Cy' },
 ];
-const IMPACT_ORDER = ['uid-cy', 'uid-ada', 'uid-bob'];
+const PRIORITY_ORDER = ['uid-cy', 'uid-ada', 'uid-bob'];
 
-describe('MembersService.searchMembers sort=impact:desc', () => {
+describe('MembersService.searchMembers sort=priority:asc', () => {
   const build = () => {
     const findMany = jest.fn(async (args: any) => {
       if (args.where?.uid?.in) {
@@ -40,7 +40,7 @@ describe('MembersService.searchMembers sort=impact:desc', () => {
       const values = call.slice(1) as any[];
       const offset = Number(values[values.length - 2]);
       const limit = Number(values[values.length - 1]);
-      return IMPACT_ORDER.slice(offset, offset + limit).map((uid) => ({ uid }));
+      return PRIORITY_ORDER.slice(offset, offset + limit).map((uid) => ({ uid }));
     });
     const service = Object.create(MembersService.prototype) as MembersService;
     Object.assign(service, { prisma: { member: { findMany, count }, $queryRaw } });
@@ -50,31 +50,31 @@ describe('MembersService.searchMembers sort=impact:desc', () => {
   const uidsOf = (result: Awaited<ReturnType<MembersService['searchMembers']>>) =>
     result.members.map((member: any) => member.uid);
 
-  it('lists the page in impact order', async () => {
+  it('lists the page in the order the priority query gives', async () => {
     const { service } = build();
-    const result = await search(service, { sort: 'impact:desc' });
-    expect(uidsOf(result)).toEqual(IMPACT_ORDER);
+    const result = await search(service, { sort: 'priority:asc' });
+    expect(uidsOf(result)).toEqual(PRIORITY_ORDER);
   });
 
-  it('pages in impact order with the same total and hasMore as the name sort', async () => {
-    const impact = await search(build().service, { sort: 'impact:desc', page: 1, limit: 2 });
+  it('pages with the same total and hasMore as the name sort', async () => {
+    const first = await search(build().service, { sort: 'priority:asc', page: 1, limit: 2 });
     const byName = await search(build().service, { sort: 'name:asc', page: 1, limit: 2 });
-    expect(uidsOf(impact)).toEqual(['uid-cy', 'uid-ada']);
-    expect({ total: impact.total, hasMore: impact.hasMore }).toEqual({ total: byName.total, hasMore: byName.hasMore });
-    const second = await search(build().service, { sort: 'impact:desc', page: 2, limit: 2 });
+    expect(uidsOf(first)).toEqual(['uid-cy', 'uid-ada']);
+    expect({ total: first.total, hasMore: first.hasMore }).toEqual({ total: byName.total, hasMore: byName.hasMore });
+    const second = await search(build().service, { sort: 'priority:asc', page: 2, limit: 2 });
     expect(uidsOf(second)).toEqual(['uid-bob']);
     expect(second.hasMore).toBe(false);
   });
 
   it('returns the same set as the name sort', async () => {
-    const impact = await search(build().service, { sort: 'impact:desc', limit: 100 });
+    const byPriority = await search(build().service, { sort: 'priority:asc', limit: 100 });
     const byName = await search(build().service, { limit: 100 });
-    expect([...uidsOf(impact)].sort()).toEqual([...uidsOf(byName)].sort());
+    expect([...uidsOf(byPriority)].sort()).toEqual([...uidsOf(byName)].sort());
   });
 
   it('orders only the members the shared where matches', async () => {
     const { service, findMany, $queryRaw } = build();
-    await search(service, { sort: 'impact:desc', roles: ['Founder'] });
+    await search(service, { sort: 'priority:asc', roles: ['Founder'] });
     const matchingCall = findMany.mock.calls.find(([args]) => args.select?.uid && !args.where?.uid);
     expect(JSON.stringify(matchingCall?.[0].where)).toContain('Founder');
     const [strings, ...values] = $queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
@@ -88,20 +88,21 @@ describe('MembersService.searchMembers sort=impact:desc', () => {
     expect($queryRaw).not.toHaveBeenCalled();
   });
 
-  it('ranks by relevance when a search term is set, ignoring impact', async () => {
-    const { service, $queryRaw } = build();
-    const result = await search(service, { sort: 'impact:desc', search: 'Bob' });
+  it('ranks by relevance, then name, when a search term is set', async () => {
+    const { service, findMany, $queryRaw } = build();
+    const result = await search(service, { sort: 'priority:asc', search: 'Bob' });
     expect($queryRaw).not.toHaveBeenCalled();
+    expect(findMany.mock.calls[0][0].orderBy).toEqual({ name: 'asc' });
     expect(uidsOf(result)[0]).toBe('uid-bob');
   });
 });
 
 describe('MemberFilterQueryParams sort', () => {
-  it.each(['name:asc', 'name:desc', 'impact:desc'])('accepts %s', (sort) => {
+  it.each(['name:asc', 'name:desc', 'priority:asc'])('accepts %s', (sort) => {
     expect(MemberFilterQueryParams.parse({ sort }).sort).toBe(sort);
   });
 
-  it('rejects other values', () => {
-    expect(() => MemberFilterQueryParams.parse({ sort: 'impact:asc' })).toThrow();
+  it.each(['impact:desc', 'priority:desc'])('rejects %s', (sort) => {
+    expect(() => MemberFilterQueryParams.parse({ sort })).toThrow();
   });
 });

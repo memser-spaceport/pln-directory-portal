@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`GET /v1/members-search`, the filtered and paginated member list behind the directory's Members page, and `GET /v1/members-search/stats`, the counts strip above it. The list shows only members the directory shows (`directoryListedMemberWhere()`); every filter narrows that list. This spec covers the "Joined this month" quick filter, the stats and the impact order so far; the list's other filters are not described here yet.
+`GET /v1/members-search`, the filtered and paginated member list behind the directory's Members page, and `GET /v1/members-search/stats`, the counts strip above it. The list shows only members the directory shows (`directoryListedMemberWhere()`); every filter narrows that list. This spec covers the "New this month" quick filter (`isRecent`), the stats and the order so far; the list's other filters are not described here yet.
 
 ## Requirements
 
@@ -71,47 +71,44 @@ The system SHALL serve `GET /v1/members-search/stats` with the same query params
 - **WHEN** the stats are requested with filters no listed member matches
 - **THEN** the response is `{ members: 0, teams: 0, officeHoursHeld: 0, projects: 0 }`
 
-### Requirement: `sort=impact:desc` orders the list by impact
+### Requirement: `sort=priority:asc` orders the list by main team priority
 
-`GET /v1/members-search` SHALL accept `sort` values `name:asc`, `name:desc` and `impact:desc`; any other value SHALL be rejected. Without `sort` the list SHALL stay in name order (A–Z). With `sort=impact:desc` and no search term, the list SHALL contain the same members, with the same `total` and `hasMore`, as the name order for the same params; only the order SHALL change, and it SHALL be:
+The contract (`MemberFilterQueryParams.sort`) SHALL accept `sort` values `name:asc`, `name:desc` and `priority:asc` only. Without `sort` the list SHALL stay in name order (A–Z), so callers that send no `sort` do not change; the Members page sends `priority:asc` for its Default order. With `sort=priority:asc` and no search term, the list SHALL contain the same members, with the same `total` and `hasMore`, as the name order for the same params; only the order SHALL change, and it SHALL be:
 
-1. Members whose main team (`TeamMemberRole.mainTeam`, team access level not `L0`, or none) has the `PL Portfolio` community affiliation first.
-2. Score, highest first, the sum of:
-   - office hours held: 2 points per booking (`scheduleMeetingCount`, the number the stats strip sums), counting at most 10;
-   - projects: 3 points per distinct project the member contributes to that is not deleted (as the stats `projects`), counting at most 5;
-   - events in the last year: 1 point per distinct approved, not deleted event they are a guest of whose start is within the last 365 days up to now, counting at most 10. A guest row with only a location counts once for that location when one of its events started in that window, and not at all when the member also has an event row at that location;
-   - team lead: 4 points when the member leads any team whose access level is not `L0` (or none);
-   - office hours open: 2 points when `officeHours` is not empty after trimming.
-3. Last activity, latest first: the latest of the newest `SCHEDULE_MEETING` interaction booked with the member, the start of the latest event they attended that started by now, and the member's `updatedAt`.
-4. Name A–Z, then `uid`, so pages never overlap.
+1. The `priority` of the member's main team, ascending (lower is more important; the directory stores "NA" as 99). The main team is the team of a current role (`TeamMemberRole.mainTeam` true, `endDate` null or not before now); past roles SHALL NOT count. Members without a current main team, or whose main team has no `priority`, come last. Should a member have two current main teams, the lower priority counts.
+2. Name A–Z, then `uid`, so pages never overlap.
 
-With a non-empty search term the list SHALL stay in relevance order whatever `sort` says.
+The order SHALL be computed for the whole matching set in one parameterized query and paged there (`memberPriorityOrder`), not per member.
 
-#### Scenario: Portfolio founders lead
+With a non-empty search term the list SHALL stay in relevance order (then name A–Z), as before this sort existed, whatever `sort` says.
 
-- **GIVEN** a listed member with score 4 whose main team is in the PL Portfolio, and a listed member with score 30 whose main team is not
-- **WHEN** `GET /v1/members-search?sort=impact:desc` is called
-- **THEN** the portfolio member is listed first
+Impact order (`sort=impact:desc`, LAB-3573, archived change `2026-12-10-lab-3573-members-impact-order`) was withdrawn on 2026-12-10 before release (`2026-12-10-lab-3573-members-priority-default`); the contract no longer accepts it.
 
-#### Scenario: Caps
+#### Scenario: Team priority first
 
-- **GIVEN** a listed member with 25 office hours held and 8 projects, and nothing else
-- **WHEN** the impact order is computed
-- **THEN** their score is 20 + 15 = 35
+- **GIVEN** listed members "Zed" whose main team has priority 1, "Ada" whose main team has priority 3, and "Bob" with no main team
+- **WHEN** `GET /v1/members-search?sort=priority:asc` is called
+- **THEN** the order is Zed, Ada, Bob
+
+#### Scenario: Past roles do not count
+
+- **GIVEN** a listed member whose only main team role, on a priority 1 team, ended last month
+- **WHEN** `GET /v1/members-search?sort=priority:asc` is called
+- **THEN** the member is listed with the members who have no main team
+
+#### Scenario: Ties
+
+- **GIVEN** listed members "Bea" and "Al" whose main teams both have priority 2
+- **WHEN** `GET /v1/members-search?sort=priority:asc` is called
+- **THEN** "Al" is listed before "Bea"; with equal names, the `uid` decides
 
 #### Scenario: Same set as the name order
 
 - **GIVEN** any filters
-- **WHEN** `GET /v1/members-search` is called with `sort=impact:desc` and with `sort=name:asc`
+- **WHEN** `GET /v1/members-search` is called with `sort=priority:asc` and with `sort=name:asc`
 - **THEN** both list the same members across pages, with the same `total`
 
-#### Scenario: Ties
+#### Scenario: Search keeps relevance
 
-- **GIVEN** two listed members outside the portfolio with the same score, one who was booked yesterday and one whose last activity was a month ago
-- **WHEN** `GET /v1/members-search?sort=impact:desc` is called
-- **THEN** the member booked yesterday is listed first; with equal last activity, the name decides
-
-#### Scenario: Search ignores impact
-
-- **WHEN** `GET /v1/members-search?search=Ada&sort=impact:desc` is called
-- **THEN** the results are in the same relevance order as without `sort`
+- **WHEN** `GET /v1/members-search?search=Ada&sort=priority:asc` is called
+- **THEN** the results are in the same relevance order as with `sort=name:asc`

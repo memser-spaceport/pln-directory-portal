@@ -31,9 +31,8 @@ import { recentMemberWhere } from './member-recent-where';
 import { MemberSearchFilters } from './member-search-filters';
 import { memberSearchWhere } from './member-search-where';
 import { memberSearchStats } from './member-search-stats';
-import { MEMBER_SEARCH_MAX_RESULTS } from './member-search.constants';
-import { MEMBER_IMPACT_SORT } from './member-impact.constants';
-import { memberImpactPage } from './member-impact-page';
+import { MEMBER_PRIORITY_SORT, MEMBER_SEARCH_MAX_RESULTS } from './member-search.constants';
+import { memberPriorityPage } from './member-priority-page';
 import { NewsTagVocabularyService } from '../team-news/news-tag-vocabulary.service';
 import { resolveNewsTags } from '../team-news/utils/news-tags';
 import { defaultCategoryTagsForTagSave, resolveNewsCategoryTags } from '../team-news/utils/news-category-tags';
@@ -2368,8 +2367,8 @@ export class MembersService {
 
       // Standard query path (no search term)
       const [members, total] =
-        filters.sort === MEMBER_IMPACT_SORT
-          ? await memberImpactPage({
+        filters.sort === MEMBER_PRIORITY_SORT
+          ? await memberPriorityPage({
               prisma: this.prisma,
               where,
               skip,
