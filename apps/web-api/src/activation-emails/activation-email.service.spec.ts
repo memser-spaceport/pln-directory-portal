@@ -272,7 +272,7 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       );
     });
 
-    it('BCCs LABOS_EMAIL on an F1 or M1 send, and not when it is unset, it is the recipient, or the email is J3', async () => {
+    it('BCCs LABOS_EMAIL on an F1 or M1 send, and not when it is unset, it is the recipient, or the email is J3 or F4', async () => {
       const { service, aws, addMember } = setup();
       addMember('m1');
       addMember('m2');
@@ -295,6 +295,11 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       aws.sendHtmlEmail.mockClear();
       process.env.LABOS_EMAIL = 'labos-copy@example.com';
       await service.send(input({ memberUid: 'm3', kind: 'new-roles' }), NOW);
+      expect(aws.sendHtmlEmail).toHaveBeenCalledWith(expect.objectContaining({ bcc: [] }));
+
+      aws.sendHtmlEmail.mockClear();
+      addMember('m6');
+      await service.send(input({ memberUid: 'm6', kind: 'office-hours', notSeenSince: null }), NOW);
       expect(aws.sendHtmlEmail).toHaveBeenCalledWith(expect.objectContaining({ bcc: [] }));
 
       aws.sendHtmlEmail.mockClear();
@@ -465,6 +470,7 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
     const f1 = (teamUid = 't1') => input({ kind: 'team-viewers', teamUid, notSeenSince: null });
     const j3 = () => input({ kind: 'new-roles' });
     const m1 = () => input({ kind: 'member-viewers', notSeenSince: null, profilePrompt: true });
+    const f4 = () => input({ kind: 'office-hours', notSeenSince: null, profilePrompt: false });
     const sent = (uid: string, kind: string, sentAt: Date, teamUid: string | null = null): FakeSend => ({
       uid,
       memberUid: 'm1',
@@ -573,6 +579,7 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
     it.each([
       ['M1', m1, 'member-viewers'],
       ['J3', j3, 'new-roles'],
+      ['F4', f4, 'office-hours'],
     ] as const)(
       'caps %s 8 days after the last one of its kind, sends it 30 UTC dates later',
       async (_l, make, kind) => {
@@ -608,9 +615,7 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       await expect(service.send(j3(), NOW)).resolves.toEqual({ status: 'sent' });
       expect(aws.sendHtmlEmail).toHaveBeenLastCalledWith(expect.objectContaining({ bcc: [] }));
       await expect(service.send({ ...m1(), memberUid: 'm2' }, NOW)).resolves.toEqual({ status: 'sent' });
-      expect(aws.sendHtmlEmail).toHaveBeenLastCalledWith(
-        expect.objectContaining({ bcc: ['labos-copy@example.com'] })
-      );
+      expect(aws.sendHtmlEmail).toHaveBeenLastCalledWith(expect.objectContaining({ bcc: ['labos-copy@example.com'] }));
       expect(sends[3]).toEqual(expect.objectContaining({ memberUid: 'm2', kind: 'member-viewers', teamUid: null }));
     });
 

@@ -11,6 +11,8 @@ export const ACTIVATION_EMAIL_KINDS = [
   'new-roles',
   /** M1 "Who viewed your profile", to members (LAB-3547). The gap and `M1_REPEAT_DAYS`. Copied to `LABOS_EMAIL`, same as F1. */
   'member-viewers',
+  /** F4 "Set up Office Hours", to team leads with no Office Hours (LAB-3596). The gap and `F4_REPEAT_DAYS`. */
+  'office-hours',
 ] as const;
 export type ActivationEmailKind = typeof ACTIVATION_EMAIL_KINDS[number];
 
@@ -33,6 +35,9 @@ export const M1_REPEAT_DAYS = 30;
 
 /** A member gets J3 again only after this many UTC dates (LAB-3566), as for the gap. */
 export const J3_REPEAT_DAYS = 30;
+
+/** A member gets F4 again only after this many UTC dates (LAB-3596), as for the gap. */
+export const F4_REPEAT_DAYS = 30;
 
 /** A profile-prompt email waits this many days after a member's (or the team's) last profile update. */
 export const PROFILE_UPDATE_PAUSE_DAYS = 90;

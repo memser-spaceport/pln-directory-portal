@@ -14,6 +14,7 @@ import { hasActivationEmailTokenSecret, issueActivationEmailStopToken } from './
 import {
   ACTIVATION_EMAIL_GAP_DAYS,
   F1_REPEAT_DAYS,
+  F4_REPEAT_DAYS,
   J3_REPEAT_DAYS,
   M1_REPEAT_DAYS,
   ACTIVATION_EMAIL_UTM,
@@ -24,7 +25,7 @@ import {
   type ActivationEmailKind,
 } from './activation-emails.constants';
 
-/** A copy of an F1 or M1 send, when `LABOS_EMAIL` is set and it is not the recipient. J3 is not copied. */
+/** A copy of an F1 or M1 send, when `LABOS_EMAIL` is set and it is not the recipient. J3 and F4 are not copied. */
 function labosBcc(to: string, kind: ActivationEmailKind): string[] {
   if (kind !== 'team-viewers' && kind !== 'member-viewers') return [];
   const email = process.env.LABOS_EMAIL?.trim();
@@ -214,7 +215,7 @@ export class ActivationEmailService {
   /**
    * Capped by either rule (LAB-3566):
    * - the gap: any activation email to this member, of any kind, on today's UTC date or the 6 before it;
-   * - the email's own repeat window: M1 and J3 to this member in the last 30 UTC dates; F1 about the same team to
+   * - the email's own repeat window: M1, J3 and F4 to this member in the last 30 UTC dates; F1 about the same team to
    *   this member in the last 14 days (a send about another team does not block F1).
    */
   private async capped(
@@ -327,6 +328,8 @@ function repeatWhere(input: ActivationEmailInput, now: Date): Prisma.ActivationE
       return { kind: 'new-roles', sentAt: { gte: utcDateWindowStart(now, J3_REPEAT_DAYS) } };
     case 'member-viewers':
       return { kind: 'member-viewers', sentAt: { gte: utcDateWindowStart(now, M1_REPEAT_DAYS) } };
+    case 'office-hours':
+      return { kind: 'office-hours', sentAt: { gte: utcDateWindowStart(now, F4_REPEAT_DAYS) } };
   }
 }
 
