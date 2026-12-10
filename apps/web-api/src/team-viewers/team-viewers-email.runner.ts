@@ -28,7 +28,7 @@ export type F1RunOptions = {
 
 type RunTeam = TeamViewersEmailRunResponse['teams'][number];
 type Recipient = RunTeam['recipients'][number];
-type Lead = { teamUid: string; memberUid: string; name: string };
+export type Lead = { teamUid: string; memberUid: string; name: string };
 
 /**
  * F1 "Who viewed your team" (LAB-3504, design D6): the team leads of every team with `F1_MIN_VIEWERS` or more viewers in
@@ -279,9 +279,10 @@ export class TeamViewersEmailRunner {
   /**
    * The current leads of these teams (LAB-3534 R1): a lead role with no end date or one in the future, a member who is
    * not deleted, not `Rejected` (access level) and not REJECTED (approval). The caller passes only live teams. With
-   * `notSeenSince`, only leads not seen since then (no activity row or an older `lastSeenAt`).
+   * `notSeenSince`, only leads not seen since then (no activity row or an older `lastSeenAt`). F3 picks its leads here
+   * too (LAB-3599).
    */
-  private async leads(teamUids: string[], now: Date, notSeenSince: Date | null): Promise<Lead[]> {
+  async leads(teamUids: string[], now: Date, notSeenSince: Date | null): Promise<Lead[]> {
     if (!teamUids.length) return [];
     const member: Prisma.MemberWhereInput = {
       deletedAt: null,

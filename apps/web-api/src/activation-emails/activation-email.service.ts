@@ -14,6 +14,7 @@ import { hasActivationEmailTokenSecret, issueActivationEmailStopToken } from './
 import {
   ACTIVATION_EMAIL_GAP_DAYS,
   F1_REPEAT_DAYS,
+  F3_REPEAT_DAYS,
   F4_REPEAT_DAYS,
   J3_REPEAT_DAYS,
   M1_REPEAT_DAYS,
@@ -216,7 +217,7 @@ export class ActivationEmailService {
    * Capped by either rule (LAB-3566):
    * - the gap: any activation email to this member, of any kind, on today's UTC date or the 6 before it;
    * - the email's own repeat window: M1, J3 and F4 to this member in the last 30 UTC dates; F1 about the same team to
-   *   this member in the last 14 days (a send about another team does not block F1).
+   *   this member in the last 14 days, F3 the same in the last 30 UTC dates (another team does not block them).
    */
   private async capped(
     db: Pick<PrismaService, 'activationEmailSend'>,
@@ -314,7 +315,7 @@ export function activationPreferencesUrl(): string {
   return `${webUiBase()}/settings/email?${ACTIVATION_EMAIL_UTM}`;
 }
 
-/** The send of the same email inside its own repeat window (LAB-3566); null for F1 with no team. */
+/** The send of the same email inside its own repeat window (LAB-3566); null for F1 or F3 with no team. */
 function repeatWhere(input: ActivationEmailInput, now: Date): Prisma.ActivationEmailSendWhereInput | null {
   switch (input.kind) {
     case 'team-viewers':
@@ -330,6 +331,13 @@ function repeatWhere(input: ActivationEmailInput, now: Date): Prisma.ActivationE
       return { kind: 'member-viewers', sentAt: { gte: utcDateWindowStart(now, M1_REPEAT_DAYS) } };
     case 'office-hours':
       return { kind: 'office-hours', sentAt: { gte: utcDateWindowStart(now, F4_REPEAT_DAYS) } };
+    case 'team-events':
+      if (!input.teamUid) return null;
+      return {
+        kind: 'team-events',
+        teamUid: input.teamUid,
+        sentAt: { gte: utcDateWindowStart(now, F3_REPEAT_DAYS) },
+      };
   }
 }
 

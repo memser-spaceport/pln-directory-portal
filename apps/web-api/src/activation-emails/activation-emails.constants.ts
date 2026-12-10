@@ -13,6 +13,8 @@ export const ACTIVATION_EMAIL_KINDS = [
   'member-viewers',
   /** F4 "Set up Office Hours", to team leads with no Office Hours (LAB-3596). The gap and `F4_REPEAT_DAYS`. */
   'office-hours',
+  /** F3 "Add events you're going to", to team leads (LAB-3599). The gap and `F3_REPEAT_DAYS`. */
+  'team-events',
 ] as const;
 export type ActivationEmailKind = typeof ACTIVATION_EMAIL_KINDS[number];
 
@@ -38,6 +40,9 @@ export const J3_REPEAT_DAYS = 30;
 
 /** A member gets F4 again only after this many UTC dates (LAB-3596), as for the gap. */
 export const F4_REPEAT_DAYS = 30;
+
+/** A member gets F3 about the same team again only after this many UTC dates (LAB-3599). Other teams are not blocked. */
+export const F3_REPEAT_DAYS = 30;
 
 /** A profile-prompt email waits this many days after a member's (or the team's) last profile update. */
 export const PROFILE_UPDATE_PAUSE_DAYS = 90;
