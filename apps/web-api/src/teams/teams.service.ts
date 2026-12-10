@@ -39,6 +39,9 @@ import { OpenSearchService } from '../opensearch/opensearch.service';
 import { TeamEnrichmentService } from '../team-enrichment/team-enrichment.service';
 import { ENRICHABLE_TEAM_FIELDS } from '../team-enrichment/team-enrichment.types';
 import { MEMBER_PERMISSIONS, TEAM_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
+import { TEAM_IMPACT_SORT } from './team-impact.constants';
+import { TEAM_SEARCH_SELECT } from './team-search-select';
+import { teamImpactPage } from './team-impact-page';
 
 /**
  * Interface for team search match result (used by entity association)
@@ -1788,7 +1791,7 @@ export class TeamsService {
       minTypicalCheckSize?: number | string;
       maxTypicalCheckSize?: number | string;
       investmentFocus?: string[];
-      sort?: 'name:asc' | 'name:desc';
+      sort?: 'name:asc' | 'name:desc' | 'impact:desc';
       page?: number | string;
       limit?: number | string;
       tiers?: string | number[];
@@ -2044,49 +2047,20 @@ export class TeamsService {
     }
 
     try {
-      const [teams, total, followingTotal] = await Promise.all([
-        this.prisma.team.findMany({
-          where,
-          orderBy,
-          skip,
-          take: limit,
-          select: {
-            uid: true,
-            name: true,
-            isFund: true,
-            shortDescription: true,
-            tier: true,
-            priority: true,
-            accessLevel: true,
-            website: true,
-            logo: {
-              select: {
-                uid: true,
-                url: true,
-              },
-            },
-            investorProfile: {
-              select: {
-                uid: true,
-                investmentFocus: true,
-                typicalCheckSize: true,
-                investInStartupStages: true,
-                type: true,
-              },
-            },
-            industryTags: {
-              select: {
-                title: true,
-              },
-            },
-            fundingStage: {
-              select: {
-                title: true,
-              },
-            },
-          },
-        }),
-        this.prisma.team.count({ where }),
+      const [[teams, total], followingTotal] = await Promise.all([
+        filters.sort === TEAM_IMPACT_SORT
+          ? teamImpactPage({
+              prisma: this.prisma,
+              where,
+              skip,
+              take: limit,
+              loadTeams: (uids) =>
+                this.prisma.team.findMany({ where: { uid: { in: uids } }, select: TEAM_SEARCH_SELECT }),
+            })
+          : Promise.all([
+              this.prisma.team.findMany({ where, orderBy, skip, take: limit, select: TEAM_SEARCH_SELECT }),
+              this.prisma.team.count({ where }),
+            ]),
         followingWhere ? this.prisma.team.count({ where: followingWhere }) : Promise.resolve(0),
       ]);
 

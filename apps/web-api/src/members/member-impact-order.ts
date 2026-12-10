@@ -1,11 +1,10 @@
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../shared/prisma.service';
-import { visiblePLEventSql } from '../pl-events/pl-event-visibility';
+import { DAY_IN_MS } from '../constants/time';
+import { attendedEventsSql } from '../pl-events/attended-events-sql';
 import { PL_PORTFOLIO_COMMUNITY_AFFILIATION } from '../teams/team-affiliation.constants';
 import { PUBLICLY_HIDDEN_TEAM_ACCESS_LEVEL } from '../teams/team-public-visibility';
 import { MEMBER_IMPACT_EVENT_WINDOW_DAYS, MEMBER_IMPACT_WEIGHTS } from './member-impact.constants';
-
-const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
 interface Input {
   prisma: Pick<PrismaService, '$queryRaw'>;
@@ -79,11 +78,11 @@ function eventAttendanceSql(input: FactsInput) {
   const windowStartSql = Prisma.sql`${windowStart.toISOString()}::timestamp`;
   return Prisma.sql`
     SELECT
-      a.member_uid,
+      a.owner_uid AS member_uid,
       COUNT(DISTINCT a.unit) FILTER (WHERE a.start_date BETWEEN ${windowStartSql} AND ${nowSql}) AS recent_events,
       MAX(a.start_date) FILTER (WHERE a.start_date <= ${nowSql}) AS last_event_at
-    FROM (${attendedEventsSql(uids)}) a
-    GROUP BY a.member_uid
+    FROM (${attendedEventsSql({ guestColumn: 'memberUid', uids })}) a
+    GROUP BY a.owner_uid
   `;
 }
 
@@ -94,28 +93,6 @@ function projectCountsSql(uids: string[]) {
     JOIN "Project" p ON p.uid = pc."projectUid"
     WHERE pc."memberUid" = ANY(${uids}::text[]) AND p."isDeleted" = false
     GROUP BY pc."memberUid"
-  `;
-}
-
-// A guest row names one event, or only a location (the whole gathering). A location-only row counts once per
-// location, dated by that location's events, unless the member also has an event row there (as in `fetchAttendees`).
-function attendedEventsSql(uids: string[]) {
-  return Prisma.sql`
-    SELECT g."memberUid" AS member_uid, g."eventUid" AS unit, e."startDate" AS start_date
-    FROM "PLEventGuest" g
-    JOIN "PLEvent" e ON e.uid = g."eventUid"
-    WHERE g."memberUid" = ANY(${uids}::text[]) AND ${Prisma.raw(visiblePLEventSql('e'))}
-    UNION ALL
-    SELECT g."memberUid", 'location:' || g."locationUid", e."startDate"
-    FROM "PLEventGuest" g
-    JOIN "PLEvent" e ON e."locationUid" = g."locationUid"
-    WHERE g."memberUid" = ANY(${uids}::text[])
-      AND g."eventUid" IS NULL
-      AND ${Prisma.raw(visiblePLEventSql('e'))}
-      AND NOT EXISTS (
-        SELECT 1 FROM "PLEventGuest" g2
-        WHERE g2."memberUid" = g."memberUid" AND g2."locationUid" = g."locationUid" AND g2."eventUid" IS NOT NULL
-      )
   `;
 }
 
