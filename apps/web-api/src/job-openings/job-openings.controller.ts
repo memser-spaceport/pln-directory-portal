@@ -137,7 +137,10 @@ export class JobOpeningsController {
   @NoCache()
   async listSubmissions(@Req() request: Request & { userEmail?: string }) {
     const query = this.parse(JobSubmissionListQuerySchema, request.query);
-    return this.jobOpeningSubmissionsService.list(request.userEmail, query.page, query.limit);
+    return this.jobOpeningSubmissionsService.list(request.userEmail, query.page, query.limit, {
+      status: query.status,
+      teamUid: query.teamUid,
+    });
   }
 
   @Api(server.route.createSubmission)

@@ -16,6 +16,7 @@ import {
   CreateJobSubmission,
   JobSubmissionFields,
   JobSubmissionListItem,
+  JobSubmissionListQuery,
   JobSubmissionViewStatus,
   PatchJobSubmission,
   ROLE_APPLY_URL_MAX,
@@ -72,7 +73,7 @@ const managedJobSelect = {
 
 type ManagedJob = Prisma.JobOpeningGetPayload<{ select: typeof managedJobSelect }>;
 
-type Membership = { teamUid: string; teamName: string; teamLead: boolean };
+type Membership = { teamUid: string; teamName: string; teamLead: boolean; mainTeam: boolean };
 
 type Actor = {
   uid: string;
@@ -83,6 +84,11 @@ type Actor = {
 };
 
 type Listed = { updatedAt: Date; item: JobSubmissionListItem };
+
+type ListFilter = Pick<JobSubmissionListQuery, 'status' | 'teamUid'>;
+
+/** LAB-3603 R4: the submission table stores "" for a field the person did not give. The API sends null. */
+const givenOrNull = (value: string | null | undefined): string | null => (value ? value : null);
 
 const plainText = (html: string): string =>
   html
@@ -105,14 +111,24 @@ export class JobOpeningSubmissionsService {
 
   async listTeams(email: string | undefined) {
     const actor = await this.requireActor(email);
+    const primary = actor.memberships.find((row) => row.mainTeam);
     return {
       teams: actor.memberships.map((row) => ({ uid: row.teamUid, name: row.teamName })),
+      // LAB-3603 R2: only a team the caller can submit for. The same check as create.
+      primaryTeamUid: primary && this.canSubmit(actor, primary.teamUid) ? primary.teamUid : null,
     };
   }
 
-  async list(email: string | undefined, page: number, limit: number) {
+  async list(email: string | undefined, page: number, limit: number, filter: ListFilter = {}) {
     const actor = await this.requireActor(email);
-    const rows = [...(await this.submissionRows(actor)), ...(await this.managedJobRows(actor))];
+    // Managed job rows are never IN_REVIEW, so an IN_REVIEW filter reads only submissions.
+    const managed = filter.status === 'IN_REVIEW' ? [] : await this.managedJobRows(actor, filter.teamUid);
+    // LAB-3603 R7, R8, R12: filter before the page and the total. Row access does not change.
+    const rows = [...(await this.submissionRows(actor, filter)), ...managed].filter(
+      (row) =>
+        (!filter.status || row.item.status === filter.status) &&
+        (!filter.teamUid || row.item.teamUid === filter.teamUid)
+    );
     rows.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime() || a.item.uid.localeCompare(b.item.uid));
     const start = (page - 1) * limit;
     return { page, limit, total: rows.length, items: rows.slice(start, start + limit).map((row) => row.item) };
@@ -136,9 +152,9 @@ export class JobOpeningSubmissionsService {
         authorMemberUid: actor.uid,
         roleTitle: body.roleTitle,
         roleCategory: body.roleCategory,
-        seniority: body.seniority,
-        workMode: body.workMode,
-        location: body.location,
+        seniority: body.seniority ?? '',
+        workMode: body.workMode ?? '',
+        location: body.location ?? [],
         descriptionHtml,
         sourceLink,
         status: JobOpeningSubmissionStatus.OPEN,
@@ -233,8 +249,8 @@ export class JobOpeningSubmissionsService {
               signalType: 'manual',
               roleTitle: existing.roleTitle,
               roleCategory: existing.roleCategory,
-              seniority: existing.seniority,
-              workMode: existing.workMode,
+              seniority: givenOrNull(existing.seniority),
+              workMode: givenOrNull(existing.workMode),
               location: existing.location,
               descriptionHtml: existing.descriptionHtml,
               detectionDate: now,
@@ -312,23 +328,31 @@ export class JobOpeningSubmissionsService {
     const fields = {
       roleTitle: body.roleTitle,
       roleCategory: body.roleCategory,
-      seniority: body.seniority,
-      workMode: body.workMode,
-      location: body.location,
+      location: body.location ?? [],
       descriptionHtml,
       sourceLink,
     };
+    const seniority = body.seniority ?? null;
+    const workMode = body.workMode ?? null;
     const updated = await this.prisma.$transaction(async (tx) => {
       if (existing.jobOpeningUid) {
-        await tx.jobOpening.update({ where: { uid: existing.jobOpeningUid }, data: fields });
+        await tx.jobOpening.update({
+          where: { uid: existing.jobOpeningUid },
+          data: { ...fields, seniority, workMode },
+        });
       }
       return tx.jobOpeningSubmission.update({
         where: { uid },
-        data: fields,
+        data: { ...fields, seniority: seniority ?? '', workMode: workMode ?? '' },
         include: submissionInclude,
       });
     });
     return this.toSubmissionItem(updated, actor);
+  }
+
+  private canSubmit(actor: Actor, teamUid: string): boolean {
+    if (actor.isAdmin) return true;
+    return actor.approved && !actor.isJobAspirant && actor.memberships.some((row) => row.teamUid === teamUid);
   }
 
   private assertCanSubmit(actor: Actor, teamUid: string) {
@@ -374,12 +398,26 @@ export class JobOpeningSubmissionsService {
     return clean as string;
   }
 
-  private async submissionRows(actor: Actor): Promise<Listed[]> {
+  private async submissionRows(actor: Actor, { status, teamUid }: ListFilter = {}): Promise<Listed[]> {
     if (!actor.isAdmin && !actor.approved) return [];
-    const teamUids = actor.memberships.map((row) => row.teamUid);
+    const memberTeamUids = actor.memberships.map((row) => row.teamUid);
+    // A team filter only narrows the caller's own teams. It never adds a team.
+    const teamUids = teamUid ? memberTeamUids.filter((uid) => uid === teamUid) : memberTeamUids;
     if (!actor.isAdmin && teamUids.length === 0) return [];
+    const where: Prisma.JobOpeningSubmissionWhereInput = actor.isAdmin
+      ? teamUid
+        ? { teamUid }
+        : {}
+      : { teamUid: { in: teamUids } };
+    // Filter IN_REVIEW in the query, so a board-wide list does not read old rows. The rows match submissionStatus.
+    if (status === 'IN_REVIEW') {
+      where.OR = [
+        { status: JobOpeningSubmissionStatus.OPEN },
+        { status: JobOpeningSubmissionStatus.APPROVED, jobOpeningUid: null },
+      ];
+    }
     const submissions = await this.prisma.jobOpeningSubmission.findMany({
-      where: actor.isAdmin ? {} : { teamUid: { in: teamUids } },
+      where,
       include: submissionInclude,
       orderBy: { updatedAt: 'desc' },
     });
@@ -388,12 +426,14 @@ export class JobOpeningSubmissionsService {
       .filter((row) => row.item.status !== 'CLOSED' || canManageTeam(actor, row.item.teamUid));
   }
 
-  private async managedJobRows(actor: Actor): Promise<Listed[]> {
-    const leadTeamUids = actor.memberships.filter((row) => row.teamLead).map((row) => row.teamUid);
+  private async managedJobRows(actor: Actor, teamUid?: string): Promise<Listed[]> {
+    const leadTeamUids = actor.memberships
+      .filter((row) => row.teamLead && (!teamUid || row.teamUid === teamUid))
+      .map((row) => row.teamUid);
     if (!actor.isAdmin && leadTeamUids.length === 0) return [];
     const jobs = await this.prisma.jobOpening.findMany({
       where: {
-        teamUid: actor.isAdmin ? { not: null } : { in: leadTeamUids },
+        teamUid: actor.isAdmin ? (teamUid ? teamUid : { not: null }) : { in: leadTeamUids },
         AND: [
           {
             OR: [
@@ -440,8 +480,8 @@ export class JobOpeningSubmissionsService {
       title: job?.roleTitle ?? row.roleTitle,
       status,
       roleCategory: job?.roleCategory ?? row.roleCategory,
-      seniority: job?.seniority ?? row.seniority,
-      workMode: job?.workMode ?? row.workMode,
+      seniority: job ? job.seniority : givenOrNull(row.seniority),
+      workMode: job ? job.workMode : givenOrNull(row.workMode),
       location: job?.location ?? row.location,
       descriptionHtml: job?.descriptionHtml ?? row.descriptionHtml,
       applyUrl: job?.sourceLink ?? row.sourceLink ?? null,
@@ -512,7 +552,7 @@ export class JobOpeningSubmissionsService {
         },
         teamMemberRoles: {
           where: currentMembershipWhere(now),
-          select: { teamUid: true, teamLead: true, team: { select: { name: true } } },
+          select: { teamUid: true, teamLead: true, mainTeam: true, team: { select: { name: true } } },
         },
       },
     });
@@ -531,6 +571,7 @@ export class JobOpeningSubmissionsService {
         teamUid: row.teamUid,
         teamName: row.team.name,
         teamLead: row.teamLead,
+        mainTeam: row.mainTeam,
       })),
     };
   }

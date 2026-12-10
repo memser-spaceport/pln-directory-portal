@@ -46,12 +46,16 @@ const wholeQuery = (fallback: number, max: number) =>
     .optional()
     .default(fallback);
 
+/** LAB-3603 R4: an empty string, null or no value means "not given". */
+const emptyToNull = (value: unknown) => (value === '' || value === undefined ? null : value);
+
+/** LAB-3603 R3: only team, title, category and description are required. */
 export const JobSubmissionFieldsSchema = z.object({
   roleTitle: z.string().trim().min(1).max(ROLE_TITLE_MAX),
   roleCategory: z.string().trim().min(1).max(100),
-  seniority: z.enum(ROLE_SENIORITY_VALUES),
-  workMode: WorkModeSchema,
-  location: z.array(z.string().trim().min(1).max(200)).min(1).max(20),
+  seniority: z.preprocess(emptyToNull, z.enum(ROLE_SENIORITY_VALUES).nullable()).optional(),
+  workMode: z.preprocess(emptyToNull, WorkModeSchema.nullable()).optional(),
+  location: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
   descriptionHtml: z.string().trim().min(1),
   applyUrl: ApplyUrlSchema.optional().nullable(),
 });
@@ -76,14 +80,29 @@ export const SetJobInactiveSchema = z.object({
 });
 export type SetJobInactive = z.infer<typeof SetJobInactiveSchema>;
 
-export const JobSubmissionListQuerySchema = z.object({
-  page: wholeQuery(1, 10_000),
-  limit: wholeQuery(20, 100),
-});
-
 export const JOB_SUBMISSION_VIEW_STATUSES = ['IN_REVIEW', 'LIVE', 'REJECTED', 'INACTIVE', 'CLOSED'] as const;
 export const JobSubmissionViewStatusSchema = z.enum(JOB_SUBMISSION_VIEW_STATUSES);
 export type JobSubmissionViewStatus = z.infer<typeof JobSubmissionViewStatusSchema>;
+
+const optionalQueryText = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.string().trim().min(1).max(200).optional()
+);
+
+/** LAB-3603 R7, R8, R12: the list filters. This slice filters only on `IN_REVIEW`. */
+export const JOB_SUBMISSION_LIST_STATUS_FILTERS = ['IN_REVIEW'] as const;
+
+/** `status` and `teamUid` filter the rows before the page and the total. */
+export const JobSubmissionListQuerySchema = z.object({
+  page: wholeQuery(1, 10_000),
+  limit: wholeQuery(20, 100),
+  status: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.enum(JOB_SUBMISSION_LIST_STATUS_FILTERS).optional()
+  ),
+  teamUid: optionalQueryText,
+});
+export type JobSubmissionListQuery = z.infer<typeof JobSubmissionListQuerySchema>;
 
 export const JobSubmissionTeamSchema = z.object({
   uid: z.string(),
@@ -92,6 +111,8 @@ export const JobSubmissionTeamSchema = z.object({
 
 export const JobSubmissionTeamsResponseSchema = z.object({
   teams: z.array(JobSubmissionTeamSchema),
+  /** LAB-3603 R2: the caller's primary team when the caller can submit for it. Null otherwise. */
+  primaryTeamUid: z.string().nullable(),
 });
 
 export const JobSubmissionListItemSchema = z.object({

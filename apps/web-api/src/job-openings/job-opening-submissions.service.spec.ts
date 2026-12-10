@@ -141,7 +141,7 @@ describe('JobOpeningSubmissionsService', () => {
   it('lists the member teams and only that team submissions', async () => {
     submissionFindMany.mockResolvedValue([submission()]);
 
-    await expect(service.listTeams(EMAIL)).resolves.toEqual({ teams: [{ uid: 'team-1', name: 'Acme' }] });
+    await expect(service.listTeams(EMAIL)).resolves.toMatchObject({ primaryTeamUid: null });
     const listed = await service.list(EMAIL, 1, 20);
 
     expect(submissionFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { teamUid: { in: ['team-1'] } } }));
@@ -489,5 +489,115 @@ describe('JobOpeningSubmissionsService', () => {
     });
 
     await expect(service.setInactive(EMAIL, 'job-3', true)).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  describe('LAB-3603', () => {
+    const required = { roleTitle: 'Engineer', roleCategory: 'Engineering', descriptionHtml: '<p>Build it.</p>' };
+    const role = (teamUid: string, extra: Record<string, unknown> = {}) => ({
+      teamUid,
+      teamLead: false,
+      mainTeam: false,
+      team: { name: teamUid },
+      ...extra,
+    });
+    const asMember = (overrides: Record<string, unknown>) => memberFindUnique.mockResolvedValue(member(overrides));
+    const OPEN_WHERE = { OR: [{ status: 'OPEN' }, { status: 'APPROVED', jobOpeningUid: null }] };
+
+    it('R2: returns the primary team only when the caller can submit for it', async () => {
+      asMember({ teamMemberRoles: [role('team-1'), role('team-2', { mainTeam: true })] });
+      await expect(service.listTeams(EMAIL)).resolves.toMatchObject({ primaryTeamUid: 'team-2' });
+
+      asMember({ teamMemberRoles: [role('team-1')] });
+      await expect(service.listTeams(EMAIL)).resolves.toMatchObject({ primaryTeamUid: null });
+
+      asMember({ memberApproval: { state: 'VERIFIED' }, teamMemberRoles: [role('team-2', { mainTeam: true })] });
+      await expect(service.listTeams(EMAIL)).resolves.toMatchObject({ primaryTeamUid: null });
+    });
+
+    it('R4: saves and approves a role with no optional fields, and returns null for them', async () => {
+      const created = await service.create(EMAIL, { ...required, teamUid: 'team-1' });
+      expect(submissionCreate.mock.calls[0][0].data).toMatchObject({ seniority: '', workMode: '', location: [] });
+      expect(created).toMatchObject({ status: 'IN_REVIEW', seniority: null, workMode: null, applyUrl: null });
+
+      memberCount.mockResolvedValue(1);
+      submissionFindUnique.mockResolvedValue(submission({ seniority: '', workMode: '', location: [] }));
+      jobCreate.mockResolvedValue({ uid: 'job-1' });
+      submissionUpdate.mockResolvedValue(submission({ status: JobOpeningSubmissionStatus.APPROVED }));
+      await service.patch(EMAIL, 'sub-1', { status: 'APPROVED' });
+      expect(jobCreate.mock.calls[0][0].data).toMatchObject({ seniority: null, workMode: null, location: [] });
+    });
+
+    it('R4: an edit clears omitted optional fields and keeps the link when applyUrl is omitted', async () => {
+      asMember({ teamMemberRoles: [role('team-1', { teamLead: true })] });
+      submissionFindUnique.mockResolvedValue(submission({ jobOpeningUid: 'job-1', sourceLink: 'https://a.example' }));
+      submissionUpdate.mockResolvedValue(submission());
+
+      await service.patch(EMAIL, 'sub-1', { ...required });
+
+      const cleared = { location: [], sourceLink: 'https://a.example' };
+      expect(jobUpdate.mock.calls[0][0].data).toMatchObject({ ...cleared, seniority: null, workMode: null });
+      expect(submissionUpdate.mock.calls[0][0].data).toMatchObject({ ...cleared, seniority: '', workMode: '' });
+    });
+
+    it('R7: an admin lists jobs in review across teams, filtered in the query before the page', async () => {
+      memberCount.mockResolvedValue(1);
+      submissionFindMany.mockResolvedValue([
+        submission({ uid: 'sub-1', updatedAt: new Date('2026-12-03T00:00:00.000Z') }),
+        submission({ uid: 'sub-2', teamUid: 'team-2', team: { uid: 'team-2', name: 'Beta' } }),
+      ]);
+
+      const listed = await service.list(EMAIL, 1, 1, { status: 'IN_REVIEW' });
+
+      expect(submissionFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: OPEN_WHERE }));
+      expect(jobFindMany).not.toHaveBeenCalled();
+      expect(listed).toEqual({ page: 1, limit: 1, total: 2, items: [expect.objectContaining({ uid: 'sub-1' })] });
+
+      submissionFindMany.mockResolvedValue([]);
+      await expect(service.list(EMAIL, 1, 20, { status: 'IN_REVIEW' })).resolves.toMatchObject({ total: 0, items: [] });
+    });
+
+    it('R7: keeps a legacy approved row with no job as In review', async () => {
+      memberCount.mockResolvedValue(1);
+      submissionFindMany.mockResolvedValue([submission({ status: JobOpeningSubmissionStatus.APPROVED })]);
+      const listed = await service.list(EMAIL, 1, 20, { status: 'IN_REVIEW' });
+      expect(listed.items).toEqual([expect.objectContaining({ uid: 'sub-1', status: 'IN_REVIEW' })]);
+    });
+
+    it('R8, R11: a member, also a Job Aspirant, sees only their own team in review; a Job Aspirant cannot submit', async () => {
+      asMember({ policyAssignmentsV2: [{ uid: 'policy-1' }], teamMemberRoles: [role('team-1'), role('team-2')] });
+      submissionFindMany.mockResolvedValue([submission({ uid: 'sub-2', teamUid: 'team-2' })]);
+
+      const listed = await service.list(EMAIL, 1, 20, { status: 'IN_REVIEW', teamUid: 'team-2' });
+
+      expect(submissionFindMany.mock.calls[0][0].where).toEqual({ teamUid: { in: ['team-2'] }, ...OPEN_WHERE });
+      expect(listed.items).toEqual([expect.objectContaining({ uid: 'sub-2', status: 'IN_REVIEW', canEdit: false })]);
+      await expect(service.create(EMAIL, { ...required, teamUid: 'team-2' })).rejects.toBeInstanceOf(
+        ForbiddenException
+      );
+      expect(submissionCreate).not.toHaveBeenCalled();
+    });
+
+    it('R11: another team, or a VERIFIED member, gets an empty list and no read', async () => {
+      const empty = { page: 1, limit: 20, total: 0, items: [] };
+      await expect(service.list(EMAIL, 1, 20, { status: 'IN_REVIEW', teamUid: 'team-9' })).resolves.toEqual(empty);
+
+      asMember({ memberApproval: { state: 'VERIFIED' } });
+      await expect(service.list(EMAIL, 1, 20, { status: 'IN_REVIEW', teamUid: 'team-1' })).resolves.toEqual(empty);
+      expect(submissionFindMany).not.toHaveBeenCalled();
+    });
+
+    it('R12: All jobs for one team keeps every status and the managed rows of a lead', async () => {
+      asMember({ teamMemberRoles: [role('team-1', { teamLead: true }), role('team-2', { teamLead: true })] });
+      const rows = [submission(), submission({ uid: 'sub-3', status: JobOpeningSubmissionStatus.REJECTED })];
+      submissionFindMany.mockImplementation(async ({ include }: { include?: unknown }) => (include ? rows : []));
+
+      const listed = await service.list(EMAIL, 1, 20, { teamUid: 'team-1' });
+
+      expect(submissionFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { teamUid: { in: ['team-1'] } } })
+      );
+      expect(jobFindMany.mock.calls[0][0].where.teamUid).toEqual({ in: ['team-1'] });
+      expect(listed.items.map((item) => item.status)).toEqual(['IN_REVIEW', 'REJECTED']);
+    });
   });
 });
