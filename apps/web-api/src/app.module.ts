@@ -107,6 +107,7 @@ import { ActivationEmailsModule } from './activation-emails/activation-emails.mo
 import { TeamViewersModule } from './team-viewers/team-viewers.module';
 import { NewRolesEmailModule } from './new-roles-email/new-roles-email.module';
 import { MemberViewersModule } from './member-viewers/member-viewers.module';
+import { OfficeHoursEmailModule } from './office-hours-email/office-hours-email.module';
 import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
 
 @Module({
@@ -234,6 +235,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     TeamViewersModule,
     NewRolesEmailModule,
     MemberViewersModule,
+    OfficeHoursEmailModule,
   ],
   providers: [
     {

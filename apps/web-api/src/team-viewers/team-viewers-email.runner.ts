@@ -13,6 +13,7 @@ import { DAY_MS, F1_REPEAT_DAYS, isActivationEmailDryRun } from '../activation-e
 import { hasActivationEmailTokenSecret } from '../activation-emails/activation-email-token.util';
 import { PrismaService } from '../shared/prisma.service';
 import { AwsService } from '../utils/aws/aws.service';
+import { currentTeamLeadRoleWhere, LIVE_TEAM_WHERE } from './team-lead-where';
 import { f1Email } from './team-viewers-email';
 import { F1_MAX_VISITORS_TOWARD_MIN, F1_MIN_VIEWERS, isTeamViewersPageEnabled } from './team-viewers.constants';
 import { meetsF1Minimum, parseInactiveDays, parseTeamUidList } from './team-viewers.logic';
@@ -269,7 +270,7 @@ export class TeamViewersEmailRunner {
   private async liveTeams(teamUids: string[]): Promise<Map<string, TeamViewersTeam>> {
     if (!teamUids.length) return new Map();
     const rows = await this.prisma.team.findMany({
-      where: { uid: { in: teamUids }, status: { not: 'INACTIVE' } },
+      where: { uid: { in: teamUids }, ...LIVE_TEAM_WHERE },
       select: { uid: true, name: true, logo: { select: { url: true } } },
     });
     return new Map(rows.map((team) => [team.uid, { uid: team.uid, name: team.name, logoUrl: team.logo?.url ?? null }]));
@@ -305,8 +306,7 @@ export class TeamViewersEmailRunner {
     const rows = await this.prisma.teamMemberRole.findMany({
       where: {
         teamUid: { in: teamUids },
-        teamLead: true,
-        OR: [{ endDate: null }, { endDate: { gt: now } }],
+        ...currentTeamLeadRoleWhere(now),
         member,
       },
       select: { teamUid: true, memberUid: true, member: { select: { name: true } } },
