@@ -16,5 +16,7 @@ import { TeamViewersService } from './team-viewers.service';
   imports: [SharedModule, ActivationEmailsModule, MembersModule],
   controllers: [TeamViewersController, TeamViewersServiceController],
   providers: [TeamViewersService, TeamViewersEmailRunner, TeamViewersEmailJob],
+  // F3 (LAB-3599) picks its leads with the F1 rule.
+  exports: [TeamViewersEmailRunner],
 })
 export class TeamViewersModule {}

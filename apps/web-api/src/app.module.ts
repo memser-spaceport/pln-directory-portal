@@ -105,6 +105,7 @@ import { McpModule } from './mcp/mcp.module';
 import { MemberInvitesModule } from './member-invites/member-invites.module';
 import { ActivationEmailsModule } from './activation-emails/activation-emails.module';
 import { TeamViewersModule } from './team-viewers/team-viewers.module';
+import { TeamEventsEmailModule } from './team-events-email/team-events-email.module';
 import { NewRolesEmailModule } from './new-roles-email/new-roles-email.module';
 import { MemberViewersModule } from './member-viewers/member-viewers.module';
 import { OfficeHoursEmailModule } from './office-hours-email/office-hours-email.module';
@@ -233,6 +234,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     MemberInvitesModule,
     ActivationEmailsModule,
     TeamViewersModule,
+    TeamEventsEmailModule,
     NewRolesEmailModule,
     MemberViewersModule,
     OfficeHoursEmailModule,

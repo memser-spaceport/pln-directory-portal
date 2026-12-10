@@ -16,8 +16,11 @@ import { VISIBLE_PL_EVENT_WHERE } from './pl-event-visibility';
 
 export type ProfileRole = 'Host' | 'Speaker' | 'Sponsor';
 
-/** A team's current members: a role with no end date or one in the future. */
-export function currentTeamMemberRoleWhere(teamUid: string, now: Date): Prisma.TeamMemberRoleWhereInput {
+/** The current members of a team, or of several: a role with no end date or one in the future. */
+export function currentTeamMemberRoleWhere(
+  teamUid: string | { in: string[] },
+  now: Date
+): Prisma.TeamMemberRoleWhereInput {
   return { teamUid, OR: [{ endDate: null }, { endDate: { gt: now } }] };
 }
 

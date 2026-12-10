@@ -595,6 +595,19 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       }
     );
 
+    it('caps F3 about the same team for 30 UTC dates, and not about another team (LAB-3599)', async () => {
+      const f3 = (teamUid: string) => input({ kind: 'team-events', teamUid });
+      const { service, sends, addMember } = setup();
+      addMember('m1');
+      sends.push(sent('s0', 'team-events', at('2026-11-03T00:00:00Z'), 't1'));
+      await expect(service.send(f3('t1'), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      await expect(service.send(f3('t2'), NOW)).resolves.toEqual({ status: 'sent' });
+
+      addMember('m2');
+      sends.push({ ...sent('s1', 'team-events', at('2026-11-02T23:59:59Z'), 't1'), memberUid: 'm2' });
+      await expect(service.send({ ...f3('t1'), memberUid: 'm2' }, NOW)).resolves.toEqual({ status: 'sent' });
+    });
+
     it('does not repeat-cap M1 or J3 on the other kind past the gap', async () => {
       const { service, sends, addMember } = setup();
       addMember('m1');
