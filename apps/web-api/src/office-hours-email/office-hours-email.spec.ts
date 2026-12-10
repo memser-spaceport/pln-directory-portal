@@ -12,9 +12,9 @@ describe('F4 email (LAB-3596)', () => {
     process.env = { ...env };
   });
 
-  it('has the Figma subject and preview text', () => {
+  it('has the subject and preview text', () => {
     const { subject, preheader } = f4Email(ARGS);
-    expect(subject).toBe('Let members book 30 minutes with you');
+    expect(subject).toBe('Let members book time with you');
     expect(preheader).toBe('5 members viewed your profile this month.');
   });
 

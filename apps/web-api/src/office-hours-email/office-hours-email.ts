@@ -17,7 +17,7 @@ export type F4EmailArgs = {
 
 export type F4EmailContent = { subject: string; preheader: string; html: string; text: string };
 
-const SUBJECT = 'Let members book 30 minutes with you';
+const SUBJECT = 'Let members book time with you';
 const BUTTON_TEXT = 'Set up Office Hours';
 
 /** The Figma card without its "Pick a slot length" row: LabOS has no slot-length setting (dropped pending Polina). */

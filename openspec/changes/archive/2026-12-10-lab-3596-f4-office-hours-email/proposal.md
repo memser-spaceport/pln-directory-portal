@@ -7,7 +7,7 @@ Decisions (Dec 10, 2026, by the person who owns the ticket):
 - Audience: a current team lead on any team (the F1 rule) with empty `officeHours`, whose profile 2 or more different signed-in members viewed in the last 30 UTC days, read the way M1 reads views. Visitors who were not signed in never count.
 - Kind `office-hours`. The shared 7-day gap applies, and the same member gets F4 again only after 30 UTC dates (`F4_REPEAT_DAYS`).
 - The cron runs on Thursday at 09:00 UTC, after F1, J3 and M1.
-- The copy and layout are the Figma frames F4 / Desktop (13460:2699) and F4 / Mobile (13460:2728), word for word, without the "Pick a slot length" step: LabOS has no slot-length setting (dropped pending Polina).
+- The copy and layout are the Figma frames F4 / Desktop (13460:2699) and F4 / Mobile (13460:2728), word for word, without the "Pick a slot length" step: LabOS has no slot-length setting (dropped pending Polina). For the same reason the subject is "Let members book time with you", not "30 minutes" (changed pending Polina).
 - A lead who cannot set up Office Hours gets no F4: the profile shows that section only to an owner with `oh.supply.write` and to directory admins.
 - No 90-day pause after a profile update (`profilePrompt: false`), as F1 since LAB-3534: a lead who edited their bio still has no Office Hours.
 - Not copied to `LABOS_EMAIL`.

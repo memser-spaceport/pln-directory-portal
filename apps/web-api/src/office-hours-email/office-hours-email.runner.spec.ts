@@ -250,7 +250,7 @@ describe('OfficeHoursEmailRunner (LAB-3596)', () => {
         kind: 'office-hours',
         notSeenSince: null,
         profilePrompt: false,
-        subject: 'Let members book 30 minutes with you',
+        subject: 'Let members book time with you',
         preheader: '5 members viewed your profile this month.',
         trackProperties: { viewerCount: 5 },
       })
