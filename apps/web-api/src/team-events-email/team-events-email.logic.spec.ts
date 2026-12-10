@@ -3,6 +3,7 @@ import { cityKey, eventDates, matchEvents, type F3Event, type F3Team } from './t
 const team = (over: Partial<F3Team> = {}): F3Team => ({
   uid: 'acme',
   name: 'Acme',
+  accessLevel: 'L1',
   location: null,
   locations: [],
   teamFocusAreas: [],

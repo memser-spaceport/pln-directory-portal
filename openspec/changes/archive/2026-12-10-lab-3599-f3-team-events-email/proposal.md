@@ -5,6 +5,7 @@ LAB-3599 (parent LAB-3561) is the first email of the second activation batch: F3
 Decisions (Dec 10, 2026, by the ticket owner and Anuj):
 
 - Audience: the team leads F1 uses, of a team with a matching event that starts in the next 30 days and no upcoming event on its profile. No attendance threshold, and the email shows no member counts.
+- F3 skips `L0` teams, whose profile signed-out visitors can't open. F1's lead rule stays as it is.
 - Kind `team-events`, repeated per member and team after 30 UTC dates, on top of the shared 7-day gap. Not copied to `LABOS_EMAIL`.
 - Friday 09:00 UTC, after F1 (Monday), J3 (Tuesday) and M1 (Wednesday).
 

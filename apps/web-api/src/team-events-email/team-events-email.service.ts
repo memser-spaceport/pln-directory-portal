@@ -46,6 +46,7 @@ export class TeamEventsEmailService {
       select: {
         uid: true,
         name: true,
+        accessLevel: true,
         location: true,
         locations: true,
         teamFocusAreas: {

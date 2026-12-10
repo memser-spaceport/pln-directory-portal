@@ -15,10 +15,14 @@ export const TeamEventsEmailRunRequestSchema = z.object({
 });
 export type TeamEventsEmailRunRequest = z.infer<typeof TeamEventsEmailRunRequestSchema>;
 
-/** Why a team's leads did or did not run, the first that applies. `unknown-team` also covers an `INACTIVE` team. */
+/**
+ * Why a team's leads did or did not run, the first that applies. `unknown-team` also covers an `INACTIVE` team;
+ * `team-not-public` is a team whose profile a logged-out visitor can't open (access level `L0`).
+ */
 export const TEAM_EVENTS_RUN_TEAM_STATUSES = [
   'unknown-team',
   'no-matching-events',
+  'team-not-public',
   'lists-events',
   'no-leads',
   'ran',

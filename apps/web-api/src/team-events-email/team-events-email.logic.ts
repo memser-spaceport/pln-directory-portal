@@ -13,6 +13,7 @@ import { EVENT_FOCUS_AREA_NAMES } from './team-events-email.constants';
 export type F3Team = {
   uid: string;
   name: string;
+  accessLevel: string | null;
   location: string | null;
   locations: string[];
   teamFocusAreas: Array<{ focusArea: { title: string }; ancestorArea: { title: string } }>;

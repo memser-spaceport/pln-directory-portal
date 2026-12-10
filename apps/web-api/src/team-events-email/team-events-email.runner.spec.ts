@@ -37,6 +37,7 @@ const team = (uid: string, over: Row = {}): Row => ({
   uid,
   name: uid,
   status: 'ACTIVE',
+  accessLevel: 'L1',
   location: 'Lisbon',
   locations: ['Lisbon'],
   teamFocusAreas: [],
@@ -244,6 +245,31 @@ describe('TeamEventsEmailRunner (LAB-3599)', () => {
       const { runner, mails } = setup(tables);
       await runner.run({}, NOW);
       expect(mails()).toEqual([]);
+    });
+  });
+
+  describe('only public teams', () => {
+    it('skips an L0 team with team-not-public, sends about the others, and logs how many', async () => {
+      const { runner, mails } = setup({
+        teams: [team('acme', { accessLevel: 'L0' }), team('beta')],
+        members: [member('maria'), member('bob')],
+        roles: [role('acme', 'maria'), role('beta', 'bob')],
+      });
+      const result = await runner.run({}, NOW);
+      expect(mails()).toEqual([{ to: 'bob@example.com', subject: 'Is beta going to Event e1?' }]);
+      expect(result.teams.map((item) => [item.teamUid, item.status, item.recipients.length])).toEqual([
+        ['acme', 'team-not-public', 0],
+        ['beta', 'ran', 1],
+      ]);
+      expect(logged).toContain(
+        'F3 run: 1 events, 2 teams with a match, team-not-public=1, lists-events=0, 1 left, 1 leads; sent=1'
+      );
+    });
+
+    it('sends about a team with no access level', async () => {
+      const { runner, mails } = setup({ teams: [team('acme', { accessLevel: null })] });
+      await runner.run({}, NOW);
+      expect(mails()).toEqual(TO_MARIA);
     });
   });
 

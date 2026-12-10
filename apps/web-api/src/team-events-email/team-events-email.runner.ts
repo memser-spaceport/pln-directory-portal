@@ -17,6 +17,7 @@ import {
 import { PrismaService } from '../shared/prisma.service';
 import { TeamViewersEmailRunner, type Lead } from '../team-viewers/team-viewers-email.runner';
 import { parseTeamUidList } from '../team-viewers/team-viewers.logic';
+import { isTeamHiddenFromPublic } from '../teams/team-public-visibility';
 import { AwsService } from '../utils/aws/aws.service';
 import { f3Email } from './team-events-email';
 import { F3_MAX_CARDS } from './team-events-email.constants';
@@ -63,9 +64,12 @@ export class TeamEventsEmailRunner {
     for (const team of teams) candidates.set(team.uid, { team, matches: matchEvents(team, events) });
 
     const matching = [...candidates.values()].filter(({ matches }) => matches.length).map(({ team }) => team.uid);
-    const listing = await this.teamEvents.teamsListingEvents(matching, now);
-    const qualifying = matching.filter((uid) => !listing.has(uid));
-    // A rendered preview also shows a team that lists an event; a send never does.
+    // F3 only (LAB-3599): F1's lead rule does not look at the team's access level.
+    const notPublic = new Set(teams.filter((team) => isTeamHiddenFromPublic(team.accessLevel)).map((team) => team.uid));
+    const open = matching.filter((uid) => !notPublic.has(uid));
+    const listing = await this.teamEvents.teamsListingEvents(open, now);
+    const qualifying = open.filter((uid) => !listing.has(uid));
+    // A rendered preview also shows a team that is not public or lists an event; a send never does.
     const leads = await this.f1.leads(options.renderOnly ? matching : qualifying, now, null);
 
     const report = new Map<string, RunTeam>();
@@ -74,7 +78,7 @@ export class TeamEventsEmailRunner {
       report.set(uid, {
         teamUid: uid,
         teamName: candidate?.team.name ?? null,
-        status: this.status(candidate, listing, leads),
+        status: this.status(candidate, notPublic, listing, leads),
         events: (candidate?.matches ?? []).map(({ event, matchedBy }) => ({
           uid: event.uid,
           name: event.name,
@@ -118,9 +122,11 @@ export class TeamEventsEmailRunner {
       }
     }
     this.logger.log(
-      `F3 run: ${events.length} events, ${matching.length} teams with a match, ${
-        qualifying.length
-      } of them list none, ${new Set(leads.map((lead) => lead.memberUid)).size} leads; ${
+      `F3 run: ${events.length} events, ${matching.length} teams with a match, team-not-public=${
+        matching.length - open.length
+      }, lists-events=${listing.size}, ${qualifying.length} left, ${
+        new Set(leads.map((lead) => lead.memberUid)).size
+      } leads; ${
         Object.entries(tally)
           .map(([key, count]) => `${key}=${count}`)
           .join(', ') || 'nothing sent'
@@ -129,9 +135,15 @@ export class TeamEventsEmailRunner {
     return { mode: this.mode(), teams: [...report.values()] };
   }
 
-  private status(candidate: Candidate | undefined, listing: Set<string>, leads: Lead[]): RunTeam['status'] {
+  private status(
+    candidate: Candidate | undefined,
+    notPublic: Set<string>,
+    listing: Set<string>,
+    leads: Lead[]
+  ): RunTeam['status'] {
     if (!candidate) return 'unknown-team';
     if (!candidate.matches.length) return 'no-matching-events';
+    if (notPublic.has(candidate.team.uid)) return 'team-not-public';
     if (listing.has(candidate.team.uid)) return 'lists-events';
     return leads.some((lead) => lead.teamUid === candidate.team.uid) ? 'ran' : 'no-leads';
   }

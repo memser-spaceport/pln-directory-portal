@@ -2,7 +2,7 @@
 
 ### Requirement: F3 Add events you're going to, who gets it
 
-F3 (LAB-3599, kind `team-events`) SHALL go to the team leads F1 picks (a current `teamLead` role; a member who is not deleted, not access level `Rejected` and not approval `REJECTED`) of each non-`INACTIVE` team that has at least one matching event and lists no upcoming event.
+F3 (LAB-3599, kind `team-events`) SHALL go to the team leads F1 picks (a current `teamLead` role; a member who is not deleted, not access level `Rejected` and not approval `REJECTED`) of each non-`INACTIVE` team that is public, has at least one matching event and lists no upcoming event. A team whose profile a logged-out visitor can't open (access level `L0`, `isTeamHiddenFromPublic`) SHALL NOT get F3; F1's lead rule does not change.
 
 A matching event SHALL be approved and not deleted, start after now and within the next 30 days (`F3_EVENT_WINDOW_DAYS`), belong to a gathering (without one nobody can be marked as going), and match the team by city or by focus area:
 
@@ -43,6 +43,12 @@ There SHALL be no attendance threshold. F3 SHALL go through `ActivationEmailServ
 - **WHEN** F3 runs
 - **THEN** no Acme lead gets F3
 
+#### Scenario: A team that is not public
+
+- **GIVEN** an event in Acme's city starts in 10 days and Acme's access level is `L0`
+- **WHEN** F3 runs
+- **THEN** no Acme lead gets F3 and Acme's status is `team-not-public`; with access level `L1` or none, its leads get F3
+
 #### Scenario: The same team inside 30 days
 
 - **GIVEN** a lead of Acme got F3 about Acme 29 UTC dates ago
@@ -75,7 +81,7 @@ The email SHALL follow Figma 13465:3598. The first matching event is {Event}; ci
 
 ### Requirement: F3 Add events you're going to, schedule and on-demand run
 
-F3 SHALL run from a cron (`ACTIVATION_F3_CRON`, default Friday 09:00 UTC) only when `ACTIVATION_F3_ENABLED` is `true` in any letter case, for every team or only for those in `ACTIVATION_F3_TEAM_UIDS` when it is set. The run SHALL log, for each lead it tries, the team, the events in the email and the result, also in a dry run. `POST v1/service/activation-emails/team-events/run` (service auth) SHALL run F3 for 1 to 20 given teams, ignoring `ACTIVATION_F3_ENABLED` and `ACTIVATION_F3_TEAM_UIDS` and keeping every send rule. It SHALL report each team's status (`unknown-team`, `no-matching-events`, `lists-events`, `no-leads`, `ran`), its matching events and its recipient results. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each team that has a matching event. A bad body SHALL get 400. A sent F3 SHALL be tracked with `eventCount` (all matching events), `shownCount` (the cards) and `cityMatchCount`.
+F3 SHALL run from a cron (`ACTIVATION_F3_CRON`, default Friday 09:00 UTC) only when `ACTIVATION_F3_ENABLED` is `true` in any letter case, for every team or only for those in `ACTIVATION_F3_TEAM_UIDS` when it is set. The run SHALL log, for each lead it tries, the team, the events in the email and the result, also in a dry run, and SHALL log how many matching teams it left out as `team-not-public` and as `lists-events`. `POST v1/service/activation-emails/team-events/run` (service auth) SHALL run F3 for 1 to 20 given teams, ignoring `ACTIVATION_F3_ENABLED` and `ACTIVATION_F3_TEAM_UIDS` and keeping every send rule. It SHALL report each team's status (`unknown-team`, `no-matching-events`, `team-not-public`, `lists-events`, `no-leads`, `ran`), its matching events and its recipient results. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each team that has a matching event. A bad body SHALL get 400. A sent F3 SHALL be tracked with `eventCount` (all matching events), `shownCount` (the cards) and `cityMatchCount`.
 
 #### Scenario: Cron off by default
 
