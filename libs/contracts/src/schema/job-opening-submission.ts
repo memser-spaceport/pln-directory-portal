@@ -2,14 +2,22 @@ import { z } from 'zod';
 import { WorkModeSchema } from './publishable-job';
 
 export const ROLE_TITLE_MAX = 100;
-export const ROLE_DESCRIPTION_MAX = 4000;
+export const ROLE_DESCRIPTION_MAX = 15000;
 export const ROLE_APPLY_URL_MAX = 2000;
+
+/** Empty stays empty. A value with no protocol gets https://. */
+export function withHttpProtocol(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed || /^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
 
 /** Empty stays empty. A value must be an http or https URL. */
 export const ApplyUrlSchema = z
   .string()
   .trim()
-  .max(ROLE_APPLY_URL_MAX)
+  .transform(withHttpProtocol)
+  .refine((value) => value.length <= ROLE_APPLY_URL_MAX, 'Link is too long')
   .refine((value) => {
     if (!value) return true;
     try {
@@ -47,6 +55,7 @@ export const JobSubmissionFieldsSchema = z.object({
   descriptionHtml: z.string().trim().min(1),
   applyUrl: ApplyUrlSchema.optional().nullable(),
 });
+export type JobSubmissionFields = z.infer<typeof JobSubmissionFieldsSchema>;
 
 export const CreateJobSubmissionSchema = JobSubmissionFieldsSchema.extend({
   teamUid: z.string().trim().min(1),
@@ -55,7 +64,7 @@ export type CreateJobSubmission = z.infer<typeof CreateJobSubmissionSchema>;
 
 export const DecideJobSubmissionSchema = z
   .object({
-    status: z.enum(['APPROVED', 'REJECTED']),
+    status: z.enum(['APPROVED', 'REJECTED', 'OPEN']),
   })
   .strict();
 
@@ -102,6 +111,8 @@ export const JobSubmissionListItemSchema = z.object({
   isManual: z.boolean(),
   canEdit: z.boolean(),
   canDecide: z.boolean(),
+  canApprove: z.boolean(),
+  canResubmit: z.boolean(),
   canSetInactive: z.boolean(),
 });
 export type JobSubmissionListItem = z.infer<typeof JobSubmissionListItemSchema>;

@@ -273,6 +273,19 @@ describe('JobOpeningSubmissionsService', () => {
     expect(approved.applyUrl).toBe('https://jobs.example/engineer');
   });
 
+  it('adds https when a posting link has no protocol', async () => {
+    const created = await service.create(EMAIL, {
+      ...fields,
+      teamUid: 'team-1',
+      applyUrl: 'jobs.example/engineer',
+    });
+
+    expect(created.applyUrl).toBe('https://jobs.example/engineer');
+    expect(submissionCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ sourceLink: 'https://jobs.example/engineer' }) })
+    );
+  });
+
   it('refuses a posting link that is not http or https', async () => {
     await expect(
       service.create(EMAIL, { ...fields, teamUid: 'team-1', applyUrl: 'javascript:alert(1)' })
@@ -290,11 +303,69 @@ describe('JobOpeningSubmissionsService', () => {
     expect(jobCreate).not.toHaveBeenCalled();
   });
 
-  it('refuses a second decision that changes the outcome', async () => {
+  it('approves a rejected role into one job', async () => {
     memberCount.mockResolvedValue(1);
     submissionFindUnique.mockResolvedValue(submission({ status: JobOpeningSubmissionStatus.REJECTED }));
+    jobCreate.mockResolvedValue({ uid: 'job-1' });
+    submissionUpdate.mockResolvedValue(
+      submission({
+        status: JobOpeningSubmissionStatus.APPROVED,
+        jobOpeningUid: 'job-1',
+        jobOpening: {
+          uid: 'job-1',
+          status: JobOpeningStatus.CONFIRMED,
+          inactiveAt: null,
+          sourceLink: null,
+          managedBy: JobOpeningManagedBy.MANUAL,
+          roleTitle: 'Engineer',
+          roleCategory: 'Engineering',
+          seniority: 'Senior (L4)',
+          workMode: 'remote',
+          location: ['Remote'],
+          descriptionHtml: '<p>Build it.</p>',
+          updatedAt: new Date('2026-12-03T00:00:00.000Z'),
+        },
+      })
+    );
 
-    await expect(service.patch(EMAIL, 'sub-1', { status: 'APPROVED' })).rejects.toBeInstanceOf(ConflictException);
+    const approved = await service.patch(EMAIL, 'sub-1', { status: 'APPROVED' });
+
+    expect(jobCreate).toHaveBeenCalledTimes(1);
+    expect(approved).toMatchObject({ status: 'LIVE', jobOpeningUid: 'job-1' });
+  });
+
+  it('sends a rejected role back to review', async () => {
+    submissionFindUnique.mockResolvedValue(submission({ status: JobOpeningSubmissionStatus.REJECTED }));
+    submissionUpdate.mockImplementation(async ({ data }: { data: { status: JobOpeningSubmissionStatus } }) =>
+      submission({ status: data.status, reviewedAt: null, reviewedByMemberUid: null })
+    );
+
+    const reopened = await service.patch(EMAIL, 'sub-1', { status: 'OPEN' });
+
+    expect(reopened.status).toBe('IN_REVIEW');
+    expect(submissionUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'OPEN', reviewedAt: null, reviewedByMemberUid: null }),
+      })
+    );
+  });
+
+  it('refuses to send a rejected role back when the caller is not on the team', async () => {
+    memberFindUnique.mockResolvedValue(
+      member({ teamMemberRoles: [{ teamUid: 'team-2', teamLead: false, team: { name: 'Other' } }] })
+    );
+    submissionFindUnique.mockResolvedValue(submission({ status: JobOpeningSubmissionStatus.REJECTED }));
+
+    await expect(service.patch(EMAIL, 'sub-1', { status: 'OPEN' })).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('refuses to reject a role that is already approved', async () => {
+    memberCount.mockResolvedValue(1);
+    submissionFindUnique.mockResolvedValue(
+      submission({ status: JobOpeningSubmissionStatus.APPROVED, jobOpeningUid: 'job-1' })
+    );
+
+    await expect(service.patch(EMAIL, 'sub-1', { status: 'REJECTED' })).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('lets a lead edit a live submission without changing its status', async () => {

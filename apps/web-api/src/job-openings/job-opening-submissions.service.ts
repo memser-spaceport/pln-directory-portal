@@ -14,11 +14,13 @@ import {
 } from '@prisma/client';
 import {
   CreateJobSubmission,
+  JobSubmissionFields,
   JobSubmissionListItem,
   JobSubmissionViewStatus,
   PatchJobSubmission,
   ROLE_APPLY_URL_MAX,
   ROLE_DESCRIPTION_MAX,
+  withHttpProtocol,
 } from 'libs/contracts/src/schema/job-opening-submission';
 import { JOB_ASPIRANT_POLICY_CODE } from '../access-control-v2/access-control-v2.constants';
 import { directoryAdminMemberWhere } from '../members/member-directory-admin-where';
@@ -195,20 +197,24 @@ export class JobOpeningSubmissionsService {
   private async decide(
     email: string | undefined,
     uid: string,
-    status: 'APPROVED' | 'REJECTED'
+    status: 'APPROVED' | 'REJECTED' | 'OPEN'
   ): Promise<JobSubmissionListItem> {
     const actor = await this.requireActor(email);
-    if (!actor.isAdmin) {
+    if (status !== 'OPEN' && !actor.isAdmin) {
       throw new ForbiddenException('Only a Directory Admin can review a role');
     }
     const existing = await this.prisma.jobOpeningSubmission.findUnique({ where: { uid }, include: submissionInclude });
     if (!existing) {
       throw new NotFoundException('Submission not found');
     }
+    if (status === 'OPEN') {
+      return this.reopen(actor, existing);
+    }
     if (existing.status === status && (status === 'REJECTED' || existing.jobOpeningUid)) {
       return this.toSubmissionItem(existing, actor);
     }
-    if (existing.status !== JobOpeningSubmissionStatus.OPEN) {
+    const reviewingRejected = existing.status === JobOpeningSubmissionStatus.REJECTED && status === 'APPROVED';
+    if (existing.status !== JobOpeningSubmissionStatus.OPEN && !reviewingRejected) {
       throw new ConflictException('Submission is already reviewed');
     }
     let reviewed: SubmissionRow;
@@ -264,10 +270,34 @@ export class JobOpeningSubmissionsService {
     return this.toSubmissionItem(reviewed, actor);
   }
 
+  private async reopen(actor: Actor, existing: SubmissionRow): Promise<JobSubmissionListItem> {
+    if (!this.canResubmit(actor, existing.teamUid)) {
+      throw new ForbiddenException('You cannot send this role back to review');
+    }
+    if (existing.status === JobOpeningSubmissionStatus.OPEN) {
+      return this.toSubmissionItem(existing, actor);
+    }
+    if (existing.status !== JobOpeningSubmissionStatus.REJECTED) {
+      throw new ConflictException('Submission is already reviewed');
+    }
+    const updated = await this.prisma.jobOpeningSubmission.update({
+      where: { uid: existing.uid },
+      data: { status: JobOpeningSubmissionStatus.OPEN, reviewedByMemberUid: null, reviewedAt: null },
+      include: submissionInclude,
+    });
+    return this.toSubmissionItem(updated, actor);
+  }
+
+  private canResubmit(actor: Actor, teamUid: string): boolean {
+    if (actor.isAdmin || leadsTeam(actor, teamUid)) return true;
+    if (!actor.approved || actor.isJobAspirant) return false;
+    return actor.memberships.some((row) => row.teamUid === teamUid);
+  }
+
   private async edit(
     email: string | undefined,
     uid: string,
-    body: Exclude<PatchJobSubmission, { status: 'APPROVED' | 'REJECTED' }>
+    body: JobSubmissionFields
   ): Promise<JobSubmissionListItem> {
     const actor = await this.requireActor(email);
     const existing = await this.prisma.jobOpeningSubmission.findUnique({ where: { uid }, include: submissionInclude });
@@ -315,21 +345,21 @@ export class JobOpeningSubmissionsService {
   }
 
   private postingLinkOrThrow(value: string | null | undefined): string | null {
-    const trimmed = value?.trim() ?? '';
-    if (!trimmed) return null;
-    if (trimmed.length > ROLE_APPLY_URL_MAX) {
+    const withProtocol = withHttpProtocol(value ?? '');
+    if (!withProtocol) return null;
+    if (withProtocol.length > ROLE_APPLY_URL_MAX) {
       throw new UnprocessableEntityException('Link is too long');
     }
     let url: URL;
     try {
-      url = new URL(trimmed);
+      url = new URL(withProtocol);
     } catch {
       throw new UnprocessableEntityException('Enter an http or https link');
     }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
       throw new UnprocessableEntityException('Enter an http or https link');
     }
-    return trimmed;
+    return withProtocol;
   }
 
   private descriptionOrThrow(html: string): string {
@@ -418,6 +448,8 @@ export class JobOpeningSubmissionsService {
       isManual: true,
       canEdit: manage,
       canDecide: actor.isAdmin && status === 'IN_REVIEW',
+      canApprove: actor.isAdmin && (status === 'IN_REVIEW' || status === 'REJECTED'),
+      canResubmit: status === 'REJECTED' && this.canResubmit(actor, row.teamUid),
       canSetInactive: manage && (status === 'LIVE' || status === 'INACTIVE'),
     };
   }
@@ -446,6 +478,8 @@ export class JobOpeningSubmissionsService {
       isManual: job.managedBy === JobOpeningManagedBy.MANUAL,
       canEdit: false,
       canDecide: false,
+      canApprove: false,
+      canResubmit: false,
       canSetInactive: manage && (status === 'LIVE' || status === 'INACTIVE'),
     };
   }
