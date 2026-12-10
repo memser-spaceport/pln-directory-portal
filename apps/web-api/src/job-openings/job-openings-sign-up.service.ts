@@ -38,6 +38,9 @@ export class JobOpeningsSignUpService {
            creates the member, and no new code writes it. */
         jobSearchStatus: input.jobSearchStatus,
         signUpSource: JOB_BOARD_SIGN_UP_SOURCE,
+        ...(input.referralCode && input.referralLinkType
+          ? { referralCode: input.referralCode, referralLinkType: input.referralLinkType }
+          : {}),
       },
       {
         role: input.role,

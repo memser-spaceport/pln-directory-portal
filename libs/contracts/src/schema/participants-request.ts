@@ -57,6 +57,8 @@ const newDataMemberSchema = z.object({
   signUpSource: z.string().nullish(),
   signUpMedium: z.string().nullish(),
   signUpCampaign: z.string().nullish(),
+  referralCode: z.string().nullish(),
+  referralLinkType: z.string().nullish(),
   isFeatured: z.boolean().nullish(),
   locationUid: z.string().nullish(),
   openToWork: z.boolean().nullish(),
