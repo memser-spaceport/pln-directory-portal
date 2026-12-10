@@ -17,6 +17,8 @@ export const ACTIVATION_EMAIL_KINDS = [
   'team-events',
   /** F2 "Add a deal", to leads of network teams with a product and no deal (LAB-3598). The gap, and once per lead and team, ever. */
   'add-deal',
+  /** T2 "Viewed a member", to the viewer (LAB-3600). The gap, then once per viewer and viewed member, ever. */
+  'viewed-member',
 ] as const;
 export type ActivationEmailKind = typeof ACTIVATION_EMAIL_KINDS[number];
 
