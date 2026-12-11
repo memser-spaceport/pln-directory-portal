@@ -18,8 +18,8 @@ export const TeamUpdateEmailRunRequestSchema = z
   .strict();
 export type TeamUpdateEmailRunRequest = z.infer<typeof TeamUpdateEmailRunRequestSchema>;
 
-/** The rows of "Things you can do", in the order the email shows them. */
-export const TEAM_UPDATE_ROWS = ['deal', 'events', 'office-hours', 'focus-areas'] as const;
+/** The email's to-do rows, in the order it shows them (Polina's review). */
+export const TEAM_UPDATE_ROWS = ['focus-areas', 'office-hours', 'deal', 'events'] as const;
 export type TeamUpdateRow = typeof TEAM_UPDATE_ROWS[number];
 
 /**

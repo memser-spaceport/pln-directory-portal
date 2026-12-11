@@ -19,7 +19,7 @@ import { TEAM_VIEWERS_WINDOW_PHRASE } from '../team-viewers/team-viewers.constan
 import { TEAM_UPDATE_UTM_CAMPAIGN } from './team-update-email.constants';
 
 /**
- * The "update your team" email (LAB-3606): F1's header and viewers card, then "Things you can do" drawn as F4's step
+ * The "update your team" email (LAB-3606): F1's header and viewers card, then the to-do rows drawn as F4's step
  * card (Figma 13367:2130 and 13460:2675; the combined email has no frame of its own). Only the email's own rows:
  * `ActivationEmailService.send` wraps them in the shell with the shared activation footer. It names no viewer.
  */
@@ -67,7 +67,7 @@ const COPY = {
       ? `Here is one thing you can do for ${team} now.`
       : `Here are ${count} things you can do for ${team} now.`,
   viewersTitle: (viewerCount: number) => `${viewerCount} viewers in ${TEAM_VIEWERS_WINDOW_PHRASE}`,
-  todosTitle: 'Things you can do',
+  todosTitle: (team: string) => `Ways to keep ${possessive(team)} profile up to date`,
   deal: { title: 'Add a deal for network teams', detail: 'For example, 10% off your product.' },
   eventsTitle: 'Add events you’re going to',
   officeHoursTitle: 'Set up Office Hours',
@@ -77,6 +77,11 @@ const COPY = {
   editProfile: 'Keep your team profile up to date',
   viewers: (team: string) => `See who viewed ${team}`,
 } as const;
+
+/** "Acme’s", "Protocol Labs’". */
+function possessive(name: string): string {
+  return /s$/i.test(name) ? `${name}’` : `${name}’s`;
+}
 
 const UTM = `${ACTIVATION_EMAIL_UTM}&${TEAM_UPDATE_UTM_CAMPAIGN}`;
 
@@ -175,7 +180,7 @@ export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailConte
     spacer(24),
     [
       ...(views ? [card(COPY.viewersTitle(views.viewerCount), views.roleMixLabel)] : []),
-      ...(todos.length ? [todoCard(todos)] : []),
+      ...(todos.length ? [todoCard(COPY.todosTitle(team), todos)] : []),
     ].join(`\n${spacer(12)}\n`),
     spacer(24),
     viewersButton
@@ -196,7 +201,11 @@ export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailConte
     `${people}${intro}`,
     ...(views ? ['', COPY.viewersTitle(views.viewerCount), views.roleMixLabel] : []),
     ...(todos.length
-      ? ['', `${COPY.todosTitle}:`, ...todos.flatMap((todo) => [`- ${todo.title}. ${todo.detail}`, `  ${todo.href}`])]
+      ? [
+          '',
+          `${COPY.todosTitle(team)}:`,
+          ...todos.flatMap((todo) => [`- ${todo.title}. ${todo.detail}`, `  ${todo.href}`]),
+        ]
       : []),
     '',
     `${COPY.editProfile}: ${links.team}`,
@@ -215,18 +224,18 @@ function rawDetail({ detail, unbroken }: Step): string {
   return `${escapeHtml(start)}<span style="white-space: nowrap;">${escapeHtml(unbroken)}</span>`;
 }
 
-/** The grey card with the rows, 14px apart (20px padding; 16px on a phone). A row's title is its link. */
-function todoCard(todos: Step[]): string {
+/** The grey card with the rows, 14px apart (20px padding; 16px on a phone). A row's title is its link, in bold. */
+function todoCard(title: string, todos: Step[]): string {
   const rows = todos.map(
     (todo) => `        <tr>
           <td width="20" valign="top" style="width: 20px; padding-top: 14px;">
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse: separate;"><tr><td width="16" height="16" style="width: 16px; height: 16px; border: 2px solid ${CIRCLE_COLOR}; border-radius: 10px; font-size: 0; line-height: 0;">&nbsp;</td></tr></table>
           </td>
           <td valign="top" align="left" style="padding-top: 14px; padding-left: 12px; text-align: left;">
-            <p style="margin: 0; ${font({ size: 15, line: 20, weight: 500, color: COLORS.link })}">${link(
+            <p style="margin: 0; ${font({ size: 15, line: 20, weight: 600, color: COLORS.link })}">${link(
       todo.href,
       escapeHtml(todo.title),
-      { size: 15, line: 20, weight: 500, decoration: 'rule' }
+      { size: 15, line: 20, weight: 600, decoration: 'rule' }
     )}</p>
             <p style="margin: 2px 0 0 0; ${font({
               size: 14,
@@ -248,7 +257,7 @@ function todoCard(todos: Step[]): string {
         weight: 500,
         color: COLORS.text,
         tracking: -0.3,
-      })}">${escapeHtml(COPY.todosTitle)}</p>
+      })}">${escapeHtml(title)}</p>
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%;">
 ${rows.join('\n')}
       </table>

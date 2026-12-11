@@ -259,7 +259,7 @@ export function rawText(rawInline: string, style: string, extra = 'margin: 0;'):
 export function link(
   href: string,
   rawInner: string,
-  args: { size?: number; line?: number; weight?: 400 | 500; decoration?: 'underline' | 'rule' } = {}
+  args: { size?: number; line?: number; weight?: 400 | 500 | 600; decoration?: 'underline' | 'rule' } = {}
 ): string {
   const decoration =
     args.decoration === 'rule'

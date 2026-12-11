@@ -216,7 +216,7 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
         expect.objectContaining({ teamUid: 'acme', teamName: 'acme', status: 'ran', viewerCount: 5, viewsBlock: true }),
       ]);
       expect(recipients(result)).toEqual({
-        acme: ['maria rendered [deal, events, focus-areas]', 'bo rendered [deal, events, focus-areas]'],
+        acme: ['maria rendered [focus-areas, deal, events]', 'bo rendered [focus-areas, deal, events]'],
       });
       for (const { email } of result.teams[0].recipients) {
         expect(email?.subject).toBe('5 people viewed acme in the last 2 weeks');
@@ -273,9 +273,9 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
 
     it('leaves out a row whose rule fails: a listed deal, no event in 30 days, a focus area', async () => {
       const deal = setup({ deals: [{ uid: 'd', vendorTeamUid: 'acme', status: 'ACTIVE' }] });
-      expect(recipients(await deal.runner.run({}, NOW))).toEqual({ acme: ['maria sent [events, focus-areas]'] });
+      expect(recipients(await deal.runner.run({}, NOW))).toEqual({ acme: ['maria sent [focus-areas, events]'] });
       const far = setup({ events: [event('e1', { startDate: inDays(31), endDate: inDays(32) })] });
-      expect(recipients(await far.runner.run({}, NOW))).toEqual({ acme: ['maria sent [deal, focus-areas]'] });
+      expect(recipients(await far.runner.run({}, NOW))).toEqual({ acme: ['maria sent [focus-areas, deal]'] });
       const focus = setup({ teams: [team('acme', { teamFocusAreas: FOCUS })] });
       expect(recipients(await focus.runner.run({}, NOW))).toEqual({ acme: ['maria sent [deal, events]'] });
     });
@@ -300,10 +300,10 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
       for (const options of [{ teamUids: ['acme'], renderOnly: true }, {}]) {
         const result = await runner.run(options, NOW);
         expect(result.teams[0].recipients.map(({ memberUid, rows }) => [memberUid, rows])).toEqual([
-          ['maria', ['deal', 'events', 'office-hours', 'focus-areas']],
-          ['has', ['deal', 'events', 'focus-areas']],
-          ['one', ['deal', 'events', 'focus-areas']],
-          ['denied', ['deal', 'events', 'focus-areas']],
+          ['maria', ['focus-areas', 'office-hours', 'deal', 'events']],
+          ['has', ['focus-areas', 'deal', 'events']],
+          ['one', ['focus-areas', 'deal', 'events']],
+          ['denied', ['focus-areas', 'deal', 'events']],
         ]);
         if (options.renderOnly) {
           const text = result.teams[0].recipients[0].email?.text;
@@ -409,8 +409,8 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
         acme: [
           'pending not-approved []',
           'none not-approved []',
-          'maria sent [deal, events, focus-areas]',
-          'verified sent [deal, events, focus-areas]',
+          'maria sent [focus-areas, deal, events]',
+          'verified sent [focus-areas, deal, events]',
         ],
         beta: ['pending not-approved []'],
       });
@@ -443,7 +443,7 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
       expect(mails()).toEqual(['maria@example.com: 3 ways to keep beta up to date']);
       expect(recipients(result)).toEqual({
         acme: ['maria not-sent:other-team []'],
-        beta: ['maria sent [deal, events, focus-areas]'],
+        beta: ['maria sent [focus-areas, deal, events]'],
       });
     });
 
@@ -488,7 +488,7 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
       });
       expect(recipients(await runner.run({}, NOW))).toEqual({
         acme: ['maria not-sent:other-team [focus-areas]'],
-        beta: ['maria skipped:cap [deal, events, focus-areas]'],
+        beta: ['maria skipped:cap [focus-areas, deal, events]'],
       });
       expect(mails()).toEqual([]);
       expect(sends()).toHaveLength(1);
@@ -553,8 +553,8 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
         sends: [sentRow('maria', 'zeta', inDays(-3), 'new-roles')],
       });
       expect(recipients(await runner.run({}, NOW))).toEqual({
-        acme: ['maria skipped:cap [deal, events, focus-areas]'],
-        beta: ['maria not-sent:other-team [deal, events, focus-areas]'],
+        acme: ['maria skipped:cap [focus-areas, deal, events]'],
+        beta: ['maria not-sent:other-team [focus-areas, deal, events]'],
       });
       expect(mails()).toEqual([]);
     });
@@ -586,7 +586,7 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
           teamUid: 'acme',
           viewsBlock: true,
           viewerCount: 5,
-          rows: ['deal', 'events', 'focus-areas'],
+          rows: ['focus-areas', 'deal', 'events'],
         },
       });
     });
@@ -596,11 +596,11 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
       const { runner, aws, sends } = setup();
       const result = await runner.run({}, NOW);
       expect(result.mode).toBe('dry-run');
-      expect(recipients(result)).toEqual({ acme: ['maria dry-run [deal, events, focus-areas]'] });
+      expect(recipients(result)).toEqual({ acme: ['maria dry-run [focus-areas, deal, events]'] });
       expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
       expect(sends()).toEqual([]);
       expect(logged).toContain(
-        'team-update lead maria about team acme: dry-run, views block: no, rows: deal, events, focus-areas'
+        'team-update lead maria about team acme: dry-run, views block: no, rows: focus-areas, deal, events'
       );
     });
 

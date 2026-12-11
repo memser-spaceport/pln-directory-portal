@@ -507,11 +507,11 @@ A member SHALL count as able to set up Office Hours when they hold the effective
 
 ### Requirement: Update your team, who gets it
 
-The "update your team" email (LAB-3606) SHALL go, through `ActivationEmailService.send` with kind `team-update`, the team's uid, `profilePrompt: false` and `notSeenSince: null`, to the approved current leads of a live team that is not hidden when there is something to show: the views block, or at least one row of "Things you can do". A lead with nothing to show SHALL get no email (`nothing-to-show`).
+The "update your team" email (LAB-3606) SHALL go, through `ActivationEmailService.send` with kind `team-update`, the team's uid, `profilePrompt: false` and `notSeenSince: null`, to the approved current leads of a live team that is not hidden when there is something to show: the views block, or at least one to-do row. A lead with nothing to show SHALL get no email (`nothing-to-show`).
 
 A team hidden from the public (`isTeamHiddenFromPublic`, access level `L0`) SHALL get no email at all, whatever it could show, and the status `hidden-team`: its page answers signed-out visitors with a 404. The leads SHALL be F1's (current lead role; not deleted, not rejected) whose member approval is `APPROVED` or `VERIFIED`, as for M1 (`M1_APPROVED_STATES`, LAB-3565). A lead who is `PENDING` or has no approval row SHALL be reported as `not-approved`.
 
-The views block SHALL show when the team passes F1's viewer minimum (`meetsF1Minimum`: `F1_MIN_VIEWERS`, at least `F1_MIN_SIGNED_IN_VIEWERS` signed in, visitors who were not signed in counted up to `F1_MAX_VISITORS_TOWARD_MIN`). The rows SHALL be, in this order: `deal` when the F2 rule applies to the team; `events` when the F3 rule applies to the team; `office-hours` when the F4 rule applies to this lead, so two leads of one team can get different rows; `focus-areas` when the team has no focus area.
+The views block SHALL show when the team passes F1's viewer minimum (`meetsF1Minimum`: `F1_MIN_VIEWERS`, at least `F1_MIN_SIGNED_IN_VIEWERS` signed in, visitors who were not signed in counted up to `F1_MAX_VISITORS_TOWARD_MIN`). The rows SHALL be, in this order: `focus-areas` when the team has no focus area; `office-hours` when the F4 rule applies to this lead, so two leads of one team can get different rows; `deal` when the F2 rule applies to the team; `events` when the F3 rule applies to the team.
 
 A lead SHALL get at most one email per run: about the team with the most rows, the views block counted as one; then the team with the most viewers, visitors who were not signed in counted up to `F1_MAX_VISITORS_TOWARD_MIN` as in F1's ranking; then by team name. The same lead SHALL get it, about any team, only when none went out to them on today's UTC date or the 13 UTC dates before it (`TEAM_UPDATE_REPEAT_DAYS`, 14). The window is per lead so that two teams cannot take turns every week and keep M1 and J3 behind the 7-day gap. After a skip no other team SHALL be tried. A real send SHALL BCC `LABOS_EMAIL` as F1 does.
 
@@ -519,7 +519,7 @@ A lead SHALL get at most one email per run: about the team with the most rows, t
 
 - **GIVEN** a team with 5 viewers, 3 of them signed in, a project, no deal, no upcoming event, no focus area, and a matching event in 10 days
 - **WHEN** the run renders
-- **THEN** each lead's email has the views block and the rows `deal`, `events` and `focus-areas`
+- **THEN** each lead's email has the views block and the rows `focus-areas`, `deal` and `events`
 
 #### Scenario: Too few viewers
 
@@ -577,9 +577,9 @@ A lead SHALL get at most one email per run: about the team with the most rows, t
 
 ### Requirement: Update your team, the email
 
-The subject SHALL be "{N} people viewed {Team} in the last 2 weeks" (F1's subject) with the views block, and "{K} ways to keep {Team} up to date" without it, K being the number of rows ("1 way" for one). The body SHALL have, in order: "Hi {first name}," ("Hi there," without a name); with the views block "{N} people viewed {Team}’s profile in the last 2 weeks. Make sure what they see is up to date." and F1's viewers card with the role mix, else "Here are {K} things you can do for {Team} now."; the card "Things you can do" with the rows, when there is one; the button "Keep your team profile up to date" to the team page; the button "See who viewed {Team}" to the viewers page, only with the views block and unless `TEAM_VIEWERS_PAGE_ENABLED` is `false`; then the shared activation footer. N SHALL be F1's count.
+The subject SHALL be "{N} people viewed {Team} in the last 2 weeks" (F1's subject) with the views block, and "{K} ways to keep {Team} up to date" without it, K being the number of rows ("1 way" for one). The body SHALL have, in order: "Hi {first name}," ("Hi there," without a name); with the views block "{N} people viewed {Team}’s profile in the last 2 weeks. Make sure what they see is up to date." and F1's viewers card with the role mix, else "Here are {K} things you can do for {Team} now."; the card "Ways to keep {Team}’s profile up to date" with the rows, when there is one (a name ending in "s" takes only the apostrophe: "Protocol Labs’"); the button "Keep your team profile up to date" to the team page; the button "See who viewed {Team}" to the viewers page, only with the views block and unless `TEAM_VIEWERS_PAGE_ENABLED` is `false`; then the shared activation footer. N SHALL be F1's count.
 
-Each row SHALL have an empty circle, a title that is the row's link, and one line of detail: "Add a deal for network teams", with "For example, 10% off your product.", to the Deals page; "Add events you’re going to", with "{Event} is in {City} on {dates}." for the team's first matching event (F3's order, place and dates), to the Events section of the team profile (`#events`); "Set up Office Hours", with "{N} members viewed your profile this month.", to the lead's own profile; "Add focus areas", with "Show what your team works on.", to the team profile. Every link of the body SHALL carry `utm_source=activation_email&utm_medium=email&utm_campaign=team_update`. The email SHALL name no viewer.
+Each row SHALL have an empty circle, a bold title that is the row's link, and one line of detail: "Add focus areas", with "Show what your team works on.", to the team profile; "Set up Office Hours", with "{N} members viewed your profile this month.", to the lead's own profile; "Add a deal for network teams", with "For example, 10% off your product.", to the Deals page; "Add events you’re going to", with "{Event} is in {City} on {dates}." for the team's first matching event (F3's order, place and dates), to the Events section of the team profile (`#events`). Every link of the body SHALL carry `utm_source=activation_email&utm_medium=email&utm_campaign=team_update`. The email SHALL name no viewer.
 
 #### Scenario: The viewers page is off
 
@@ -592,6 +592,12 @@ Each row SHALL have an empty circle, a title that is the row's link, and one lin
 - **GIVEN** the team's first matching event has no place
 - **WHEN** the email is rendered
 - **THEN** the row says "{Event} is on {dates}."
+
+#### Scenario: The title of the to-do card
+
+- **GIVEN** the teams "Acme" and "Protocol Labs", each with a row
+- **WHEN** their emails are rendered
+- **THEN** the card titles are "Ways to keep Acme’s profile up to date" and "Ways to keep Protocol Labs’ profile up to date"
 
 ### Requirement: Update your team, schedule and on-demand run
 

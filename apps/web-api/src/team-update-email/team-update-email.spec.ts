@@ -38,15 +38,15 @@ describe('the "update your team" email (LAB-3606)', () => {
         '5 viewers in the last 2 weeks',
         '1 investor · 2 founders · 2 outside the network',
         '',
-        'Things you can do:',
+        'Ways to keep Acme’s profile up to date:',
+        '- Add focus areas. Show what your team works on.',
+        `  https://ui.example.com/teams/t1?${UTM}`,
+        '- Set up Office Hours. 3 members viewed your profile this month.',
+        `  https://ui.example.com/members/m1?${UTM}`,
         '- Add a deal for network teams. For example, 10% off your product.',
         `  https://ui.example.com/deals?${UTM}`,
         '- Add events you’re going to. FIL Dev Summit is in Lisbon on Dec 9–11.',
         `  https://ui.example.com/teams/t1?${UTM}#events`,
-        '- Set up Office Hours. 3 members viewed your profile this month.',
-        `  https://ui.example.com/members/m1?${UTM}`,
-        '- Add focus areas. Show what your team works on.',
-        `  https://ui.example.com/teams/t1?${UTM}`,
         '',
         `Keep your team profile up to date: https://ui.example.com/teams/t1?${UTM}`,
         `See who viewed Acme: https://ui.example.com/teams/t1/viewers?${UTM}`,
@@ -61,15 +61,15 @@ describe('the "update your team" email (LAB-3606)', () => {
       m[1].replace(/&amp;/g, '&').replace(`?${UTM}`, '').replace('https://ui.example.com', ''),
     ]);
     expect(links).toEqual([
+      ['Add focus areas', '/teams/t1'],
+      ['Set up Office Hours', '/members/m1'],
       ['Add a deal for network teams', '/deals'],
       ['Add events you’re going to', '/teams/t1#events'],
-      ['Set up Office Hours', '/members/m1'],
-      ['Add focus areas', '/teams/t1'],
       ['Keep your team profile up to date', '/teams/t1'],
       ['See who viewed Acme', '/teams/t1/viewers'],
     ]);
     for (const part of [
-      'Things you can do',
+      'Ways to keep Acme’s profile up to date',
       '5 viewers in the last 2 weeks',
       '3 members viewed your profile this month.',
     ]) {
@@ -98,7 +98,7 @@ describe('the "update your team" email (LAB-3606)', () => {
       args({ views: null, todos: { deal: true, 'focus-areas': true, 'office-hours': { viewerCount: 2 } } })
     );
     expect(three.subject).toBe('3 ways to keep Acme up to date');
-    expect(three.preheader).toBe('Add a deal for network teams · Set up Office Hours · Add focus areas');
+    expect(three.preheader).toBe('Add focus areas · Set up Office Hours · Add a deal for network teams');
     expect(three.text).toContain('Here are 3 things you can do for Acme now.');
     const one = teamUpdateEmail(args({ views: null, todos: { deal: true } }));
     expect(one.subject).toBe('1 way to keep Acme up to date');
@@ -112,8 +112,8 @@ describe('the "update your team" email (LAB-3606)', () => {
 
   it('leaves out the to-do card when there is nothing to do, and throws with nothing at all', () => {
     const { html, text } = teamUpdateEmail(args({ todos: {} }));
-    expect(html).not.toContain('Things you can do');
-    expect(text).not.toContain('Things you can do');
+    expect(html).not.toContain('Ways to keep');
+    expect(text).not.toContain('Ways to keep');
     expect(() => teamUpdateEmail(args({ views: null, todos: {} }))).toThrow('at least one row');
   });
 
@@ -138,11 +138,37 @@ describe('the "update your team" email (LAB-3606)', () => {
       })
     );
     expect(html).not.toMatch(/<(b|i|u|s)>/);
+    expect(html).toContain('Ways to keep A&lt;b&gt;’s profile up to date');
     expect(html).toContain('E&lt;u&gt; is in L&lt;s&gt; on <span style="white-space: nowrap;">Dec 9.</span>');
   });
 
+  it.each([
+    ['Acme', 'Acme’s'],
+    ['Protocol Labs', 'Protocol Labs’'],
+    ['ATLAS', 'ATLAS’'],
+    ['Labs\n', 'Labs’'],
+  ])('titles the to-do card with the team name in the possessive: %j', (name, possessive) => {
+    const { html, text } = teamUpdateEmail(args({ team: { uid: 't1', name } }));
+    expect(html).toContain(`>Ways to keep ${possessive} profile up to date<`);
+    expect(text).toContain(`\nWays to keep ${possessive} profile up to date:\n`);
+  });
+
+  it('has the row titles in bold on the link itself, underlined and in the link color as before', () => {
+    const { html } = teamUpdateEmail(args());
+    const styles = [
+      'Add focus areas',
+      'Set up Office Hours',
+      'Add a deal for network teams',
+      'Add events you’re going to',
+    ].map((title) => new RegExp(`<a href="[^"]+" style="([^"]+)">${title}</a>`).exec(html)?.[1]);
+    for (const style of styles) {
+      expect(style).toContain('font-weight: 600;');
+      expect(style).toContain('color: #1b4dff; text-decoration: none; border-bottom: 1px solid #1b4dff;');
+    }
+  });
+
   it('lists the rows in the email’s order', () => {
-    expect(teamUpdateRows(args().todos)).toEqual(['deal', 'events', 'office-hours', 'focus-areas']);
+    expect(teamUpdateRows(args().todos)).toEqual(['focus-areas', 'office-hours', 'deal', 'events']);
     expect(teamUpdateRows({})).toEqual([]);
   });
 });
