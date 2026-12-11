@@ -514,6 +514,16 @@ export class MemberController {
     return { ...result, members: await this.jobAspirantFlags.flagForViewer(members, viewerEmail) };
   }
 
+  @Api(server.route.searchMembersStats)
+  @ApiQueryFromZod(MemberFilterQueryParams.optional())
+  @UseGuards(OptionalUserTokenCheckGuard)
+  @UseInterceptors(IsVerifiedMemberInterceptor)
+  @NoCache()
+  async searchMembersStats(@Req() request: Request) {
+    const params = request.query as unknown as z.infer<typeof MemberFilterQueryParams>;
+    return this.membersService.searchMembersStats(params || {});
+  }
+
   /**
    * Autocomplete topics from skills, experiences, office hours interests and help.
    *

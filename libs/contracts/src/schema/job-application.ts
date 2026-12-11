@@ -54,6 +54,9 @@ export const JobBoardSignUpSchema = z
       .transform((value) => (value ? value : undefined)),
     isTeamNew: z.boolean().optional(),
     team: JobBoardSignUpTeamSchema.optional(),
+    /* Kept only when the code exists. A bad pair must not fail this request. */
+    referralCode: z.string().optional(),
+    referralLinkType: z.string().optional(),
   })
   .superRefine((body, ctx) => {
     if (body.isTeamNew) {

@@ -28,6 +28,15 @@ import {
   JobReferralDraftResponseSchema,
   JobReferralResponseSchema,
 } from '../schema/job-referral';
+import {
+  CreateJobSubmissionSchema,
+  JobSubmissionListItemSchema,
+  JobSubmissionListQuerySchema,
+  JobSubmissionListResponseSchema,
+  JobSubmissionTeamsResponseSchema,
+  PatchJobSubmissionSchema,
+  SetJobInactiveSchema,
+} from '../schema/job-opening-submission';
 import { getAPIVersionAsPath } from '../utils/versioned-path';
 
 const contract = initContract();
@@ -181,6 +190,52 @@ export const apiJobOpenings = contract.router({
       200: SavedJobStatusSchema,
     },
     summary: "Remove the current member's save of a job opening (idempotent)",
+  },
+  getSubmissionTeams: {
+    method: 'GET',
+    path: `${getAPIVersionAsPath('1')}/job-openings/submission-teams`,
+    responses: {
+      200: JobSubmissionTeamsResponseSchema,
+    },
+    summary: "Teams the signed-in member can name on Submit a role",
+  },
+  listSubmissions: {
+    method: 'GET',
+    path: `${getAPIVersionAsPath('1')}/job-openings/submissions`,
+    query: JobSubmissionListQuerySchema,
+    responses: {
+      200: JobSubmissionListResponseSchema,
+    },
+    summary: 'Submitted roles and hidden enriched roles this viewer may see',
+  },
+  createSubmission: {
+    method: 'POST',
+    path: `${getAPIVersionAsPath('1')}/job-openings/submissions`,
+    body: CreateJobSubmissionSchema,
+    responses: {
+      201: JobSubmissionListItemSchema,
+    },
+    summary: 'Submit a role for admin review',
+  },
+  patchSubmission: {
+    method: 'PATCH',
+    path: `${getAPIVersionAsPath('1')}/job-openings/submissions/:uid`,
+    pathParams: z.object({ uid: z.string() }),
+    body: PatchJobSubmissionSchema,
+    responses: {
+      200: JobSubmissionListItemSchema,
+    },
+    summary: 'Edit a submitted role, or approve or reject it',
+  },
+  setJobInactive: {
+    method: 'PATCH',
+    path: `${getAPIVersionAsPath('1')}/job-openings/:uid/inactive`,
+    pathParams: z.object({ uid: z.string() }),
+    body: SetJobInactiveSchema,
+    responses: {
+      200: JobSubmissionListItemSchema,
+    },
+    summary: 'Hide a manual or enriched role, or bring it back',
   },
   getJob: {
     method: 'GET',

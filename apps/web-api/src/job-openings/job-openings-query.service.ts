@@ -179,6 +179,7 @@ export class JobOpeningsQueryService {
 
     return {
       status: { notIn: HIDDEN_JOB_OPENING_STATUSES },
+      inactiveAt: null,
       teamUid: { not: null },
       ...(and.length > 0 ? { AND: and } : {}),
     };
@@ -429,6 +430,7 @@ export class JobOpeningsQueryService {
               payCurrency: true,
               payPeriod: true,
               equityNote: true,
+              managedBy: true,
             },
             orderBy: [{ uid: 'asc' }],
           },
@@ -524,6 +526,8 @@ export class JobOpeningsQueryService {
             equityNote: role.equityNote ?? null,
             interestedCount: interestCounts.get(role.uid) ?? 0,
             viewerIsInterested: viewerInterested.has(role.uid),
+            isManual: role.managedBy === 'MANUAL',
+            managedBy: role.managedBy,
           })),
         };
       })
@@ -543,6 +547,7 @@ export class JobOpeningsQueryService {
     const rows = await this.prisma.jobOpening.findMany({
       where: {
         status: { notIn: HIDDEN_JOB_OPENING_STATUSES },
+        inactiveAt: null,
         teamUid: { not: null },
       },
       select: { uid: true, updatedAt: true, publishedAt: true, postedDate: true, detectionDate: true },

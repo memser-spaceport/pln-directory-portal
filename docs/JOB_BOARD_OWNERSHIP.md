@@ -25,7 +25,9 @@ Rules:
 
 ## When a row is published: `JobOpening.publishedAt`
 
-A row is visible on the board when its status is not in `HIDDEN_JOB_OPENING_STATUSES` (`STALE`, `CLOSED_DUPLICATE`, `CLOSED_INCORRECT_SIGNAL`, `CLOSED_NOT_HIRING_SIGNAL`, `CLOSED_ROLE_FILLED`). `NEW`, `CONFIRMED` and `ROUTED_TO_WS4` are visible.
+A row is visible on the board when its status is not in `HIDDEN_JOB_OPENING_STATUSES` (`STALE`, `CLOSED_DUPLICATE`, `CLOSED_INCORRECT_SIGNAL`, `CLOSED_NOT_HIRING_SIGNAL`, `CLOSED_ROLE_FILLED`) and `inactiveAt` is null. `NEW`, `CONFIRMED` and `ROUTED_TO_WS4` are visible while `inactiveAt` is null.
+
+`inactiveAt` is set when a team lead or a Directory Admin hides a manual or enriched role. `restoredAt` is set only when that person brings the role back after the crawler has already closed it, so the lead can still see Closed. The crawler ingest update never writes `inactiveAt` or `restoredAt`. A `MANUAL` row is still skipped entirely. The ingest update payload does not include `inactiveAt` or `restoredAt`. Bringing a still-open role back clears `inactiveAt` and sets `publishedAt` to now, so job alerts treat it as newly visible.
 
 `publishedAt` is set:
 

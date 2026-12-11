@@ -108,8 +108,9 @@ model Team {
   dealUsages              DealUsage[]      @relation("TeamDealUsages")
 
   articles       Article[]           @relation("TeamArticles")
-  jobOpenings    JobOpening[]
-  integrationKeys IntegrationKey[]
+  jobOpenings           JobOpening[]
+  jobOpeningSubmissions JobOpeningSubmission[]
+  integrationKeys       IntegrationKey[]
   teamInterests  TeamInterest[]
   jobEnrichment  TeamJobEnrichment?
   newsItems      TeamNewsItem[]
@@ -194,6 +195,10 @@ model Member {
   signUpSource                       String?
   signUpMedium                       String?
   signUpCampaign                     String?
+  /// Invite code used at sign-up. Set once, only when the code exists on MemberInviteCode.
+  referralCode                       String?
+  /// invite, digest, or job_share. Set with referralCode. Later edits do not change it.
+  referralLinkType                   String?
   isUserConsent                      Boolean?                          @default(false)
   isSubscribedToNewsletter           Boolean?                          @default(false)
   teamOrProjectURL                   String?
@@ -302,8 +307,10 @@ model Member {
   jobReferralsReceived      JobReferral[]           @relation("JobReferralReferred")
   jobApplications           JobApplication[]
   jobOpeningInterests       JobOpeningInterest[]
-  savedJobOpenings          SavedJobOpening[]
-  teamInterests             TeamInterest[]
+  savedJobOpenings              SavedJobOpening[]
+  jobOpeningSubmissions         JobOpeningSubmission[] @relation("MemberJobOpeningSubmissions")
+  reviewedJobOpeningSubmissions JobOpeningSubmission[] @relation("MemberReviewedJobOpeningSubmissions")
+  teamInterests                 TeamInterest[]
   jobCandidateViews         JobCandidateView[]
   integrationKeysCreated    IntegrationKey[]        @relation("IntegrationKeyCreatedBy")
   roadmapItemsCreated       RoadmapItem[]           @relation("roadmapItemCreatedBy")
@@ -2591,6 +2598,10 @@ model JobOpening {
   /// Set the first time the row enters a board-visible status, and again on
   /// each hidden -> visible transition. Job alert dispatch matches on this.
   publishedAt     DateTime?
+  /// A team lead or Directory Admin hid this role. The crawler ingest does not clear it.
+  inactiveAt      DateTime?
+  /// Set when bring-back runs on a role the crawler has already closed, so the lead still sees Closed.
+  restoredAt      DateTime?
   companyName     String
   signalType      String
   roleTitle       String
@@ -2630,6 +2641,7 @@ model JobOpening {
   applications    JobApplication[]
   interests       JobOpeningInterest[]
   savedBy         SavedJobOpening[]
+  submission      JobOpeningSubmission?
 
   @@index([status])
   @@index([companyName])
@@ -2645,6 +2657,45 @@ model JobOpening {
   @@index([publishedAt])
   @@index([integrationKeyUid])
   @@unique([integrationKeyUid, integrationExternalId])
+  @@index([inactiveAt])
+}
+
+enum JobOpeningSubmissionStatus {
+  OPEN
+  APPROVED
+  REJECTED
+}
+
+/// A role typed into the Job Board. It is not a JobOpening until a Directory Admin approves it,
+/// because a new JobOpening is already public.
+model JobOpeningSubmission {
+  id                  Int                         @id @default(autoincrement())
+  uid                 String                      @unique @default(cuid())
+  teamUid             String
+  team                Team                        @relation(fields: [teamUid], references: [uid], onDelete: Restrict)
+  authorMemberUid     String
+  authorMember        Member                      @relation("MemberJobOpeningSubmissions", fields: [authorMemberUid], references: [uid], onDelete: Restrict)
+  roleTitle           String
+  roleCategory        String
+  seniority           String
+  workMode            String
+  location            String[]                    @default([])
+  descriptionHtml     String
+  /// Optional careers-page URL. Copied to JobOpening.sourceLink on approve. Null keeps in-app apply.
+  sourceLink          String?
+  status              JobOpeningSubmissionStatus  @default(OPEN)
+  jobOpeningUid       String?                     @unique
+  jobOpening          JobOpening?                 @relation(fields: [jobOpeningUid], references: [uid], onDelete: SetNull)
+  reviewedByMemberUid String?
+  reviewedByMember    Member?                     @relation("MemberReviewedJobOpeningSubmissions", fields: [reviewedByMemberUid], references: [uid], onDelete: SetNull)
+  reviewedAt          DateTime?
+  createdAt           DateTime                    @default(now())
+  updatedAt           DateTime                    @updatedAt
+
+  @@index([teamUid])
+  @@index([authorMemberUid])
+  @@index([status])
+  @@index([createdAt])
 }
 
 /// A server credential bound to one team, issued and revoked by a Directory admin.

@@ -89,6 +89,22 @@ describe('JobOpeningsSignUpService', () => {
     );
   });
 
+  it('passes a referral pair through to member create', async () => {
+    await service.signUp({
+      name: 'Ada',
+      email: 'ada@example.com',
+      role: 'Engineer',
+      referralCode: 'Ab12_-cdEf34',
+      referralLinkType: 'job_share',
+    });
+
+    expect(membersService.createMemberAndAttach.mock.calls[0][0]).toMatchObject({
+      referralCode: 'Ab12_-cdEf34',
+      referralLinkType: 'job_share',
+      signUpSource: 'job-board',
+    });
+  });
+
   it('assigns the Job Aspirant policy after creating a member with no team', async () => {
     await service.signUp({ name: 'Ada', email: 'ada@example.com', role: 'Engineer' });
 
