@@ -58,7 +58,7 @@ export class JobBoardUnreadableService {
       ? await Promise.all([
           this.prisma.jobOpening.groupBy({
             by: ['teamUid'],
-            where: { teamUid: { in: teamUids }, status: { notIn: HIDDEN_JOB_OPENING_STATUSES } },
+            where: { teamUid: { in: teamUids }, status: { notIn: HIDDEN_JOB_OPENING_STATUSES }, inactiveAt: null },
             _count: { _all: true },
           }),
           this.prisma.jobOpening.findMany({

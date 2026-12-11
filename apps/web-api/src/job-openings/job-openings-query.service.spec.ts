@@ -24,6 +24,7 @@ describe('JobOpeningsQueryService.buildWhere', () => {
   const buildWhere = (raw: Record<string, unknown>) =>
     service['buildWhere'](JobsListQueryParams.parse(raw)) as {
       status: unknown;
+      inactiveAt: unknown;
       teamUid: unknown;
       AND?: Record<string, unknown>[];
     };
@@ -40,6 +41,7 @@ describe('JobOpeningsQueryService.buildWhere', () => {
     const where = buildWhere({ teamUid: 'team-1' });
 
     expect(where.status).toEqual({ notIn: HIDDEN_JOB_OPENING_STATUSES });
+    expect(where.inactiveAt).toBeNull();
     expect(HIDDEN_JOB_OPENING_STATUSES).toContain(JobOpeningStatus.CLOSED_ROLE_FILLED);
   });
 
@@ -210,6 +212,7 @@ describe('JobOpeningsQueryService.listCrawlIndex', () => {
       expect.objectContaining({
         where: {
           status: { notIn: HIDDEN_JOB_OPENING_STATUSES },
+          inactiveAt: null,
           teamUid: { not: null },
         },
         select: { uid: true, updatedAt: true, publishedAt: true, postedDate: true, detectionDate: true },
@@ -271,7 +274,7 @@ describe('JobOpeningsQueryService.findNewMatchesSince', () => {
  */
 describe('JobOpeningsQueryService.buildWhere team type and pay (LAB-3514)', () => {
   const service = new JobOpeningsQueryService({} as PrismaService);
-  type Where = { status: unknown; teamUid: unknown; AND?: Record<string, unknown>[] };
+  type Where = { status: unknown; inactiveAt: unknown; teamUid: unknown; AND?: Record<string, unknown>[] };
   const buildWhere = (raw: Record<string, unknown>, overrides = {}) =>
     service['buildWhere'](JobsListQueryParams.parse(raw), overrides) as Where;
 
@@ -307,6 +310,7 @@ describe('JobOpeningsQueryService.buildWhere team type and pay (LAB-3514)', () =
 
     expect(where.AND).toEqual([PAY_180K_USD_YEAR]);
     expect(where.status).toEqual({ notIn: HIDDEN_JOB_OPENING_STATUSES });
+    expect(where.inactiveAt).toBeNull();
     expect(where.teamUid).toEqual({ not: null });
   });
 

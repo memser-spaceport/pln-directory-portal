@@ -108,8 +108,9 @@ model Team {
   dealUsages              DealUsage[]      @relation("TeamDealUsages")
 
   articles       Article[]           @relation("TeamArticles")
-  jobOpenings    JobOpening[]
-  integrationKeys IntegrationKey[]
+  jobOpenings           JobOpening[]
+  jobOpeningSubmissions JobOpeningSubmission[]
+  integrationKeys       IntegrationKey[]
   teamInterests  TeamInterest[]
   jobEnrichment  TeamJobEnrichment?
   newsItems      TeamNewsItem[]
@@ -128,6 +129,7 @@ model Team {
 
   /// Closure review candidates flagged from Affinity evidence (LAB-3393).
   closureCandidates TeamClosureCandidate[]
+  activityScorecard TeamActivityScorecard?
 }
 
 enum AskStatus {
@@ -305,8 +307,10 @@ model Member {
   jobReferralsReceived      JobReferral[]           @relation("JobReferralReferred")
   jobApplications           JobApplication[]
   jobOpeningInterests       JobOpeningInterest[]
-  savedJobOpenings          SavedJobOpening[]
-  teamInterests             TeamInterest[]
+  savedJobOpenings              SavedJobOpening[]
+  jobOpeningSubmissions         JobOpeningSubmission[] @relation("MemberJobOpeningSubmissions")
+  reviewedJobOpeningSubmissions JobOpeningSubmission[] @relation("MemberReviewedJobOpeningSubmissions")
+  teamInterests                 TeamInterest[]
   jobCandidateViews         JobCandidateView[]
   integrationKeysCreated    IntegrationKey[]        @relation("IntegrationKeyCreatedBy")
   roadmapItemsCreated       RoadmapItem[]           @relation("roadmapItemCreatedBy")
@@ -2594,6 +2598,10 @@ model JobOpening {
   /// Set the first time the row enters a board-visible status, and again on
   /// each hidden -> visible transition. Job alert dispatch matches on this.
   publishedAt     DateTime?
+  /// A team lead or Directory Admin hid this role. The crawler ingest does not clear it.
+  inactiveAt      DateTime?
+  /// Set when bring-back runs on a role the crawler has already closed, so the lead still sees Closed.
+  restoredAt      DateTime?
   companyName     String
   signalType      String
   roleTitle       String
@@ -2633,6 +2641,7 @@ model JobOpening {
   applications    JobApplication[]
   interests       JobOpeningInterest[]
   savedBy         SavedJobOpening[]
+  submission      JobOpeningSubmission?
 
   @@index([status])
   @@index([companyName])
@@ -2648,6 +2657,45 @@ model JobOpening {
   @@index([publishedAt])
   @@index([integrationKeyUid])
   @@unique([integrationKeyUid, integrationExternalId])
+  @@index([inactiveAt])
+}
+
+enum JobOpeningSubmissionStatus {
+  OPEN
+  APPROVED
+  REJECTED
+}
+
+/// A role typed into the Job Board. It is not a JobOpening until a Directory Admin approves it,
+/// because a new JobOpening is already public.
+model JobOpeningSubmission {
+  id                  Int                         @id @default(autoincrement())
+  uid                 String                      @unique @default(cuid())
+  teamUid             String
+  team                Team                        @relation(fields: [teamUid], references: [uid], onDelete: Restrict)
+  authorMemberUid     String
+  authorMember        Member                      @relation("MemberJobOpeningSubmissions", fields: [authorMemberUid], references: [uid], onDelete: Restrict)
+  roleTitle           String
+  roleCategory        String
+  seniority           String
+  workMode            String
+  location            String[]                    @default([])
+  descriptionHtml     String
+  /// Optional careers-page URL. Copied to JobOpening.sourceLink on approve. Null keeps in-app apply.
+  sourceLink          String?
+  status              JobOpeningSubmissionStatus  @default(OPEN)
+  jobOpeningUid       String?                     @unique
+  jobOpening          JobOpening?                 @relation(fields: [jobOpeningUid], references: [uid], onDelete: SetNull)
+  reviewedByMemberUid String?
+  reviewedByMember    Member?                     @relation("MemberReviewedJobOpeningSubmissions", fields: [reviewedByMemberUid], references: [uid], onDelete: SetNull)
+  reviewedAt          DateTime?
+  createdAt           DateTime                    @default(now())
+  updatedAt           DateTime                    @updatedAt
+
+  @@index([teamUid])
+  @@index([authorMemberUid])
+  @@index([status])
+  @@index([createdAt])
 }
 
 /// A server credential bound to one team, issued and revoked by a Directory admin.
@@ -5306,6 +5354,14 @@ enum TeamClosureCandidateState {
   OPEN
   CONFIRMED
   DISMISSED
+  /// A confirmed closure an admin undid: the team is ACTIVE again.
+  REACTIVATED
+}
+
+/// Where a closure candidate came from.
+enum TeamClosureCandidateSource {
+  AFFINITY
+  ACTIVITY_SCORECARD
 }
 
 model TeamClosureCandidate {
@@ -5315,7 +5371,12 @@ model TeamClosureCandidate {
   team               Team                      @relation(fields: [teamUid], references: [uid], onDelete: Cascade)
   /// AffinityCompany.uid the evidence was read from (no FK: the snapshot outlives the sidecar row).
   affinityCompanyUid String?
-  state              TeamClosureCandidateState @default(OPEN)
+  state              TeamClosureCandidateState  @default(OPEN)
+  source             TeamClosureCandidateSource @default(AFFINITY)
+  /// Activity score (0-100) for ACTIVITY_SCORECARD candidates.
+  score              Int?
+  /// Confirmed by a rule, without an admin (reviewedByEmail = 'system').
+  autoConfirmed      Boolean                    @default(false)
   /// Matched rules, e.g. [{ type: 'keyword', field: 'dealStatus', value: 'Dead', keyword: 'dead' }].
   signals            Json
   /// Snapshot of the Affinity fields read when the team was flagged.
@@ -5327,11 +5388,46 @@ model TeamClosureCandidate {
   reviewedByEmail    String?
   /// Optional admin note on review (max 500 chars).
   reviewNote         String?                   @db.VarChar(500)
+  reactivatedAt      DateTime?
+  reactivatedByEmail String?
   createdAt          DateTime                  @default(now())
   updatedAt          DateTime                  @updatedAt
 
   @@index([state])
   @@index([teamUid])
+  @@index([source, state])
+}
+
+/// Team activity scorecard: the current "chance inactive" estimate for one team, from free DB signals,
+/// a website probe and, only when needed, an AI web search. A score at or above the review threshold is
+/// routed to closure review.
+model TeamActivityScorecard {
+  id                         Int       @id @default(autoincrement())
+  teamUid                    String    @unique
+  team                       Team      @relation(fields: [teamUid], references: [uid], onDelete: Cascade)
+  /// 0-100 chance the team is inactive; null = not scored.
+  score                      Int?
+  /// Last step that ran: ALIVE_SIGNAL | WEBSITE (probe only, score kept) | AI.
+  stage                      String?
+  /// Newest alive signal, e.g. { kind: 'news', at, ref }.
+  aliveSignal                Json?
+  /// Website probe result: { outcome, httpStatus, finalUrl, matchedPhrase }.
+  website                    Json?
+  consecutiveWebsiteFailures Int       @default(0)
+  aiSummary                  String?
+  /// [{ kind, strength, url, date, quote }]
+  aiEvidence                 Json?
+  aiModel                    String?
+  aiUsage                    Json?
+  checkedAt                  DateTime?
+  aiScoredAt                 DateTime?
+  /// Lease: set while a run works on the team.
+  claimedAt                  DateTime?
+  createdAt                  DateTime  @default(now())
+  updatedAt                  DateTime  @updatedAt
+
+  @@index([score])
+  @@index([checkedAt])
 }
 
 /// One row per member, team and UTC day the member opened the team's profile

@@ -3,7 +3,11 @@ import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/
 import { ZodValidationPipe } from '@abitia/zod-dto';
 import { AdminAuthGuard } from '../guards/admin-auth.guard';
 import { TeamClosureReviewController } from './team-closure-review.controller';
-import { DismissClosureCandidateBodyDto, ListClosureCandidatesQueryDto } from './dto/team-closure-review.dto';
+import {
+  DismissClosureCandidateBodyDto,
+  ListClosureCandidatesQueryDto,
+  ReactivateClosureCandidateBodyDto,
+} from './dto/team-closure-review.dto';
 
 describe('TeamClosureReviewController', () => {
   const proto = TeamClosureReviewController.prototype;
@@ -18,6 +22,8 @@ describe('TeamClosureReviewController', () => {
     ['run', 'run', RequestMethod.POST],
     ['confirm', ':uid/confirm', RequestMethod.POST],
     ['dismiss', ':uid/dismiss', RequestMethod.POST],
+    ['stats', 'stats', RequestMethod.GET],
+    ['reactivate', ':uid/reactivate', RequestMethod.POST],
   ])('routes %s', (handler, path, method) => {
     expect(Reflect.getMetadata(PATH_METADATA, (proto as any)[handler])).toBe(path);
     expect(Reflect.getMetadata(METHOD_METADATA, (proto as any)[handler])).toBe(method);
@@ -27,13 +33,22 @@ describe('TeamClosureReviewController', () => {
     expect(Reflect.getMetadata(PATH_METADATA, TeamClosureReviewController).startsWith('v1/admin/teams/')).toBe(false);
   });
 
+  it('declares static routes before :uid routes', () => {
+    const names = Object.getOwnPropertyNames(proto);
+    const lastStatic = Math.max(names.indexOf('stats'), names.indexOf('run'));
+    const firstParam = Math.min(...['confirm', 'dismiss', 'reactivate'].map((name) => names.indexOf(name)));
+    expect(lastStatic).toBeLessThan(firstParam);
+  });
+
   it('passes the admin memberUid and note to the service', async () => {
-    const review = { confirm: jest.fn(), dismiss: jest.fn() };
+    const review = { confirm: jest.fn(), dismiss: jest.fn(), reactivate: jest.fn() };
     const controller = new TeamClosureReviewController(review as any);
     await controller.confirm('cand-1', { user: { memberUid: 'm-1' } });
     await controller.dismiss('cand-1', { note: 'still alive' }, { user: { memberUid: 'm-1' } });
+    await controller.reactivate('cand-1', { note: 'relaunched' }, { user: { memberUid: 'm-1' } });
     expect(review.confirm).toHaveBeenCalledWith('cand-1', 'm-1');
     expect(review.dismiss).toHaveBeenCalledWith('cand-1', 'm-1', 'still alive');
+    expect(review.reactivate).toHaveBeenCalledWith('cand-1', 'm-1', 'relaunched');
   });
 
   describe('validation', () => {
@@ -50,6 +65,26 @@ describe('TeamClosureReviewController', () => {
         page: 2,
         pageSize: 50,
       });
+    });
+
+    it('accepts a source filter and the REACTIVATED state', () => {
+      expect(query({ state: 'REACTIVATED', source: 'ACTIVITY_SCORECARD' })).toEqual({
+        state: 'REACTIVATED',
+        source: 'ACTIVITY_SCORECARD',
+        page: 1,
+        pageSize: 20,
+      });
+    });
+
+    it('rejects a bad source with 422', () => {
+      expect(() => query({ source: 'LINKEDIN' })).toThrow(UnprocessableEntityException);
+    });
+
+    it('rejects a reactivate note over 500 characters with 422', () => {
+      const reactivate = (value: unknown) =>
+        pipe.transform(value, { type: 'body', metatype: ReactivateClosureCandidateBodyDto } as any);
+      expect(reactivate({})).toEqual({});
+      expect(() => reactivate({ note: 'x'.repeat(501) })).toThrow(UnprocessableEntityException);
     });
 
     it('rejects a bad state or page size with 422', () => {

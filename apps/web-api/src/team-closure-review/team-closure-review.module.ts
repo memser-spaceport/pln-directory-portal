@@ -9,5 +9,6 @@ import { TeamClosureReviewService } from './team-closure-review.service';
   imports: [SharedModule],
   controllers: [TeamClosureReviewController],
   providers: [TeamClosureReviewService, TeamClosureReviewJob, JwtService],
+  exports: [TeamClosureReviewService],
 })
 export class TeamClosureReviewModule {}

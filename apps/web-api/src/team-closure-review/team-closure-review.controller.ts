@@ -8,9 +8,10 @@ import {
   DismissClosureCandidateBodyDto,
   ListClosureCandidatesQuery,
   ListClosureCandidatesQueryDto,
+  ReactivateClosureCandidateBodyDto,
 } from './dto/team-closure-review.dto';
 
-/** Admin review queue for teams that may have closed (LAB-3393). */
+/** Admin review queue for teams that may have closed (LAB-3393, LAB-3567). Static routes come before `:uid` routes. */
 @ApiTags('Admin - Team closure review')
 @Controller('v1/admin/team-closure-candidates')
 @UseGuards(AdminAuthGuard)
@@ -21,6 +22,12 @@ export class TeamClosureReviewController {
   @Get()
   async list(@Query(new ZodValidationPipe()) query: ListClosureCandidatesQueryDto) {
     return this.review.list(query as ListClosureCandidatesQuery);
+  }
+
+  /** Outcome counts by source and decision path; no team or member details. */
+  @Get('stats')
+  async stats() {
+    return this.review.stats();
   }
 
   /** Runs a review pass now, regardless of the job flag. */
@@ -44,5 +51,16 @@ export class TeamClosureReviewController {
     @Req() req: any
   ) {
     return this.review.dismiss(uid, req?.user?.memberUid, body?.note);
+  }
+
+  /** Undoes a confirmed closure (manual or automatic): the team is ACTIVE again. */
+  @Post(':uid/reactivate')
+  @HttpCode(200)
+  async reactivate(
+    @Param('uid') uid: string,
+    @Body(new ZodValidationPipe()) body: ReactivateClosureCandidateBodyDto,
+    @Req() req: any
+  ) {
+    return this.review.reactivate(uid, req?.user?.memberUid, body?.note);
   }
 }
