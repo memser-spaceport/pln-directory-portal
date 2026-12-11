@@ -166,8 +166,8 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
   return { subject, preheader, html, text };
 }
 
-/** A grey card: a title and one line under it (20px padding; 16px on a phone). */
-export function card(title: string, line: string): string {
+/** A grey card: a title (medium, or the given weight) and one line under it (20px padding; 16px on a phone). */
+export function card(title: string, line: string, titleWeight: 500 | 700 = 500): string {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%;">
   <tr>
     <td class="email-card" bgcolor="${COLORS.card}" align="left" style="background-color: ${
@@ -176,7 +176,7 @@ export function card(title: string, line: string): string {
       <p style="margin: 0; ${font({
         size: 16,
         line: 24,
-        weight: 500,
+        weight: titleWeight,
         color: COLORS.text,
         tracking: -0.3,
       })}">${escapeHtml(title)}</p>

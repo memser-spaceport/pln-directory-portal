@@ -179,7 +179,7 @@ export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailConte
     ),
     spacer(24),
     [
-      ...(views ? [card(COPY.viewersTitle(views.viewerCount), views.roleMixLabel)] : []),
+      ...(views ? [card(COPY.viewersTitle(views.viewerCount), views.roleMixLabel, 700)] : []),
       ...(todos.length ? [todoCard(todosTitle, todos)] : []),
     ].join(`\n${spacer(12)}\n`),
     spacer(24),

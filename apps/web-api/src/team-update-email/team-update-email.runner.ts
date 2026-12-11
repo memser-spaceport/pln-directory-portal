@@ -283,6 +283,7 @@ export class TeamUpdateEmailRunner {
       preheader: email.preheader,
       html: () => email.html,
       text: () => email.text,
+      interBold: true,
       trackProperties: { viewsBlock: summary !== null, viewerCount: team.viewerCount, rows: teamUpdateRows(todos) },
     };
   }
