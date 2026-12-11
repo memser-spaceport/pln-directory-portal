@@ -166,6 +166,14 @@ describe('the "update your team" email (LAB-3606)', () => {
     }
   });
 
+  it.each([
+    ['with', VIEWS, 'Ways to keep Acme’s profile up to date'],
+    ['without', null, 'Add to Acme’s profile'],
+  ])('has the to-do card title in bold, %s the views block', (_, views, title) => {
+    const { html } = teamUpdateEmail(args({ views }));
+    expect(new RegExp(`<p style="([^"]+)">${title}</p>`).exec(html)?.[1]).toContain('font-weight: 700;');
+  });
+
   it('has the row titles in bold on the link itself, underlined and in the link color as before', () => {
     const { html } = teamUpdateEmail(args());
     const styles = [

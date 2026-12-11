@@ -250,7 +250,7 @@ function todoCard(title: string, todos: Step[]): string {
       <p style="margin: 0; ${font({
         size: 16,
         line: 24,
-        weight: 500,
+        weight: 700,
         color: COLORS.text,
         tracking: -0.3,
       })}">${escapeHtml(title)}</p>

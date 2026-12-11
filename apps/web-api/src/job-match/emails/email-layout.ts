@@ -59,7 +59,7 @@ export function icon(name: 'icon-check' | 'icon-map-pin' | 'icon-arrow', style =
 export function font(args: {
   size: number;
   line: number;
-  weight?: 400 | 500 | 600;
+  weight?: 400 | 500 | 600 | 700;
   color: string;
   tracking?: number;
   family?: string;
