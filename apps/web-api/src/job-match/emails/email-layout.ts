@@ -32,8 +32,10 @@ export const COLORS = {
 export const INTER = 'Inter, Arial, Helvetica, sans-serif';
 export const MONTSERRAT = 'Montserrat, Arial, Helvetica, sans-serif';
 
-const FONTS_HREF =
-  'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Montserrat:wght@400;600&amp;display=swap';
+const fontsHref = (interBold = false) =>
+  `https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600${
+    interBold ? ';700' : ''
+  }&amp;family=Montserrat:wght@400;600&amp;display=swap`;
 
 /**
  * Served from the directory's own domain (frontend `public/images/email/`), as 2x PNGs drawn at 1x CSS size:
@@ -85,6 +87,8 @@ export function emailShell(
     title: string;
     preheader: string;
     rawRows: string[];
+    /** Also loads Inter 700. Without it 700 is drawn with the 600 font, in every email that does not ask. */
+    interBold?: boolean;
   } & EmailFooterLinks
 ): string {
   return `<!DOCTYPE html>
@@ -94,7 +98,7 @@ export function emailShell(
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="x-apple-disable-message-reformatting" />
     <title>${escapeHtml(args.title)}</title>
-    <link href="${FONTS_HREF}" rel="stylesheet" />
+    <link href="${fontsHref(args.interBold)}" rel="stylesheet" />
     <style>
       @media only screen and (max-width: 640px) {
         .email-outer { padding: 0 !important; }

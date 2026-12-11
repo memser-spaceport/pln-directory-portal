@@ -174,6 +174,20 @@ describe('the "update your team" email (LAB-3606)', () => {
     expect(new RegExp(`<p style="([^"]+)">${title}</p>`).exec(html)?.[1]).toContain('font-weight: 700;');
   });
 
+  it('has the viewers card title in bold too, and F1 keeps its own weight', () => {
+    const weight = (html: string) =>
+      /<p style="[^"]*font-weight: (\d+);[^"]*">5 viewers in the last 2 weeks<\/p>/.exec(html)?.[1];
+    expect(weight(teamUpdateEmail(args()).html)).toBe('700');
+    const f1 = f1Email({
+      team: { uid: 't1', name: 'Acme' },
+      leadName: 'Maria Silva',
+      ...VIEWS,
+      missing: [],
+      viewersPageEnabled: true,
+    });
+    expect(weight(f1.html)).toBe('500');
+  });
+
   it('has the row titles in bold on the link itself, underlined and in the link color as before', () => {
     const { html } = teamUpdateEmail(args());
     const styles = [

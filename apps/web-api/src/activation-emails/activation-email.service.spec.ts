@@ -272,6 +272,18 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       );
     });
 
+    it('loads Inter up to 600, and 700 only for an email that asks for it', async () => {
+      const { service, aws, addMember } = setup();
+      addMember('m1');
+      addMember('m2');
+      await service.send(input(), NOW);
+      await service.send(input({ memberUid: 'm2', interBold: true }), NOW);
+      const weights = aws.sendHtmlEmail.mock.calls.map(
+        ([sent]) => /<link href="[^"]*family=Inter:wght@([\d;]+)&amp;family=Montserrat/.exec(sent.html)?.[1]
+      );
+      expect(weights).toEqual(['400;500;600', '400;500;600;700']);
+    });
+
     it('BCCs LABOS_EMAIL on an F1 or M1 send, and not when it is unset, it is the recipient, or the email is J3', async () => {
       const { service, aws, addMember } = setup();
       addMember('m1');

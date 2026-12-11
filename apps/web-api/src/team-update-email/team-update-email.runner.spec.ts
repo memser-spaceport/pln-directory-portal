@@ -613,6 +613,11 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
       ]);
     });
 
+    it('loads Inter 700, for its bold titles', async () => {
+      const result = await setup().runner.run({ teamUids: ['acme'], renderOnly: true }, NOW);
+      expect(result.teams[0].recipients[0].email?.html).toContain('css2?family=Inter:wght@400;500;600;700&amp;family=');
+    });
+
     it('has no "See who viewed" link while the viewers page is off', async () => {
       const tables = { views: { acme: { signedIn: 4 } } };
       const render = async () =>
