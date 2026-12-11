@@ -227,9 +227,9 @@ export class ActivationEmailService {
   /**
    * Capped by either rule (LAB-3566):
    * - the gap: any activation email to this member, of any kind, on today's UTC date or the 6 before it;
-   * - the email's own repeat window: M1 and J3 to this member in the last 30 UTC dates; F1 about the same team to
-   *   this member in the last 14 days, and "update your team" the same in the last 14 UTC dates (a send about another
-   *   team does not block them).
+   * - the email's own repeat window: M1 and J3 to this member in the last 30 UTC dates, "update your team" in the last 14
+   *   UTC dates, whatever the team; F1 about the same team to this member in the last 14 days (a send about another team
+   *   does not block F1).
    */
   private async capped(
     db: Pick<PrismaService, 'activationEmailSend'>,
@@ -327,7 +327,7 @@ export function activationPreferencesUrl(): string {
   return `${webUiBase()}/settings/email?${ACTIVATION_EMAIL_UTM}`;
 }
 
-/** The send of the same email inside its own repeat window (LAB-3566); null for F1 or "update your team" with no team. */
+/** The send of the same email inside its own repeat window (LAB-3566); null for F1 with no team. */
 function repeatWhere(input: ActivationEmailInput, now: Date): Prisma.ActivationEmailSendWhereInput | null {
   switch (input.kind) {
     case 'team-viewers':
@@ -342,12 +342,8 @@ function repeatWhere(input: ActivationEmailInput, now: Date): Prisma.ActivationE
     case 'member-viewers':
       return { kind: 'member-viewers', sentAt: { gte: utcDateWindowStart(now, M1_REPEAT_DAYS) } };
     case 'team-update':
-      if (!input.teamUid) return null;
-      return {
-        kind: 'team-update',
-        teamUid: input.teamUid,
-        sentAt: { gte: utcDateWindowStart(now, TEAM_UPDATE_REPEAT_DAYS) },
-      };
+      // Per lead, not per team: two teams taking turns would fill every week and keep M1 and J3 behind the gap.
+      return { kind: 'team-update', sentAt: { gte: utcDateWindowStart(now, TEAM_UPDATE_REPEAT_DAYS) } };
   }
 }
 

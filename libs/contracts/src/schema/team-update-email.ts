@@ -24,12 +24,20 @@ export type TeamUpdateRow = typeof TEAM_UPDATE_ROWS[number];
 
 /**
  * Why a team's leads did or did not run, the first that applies. `unknown-team` also covers an `INACTIVE` team;
- * `nothing-to-show` means no lead of the team has the views block or a row.
+ * `hidden-team` is an `L0` team, whose page is a 404 for signed-out visitors; `no-leads` means no current lead who is
+ * approved; `nothing-to-show` means no such lead has the views block or a row.
  */
-export const TEAM_UPDATE_RUN_TEAM_STATUSES = ['unknown-team', 'no-leads', 'nothing-to-show', 'ran'] as const;
+export const TEAM_UPDATE_RUN_TEAM_STATUSES = [
+  'unknown-team',
+  'hidden-team',
+  'no-leads',
+  'nothing-to-show',
+  'ran',
+] as const;
 
 /**
  * `nothing-to-show` is per lead: the Office Hours row can give one lead of a team an email and another none.
+ * `not-approved`: a lead whose membership is not approved (`PENDING`, or no approval row).
  * `not-sent` with the reason `other-team`: this lead's one email of the run was about another team.
  */
 export const TEAM_UPDATE_RUN_RECIPIENT_STATUSES = [
@@ -39,6 +47,7 @@ export const TEAM_UPDATE_RUN_RECIPIENT_STATUSES = [
   'dry-run',
   'preview',
   'not-sent',
+  'not-approved',
   'nothing-to-show',
   'rendered',
 ] as const;

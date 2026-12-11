@@ -37,8 +37,8 @@ export const M1_REPEAT_DAYS = 30;
 export const J3_REPEAT_DAYS = 30;
 
 /**
- * A lead gets "update your team" about the same team again only after this many UTC dates (LAB-3606), as for the gap, so
- * a weekly cron can reach them every second week. Other teams are not blocked. Anuj may ask for 30 (LAB-3561).
+ * A lead gets "update your team" again, about any team, only after this many UTC dates (LAB-3606), as for the gap, so a
+ * weekly cron can reach them every second week. Anuj may ask for 30 (LAB-3561).
  */
 export const TEAM_UPDATE_REPEAT_DAYS = 14;
 

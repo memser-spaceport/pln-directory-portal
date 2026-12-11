@@ -168,7 +168,7 @@ function setup(
     aws as never
   );
   const mails = () => aws.sendHtmlEmail.mock.calls.map(([mail]) => `${mail.to[0]}: ${mail.subject}`);
-  return { runner, aws, analytics, mails, sends: () => db.all('activationEmailSend') };
+  return { runner, send, aws, analytics, mails, sends: () => db.all('activationEmailSend') };
 }
 
 type Result = Awaited<ReturnType<TeamUpdateEmailRunner['run']>>;
@@ -278,9 +278,6 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
       expect(recipients(await far.runner.run({}, NOW))).toEqual({ acme: ['maria sent [deal, focus-areas]'] });
       const focus = setup({ teams: [team('acme', { teamFocusAreas: FOCUS })] });
       expect(recipients(await focus.runner.run({}, NOW))).toEqual({ acme: ['maria sent [deal, events]'] });
-      // An L0 team has no deal and no events row (the F2 and F3 rules).
-      const hidden = setup({ teams: [team('acme', { accessLevel: 'L0' })] });
-      expect(recipients(await hidden.runner.run({}, NOW))).toEqual({ acme: ['maria sent [focus-areas]'] });
     });
 
     it('names the team’s first matching event', async () => {
@@ -368,6 +365,58 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
       expect(mails()).toEqual(['maria@example.com: 3 ways to keep acme up to date']);
     });
 
+    it('sends nothing about an L0 team, whatever it could show: its page is a 404 for a signed-out lead', async () => {
+      const { runner, mails, sends } = setup({
+        teams: [team('acme', { accessLevel: 'L0' }), team('beta')],
+        roles: [role('acme', 'maria'), role('beta', 'maria')],
+        views: { acme: { signedIn: 9 } },
+      });
+      const rendered = await runner.run({ teamUids: ['acme', 'beta'], renderOnly: true }, NOW);
+      const expected = { acme: 'hidden-team', beta: 'ran' };
+      expect(TeamUpdateEmailRunResponseSchema.parse(rendered)).toEqual(rendered);
+      expect(statuses(rendered)).toEqual(expected);
+      expect(recipients(rendered).acme).toEqual([]);
+      const result = await runner.run({}, NOW);
+      expect(statuses(result)).toEqual(expected);
+      expect(recipients(result).acme).toEqual([]);
+      // The lead still gets the email about their other team.
+      expect(mails()).toEqual(['maria@example.com: 3 ways to keep beta up to date']);
+      expect(sends()).toHaveLength(1);
+    });
+
+    it('sends only to approved leads, as M1: not PENDING, not REJECTED, not without an approval row', async () => {
+      const members = [
+        member('maria'),
+        member('verified', { memberApproval: { state: 'VERIFIED' } }),
+        member('pending', { memberApproval: { state: 'PENDING' } }),
+        member('none', { memberApproval: null }),
+        member('rejected', { memberApproval: { state: 'REJECTED' } }),
+      ];
+      const { runner, mails } = setup({
+        teams: [team('acme'), team('beta')],
+        members,
+        roles: [...members.map(({ uid }) => role('acme', String(uid))), role('beta', 'pending')],
+      });
+      const rendered = await runner.run({ teamUids: ['acme', 'beta'], renderOnly: true }, NOW);
+      expect(TeamUpdateEmailRunResponseSchema.parse(rendered)).toEqual(rendered);
+      expect(rendered.teams[0].recipients.filter((r) => r.email).map((r) => r.memberUid)).toEqual([
+        'maria',
+        'verified',
+      ]);
+      const result = await runner.run({}, NOW);
+      expect(statuses(result)).toEqual({ acme: 'ran', beta: 'no-leads' });
+      expect(recipients(result)).toEqual({
+        acme: [
+          'pending not-approved []',
+          'none not-approved []',
+          'maria sent [deal, events, focus-areas]',
+          'verified sent [deal, events, focus-areas]',
+        ],
+        beta: ['pending not-approved []'],
+      });
+      expect(mails().map((mail) => mail.split(':')[0])).toEqual(['maria@example.com', 'verified@example.com']);
+    });
+
     it('the cron takes every live team, or only ACTIVATION_TEAM_UPDATE_TEAM_UIDS; the route ignores that list', async () => {
       const tables = {
         teams: [team('acme'), team('beta')],
@@ -431,22 +480,63 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
       expect(tie.mails()).toEqual(['maria@example.com: 3 ways to keep acme up to date']);
     });
 
-    it('AC6: a team mailed to this lead 10 days ago is skipped and the next one is tried', async () => {
+    it('a lead mailed 10 days ago about one team gets nothing about another one', async () => {
       const { runner, mails, sends } = setup({
-        teams: [team('acme'), done('beta', { teamFocusAreas: [] })],
+        teams: [done('acme', { teamFocusAreas: [] }), team('beta')],
         ...lead('acme', 'beta'),
         sends: [sentRow('maria', 'acme', inDays(-10))],
       });
-      const result = await runner.run({}, NOW);
-      expect(recipients(result)).toEqual({
-        acme: ['maria skipped:cap [deal, events, focus-areas]'],
-        beta: ['maria sent [focus-areas]'],
+      expect(recipients(await runner.run({}, NOW))).toEqual({
+        acme: ['maria not-sent:other-team [focus-areas]'],
+        beta: ['maria skipped:cap [deal, events, focus-areas]'],
       });
-      expect(mails()).toEqual(['maria@example.com: 1 way to keep beta up to date']);
-      expect(sends()).toHaveLength(2);
+      expect(mails()).toEqual([]);
+      expect(sends()).toHaveLength(1);
     });
 
-    it('the window is 14 UTC dates, per lead and team, and only this email starts it', async () => {
+    describe('10 weekly runs for a lead of two qualifying teams', () => {
+      /** Monday 14:00 UTC is this email's slot and Wednesday 09:00 UTC is M1's. The weeks in which each one was sent. */
+      const weeks = async (m1Due: boolean) => {
+        const { runner, send, sends } = setup({
+          teams: [done('acme', { teamFocusAreas: [] }), done('beta', { teamFocusAreas: [] })],
+          ...lead('acme', 'beta'),
+        });
+        const monday = NOW.getTime();
+        const wednesday = new Date('2026-12-16T09:00:00Z').getTime();
+        for (let week = 0; week < 10; week++) {
+          await runner.run({}, new Date(monday + week * 7 * DAY));
+          if (!m1Due) continue;
+          await send.send(
+            {
+              memberUid: 'maria',
+              kind: 'member-viewers',
+              notSeenSince: null,
+              profilePrompt: true,
+              subject: 'M1',
+              preheader: '',
+              html: () => '',
+              text: () => '',
+            },
+            new Date(wednesday + week * 7 * DAY)
+          );
+        }
+        const sent = (kind: string) =>
+          sends()
+            .filter((row) => row.kind === kind)
+            .map((row) => Math.floor(((row.sentAt as Date).getTime() - monday) / (7 * DAY)) + 1);
+        return { update: sent('team-update'), m1: sent('member-viewers') };
+      };
+
+      it('every second week when no other email is due', async () => {
+        expect(await weeks(false)).toEqual({ update: [1, 3, 5, 7, 9], m1: [] });
+      });
+
+      it('M1 goes out in a week between, and the gap after it moves this email by one week', async () => {
+        expect(await weeks(true)).toEqual({ update: [1, 4, 6, 9], m1: [2, 7] });
+      });
+    });
+
+    it('the window is 14 UTC dates, per lead, and only this email starts it', async () => {
       // 13 dates ago blocks; 14 dates ago, 1 minute short of 14 x 24 h, does not (a weekly cron must not slip).
       const on = (sentAt: Date, over: Row = {}) =>
         setup({ sends: [{ ...sentRow('maria', 'acme', sentAt), ...over }] }).runner.run({}, NOW);
@@ -456,7 +546,7 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
       expect(recipients(await on(inDays(-10), { kind: 'team-viewers' })).acme[0]).toContain('maria sent');
     });
 
-    it('any other skip is about the person: no other team is tried', async () => {
+    it('a skip is about the person: no other team is tried', async () => {
       const { runner, mails } = setup({
         teams: [team('acme'), team('beta')],
         ...lead('acme', 'beta'),

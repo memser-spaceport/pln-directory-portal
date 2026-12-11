@@ -636,7 +636,7 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(2);
     });
 
-    it('caps "update your team" for the same team on 14 UTC dates, not for another team past the gap (LAB-3606)', async () => {
+    it('caps "update your team" on 14 UTC dates for the lead, whatever the team (LAB-3606)', async () => {
       const update = (memberUid: string, teamUid: string) =>
         input({ memberUid, kind: 'team-update', teamUid, notSeenSince: null, profilePrompt: false });
       const { service, sends, addMember } = setup();
@@ -650,7 +650,7 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
         sends.push({ ...sent(`s-${uid}`, 'team-update', at(sentAt), 't1'), memberUid: uid });
       }
       await expect(service.send(update('m1', 't1'), now)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
-      await expect(service.send(update('m1', 't2'), now)).resolves.toEqual({ status: 'sent' });
+      await expect(service.send(update('m1', 't2'), now)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
       await expect(service.send(update('m2', 't1'), now)).resolves.toEqual({ status: 'sent' });
     });
 

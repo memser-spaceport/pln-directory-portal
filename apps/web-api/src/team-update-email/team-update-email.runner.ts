@@ -8,12 +8,9 @@ import {
   type ActivationEmailInput,
 } from '../activation-emails/activation-email.service';
 import { hasActivationEmailTokenSecret } from '../activation-emails/activation-email-token.util';
-import {
-  isActivationEmailDryRun,
-  TEAM_UPDATE_REPEAT_DAYS,
-  utcDateWindowStart,
-} from '../activation-emails/activation-emails.constants';
+import { isActivationEmailDryRun } from '../activation-emails/activation-emails.constants';
 import { AddDealEmailRunner } from '../add-deal-email/add-deal-email.runner';
+import { M1_APPROVED_STATES } from '../member-viewers/member-viewers.constants';
 import { OfficeHoursEmailRunner } from '../office-hours-email/office-hours-email.runner';
 import { PrismaService } from '../shared/prisma.service';
 import { eventDates } from '../team-events-email/team-events-email.logic';
@@ -23,6 +20,7 @@ import { TeamViewersEmailRunner, type Lead } from '../team-viewers/team-viewers-
 import { F1_MAX_VISITORS_TOWARD_MIN, isTeamViewersPageEnabled } from '../team-viewers/team-viewers.constants';
 import { meetsF1Minimum, parseTeamUidList } from '../team-viewers/team-viewers.logic';
 import { TeamViewersService, type TeamViewersSummary } from '../team-viewers/team-viewers.service';
+import { isTeamHiddenFromPublic } from '../teams/team-public-visibility';
 import { AwsService } from '../utils/aws/aws.service';
 import { teamUpdateEmail, teamUpdateRows, type TeamUpdateTodos } from './team-update-email';
 
@@ -41,6 +39,8 @@ type Outcome = Pick<Recipient, 'status' | 'reason'>;
 type Candidate = {
   uid: string;
   name: string;
+  /** An `L0` team: its page is a 404 for a signed-out lead, so nobody gets an email about it. */
+  hidden: boolean;
   viewerCount: number;
   /** F1's rank: visitors who were not signed in count only up to the guard's cap, so fake ones cannot pick the team. */
   rankCount: number;
@@ -52,10 +52,11 @@ type Candidate = {
 type Draft = { lead: Lead; team: Candidate; todos: TeamUpdateTodos };
 
 /**
- * The "update your team" email (LAB-3606): every current lead (F1's rule) of a live team gets one email per run when there
- * is something to show: who viewed the team (F1's viewer minimum), or at least one thing to do (the F2, F3 and F4 rules, no
- * focus area). It is about the team with the most to show. Sends go through `ActivationEmailService.send` (LAB-3506): the
- * 7-day gap after any activation email, once per lead and team in `TEAM_UPDATE_REPEAT_DAYS`, and the opt-out.
+ * The "update your team" email (LAB-3606): every current lead (F1's rule) who is approved (M1's rule) of a live team that is
+ * not `L0` gets one email per run when there is something to show: who viewed the team (F1's viewer minimum), or at least
+ * one thing to do (the F2, F3 and F4 rules, no focus area). It is about the team with the most to show. Sends go through
+ * `ActivationEmailService.send` (LAB-3506): the 7-day gap after any activation email, once per lead in
+ * `TEAM_UPDATE_REPEAT_DAYS` whatever the team, and the opt-out.
  */
 @Injectable()
 export class TeamUpdateEmailRunner {
@@ -76,7 +77,10 @@ export class TeamUpdateEmailRunner {
     const requested = options.teamUids ? [...new Set(options.teamUids)] : null;
     const scope = requested ?? parseTeamUidList(process.env.ACTIVATION_TEAM_UPDATE_TEAM_UIDS);
     const teams = await this.teams(scope, now);
-    const leads = await this.f1.leads([...teams.keys()], now, null);
+    const open = [...teams.values()].filter((team) => !team.hidden).map((team) => team.uid);
+    const allLeads = await this.f1.leads(open, now, null);
+    const approved = await this.approved(allLeads);
+    const leads = allLeads.filter((lead) => approved.has(lead.memberUid));
     const drafts = await this.drafts(leads, teams, scope !== null, now);
 
     const report = new Map<string, RunTeam>();
@@ -88,6 +92,8 @@ export class TeamUpdateEmailRunner {
         teamName: team?.name ?? null,
         status: !team
           ? 'unknown-team'
+          : team.hidden
+          ? 'hidden-team'
           : !own.length
           ? 'no-leads'
           : own.some((draft) => weight(draft) > 0)
@@ -95,9 +101,14 @@ export class TeamUpdateEmailRunner {
           : 'nothing-to-show',
         viewerCount: team?.viewerCount ?? 0,
         viewsBlock: team?.viewsBlock ?? false,
-        recipients: own
-          .filter((draft) => weight(draft) === 0)
-          .map(({ lead }) => ({ memberUid: lead.memberUid, status: 'nothing-to-show', rows: [] })),
+        recipients: [
+          ...allLeads
+            .filter((lead) => lead.teamUid === uid && !approved.has(lead.memberUid))
+            .map(({ memberUid }): Recipient => ({ memberUid, status: 'not-approved', rows: [] })),
+          ...own
+            .filter((draft) => weight(draft) === 0)
+            .map(({ lead }): Recipient => ({ memberUid: lead.memberUid, status: 'nothing-to-show', rows: [] })),
+        ],
       });
     }
     const add = (draft: Draft, outcome: Outcome, email?: Recipient['email']) =>
@@ -128,27 +139,14 @@ export class TeamUpdateEmailRunner {
       return { mode: 'render', teams: [...report.values()] };
     }
 
-    const recent = await this.recentSends(showing, now);
     const tally: Record<string, number> = {};
-    for (const own of byLead(showing)) {
-      // One email per lead. A team this lead already got the email about is skipped and the next one is tried. Any other
-      // skip is about the person, so no other team is tried.
-      let tried = false;
-      for (const draft of own) {
-        if (recent.has(pairKey(draft.lead))) {
-          add(draft, { status: 'skipped', reason: 'cap' });
-          continue;
-        }
-        if (tried) {
-          add(draft, { status: 'not-sent', reason: 'other-team' });
-          continue;
-        }
-        tried = true;
-        const outcome = await this.sendOne(draft, () => inputOf(draft), now);
-        add(draft, outcome);
-        const key = outcome.reason ? `${outcome.status}:${outcome.reason}` : outcome.status;
-        tally[key] = (tally[key] ?? 0) + 1;
-      }
+    for (const [first, ...others] of byLead(showing)) {
+      // One email per lead. Every skip is about the person (the repeat window too), so no other team is tried.
+      const outcome = await this.sendOne(first, () => inputOf(first), now);
+      add(first, outcome);
+      for (const draft of others) add(draft, { status: 'not-sent', reason: 'other-team' });
+      const key = outcome.reason ? `${outcome.status}:${outcome.reason}` : outcome.status;
+      tally[key] = (tally[key] ?? 0) + 1;
     }
     const mode = this.mode();
     this.logger.log(
@@ -169,7 +167,7 @@ export class TeamUpdateEmailRunner {
       this.prisma.team.findMany({
         where: { ...LIVE_TEAM_WHERE, ...(teamUids ? { uid: { in: teamUids } } : {}) },
         // The focus area rule of F1's `missingFields`, for every team in one read.
-        select: { uid: true, name: true, teamFocusAreas: { select: { id: true }, take: 1 } },
+        select: { uid: true, name: true, accessLevel: true, teamFocusAreas: { select: { id: true }, take: 1 } },
         orderBy: { name: 'asc' },
       }),
       this.teamViewers.viewerRows(teamUids, now),
@@ -182,7 +180,7 @@ export class TeamUpdateEmailRunner {
     const outsideCounts = new Map(outsideRows.map(({ teamUid, count }) => [teamUid, count]));
 
     return new Map(
-      rows.map(({ uid, name, teamFocusAreas }) => {
+      rows.map(({ uid, name, accessLevel, teamFocusAreas }) => {
         const signedIn = signedInCounts.get(uid) ?? 0;
         const outside = outsideCounts.get(uid) ?? 0;
         const todos: Candidate['todos'] = {};
@@ -198,6 +196,7 @@ export class TeamUpdateEmailRunner {
           {
             uid,
             name,
+            hidden: isTeamHiddenFromPublic(accessLevel),
             viewerCount: signedIn + outside,
             rankCount: signedIn + Math.min(outside, F1_MAX_VISITORS_TOWARD_MIN),
             viewsBlock: meetsF1Minimum(signedIn, outside),
@@ -205,6 +204,20 @@ export class TeamUpdateEmailRunner {
           },
         ];
       })
+    );
+  }
+
+  /** The leads whose membership is approved, as for M1 (LAB-3565): not `PENDING`, and not without an approval row. */
+  private async approved(leads: Lead[]): Promise<Set<string>> {
+    if (!leads.length) return new Set();
+    const rows = await this.prisma.member.findMany({
+      where: { uid: { in: [...new Set(leads.map((lead) => lead.memberUid))] } },
+      select: { uid: true, memberApproval: { select: { state: true } } },
+    });
+    return new Set(
+      rows
+        .filter(({ memberApproval }) => memberApproval && M1_APPROVED_STATES.includes(memberApproval.state))
+        .map((row) => row.uid)
     );
   }
 
@@ -222,20 +235,6 @@ export class TeamUpdateEmailRunner {
       const todos = viewerCount === undefined ? team.todos : { ...team.todos, 'office-hours': { viewerCount } };
       return [{ lead, team, todos }];
     });
-  }
-
-  /** The lead and team pairs that got this email inside the repeat window, the same window the shared send checks. */
-  private async recentSends(drafts: Draft[], now: Date): Promise<Set<string>> {
-    if (!drafts.length) return new Set();
-    const rows = await this.prisma.activationEmailSend.findMany({
-      where: {
-        kind: 'team-update',
-        teamUid: { in: [...new Set(drafts.map(({ team }) => team.uid))] },
-        sentAt: { gte: utcDateWindowStart(now, TEAM_UPDATE_REPEAT_DAYS) },
-      },
-      select: { memberUid: true, teamUid: true },
-    });
-    return new Set(rows.map(pairKey));
   }
 
   private async sendOne(draft: Draft, input: () => Promise<ActivationEmailInput>, now: Date): Promise<Outcome> {
@@ -307,10 +306,6 @@ export class TeamUpdateEmailRunner {
 /** How much the email has to show: its rows, and the views block as one. 0: no email. */
 function weight({ team, todos }: Draft): number {
   return teamUpdateRows(todos).length + (team.viewsBlock ? 1 : 0);
-}
-
-function pairKey(pair: { memberUid: string; teamUid: string | null }): string {
-  return `${pair.memberUid}:${pair.teamUid}`;
 }
 
 /** Each lead's teams: the most to show first, then the most viewers, then the team name. */
