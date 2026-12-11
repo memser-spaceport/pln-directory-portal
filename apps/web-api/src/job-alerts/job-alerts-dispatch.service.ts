@@ -9,6 +9,7 @@ import type { JobAlertFilterState } from 'libs/contracts/src/schema/job-alert';
 import { JobOpeningsQueryService } from '../job-openings/job-openings-query.service';
 import { PrismaService } from '../shared/prisma.service';
 import { AwsService } from '../utils/aws/aws.service';
+import { DEFAULT_MEMBER_SERVICES_EMAIL, defaultMemberServicesFrom } from '../utils/email/member-services-from';
 import { JOB_INGEST_COMPLETED, JobIngestCompletedPayload } from './job-alerts.events';
 import { issueJobAlertToken } from './job-alerts-token.util';
 import { seniorityLabel } from './job-alerts.utils';
@@ -275,7 +276,7 @@ export class JobAlertsDispatchService {
   }
 
   private async send(args: { template: string; subject: string; data: unknown; to: string }) {
-    const fromAddress = process.env.SES_SOURCE_EMAIL || 'no-reply@plnetwork.io';
+    const fromAddress = defaultMemberServicesFrom(DEFAULT_MEMBER_SERVICES_EMAIL);
 
     if (!this.awsService.isEmailServiceEnabled()) {
       this.previewToConsole(args, fromAddress);

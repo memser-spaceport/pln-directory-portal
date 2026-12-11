@@ -8,6 +8,7 @@ import { webUiBase } from '../job-openings/job-openings-url';
 import { SuggestedCandidatesEmailPreferenceService } from '../notification-settings/suggested-candidates-email-preference.service';
 import { PrismaService } from '../shared/prisma.service';
 import { AwsService } from '../utils/aws/aws.service';
+import { DEFAULT_MEMBER_SERVICES_EMAIL, defaultMemberServicesFrom } from '../utils/email/member-services-from';
 import { maskEmail } from '../utils/mask-email';
 import type { RenderedEmail } from './emails/candidate-intro-email';
 import {
@@ -303,7 +304,7 @@ export class SuggestedCandidatesEmailService {
     }
     try {
       await this.awsService.sendHtmlEmail({
-        from: process.env.SES_SOURCE_EMAIL || 'no-reply@plnetwork.io',
+        from: defaultMemberServicesFrom(DEFAULT_MEMBER_SERVICES_EMAIL),
         to: [lead.email],
         bcc: process.env.LABOS_EMAIL ? [process.env.LABOS_EMAIL] : [],
         subject: email.subject,

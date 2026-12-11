@@ -5,6 +5,7 @@ import { PrismaService } from '../shared/prisma.service';
 import { LogService } from '../shared/log.service';
 import { RecommendationsEngine, MemberWithRelations, RecommendationFactors } from './recommendations.engine';
 import { AwsService } from '../utils/aws/aws.service';
+import { defaultMemberServicesFrom } from '../utils/email/member-services-from';
 import { HuskyGenerationService } from '../husky/husky-generation.service';
 import * as path from 'path';
 import {
@@ -455,7 +456,7 @@ export class RecommendationsService {
       emailData,
       '',
       subject,
-      process.env.SES_SOURCE_EMAIL || '',
+      defaultMemberServicesFrom(),
       [toEmail],
       [],
       this.supportEmail
@@ -470,7 +471,7 @@ export class RecommendationsService {
       emailData,
       '',
       subject,
-      process.env.SES_SOURCE_EMAIL || '',
+      defaultMemberServicesFrom(),
       [toEmail],
       [],
       this.supportEmail

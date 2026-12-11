@@ -4,6 +4,7 @@ import { PrismaService } from '../shared/prisma.service';
 import { LogService } from '../shared/log.service';
 import { isEmails } from '../utils/helper/helper';
 import { AwsService } from '../utils/aws/aws.service';
+import { memberServicesFromAddress } from '../utils/email/member-services-from';
 import { JOIN_NOW_SUBJECT } from '../utils/constants';
 import * as path from 'path';
 
@@ -44,7 +45,7 @@ export class JoinRequestsService {
 
   async notifyNewJoinRequest(joinRequest) {
     if (this.isSupportEmailsValid) {
-      const from = process.env.SES_SOURCE_EMAIL;
+      const from = memberServicesFromAddress(process.env.SES_SOURCE_EMAIL);
       if (!from) {
         this.logger.error('From email address is not configured.');
         return ;

@@ -794,7 +794,7 @@ describe('JobMatchService', () => {
         });
         const rendered = (renderCandidateIntroEmail as jest.Mock).mock.results[0].value;
         expect(sendHtmlEmail).toHaveBeenCalledWith({
-          from: 'directory@example.com',
+          from: '"Protocol Labs - Member Services" <directory@example.com>',
           to: ['cand@example.com'],
           subject: rendered.subject,
           html: rendered.html,

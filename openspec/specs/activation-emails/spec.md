@@ -16,6 +16,16 @@ Every activation email (LAB-3399: F1, J3 and any later one) SHALL be sent throug
 - **WHEN** an activation email is sent for an eligible member
 - **THEN** the email is logged, SES is not called and no send is recorded
 
+### Requirement: Activation emails use the member-services display name
+
+The From header of an activation email SHALL be `"Protocol Labs - Member Services" <mailbox>`. The display name SHALL match the digest sender name. The mailbox SHALL be `SES_SOURCE_EMAIL` when that variable is set, and `no-reply@plnetwork.io` when it is not. The display name SHALL NOT come from an environment variable.
+
+#### Scenario: SES source is set
+
+- **GIVEN** `SES_SOURCE_EMAIL` is `labos@example.com`
+- **WHEN** an activation email is sent
+- **THEN** the From header is `"Protocol Labs - Member Services" <labos@example.com>`
+
 ### Requirement: F1 and M1 copy LabOS
 
 A real send of F1 (`team-viewers`) or M1 (`member-viewers`) SHALL BCC `LABOS_EMAIL` when that variable is set and, after trim, it is not the recipient address. J3 SHALL have no BCC. When `LABOS_EMAIL` is empty or unset, F1 and M1 SHALL have no BCC.

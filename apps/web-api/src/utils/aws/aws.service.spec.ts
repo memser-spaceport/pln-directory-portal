@@ -1,7 +1,8 @@
 const sendRawEmail = jest.fn();
+const sendTemplatedEmail = jest.fn();
 jest.mock('aws-sdk', () => ({
   __esModule: true,
-  default: { SES: jest.fn().mockImplementation(() => ({ sendRawEmail })) },
+  default: { SES: jest.fn().mockImplementation(() => ({ sendRawEmail, sendTemplatedEmail })) },
 }));
 
 import { AwsService } from './aws.service';
@@ -19,6 +20,7 @@ describe('AwsService.sendHtmlEmail', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    delete process.env.SES_SOURCE_EMAIL;
     sendRawEmail.mockReturnValue({ promise: () => Promise.resolve({ MessageId: 'm-1' }) });
   });
 
@@ -95,5 +97,48 @@ describe('AwsService.sendHtmlEmail', () => {
     process.env.IS_EMAIL_ENABLED = 'true';
     sendRawEmail.mockReturnValue({ promise: () => Promise.reject(new Error('ses down')) });
     await expect(new AwsService().sendHtmlEmail(args)).rejects.toThrow('ses down');
+  });
+
+  it('sets the member-services display name on the shared mailbox', async () => {
+    process.env.IS_EMAIL_ENABLED = 'true';
+    process.env.SES_SOURCE_EMAIL = 'directory@example.com';
+    await new AwsService().sendHtmlEmail(args);
+    const raw: string = sendRawEmail.mock.calls[0][0].RawMessage.Data;
+    expect(raw).toContain('Protocol Labs - Member Services');
+    expect(raw).toContain('<directory@example.com>');
+  });
+
+  it('leaves a different sender mailbox unchanged', async () => {
+    process.env.IS_EMAIL_ENABLED = 'true';
+    process.env.SES_SOURCE_EMAIL = 'labos@example.com';
+    await new AwsService().sendHtmlEmail({ ...args, from: 'pldemoday@protocol.ai' });
+    const raw: string = sendRawEmail.mock.calls[0][0].RawMessage.Data;
+    expect(raw).toContain('From: pldemoday@protocol.ai');
+    expect(raw).not.toContain('Protocol Labs - Member Services');
+  });
+});
+
+describe('AwsService.sendEmail', () => {
+  const env = { ...process.env };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    sendTemplatedEmail.mockReturnValue({ promise: () => Promise.resolve({}) });
+  });
+
+  afterEach(() => {
+    process.env = { ...env };
+  });
+
+  it('sends templated mail from the named member-services address', async () => {
+    process.env.IS_EMAIL_ENABLED = 'true';
+    process.env.SES_SOURCE_EMAIL = 'labos@example.com';
+    await new AwsService().sendEmail('NewMemberRequest', false, ['admin@example.com'], { memberName: 'Ada' });
+    expect(sendTemplatedEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        Source: '"Protocol Labs - Member Services" <labos@example.com>',
+        Template: 'NewMemberRequest',
+      })
+    );
   });
 });

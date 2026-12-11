@@ -424,7 +424,7 @@ describe('SuggestedCandidatesEmailService', () => {
             }`
         )
     ).toEqual(['role-5:team-1:L1:NEW:G,H:2', 'role-1:team-1:L1:NEW:A,B:2', 'role-4:team-1:L1:NEW:B:1']);
-    expect(emails(aws)[0].from).toBe('directory@example.com');
+    expect(emails(aws)[0].from).toBe('"Protocol Labs - Member Services" <directory@example.com>');
     expect(emails(aws)[0].bcc).toEqual([]);
     expect(log).toHaveBeenCalledWith(expect.stringContaining('suggested-candidates email done: run run-1'));
   });

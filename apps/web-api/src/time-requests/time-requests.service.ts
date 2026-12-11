@@ -13,6 +13,7 @@ import { OFFICE_HOURS_PERMISSIONS } from '../access-control-v2/access-control-v2
 import { AccessControlV2Service } from '../access-control-v2/services/access-control-v2.service';
 import { PushNotificationsService } from '../push-notifications/push-notifications.service';
 import { PrismaService } from '../shared/prisma.service';
+import { defaultMemberServicesFrom } from '../utils/email/member-services-from';
 import { AwsService } from '../utils/aws/aws.service';
 import { renderTimeRequestEmail } from './time-request-email';
 import { TimeRequestDelivery, TimeRequester, TimeRequestTarget } from './time-requests.types';
@@ -113,7 +114,7 @@ export class TimeRequestsService {
         message,
       });
       await this.awsService.sendHtmlEmail({
-        from: process.env.SES_SOURCE_EMAIL ?? '',
+        from: defaultMemberServicesFrom(),
         to: [target.email],
         replyTo: requester.email,
         ...email,

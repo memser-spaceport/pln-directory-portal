@@ -9,6 +9,7 @@ import { AnalyticsService } from '../analytics/service/analytics.service';
 import { PrismaService } from '../shared/prisma.service';
 import { ANALYTICS_EVENTS } from '../utils/constants';
 import { AwsService } from '../utils/aws/aws.service';
+import { DEFAULT_MEMBER_SERVICES_EMAIL, defaultMemberServicesFrom } from '../utils/email/member-services-from';
 import { maskEmail } from '../utils/mask-email';
 import { hasActivationEmailTokenSecret, issueActivationEmailStopToken } from './activation-email-token.util';
 import {
@@ -131,7 +132,7 @@ export class ActivationEmailService {
     if (!claimUid) return this.skipped(input, 'cap');
     try {
       await this.awsService.sendHtmlEmail({
-        from: process.env.SES_SOURCE_EMAIL || 'no-reply@plnetwork.io',
+        from: defaultMemberServicesFrom(DEFAULT_MEMBER_SERVICES_EMAIL),
         to: [recipient.email],
         bcc: labosBcc(recipient.email, input.kind),
         subject: email.subject,
