@@ -129,6 +129,7 @@ model Team {
 
   /// Closure review candidates flagged from Affinity evidence (LAB-3393).
   closureCandidates TeamClosureCandidate[]
+  activityScorecard TeamActivityScorecard?
 }
 
 enum AskStatus {
@@ -5353,6 +5354,14 @@ enum TeamClosureCandidateState {
   OPEN
   CONFIRMED
   DISMISSED
+  /// A confirmed closure an admin undid: the team is ACTIVE again.
+  REACTIVATED
+}
+
+/// Where a closure candidate came from.
+enum TeamClosureCandidateSource {
+  AFFINITY
+  ACTIVITY_SCORECARD
 }
 
 model TeamClosureCandidate {
@@ -5362,7 +5371,12 @@ model TeamClosureCandidate {
   team               Team                      @relation(fields: [teamUid], references: [uid], onDelete: Cascade)
   /// AffinityCompany.uid the evidence was read from (no FK: the snapshot outlives the sidecar row).
   affinityCompanyUid String?
-  state              TeamClosureCandidateState @default(OPEN)
+  state              TeamClosureCandidateState  @default(OPEN)
+  source             TeamClosureCandidateSource @default(AFFINITY)
+  /// Activity score (0-100) for ACTIVITY_SCORECARD candidates.
+  score              Int?
+  /// Confirmed by a rule, without an admin (reviewedByEmail = 'system').
+  autoConfirmed      Boolean                    @default(false)
   /// Matched rules, e.g. [{ type: 'keyword', field: 'dealStatus', value: 'Dead', keyword: 'dead' }].
   signals            Json
   /// Snapshot of the Affinity fields read when the team was flagged.
@@ -5374,11 +5388,46 @@ model TeamClosureCandidate {
   reviewedByEmail    String?
   /// Optional admin note on review (max 500 chars).
   reviewNote         String?                   @db.VarChar(500)
+  reactivatedAt      DateTime?
+  reactivatedByEmail String?
   createdAt          DateTime                  @default(now())
   updatedAt          DateTime                  @updatedAt
 
   @@index([state])
   @@index([teamUid])
+  @@index([source, state])
+}
+
+/// Team activity scorecard: the current "chance inactive" estimate for one team, from free DB signals,
+/// a website probe and, only when needed, an AI web search. A score at or above the review threshold is
+/// routed to closure review.
+model TeamActivityScorecard {
+  id                         Int       @id @default(autoincrement())
+  teamUid                    String    @unique
+  team                       Team      @relation(fields: [teamUid], references: [uid], onDelete: Cascade)
+  /// 0-100 chance the team is inactive; null = not scored.
+  score                      Int?
+  /// Last step that ran: ALIVE_SIGNAL | WEBSITE (probe only, score kept) | AI.
+  stage                      String?
+  /// Newest alive signal, e.g. { kind: 'news', at, ref }.
+  aliveSignal                Json?
+  /// Website probe result: { outcome, httpStatus, finalUrl, matchedPhrase }.
+  website                    Json?
+  consecutiveWebsiteFailures Int       @default(0)
+  aiSummary                  String?
+  /// [{ kind, strength, url, date, quote }]
+  aiEvidence                 Json?
+  aiModel                    String?
+  aiUsage                    Json?
+  checkedAt                  DateTime?
+  aiScoredAt                 DateTime?
+  /// Lease: set while a run works on the team.
+  claimedAt                  DateTime?
+  createdAt                  DateTime  @default(now())
+  updatedAt                  DateTime  @updatedAt
+
+  @@index([score])
+  @@index([checkedAt])
 }
 
 /// One row per member, team and UTC day the member opened the team's profile
