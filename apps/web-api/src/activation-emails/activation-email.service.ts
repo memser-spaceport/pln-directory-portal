@@ -14,8 +14,6 @@ import { hasActivationEmailTokenSecret, issueActivationEmailStopToken } from './
 import {
   ACTIVATION_EMAIL_GAP_DAYS,
   F1_REPEAT_DAYS,
-  F3_REPEAT_DAYS,
-  F4_REPEAT_DAYS,
   J3_REPEAT_DAYS,
   M1_REPEAT_DAYS,
   ACTIVATION_EMAIL_UTM,
@@ -26,7 +24,7 @@ import {
   type ActivationEmailKind,
 } from './activation-emails.constants';
 
-/** A copy of an F1 or M1 send, when `LABOS_EMAIL` is set and it is not the recipient. Other kinds are not copied. */
+/** A copy of an F1 or M1 send, when `LABOS_EMAIL` is set and it is not the recipient. J3 is not copied. */
 function labosBcc(to: string, kind: ActivationEmailKind): string[] {
   if (kind !== 'team-viewers' && kind !== 'member-viewers') return [];
   const email = process.env.LABOS_EMAIL?.trim();
@@ -57,8 +55,6 @@ export interface ActivationEmailInput {
   profilePrompt: boolean;
   /** The team the email is about (F1). */
   teamUid?: string | null;
-  /** The member the email is about (T2, LAB-3600), recorded with the send. They are never told. */
-  aboutMemberUid?: string | null;
   subject: string;
   preheader: string;
   /**
@@ -158,8 +154,8 @@ export class ActivationEmailService {
   }
 
   /**
-   * Read-only: why `send` would skip this email now, null when it would go out. For a run that is switched off and only
-   * lists who would get the email (F2, LAB-3598). Sends, records and claims nothing.
+   * Read-only: why `send` would skip this email now, null when it would go out. For a run that only lists who would get
+   * the email (LAB-3598). Sends, records and claims nothing.
    */
   async skipReason(input: ActivationEmailInput, now = new Date()): Promise<ActivationEmailSkipReason | null> {
     const checked = await this.check(input, now);
@@ -228,9 +224,8 @@ export class ActivationEmailService {
   /**
    * Capped by either rule (LAB-3566):
    * - the gap: any activation email to this member, of any kind, on today's UTC date or the 6 before it;
-   * - the email's own repeat window: M1, J3 and F4 to this member in the last 30 UTC dates; F1 about the same team to
-   *   this member in the last 14 days, F3 the same in the last 30 UTC dates (another team does not block them); F2 about
-   *   the same team to this member, ever; T2 about the same viewed member to this member, ever.
+   * - the email's own repeat window: M1 and J3 to this member in the last 30 UTC dates; F1 about the same team to
+   *   this member in the last 14 days (a send about another team does not block F1).
    */
   private async capped(
     db: Pick<PrismaService, 'activationEmailSend'>,
@@ -258,13 +253,7 @@ export class ActivationEmailService {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`activation-email:${input.memberUid}`}))::text`;
       if (await this.capped(tx, input, now)) return null;
       const row = await tx.activationEmailSend.create({
-        data: {
-          memberUid: input.memberUid,
-          kind: input.kind,
-          teamUid: input.teamUid ?? null,
-          aboutMemberUid: input.aboutMemberUid ?? null,
-          sentAt: now,
-        },
+        data: { memberUid: input.memberUid, kind: input.kind, teamUid: input.teamUid ?? null, sentAt: now },
         select: { uid: true },
       });
       return row.uid;
@@ -334,7 +323,7 @@ export function activationPreferencesUrl(): string {
   return `${webUiBase()}/settings/email?${ACTIVATION_EMAIL_UTM}`;
 }
 
-/** The send of the same email inside its own repeat window (LAB-3566); null for F1 or F3 with no team. */
+/** The send of the same email inside its own repeat window (LAB-3566); null for F1 with no team. */
 function repeatWhere(input: ActivationEmailInput, now: Date): Prisma.ActivationEmailSendWhereInput | null {
   switch (input.kind) {
     case 'team-viewers':
@@ -348,21 +337,6 @@ function repeatWhere(input: ActivationEmailInput, now: Date): Prisma.ActivationE
       return { kind: 'new-roles', sentAt: { gte: utcDateWindowStart(now, J3_REPEAT_DAYS) } };
     case 'member-viewers':
       return { kind: 'member-viewers', sentAt: { gte: utcDateWindowStart(now, M1_REPEAT_DAYS) } };
-    case 'office-hours':
-      return { kind: 'office-hours', sentAt: { gte: utcDateWindowStart(now, F4_REPEAT_DAYS) } };
-    case 'team-events':
-      if (!input.teamUid) return null;
-      return {
-        kind: 'team-events',
-        teamUid: input.teamUid,
-        sentAt: { gte: utcDateWindowStart(now, F3_REPEAT_DAYS) },
-      };
-    case 'add-deal':
-      // No window: once per lead and team, ever (LAB-3598).
-      return { kind: 'add-deal', teamUid: input.teamUid ?? null };
-    case 'viewed-member':
-      // No window: once per viewer and viewed member, ever. With no viewed member, any earlier T2 blocks.
-      return { kind: 'viewed-member', aboutMemberUid: input.aboutMemberUid ?? undefined };
   }
 }
 

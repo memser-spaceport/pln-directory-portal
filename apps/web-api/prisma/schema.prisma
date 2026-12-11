@@ -5273,7 +5273,7 @@ model ActivationEmailSend {
   kind           String
   /// The team an email is about (F1); null otherwise.
   teamUid        String?
-  /// The member an email is about (T2, LAB-3600): T2 goes out once per viewer and viewed member. Null otherwise.
+  /// Not used: always null. Added for T2 (LAB-3600), which was dropped before it shipped (LAB-3605).
   aboutMemberUid String?
   sentAt         DateTime @default(now())
 
