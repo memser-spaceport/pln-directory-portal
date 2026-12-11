@@ -99,21 +99,26 @@ describe('the "update your team" email (LAB-3606)', () => {
     );
     expect(three.subject).toBe('3 ways to keep Acme up to date');
     expect(three.preheader).toBe('Add focus areas · Set up Office Hours · Add a deal for network teams');
-    expect(three.text).toContain('Here are 3 things you can do for Acme now.');
+    expect(three.text).toContain(
+      '\nKeep Acme’s profile up to date with 3 quick steps.\n\nAdd to Acme’s profile:\n- Add focus areas.'
+    );
+    expect(three.html).toContain('>Keep Acme’s profile up to date with 3 quick steps.<');
     const one = teamUpdateEmail(args({ views: null, todos: { deal: true } }));
     expect(one.subject).toBe('1 way to keep Acme up to date');
-    expect(one.text).toContain('Here is one thing you can do for Acme now.');
+    expect(one.text).toContain('\nKeep Acme’s profile up to date with one quick step.\n\nAdd to Acme’s profile:\n');
+    expect(one.html).toContain('>Keep Acme’s profile up to date with one quick step.<');
     for (const email of [three, one]) {
       expect(email.html).not.toContain('See who viewed');
       expect(email.text).not.toContain('See who viewed');
       expect(email.html).not.toContain('viewers in');
+      expect(email.html).toContain('>Add to Acme’s profile<');
+      expect(email.html).not.toContain('Ways to keep');
     }
   });
 
   it('leaves out the to-do card when there is nothing to do, and throws with nothing at all', () => {
     const { html, text } = teamUpdateEmail(args({ todos: {} }));
-    expect(html).not.toContain('Ways to keep');
-    expect(text).not.toContain('Ways to keep');
+    for (const part of [html, text]) expect(part).not.toMatch(/Ways to keep|Add to/);
     expect(() => teamUpdateEmail(args({ views: null, todos: {} }))).toThrow('at least one row');
   });
 
@@ -133,12 +138,13 @@ describe('the "update your team" email (LAB-3606)', () => {
     const { html } = teamUpdateEmail(
       args({
         team: { uid: 't1', name: 'A<b>' },
+        views: null,
         lead: { uid: 'm1', name: '<i>' },
         todos: { events: { name: 'E<u>', place: 'L<s>', dates: 'Dec 9' } },
       })
     );
     expect(html).not.toMatch(/<(b|i|u|s)>/);
-    expect(html).toContain('Ways to keep A&lt;b&gt;’s profile up to date');
+    expect(html).toContain('Add to A&lt;b&gt;’s profile');
     expect(html).toContain('E&lt;u&gt; is in L&lt;s&gt; on <span style="white-space: nowrap;">Dec 9.</span>');
   });
 
@@ -147,10 +153,17 @@ describe('the "update your team" email (LAB-3606)', () => {
     ['Protocol Labs', 'Protocol Labs’'],
     ['ATLAS', 'ATLAS’'],
     ['Labs\n', 'Labs’'],
-  ])('titles the to-do card with the team name in the possessive: %j', (name, possessive) => {
+  ])('has every "{Team}’s" in the possessive, with and without the views block: %j', (name, possessive) => {
     const { html, text } = teamUpdateEmail(args({ team: { uid: 't1', name } }));
     expect(html).toContain(`>Ways to keep ${possessive} profile up to date<`);
+    expect(html).toContain(` viewed ${possessive} profile in the last 2 weeks.`);
     expect(text).toContain(`\nWays to keep ${possessive} profile up to date:\n`);
+    expect(text).toContain(`5 people viewed ${possessive} profile in the last 2 weeks.`);
+    const plain = teamUpdateEmail(args({ team: { uid: 't1', name }, views: null, todos: { deal: true } }));
+    for (const part of [plain.html, plain.text]) {
+      expect(part).toContain(`Keep ${possessive} profile up to date with one quick step.`);
+      expect(part).toContain(`Add to ${possessive} profile`);
+    }
   });
 
   it('has the row titles in bold on the link itself, underlined and in the link color as before', () => {

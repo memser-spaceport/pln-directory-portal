@@ -61,13 +61,12 @@ const COPY = {
   subjectWithoutViews: (count: number, team: string) =>
     `${count} ${count === 1 ? 'way' : 'ways'} to keep ${team} up to date`,
   introWithViews: (team: string) =>
-    ` viewed ${team}’s profile in ${TEAM_VIEWERS_WINDOW_PHRASE}. Make sure what they see is up to date.`,
+    ` viewed ${possessive(team)} profile in ${TEAM_VIEWERS_WINDOW_PHRASE}. Make sure what they see is up to date.`,
   introWithoutViews: (count: number, team: string) =>
-    count === 1
-      ? `Here is one thing you can do for ${team} now.`
-      : `Here are ${count} things you can do for ${team} now.`,
+    `Keep ${possessive(team)} profile up to date with ${count === 1 ? 'one quick step' : `${count} quick steps`}.`,
   viewersTitle: (viewerCount: number) => `${viewerCount} viewers in ${TEAM_VIEWERS_WINDOW_PHRASE}`,
-  todosTitle: (team: string) => `Ways to keep ${possessive(team)} profile up to date`,
+  todosTitleWithViews: (team: string) => `Ways to keep ${possessive(team)} profile up to date`,
+  todosTitleWithoutViews: (team: string) => `Add to ${possessive(team)} profile`,
   deal: { title: 'Add a deal for network teams', detail: 'For example, 10% off your product.' },
   eventsTitle: 'Add events you’re going to',
   officeHoursTitle: 'Set up Office Hours',
@@ -165,6 +164,7 @@ export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailConte
 
   const subject = views ? COPY.subjectWithViews(views.viewerCount, team) : COPY.subjectWithoutViews(todos.length, team);
   const people = views ? `${views.viewerCount} people` : '';
+  const todosTitle = views ? COPY.todosTitleWithViews(team) : COPY.todosTitleWithoutViews(team);
   const intro = views ? COPY.introWithViews(team) : COPY.introWithoutViews(todos.length, team);
 
   const blocks = [
@@ -180,7 +180,7 @@ export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailConte
     spacer(24),
     [
       ...(views ? [card(COPY.viewersTitle(views.viewerCount), views.roleMixLabel)] : []),
-      ...(todos.length ? [todoCard(COPY.todosTitle(team), todos)] : []),
+      ...(todos.length ? [todoCard(todosTitle, todos)] : []),
     ].join(`\n${spacer(12)}\n`),
     spacer(24),
     viewersButton
@@ -201,11 +201,7 @@ export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailConte
     `${people}${intro}`,
     ...(views ? ['', COPY.viewersTitle(views.viewerCount), views.roleMixLabel] : []),
     ...(todos.length
-      ? [
-          '',
-          `${COPY.todosTitle(team)}:`,
-          ...todos.flatMap((todo) => [`- ${todo.title}. ${todo.detail}`, `  ${todo.href}`]),
-        ]
+      ? ['', `${todosTitle}:`, ...todos.flatMap((todo) => [`- ${todo.title}. ${todo.detail}`, `  ${todo.href}`])]
       : []),
     '',
     `${COPY.editProfile}: ${links.team}`,
