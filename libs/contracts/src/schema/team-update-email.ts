@@ -1,0 +1,74 @@
+import { z } from 'zod';
+
+/**
+ * The "update your team" email to team leads (LAB-3606): the service route that runs it.
+ *
+ * A leaf module (only `zod`) so Jest can load it. The route is a plain Nest controller method that `safeParse`s and
+ * answers 400 itself; there is no ts-rest router for it.
+ */
+
+/** `POST v1/service/activation-emails/team-update/run`: run the email for these teams (QA). */
+export const TeamUpdateEmailRunRequestSchema = z
+  .object({
+    teamUids: z.array(z.string().trim().min(1)).min(1).max(20),
+    /** Send and record nothing; return each lead's rendered email. */
+    renderOnly: z.boolean().optional(),
+  })
+  // A misspelled key (`renderonly`) is a 400, not a real run.
+  .strict();
+export type TeamUpdateEmailRunRequest = z.infer<typeof TeamUpdateEmailRunRequestSchema>;
+
+/** The rows of "Things you can do", in the order the email shows them. */
+export const TEAM_UPDATE_ROWS = ['deal', 'events', 'office-hours', 'focus-areas'] as const;
+export type TeamUpdateRow = typeof TEAM_UPDATE_ROWS[number];
+
+/**
+ * Why a team's leads did or did not run, the first that applies. `unknown-team` also covers an `INACTIVE` team;
+ * `nothing-to-show` means no lead of the team has the views block or a row.
+ */
+export const TEAM_UPDATE_RUN_TEAM_STATUSES = ['unknown-team', 'no-leads', 'nothing-to-show', 'ran'] as const;
+
+/**
+ * `nothing-to-show` is per lead: the Office Hours row can give one lead of a team an email and another none.
+ * `not-sent` with the reason `other-team`: this lead's one email of the run was about another team.
+ */
+export const TEAM_UPDATE_RUN_RECIPIENT_STATUSES = [
+  'sent',
+  'skipped',
+  'failed',
+  'dry-run',
+  'preview',
+  'not-sent',
+  'nothing-to-show',
+  'rendered',
+] as const;
+
+export const TeamUpdateEmailRunResponseSchema = z.object({
+  mode: z.enum(['render', 'dry-run', 'preview', 'send']),
+  teams: z.array(
+    z.object({
+      teamUid: z.string(),
+      teamName: z.string().nullable(),
+      status: z.enum(TEAM_UPDATE_RUN_TEAM_STATUSES),
+      /** F1's count: signed-in viewers and visitors who were not signed in. Reported also when the block is not shown. */
+      viewerCount: z.number().int(),
+      /** Whether the team passes F1's viewer minimum, so its emails have the views block. */
+      viewsBlock: z.boolean(),
+      recipients: z.array(
+        z.object({
+          memberUid: z.string(),
+          status: z.enum(TEAM_UPDATE_RUN_RECIPIENT_STATUSES),
+          /** The send-rule skip reason (`cap`, `opted-out`, ...), `other-team` or `error`. */
+          reason: z.string().optional(),
+          /** The rows of this lead's email. */
+          rows: z.array(z.enum(TEAM_UPDATE_ROWS)),
+          /** Only with `renderOnly`. */
+          email: z
+            .object({ subject: z.string(), preheader: z.string(), html: z.string(), text: z.string() })
+            .optional(),
+        })
+      ),
+    })
+  ),
+});
+export type TeamUpdateEmailRunResponse = z.infer<typeof TeamUpdateEmailRunResponseSchema>;

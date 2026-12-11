@@ -16,6 +16,7 @@ import {
   F1_REPEAT_DAYS,
   J3_REPEAT_DAYS,
   M1_REPEAT_DAYS,
+  TEAM_UPDATE_REPEAT_DAYS,
   ACTIVATION_EMAIL_UTM,
   DAY_MS,
   PROFILE_UPDATE_PAUSE_DAYS,
@@ -24,9 +25,11 @@ import {
   type ActivationEmailKind,
 } from './activation-emails.constants';
 
-/** A copy of an F1 or M1 send, when `LABOS_EMAIL` is set and it is not the recipient. J3 is not copied. */
+const LABOS_COPIED_KINDS: readonly ActivationEmailKind[] = ['team-viewers', 'member-viewers', 'team-update'];
+
+/** A copy of an F1, M1 or "update your team" send, when `LABOS_EMAIL` is set and it is not the recipient. J3 is not copied. */
 function labosBcc(to: string, kind: ActivationEmailKind): string[] {
-  if (kind !== 'team-viewers' && kind !== 'member-viewers') return [];
+  if (!LABOS_COPIED_KINDS.includes(kind)) return [];
   const email = process.env.LABOS_EMAIL?.trim();
   if (!email || email.toLowerCase() === to.toLowerCase()) return [];
   return [email];
@@ -225,7 +228,8 @@ export class ActivationEmailService {
    * Capped by either rule (LAB-3566):
    * - the gap: any activation email to this member, of any kind, on today's UTC date or the 6 before it;
    * - the email's own repeat window: M1 and J3 to this member in the last 30 UTC dates; F1 about the same team to
-   *   this member in the last 14 days (a send about another team does not block F1).
+   *   this member in the last 14 days, and "update your team" the same in the last 14 UTC dates (a send about another
+   *   team does not block them).
    */
   private async capped(
     db: Pick<PrismaService, 'activationEmailSend'>,
@@ -323,7 +327,7 @@ export function activationPreferencesUrl(): string {
   return `${webUiBase()}/settings/email?${ACTIVATION_EMAIL_UTM}`;
 }
 
-/** The send of the same email inside its own repeat window (LAB-3566); null for F1 with no team. */
+/** The send of the same email inside its own repeat window (LAB-3566); null for F1 or "update your team" with no team. */
 function repeatWhere(input: ActivationEmailInput, now: Date): Prisma.ActivationEmailSendWhereInput | null {
   switch (input.kind) {
     case 'team-viewers':
@@ -337,6 +341,13 @@ function repeatWhere(input: ActivationEmailInput, now: Date): Prisma.ActivationE
       return { kind: 'new-roles', sentAt: { gte: utcDateWindowStart(now, J3_REPEAT_DAYS) } };
     case 'member-viewers':
       return { kind: 'member-viewers', sentAt: { gte: utcDateWindowStart(now, M1_REPEAT_DAYS) } };
+    case 'team-update':
+      if (!input.teamUid) return null;
+      return {
+        kind: 'team-update',
+        teamUid: input.teamUid,
+        sentAt: { gte: utcDateWindowStart(now, TEAM_UPDATE_REPEAT_DAYS) },
+      };
   }
 }
 

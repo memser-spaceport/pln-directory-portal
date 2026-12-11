@@ -636,6 +636,24 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(2);
     });
 
+    it('caps "update your team" for the same team on 14 UTC dates, not for another team past the gap (LAB-3606)', async () => {
+      const update = (memberUid: string, teamUid: string) =>
+        input({ memberUid, kind: 'team-update', teamUid, notSeenSince: null, profilePrompt: false });
+      const { service, sends, addMember } = setup();
+      const now = at('2026-12-14T14:00:00Z');
+      for (const [uid, sentAt] of [
+        ['m1', '2026-12-01T00:00:00Z'],
+        // 14 dates ago, one minute short of 14 x 24 h: the weekly cron must not slip.
+        ['m2', '2026-11-30T14:01:00Z'],
+      ]) {
+        addMember(uid);
+        sends.push({ ...sent(`s-${uid}`, 'team-update', at(sentAt), 't1'), memberUid: uid });
+      }
+      await expect(service.send(update('m1', 't1'), now)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      await expect(service.send(update('m1', 't2'), now)).resolves.toEqual({ status: 'sent' });
+      await expect(service.send(update('m2', 't1'), now)).resolves.toEqual({ status: 'sent' });
+    });
+
     it('caps F1 with no team only by the gap', async () => {
       const { service, sends, addMember } = setup();
       addMember('m1');

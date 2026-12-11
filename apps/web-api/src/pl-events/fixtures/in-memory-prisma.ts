@@ -57,7 +57,11 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     dealSubmissionsAsAuthor: { model: 'dealSubmission', local: 'uid', foreign: 'authorTeamUid', many: true },
     dealSubmissionsAsVendor: { model: 'dealSubmission', local: 'uid', foreign: 'vendorTeamUid', many: true },
   },
-  teamMemberRole: { member: { model: 'member', local: 'memberUid', foreign: 'uid' } },
+  member: { teamMemberRoles: { model: 'teamMemberRole', local: 'uid', foreign: 'memberUid', many: true } },
+  teamMemberRole: {
+    member: { model: 'member', local: 'memberUid', foreign: 'uid' },
+    team: { model: 'team', local: 'teamUid', foreign: 'uid' },
+  },
   demoDay: { participants: { model: 'demoDayParticipant', local: 'uid', foreign: 'demoDayUid', many: true } },
 };
 

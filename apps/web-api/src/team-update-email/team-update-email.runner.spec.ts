@@ -1,0 +1,537 @@
+import { Logger } from '@nestjs/common';
+import { TeamUpdateEmailRunResponseSchema } from 'libs/contracts/src/schema/team-update-email';
+import { verifyActivationEmailStopToken } from '../activation-emails/activation-email-token.util';
+import { ActivationEmailService } from '../activation-emails/activation-email.service';
+import { AddDealEmailRunner } from '../add-deal-email/add-deal-email.runner';
+import { OfficeHoursEmailRunner } from '../office-hours-email/office-hours-email.runner';
+import { InMemoryPrisma } from '../pl-events/fixtures/in-memory-prisma';
+import { TeamEventsEmailRunner } from '../team-events-email/team-events-email.runner';
+import { TeamEventsEmailService } from '../team-events-email/team-events-email.service';
+import { TeamViewersEmailRunner } from '../team-viewers/team-viewers-email.runner';
+import { TeamViewersService } from '../team-viewers/team-viewers.service';
+import { TeamUpdateEmailRunner } from './team-update-email.runner';
+
+/**
+ * The "update your team" run end to end over the in-memory Prisma, which evaluates the real `where` arguments: the real
+ * F2, F3 and F4 rules, F1's real lead rule and summary, and the real `ActivationEmailService`. Only the raw SQL view
+ * reads, the permission lookup, SES and PostHog are fakes.
+ */
+
+const NOW = new Date('2026-12-14T14:00:00Z');
+const DAY = 24 * 60 * 60 * 1000;
+const inDays = (days: number) => new Date(NOW.getTime() + days * DAY);
+
+type Row = Record<string, unknown>;
+
+/** A team with every to-do row: a product and no deal, Lisbon (where the event is), no focus area. */
+const team = (uid: string, over: Row = {}): Row => ({
+  uid,
+  name: uid,
+  shortDescription: null,
+  status: 'ACTIVE',
+  accessLevel: 'L1',
+  location: 'Lisbon',
+  locations: ['Lisbon'],
+  teamFocusAreas: [],
+  maintainingProjects: [{ uid: `p-${uid}`, isDeleted: false }],
+  ...over,
+});
+const FOCUS = [{ id: 1, focusArea: { title: 'Storage' }, ancestorArea: { title: 'Storage' } }];
+/** Nothing to do for this team. */
+const done = (uid: string, over: Row = {}) =>
+  team(uid, { location: null, locations: [], teamFocusAreas: FOCUS, maintainingProjects: [], ...over });
+const member = (uid: string, over: Row = {}): Row => ({
+  uid,
+  name: `${uid[0].toUpperCase()}${uid.slice(1)} Person`,
+  email: `${uid}@example.com`,
+  deletedAt: null,
+  accessLevel: 'L4',
+  officeHours: 'https://cal.com/x',
+  memberApproval: { state: 'APPROVED' },
+  notificationSetting: null,
+  activity: null,
+  image: null,
+  ...over,
+});
+const role = (teamUid: string, memberUid: string, over: Row = {}): Row => ({
+  id: 1,
+  teamUid,
+  memberUid,
+  teamLead: true,
+  mainTeam: true,
+  role: 'CEO',
+  roleTags: [],
+  endDate: null,
+  ...over,
+});
+const event = (uid: string, over: Row = {}): Row => ({
+  uid,
+  name: 'FIL Dev Summit',
+  startDate: inDays(10),
+  endDate: inDays(12),
+  timezone: 'UTC',
+  format: 'IN_PERSON',
+  tags: [],
+  venueAddress: null,
+  locationUid: 'loc',
+  location: { location: 'Lisbon, Portugal', timezone: null },
+  pLEventLocationAssociation: null,
+  ...over,
+});
+const sentRow = (memberUid: string, teamUid: string, sentAt: Date, kind = 'team-update'): Row => ({
+  uid: `s-${memberUid}-${teamUid}`,
+  memberUid,
+  teamUid,
+  kind,
+  sentAt,
+});
+
+type Views = { signedIn: number; outside?: number };
+
+function setup(
+  tables: {
+    teams?: Row[];
+    members?: Row[];
+    roles?: Row[];
+    events?: Row[];
+    deals?: Row[];
+    sends?: Row[];
+    /** By team uid. */
+    views?: Record<string, Views>;
+    /** Different signed-in viewers of a member's own profile. */
+    profileViews?: Record<string, number>;
+    /** Members with `oh.supply.write`. Default: everyone. */
+    canSetUpOfficeHours?: string[];
+  } = {}
+) {
+  const viewers = Array.from({ length: 9 }, (_, i) => member(`viewer${i}`, { teamMemberRoles: [] }));
+  const db = new InMemoryPrisma({
+    team: tables.teams ?? [team('acme')],
+    member: [...(tables.members ?? [member('maria')]), ...viewers],
+    teamMemberRole: tables.roles ?? [role('acme', 'maria')],
+    pLEvent: tables.events ?? [event('e1')],
+    deal: tables.deals ?? [],
+    activationEmailSend: tables.sends ?? [],
+  });
+  const prisma = {
+    ...db.client(),
+    teamFocusArea: { count: async () => 0 },
+    $transaction: async (run: (tx: unknown) => Promise<unknown>) => run(prisma),
+  };
+  const aws = { isEmailServiceEnabled: jest.fn(() => true), sendHtmlEmail: jest.fn().mockResolvedValue({}) };
+  const analytics = { trackEvent: jest.fn().mockResolvedValue(undefined) };
+  const send = new ActivationEmailService(prisma as never, aws as never, analytics as never);
+
+  const views = Object.entries(tables.views ?? {});
+  const inScope = (uids: string[] | null) => views.filter(([uid]) => !uids || uids.includes(uid));
+  const teamViewers = new TeamViewersService(prisma as never);
+  jest
+    .spyOn(teamViewers, 'viewerRows')
+    .mockImplementation(async (uids) =>
+      inScope(uids).flatMap(([teamUid, { signedIn }]) =>
+        Array.from({ length: signedIn }, (_, i) => ({ teamUid, memberUid: `viewer${i}`, views: 7, lastViewedAt: NOW }))
+      )
+    );
+  jest
+    .spyOn(teamViewers, 'outsideRows')
+    .mockImplementation(async (uids) =>
+      inScope(uids).flatMap(([teamUid, { outside }]) =>
+        outside ? [{ teamUid, count: outside, lastViewedAt: NOW }] : []
+      )
+    );
+  const memberViewers = {
+    viewerRows: jest.fn(async (uids: string[] | null) =>
+      Object.entries(tables.profileViews ?? {})
+        .filter(([uid]) => !uids || uids.includes(uid))
+        .flatMap(([profileUid, count]) =>
+          Array.from({ length: count }, (_, i) => ({
+            profileUid,
+            memberUid: `viewer${i}`,
+            views: 7,
+            lastViewedAt: NOW,
+          }))
+        )
+    ),
+  };
+  const accessControl = {
+    hasPermission: jest.fn(async (uid: string) => ({ allowed: (tables.canSetUpOfficeHours ?? [uid]).includes(uid) })),
+  };
+  const f1 = new TeamViewersEmailRunner(prisma as never, teamViewers, send, aws as never);
+  const runner = new TeamUpdateEmailRunner(
+    prisma as never,
+    teamViewers,
+    f1,
+    new AddDealEmailRunner(prisma as never),
+    new TeamEventsEmailRunner(new TeamEventsEmailService(prisma as never)),
+    new OfficeHoursEmailRunner(prisma as never, memberViewers as never, accessControl as never),
+    send,
+    aws as never
+  );
+  const mails = () => aws.sendHtmlEmail.mock.calls.map(([mail]) => `${mail.to[0]}: ${mail.subject}`);
+  return { runner, aws, analytics, mails, sends: () => db.all('activationEmailSend') };
+}
+
+type Result = Awaited<ReturnType<TeamUpdateEmailRunner['run']>>;
+const statuses = (result: Result) => Object.fromEntries(result.teams.map((entry) => [entry.teamUid, entry.status]));
+const recipients = (result: Result) =>
+  Object.fromEntries(
+    result.teams.map((entry) => [
+      entry.teamUid,
+      entry.recipients.map((r) => `${r.memberUid} ${r.status}${r.reason ? `:${r.reason}` : ''} [${r.rows.join(', ')}]`),
+    ])
+  );
+
+describe('TeamUpdateEmailRunner (LAB-3606)', () => {
+  const env = { ...process.env };
+  let logged: string[];
+  beforeEach(() => {
+    process.env.WEB_UI_BASE_URL = 'https://ui.example.com';
+    process.env.WEB_API_BASE_URL = 'https://api.example.com';
+    process.env.ACTIVATION_EMAIL_TOKEN_SECRET = 'test-secret';
+    process.env.ACTIVATION_EMAIL_DRY_RUN = 'false';
+    process.env.LABOS_EMAIL = 'labos@example.com';
+    delete process.env.ACTIVATION_TEAM_UPDATE_TEAM_UIDS;
+    delete process.env.TEAM_VIEWERS_PAGE_ENABLED;
+    logged = [];
+    jest.spyOn(Logger.prototype, 'log').mockImplementation((message) => void logged.push(String(message)));
+    jest.spyOn(Logger.prototype, 'error').mockImplementation();
+  });
+  afterEach(() => {
+    process.env = { ...env };
+    jest.restoreAllMocks();
+  });
+
+  const TWO_LEADS = {
+    members: [member('maria'), member('bo')],
+    roles: [role('acme', 'maria'), role('acme', 'bo')],
+  };
+
+  describe('what the email shows', () => {
+    it('AC1: 5 viewers (3 signed in), no deal, no event, no focus area: every lead gets the views block and 3 rows', async () => {
+      const { runner, aws, sends } = setup({ ...TWO_LEADS, views: { acme: { signedIn: 3, outside: 2 } } });
+      const result = await runner.run({ teamUids: ['acme'], renderOnly: true }, NOW);
+      expect(TeamUpdateEmailRunResponseSchema.parse(result)).toEqual(result);
+      expect(result.mode).toBe('render');
+      expect(result.teams).toEqual([
+        expect.objectContaining({ teamUid: 'acme', teamName: 'acme', status: 'ran', viewerCount: 5, viewsBlock: true }),
+      ]);
+      expect(recipients(result)).toEqual({
+        acme: ['maria rendered [deal, events, focus-areas]', 'bo rendered [deal, events, focus-areas]'],
+      });
+      for (const { email } of result.teams[0].recipients) {
+        expect(email?.subject).toBe('5 people viewed acme in the last 2 weeks');
+        expect(email?.text).toContain('5 viewers in the last 2 weeks\n3 other · 2 outside the network');
+        expect(email?.text).toContain('Add a deal for network teams');
+        expect(email?.text).toContain('FIL Dev Summit is in Lisbon on Dec 24–26.');
+        expect(email?.text).toContain('Add focus areas');
+        expect(email?.text).not.toContain('Set up Office Hours');
+      }
+      // Nothing is sent or recorded, and each lead has their own working stop link.
+      expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
+      expect(sends()).toEqual([]);
+      const tokens = result.teams[0].recipients.map(({ email }) =>
+        decodeURIComponent(/stop\?token=([^&"]+)/.exec(email?.html ?? '')?.[1] ?? '')
+      );
+      expect(tokens.map((token) => verifyActivationEmailStopToken(token, NOW.getTime())?.memberUid)).toEqual([
+        'maria',
+        'bo',
+      ]);
+    });
+
+    it('AC2: with 1 viewer there is no views block and the subject is the "{K} ways" one', async () => {
+      const { runner } = setup({ views: { acme: { signedIn: 1 } } });
+      const result = await runner.run({ teamUids: ['acme'], renderOnly: true }, NOW);
+      expect(result.teams[0]).toMatchObject({ status: 'ran', viewerCount: 1, viewsBlock: false });
+      const { email } = result.teams[0].recipients[0];
+      expect(email?.subject).toBe('3 ways to keep acme up to date');
+      expect(email?.text).not.toContain('viewers');
+      expect(email?.text).not.toContain('See who viewed');
+    });
+
+    it.each([
+      ['4 signed in', { signedIn: 4 }, true],
+      ['3 signed in', { signedIn: 3 }, false],
+      ['2 signed in and 2 visitors', { signedIn: 2, outside: 2 }, true],
+      ['1 signed in and 50 visitors', { signedIn: 1, outside: 50 }, false],
+      ['only visitors', { signedIn: 0, outside: 50 }, false],
+    ])('the views block follows F1’s minimum: %s', async (_label, views, shown) => {
+      const { runner } = setup({ teams: [done('acme')], views: { acme: views } });
+      const result = await runner.run({}, NOW);
+      expect(result.teams[0].viewsBlock).toBe(shown);
+      expect(result.teams[0].status).toBe(shown ? 'ran' : 'nothing-to-show');
+    });
+
+    it.each([
+      ['deal', { maintainingProjects: [{ uid: 'p', isDeleted: false }] }],
+      ['events', { location: 'Lisbon' }],
+      ['focus-areas', { teamFocusAreas: [] }],
+    ])('one thing to do is enough: %s', async (key, over) => {
+      const { runner, mails } = setup({ teams: [done('acme', over)] });
+      expect(recipients(await runner.run({}, NOW))).toEqual({ acme: [`maria sent [${key}]`] });
+      expect(mails()).toEqual(['maria@example.com: 1 way to keep acme up to date']);
+    });
+
+    it('leaves out a row whose rule fails: a listed deal, no event in 30 days, a focus area', async () => {
+      const deal = setup({ deals: [{ uid: 'd', vendorTeamUid: 'acme', status: 'ACTIVE' }] });
+      expect(recipients(await deal.runner.run({}, NOW))).toEqual({ acme: ['maria sent [events, focus-areas]'] });
+      const far = setup({ events: [event('e1', { startDate: inDays(31), endDate: inDays(32) })] });
+      expect(recipients(await far.runner.run({}, NOW))).toEqual({ acme: ['maria sent [deal, focus-areas]'] });
+      const focus = setup({ teams: [team('acme', { teamFocusAreas: FOCUS })] });
+      expect(recipients(await focus.runner.run({}, NOW))).toEqual({ acme: ['maria sent [deal, events]'] });
+      // An L0 team has no deal and no events row (the F2 and F3 rules).
+      const hidden = setup({ teams: [team('acme', { accessLevel: 'L0' })] });
+      expect(recipients(await hidden.runner.run({}, NOW))).toEqual({ acme: ['maria sent [focus-areas]'] });
+    });
+
+    it('names the team’s first matching event', async () => {
+      const { runner } = setup({
+        events: [event('late', { name: 'Late', startDate: inDays(20), endDate: inDays(20) }), event('e1')],
+      });
+      const result = await runner.run({ teamUids: ['acme'], renderOnly: true }, NOW);
+      expect(result.teams[0].recipients[0].email?.text).toContain('FIL Dev Summit is in Lisbon on Dec 24–26.');
+      expect(result.teams[0].recipients[0].email?.text).not.toContain('Late');
+    });
+
+    it('AC3: only the lead without Office Hours, with 2+ profile viewers and the permission, has that row', async () => {
+      const uids = ['maria', 'has', 'one', 'denied'];
+      const { runner } = setup({
+        members: uids.map((uid) => member(uid, { officeHours: uid === 'has' ? 'https://cal.com/x' : null })),
+        roles: uids.map((uid) => role('acme', uid)),
+        profileViews: { maria: 2, has: 5, one: 1, denied: 5 },
+        canSetUpOfficeHours: ['maria', 'has', 'one'],
+      });
+      for (const options of [{ teamUids: ['acme'], renderOnly: true }, {}]) {
+        const result = await runner.run(options, NOW);
+        expect(result.teams[0].recipients.map(({ memberUid, rows }) => [memberUid, rows])).toEqual([
+          ['maria', ['deal', 'events', 'office-hours', 'focus-areas']],
+          ['has', ['deal', 'events', 'focus-areas']],
+          ['one', ['deal', 'events', 'focus-areas']],
+          ['denied', ['deal', 'events', 'focus-areas']],
+        ]);
+        if (options.renderOnly) {
+          const text = result.teams[0].recipients[0].email?.text;
+          expect(text).toContain('Set up Office Hours. 2 members viewed your profile this month.');
+          expect(text).toContain('https://ui.example.com/members/maria?');
+        }
+      }
+    });
+  });
+
+  describe('who gets it', () => {
+    it('AC4: a team with nothing to show gets no email', async () => {
+      const { runner, mails, sends } = setup({ teams: [done('acme')], ...TWO_LEADS, views: { acme: { signedIn: 1 } } });
+      const expected = { acme: ['maria nothing-to-show []', 'bo nothing-to-show []'] };
+      const result = await runner.run({}, NOW);
+      expect(statuses(result)).toEqual({ acme: 'nothing-to-show' });
+      expect(recipients(result)).toEqual(expected);
+      const rendered = await runner.run({ teamUids: ['acme'], renderOnly: true }, NOW);
+      expect(statuses(rendered)).toEqual({ acme: 'nothing-to-show' });
+      expect(recipients(rendered)).toEqual(expected);
+      expect(rendered.teams[0].recipients.some((r) => r.email)).toBe(false);
+      expect(mails()).toEqual([]);
+      expect(sends()).toEqual([]);
+    });
+
+    it('mails one lead for Office Hours alone and not the other lead of the team', async () => {
+      const { runner, mails } = setup({
+        teams: [done('acme')],
+        members: [member('maria', { officeHours: null }), member('bo')],
+        roles: TWO_LEADS.roles,
+        profileViews: { maria: 3 },
+      });
+      const result = await runner.run({}, NOW);
+      expect(statuses(result)).toEqual({ acme: 'ran' });
+      expect(recipients(result)).toEqual({ acme: ['bo nothing-to-show []', 'maria sent [office-hours]'] });
+      expect(mails()).toEqual(['maria@example.com: 1 way to keep acme up to date']);
+    });
+
+    it('takes F1’s leads of live teams only', async () => {
+      const { runner, mails } = setup({
+        teams: [team('acme'), team('gone', { status: 'INACTIVE' }), team('empty')],
+        members: [member('maria'), member('past'), member('plain'), member('rejected', { accessLevel: 'Rejected' })],
+        roles: [
+          role('acme', 'maria'),
+          role('acme', 'past', { endDate: inDays(-1) }),
+          role('acme', 'plain', { teamLead: false }),
+          role('acme', 'rejected'),
+          role('gone', 'maria'),
+        ],
+      });
+      const result = await runner.run({ teamUids: ['acme', 'gone', 'empty', 'nobody', 'acme'] }, NOW);
+      expect(statuses(result)).toEqual({
+        acme: 'ran',
+        gone: 'unknown-team',
+        empty: 'no-leads',
+        nobody: 'unknown-team',
+      });
+      expect(result.teams).toHaveLength(4);
+      expect(mails()).toEqual(['maria@example.com: 3 ways to keep acme up to date']);
+    });
+
+    it('the cron takes every live team, or only ACTIVATION_TEAM_UPDATE_TEAM_UIDS; the route ignores that list', async () => {
+      const tables = {
+        teams: [team('acme'), team('beta')],
+        members: [member('maria'), member('bo')],
+        roles: [role('acme', 'maria'), role('beta', 'bo')],
+      };
+      expect(statuses(await setup(tables).runner.run({}, NOW))).toEqual({ acme: 'ran', beta: 'ran' });
+      process.env.ACTIVATION_TEAM_UPDATE_TEAM_UIDS = 'beta';
+      expect(statuses(await setup(tables).runner.run({}, NOW))).toEqual({ beta: 'ran' });
+      expect(statuses(await setup(tables).runner.run({ teamUids: ['acme'] }, NOW))).toEqual({ acme: 'ran' });
+    });
+  });
+
+  describe('one email per lead', () => {
+    const lead = (...teams: string[]) => ({ roles: teams.map((uid) => role(uid, 'maria')) });
+
+    it('AC5: about the team with more rows, not the one with more viewers or the first name', async () => {
+      const { runner, mails } = setup({
+        teams: [done('acme'), team('beta')],
+        ...lead('acme', 'beta'),
+        views: { acme: { signedIn: 9 } },
+      });
+      const result = await runner.run({}, NOW);
+      expect(mails()).toEqual(['maria@example.com: 3 ways to keep beta up to date']);
+      expect(recipients(result)).toEqual({
+        acme: ['maria not-sent:other-team []'],
+        beta: ['maria sent [deal, events, focus-areas]'],
+      });
+    });
+
+    it('the views block counts as one row', async () => {
+      const { runner, mails } = setup({
+        teams: [team('acme'), team('beta')],
+        ...lead('acme', 'beta'),
+        views: { beta: { signedIn: 4 }, acme: { signedIn: 3 } },
+      });
+      await runner.run({}, NOW);
+      expect(mails()).toEqual(['maria@example.com: 4 people viewed beta in the last 2 weeks']);
+
+      // The views block and 1 row are less than 3 rows, whatever the viewers.
+      const one = setup({
+        teams: [done('acme', { teamFocusAreas: [] }), team('beta')],
+        ...lead('acme', 'beta'),
+        views: { acme: { signedIn: 9 } },
+      });
+      await one.runner.run({}, NOW);
+      expect(one.mails()).toEqual(['maria@example.com: 3 ways to keep beta up to date']);
+    });
+
+    it('then the most viewers, with signed-out visitors counted up to F1’s cap, then the team name', async () => {
+      const teams = [team('acme'), team('beta')];
+      const viewers = setup({
+        teams,
+        ...lead('acme', 'beta'),
+        views: { acme: { signedIn: 4, outside: 50 }, beta: { signedIn: 7 } },
+      });
+      await viewers.runner.run({}, NOW);
+      expect(viewers.mails()).toEqual(['maria@example.com: 7 people viewed beta in the last 2 weeks']);
+      const tie = setup({ teams: [...teams].reverse(), ...lead('beta', 'acme') });
+      await tie.runner.run({}, NOW);
+      expect(tie.mails()).toEqual(['maria@example.com: 3 ways to keep acme up to date']);
+    });
+
+    it('AC6: a team mailed to this lead 10 days ago is skipped and the next one is tried', async () => {
+      const { runner, mails, sends } = setup({
+        teams: [team('acme'), done('beta', { teamFocusAreas: [] })],
+        ...lead('acme', 'beta'),
+        sends: [sentRow('maria', 'acme', inDays(-10))],
+      });
+      const result = await runner.run({}, NOW);
+      expect(recipients(result)).toEqual({
+        acme: ['maria skipped:cap [deal, events, focus-areas]'],
+        beta: ['maria sent [focus-areas]'],
+      });
+      expect(mails()).toEqual(['maria@example.com: 1 way to keep beta up to date']);
+      expect(sends()).toHaveLength(2);
+    });
+
+    it('the window is 14 UTC dates, per lead and team, and only this email starts it', async () => {
+      // 13 dates ago blocks; 14 dates ago, 1 minute short of 14 x 24 h, does not (a weekly cron must not slip).
+      const on = (sentAt: Date, over: Row = {}) =>
+        setup({ sends: [{ ...sentRow('maria', 'acme', sentAt), ...over }] }).runner.run({}, NOW);
+      expect(recipients(await on(new Date('2026-12-01T00:00:00Z'))).acme[0]).toContain('skipped:cap');
+      expect(recipients(await on(new Date('2026-11-30T14:01:00Z'))).acme[0]).toContain('maria sent');
+      expect(recipients(await on(inDays(-10), { memberUid: 'bo' })).acme[0]).toContain('maria sent');
+      expect(recipients(await on(inDays(-10), { kind: 'team-viewers' })).acme[0]).toContain('maria sent');
+    });
+
+    it('any other skip is about the person: no other team is tried', async () => {
+      const { runner, mails } = setup({
+        teams: [team('acme'), team('beta')],
+        ...lead('acme', 'beta'),
+        sends: [sentRow('maria', 'zeta', inDays(-3), 'new-roles')],
+      });
+      expect(recipients(await runner.run({}, NOW))).toEqual({
+        acme: ['maria skipped:cap [deal, events, focus-areas]'],
+        beta: ['maria not-sent:other-team [deal, events, focus-areas]'],
+      });
+      expect(mails()).toEqual([]);
+    });
+  });
+
+  describe('the send', () => {
+    it('goes through the shared send: recorded, tracked, copied to LABOS_EMAIL, and no pause after a visit or an edit', async () => {
+      const { runner, aws, analytics, sends } = setup({
+        members: [member('maria', { activity: { lastSeenAt: inDays(-1), profileUpdatedAt: inDays(-1) } })],
+        views: { acme: { signedIn: 3, outside: 2 } },
+      });
+      const result = await runner.run({}, NOW);
+      expect(result.mode).toBe('send');
+      expect(TeamUpdateEmailRunResponseSchema.parse(result)).toEqual(result);
+      expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(1);
+      expect(aws.sendHtmlEmail.mock.calls[0][0]).toMatchObject({
+        to: ['maria@example.com'],
+        bcc: ['labos@example.com'],
+        subject: '5 people viewed acme in the last 2 weeks',
+      });
+      expect(sends()).toEqual([
+        expect.objectContaining({ memberUid: 'maria', teamUid: 'acme', kind: 'team-update', sentAt: NOW }),
+      ]);
+      expect(analytics.trackEvent).toHaveBeenCalledWith({
+        name: 'activation-email-sent',
+        distinctId: 'maria',
+        properties: {
+          kind: 'team-update',
+          teamUid: 'acme',
+          viewsBlock: true,
+          viewerCount: 5,
+          rows: ['deal', 'events', 'focus-areas'],
+        },
+      });
+    });
+
+    it('is a dry run by default: logged, not sent, not recorded', async () => {
+      delete process.env.ACTIVATION_EMAIL_DRY_RUN;
+      const { runner, aws, sends } = setup();
+      const result = await runner.run({}, NOW);
+      expect(result.mode).toBe('dry-run');
+      expect(recipients(result)).toEqual({ acme: ['maria dry-run [deal, events, focus-areas]'] });
+      expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
+      expect(sends()).toEqual([]);
+      expect(logged).toContain(
+        'team-update lead maria about team acme: dry-run, views block: no, rows: deal, events, focus-areas'
+      );
+    });
+
+    it('a failure for one lead does not stop the others', async () => {
+      const { runner, aws } = setup(TWO_LEADS);
+      aws.sendHtmlEmail.mockRejectedValueOnce(new Error('ses down'));
+      expect(recipients(await runner.run({}, NOW)).acme.map((line) => line.split(' [')[0])).toEqual([
+        'maria failed',
+        'bo sent',
+      ]);
+    });
+
+    it('has no "See who viewed" link while the viewers page is off', async () => {
+      const tables = { views: { acme: { signedIn: 4 } } };
+      const render = async () =>
+        (await setup(tables).runner.run({ teamUids: ['acme'], renderOnly: true }, NOW)).teams[0].recipients[0].email;
+      expect((await render())?.text).toContain('See who viewed acme: https://ui.example.com/teams/acme/viewers?');
+      process.env.TEAM_VIEWERS_PAGE_ENABLED = 'false';
+      const off = await render();
+      expect(off?.text).not.toContain('See who viewed');
+      expect(off?.html).not.toContain('/viewers');
+    });
+  });
+});
