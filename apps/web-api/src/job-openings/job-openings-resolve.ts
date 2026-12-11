@@ -38,14 +38,21 @@ export async function resolveVisibleJobOpening(prisma: PrismaService, jobUid: st
       roleTitle: true,
       sourceLink: true,
       status: true,
+      inactiveAt: true,
       teamUid: true,
       team: {
         select: { uid: true, name: true, jobReferEmail: true, jobReferCcEmails: true, hasInactiveLeadEmails: true },
       },
     },
   });
-  if (!jobOpening || !jobOpening.team || HIDDEN_JOB_OPENING_STATUSES.includes(jobOpening.status)) {
+  if (
+    !jobOpening ||
+    !jobOpening.team ||
+    jobOpening.inactiveAt ||
+    HIDDEN_JOB_OPENING_STATUSES.includes(jobOpening.status)
+  ) {
     throw new NotFoundException('Job opening not found');
   }
-  return { ...jobOpening, team: jobOpening.team };
+  const { inactiveAt: _inactiveAt, ...visible } = jobOpening;
+  return { ...visible, team: jobOpening.team };
 }

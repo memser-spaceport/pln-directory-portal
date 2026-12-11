@@ -95,6 +95,7 @@ export class JobOpeningsSavedService {
         memberUid,
         jobOpening: {
           status: { notIn: HIDDEN_JOB_OPENING_STATUSES },
+          inactiveAt: null,
           teamUid: { not: null },
         },
       },
