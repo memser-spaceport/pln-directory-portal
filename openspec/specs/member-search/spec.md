@@ -76,7 +76,7 @@ The system SHALL serve `GET /v1/members-search/stats` with the same query params
 The contract (`MemberFilterQueryParams.sort`) SHALL accept `sort` values `name:asc`, `name:desc` and `priority:asc` only. Without `sort` the list SHALL stay in name order (A–Z), so callers that send no `sort` do not change; the Members page sends `priority:asc` for its Default order. With `sort=priority:asc` and no search term, the list SHALL contain the same members, with the same `total` and `hasMore`, as the name order for the same params; only the order SHALL change, and it SHALL be:
 
 1. The `priority` of the member's main team, ascending (lower is more important; the directory stores "NA" as 99). The main team is the team of a current role (`TeamMemberRole.mainTeam` true, `endDate` null or not before now); past roles SHALL NOT count. Members without a current main team, or whose main team has no `priority`, come last. Should a member have two current main teams, the lower priority counts.
-2. Name A–Z, then `uid`, so pages never overlap.
+2. How much of the profile is filled, descending, using the same weights as `ProfileService.calculateProfileCompleteness` (bio 5, location 5, at least one skill 5, name 5, image 10, GitHub 15, LinkedIn 5, Discord 2, Twitter 3, office hours 5, Telegram 5, at least one member role 5, team or project URL 10, at least one experience 5, at least one project contribution 15). A blank string SHALL NOT count. Name SHALL NOT be a sort key. Equal scores use `uid` ascending, so pages never overlap.
 
 The order SHALL be computed for the whole matching set in one parameterized query and paged there (`memberPriorityOrder`), not per member.
 
@@ -98,9 +98,9 @@ Impact order (`sort=impact:desc`, LAB-3573, archived change `2026-12-10-lab-3573
 
 #### Scenario: Ties
 
-- **GIVEN** listed members "Bea" and "Al" whose main teams both have priority 2
+- **GIVEN** listed members "Bea" and "Al" whose main teams both have priority 2, and Bea's profile fill score is higher than Al's
 - **WHEN** `GET /v1/members-search?sort=priority:asc` is called
-- **THEN** "Al" is listed before "Bea"; with equal names, the `uid` decides
+- **THEN** "Bea" is listed before "Al"; with equal fill scores, the `uid` decides
 
 #### Scenario: Same set as the name order
 

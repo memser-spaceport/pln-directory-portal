@@ -10,7 +10,7 @@ interface Input {
   now: Date;
 }
 
-/** One page of `uids` by their current main team's priority (none last), then name and uid. */
+/** One page of `uids` by their current main team's priority (none last), then profile fill, then uid. */
 export async function memberPriorityOrder(input: Input): Promise<string[]> {
   const { prisma, uids, skip, take, now } = input;
   if (uids.length === 0) {
@@ -21,10 +21,32 @@ export async function memberPriorityOrder(input: Input): Promise<string[]> {
     SELECT m.uid FROM "Member" m
     LEFT JOIN main_team mt ON mt.member_uid = m.uid
     WHERE m.uid = ANY(${uids}::text[])
-    ORDER BY mt.priority ASC NULLS LAST, m.name ASC, m.uid ASC
+    ORDER BY mt.priority ASC NULLS LAST, ${memberProfileFillScore()} DESC, m.uid ASC
     OFFSET ${skip} LIMIT ${take}
   `;
   return rows.map((row) => row.uid);
+}
+
+// Same weights as ProfileService.calculateProfileCompleteness. A blank string does not count.
+// GitHub is 15 because that score adds 5 for the handle and 10 for repositories.
+function memberProfileFillScore() {
+  return Prisma.sql`(
+    CASE WHEN NULLIF(BTRIM(m.bio), '') IS NOT NULL THEN 5 ELSE 0 END
+    + CASE WHEN m."locationUid" IS NOT NULL THEN 5 ELSE 0 END
+    + CASE WHEN EXISTS (SELECT 1 FROM "_MemberToSkill" s WHERE s."A" = m.id) THEN 5 ELSE 0 END
+    + CASE WHEN NULLIF(BTRIM(m.name), '') IS NOT NULL THEN 5 ELSE 0 END
+    + CASE WHEN m."imageUid" IS NOT NULL THEN 10 ELSE 0 END
+    + CASE WHEN NULLIF(BTRIM(m."githubHandler"), '') IS NOT NULL THEN 15 ELSE 0 END
+    + CASE WHEN NULLIF(BTRIM(m."linkedinHandler"), '') IS NOT NULL THEN 5 ELSE 0 END
+    + CASE WHEN NULLIF(BTRIM(m."discordHandler"), '') IS NOT NULL THEN 2 ELSE 0 END
+    + CASE WHEN NULLIF(BTRIM(m."twitterHandler"), '') IS NOT NULL THEN 3 ELSE 0 END
+    + CASE WHEN NULLIF(BTRIM(m."officeHours"), '') IS NOT NULL THEN 5 ELSE 0 END
+    + CASE WHEN NULLIF(BTRIM(m."telegramHandler"), '') IS NOT NULL THEN 5 ELSE 0 END
+    + CASE WHEN EXISTS (SELECT 1 FROM "_MemberToMemberRole" r WHERE r."A" = m.id) THEN 5 ELSE 0 END
+    + CASE WHEN NULLIF(BTRIM(m."teamOrProjectURL"), '') IS NOT NULL THEN 10 ELSE 0 END
+    + CASE WHEN EXISTS (SELECT 1 FROM "MemberExperience" e WHERE e."memberUid" = m.uid) THEN 5 ELSE 0 END
+    + CASE WHEN EXISTS (SELECT 1 FROM "ProjectContribution" p WHERE p."memberUid" = m.uid) THEN 15 ELSE 0 END
+  )`;
 }
 
 // A hidden main team (L0 or inactive) doesn't rank its member: the list doesn't show it.

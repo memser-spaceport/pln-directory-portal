@@ -40,9 +40,17 @@ describe('memberPriorityOrder', () => {
     expect($queryRaw).not.toHaveBeenCalled();
   });
 
-  it('orders by main team priority with no priority or no main team last, then name and uid, then pages', async () => {
+  it('orders by main team priority, then profile fill, then uid, then pages', async () => {
     const { sql } = await run({ skip: 40, take: 20 });
-    expect(sql).toContain("ORDER BY mt.priority ASC NULLS LAST, m.name ASC, m.uid ASC OFFSET '40' LIMIT '20'");
+    expect(sql).toContain('ORDER BY mt.priority ASC NULLS LAST,');
+    expect(sql).toContain("DESC, m.uid ASC OFFSET '40' LIMIT '20'");
+    expect(sql).not.toContain('m.name ASC');
+    expect(sql).toContain("NULLIF(BTRIM(m.bio), '') IS NOT NULL THEN 5");
+    expect(sql).toContain("NULLIF(BTRIM(m.\"githubHandler\"), '') IS NOT NULL THEN 15");
+    expect(sql).toContain('EXISTS (SELECT 1 FROM "_MemberToSkill" s WHERE s."A" = m.id)');
+    expect(sql).toContain('EXISTS (SELECT 1 FROM "_MemberToMemberRole" r WHERE r."A" = m.id)');
+    expect(sql).toContain('EXISTS (SELECT 1 FROM "MemberExperience" e WHERE e."memberUid" = m.uid)');
+    expect(sql).toContain('EXISTS (SELECT 1 FROM "ProjectContribution" p WHERE p."memberUid" = m.uid)');
   });
 
   it('keeps members without a current main team in the set', async () => {
