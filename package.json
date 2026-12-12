@@ -130,7 +130,7 @@
     "jwt-decode": "^3.1.2",
     "lodash": "^4.17.21",
     "moment-timezone": "^0.5.45",
-    "mongodb": "^6.12.0",
+    "mongodb": "^7.9.0",
     "ncsrf": "^1.0.3",
     "neo4j-driver": "^5.27.0",
     "nest-commander": "^3.3.0",
