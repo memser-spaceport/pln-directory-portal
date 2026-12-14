@@ -57,7 +57,7 @@ export interface ActivationEmailInput {
   notSeenSince: Date | null;
   /** The email asks for a profile update: skipped for 90 days after the member's (or `teamUid`'s) last one. */
   profilePrompt: boolean;
-  /** The team the email is about (F1). */
+  /** The team the email is about (F1, "update your team", T2). */
   teamUid?: string | null;
   /** The member the email is about (T3, LAB-3626), recorded with the send. They are never told. */
   aboutMemberUid?: string | null;
@@ -234,7 +234,7 @@ export class ActivationEmailService {
    * - the gap: any activation email to this member, of any kind, on today's UTC date or the 6 before it;
    * - the email's own repeat window: M1 and J3 to this member in the last 30 UTC dates, "update your team" in the last 14
    *   UTC dates, whatever the team; F1 about the same team to this member in the last 14 days (a send about another team
-   *   does not block F1); T3 about the same viewed member to this member, ever.
+   *   does not block F1); T2 about the same team, or T3 about the same viewed member, to this member, ever.
    */
   private async capped(
     db: Pick<PrismaService, 'activationEmailSend'>,
@@ -356,6 +356,9 @@ function repeatWhere(input: ActivationEmailInput, now: Date): Prisma.ActivationE
     case 'team-update':
       // Per lead, not per team: two teams taking turns would fill every week and keep M1 and J3 behind the gap.
       return { kind: 'team-update', sentAt: { gte: utcDateWindowStart(now, TEAM_UPDATE_REPEAT_DAYS) } };
+    case 'viewed-team':
+      // No window: once per viewer and team, ever (LAB-3625). With no team, any earlier T2 blocks.
+      return { kind: 'viewed-team', teamUid: input.teamUid ?? undefined };
     case 'viewed-member':
       // No window: once per viewer and viewed member, ever. With no viewed member, any earlier T3 blocks.
       return { kind: 'viewed-member', aboutMemberUid: input.aboutMemberUid ?? undefined };

@@ -13,6 +13,8 @@ export const ACTIVATION_EMAIL_KINDS = [
   'member-viewers',
   /** "Update your team", to team leads (LAB-3606). The gap and `TEAM_UPDATE_REPEAT_DAYS`. Copied to `LABOS_EMAIL`, same as F1. */
   'team-update',
+  /** T2 "Viewed a team", to the viewer (LAB-3625). The gap, then once per viewer and team (`teamUid`), ever. */
+  'viewed-team',
   /** T3 "Viewed a member", to the viewer (LAB-3626, built as LAB-3600). The gap, then once per viewer and viewed member, ever. */
   'viewed-member',
 ] as const;
