@@ -109,6 +109,7 @@ import { TeamViewersModule } from './team-viewers/team-viewers.module';
 import { NewRolesEmailModule } from './new-roles-email/new-roles-email.module';
 import { MemberViewersModule } from './member-viewers/member-viewers.module';
 import { TeamUpdateEmailModule } from './team-update-email/team-update-email.module';
+import { ViewedMemberEmailModule } from './viewed-member-email/viewed-member-email.module';
 import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
 
 @Module({
@@ -238,6 +239,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     NewRolesEmailModule,
     MemberViewersModule,
     TeamUpdateEmailModule,
+    ViewedMemberEmailModule,
   ],
   providers: [
     {

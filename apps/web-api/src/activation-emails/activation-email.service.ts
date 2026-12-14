@@ -59,6 +59,8 @@ export interface ActivationEmailInput {
   profilePrompt: boolean;
   /** The team the email is about (F1). */
   teamUid?: string | null;
+  /** The member the email is about (T3, LAB-3626), recorded with the send. They are never told. */
+  aboutMemberUid?: string | null;
   subject: string;
   preheader: string;
   /**
@@ -232,7 +234,7 @@ export class ActivationEmailService {
    * - the gap: any activation email to this member, of any kind, on today's UTC date or the 6 before it;
    * - the email's own repeat window: M1 and J3 to this member in the last 30 UTC dates, "update your team" in the last 14
    *   UTC dates, whatever the team; F1 about the same team to this member in the last 14 days (a send about another team
-   *   does not block F1).
+   *   does not block F1); T3 about the same viewed member to this member, ever.
    */
   private async capped(
     db: Pick<PrismaService, 'activationEmailSend'>,
@@ -260,7 +262,13 @@ export class ActivationEmailService {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`activation-email:${input.memberUid}`}))::text`;
       if (await this.capped(tx, input, now)) return null;
       const row = await tx.activationEmailSend.create({
-        data: { memberUid: input.memberUid, kind: input.kind, teamUid: input.teamUid ?? null, sentAt: now },
+        data: {
+          memberUid: input.memberUid,
+          kind: input.kind,
+          teamUid: input.teamUid ?? null,
+          aboutMemberUid: input.aboutMemberUid ?? null,
+          sentAt: now,
+        },
         select: { uid: true },
       });
       return row.uid;
@@ -348,6 +356,9 @@ function repeatWhere(input: ActivationEmailInput, now: Date): Prisma.ActivationE
     case 'team-update':
       // Per lead, not per team: two teams taking turns would fill every week and keep M1 and J3 behind the gap.
       return { kind: 'team-update', sentAt: { gte: utcDateWindowStart(now, TEAM_UPDATE_REPEAT_DAYS) } };
+    case 'viewed-member':
+      // No window: once per viewer and viewed member, ever. With no viewed member, any earlier T3 blocks.
+      return { kind: 'viewed-member', aboutMemberUid: input.aboutMemberUid ?? undefined };
   }
 }
 
