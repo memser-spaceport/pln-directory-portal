@@ -18,6 +18,8 @@ import {
   J3_REPEAT_DAYS,
   M1_REPEAT_DAYS,
   TEAM_UPDATE_REPEAT_DAYS,
+  TEAM_MEMBER_FALLBACK_KINDS,
+  TEAM_MEMBER_FALLBACK_REPEAT_DAYS,
   ACTIVATION_EMAIL_UTM,
   DAY_MS,
   PROFILE_UPDATE_PAUSE_DAYS,
@@ -59,6 +61,8 @@ export interface ActivationEmailInput {
   profilePrompt: boolean;
   /** The team the email is about (F1, "update your team", T2). */
   teamUid?: string | null;
+  /** The member the email is about (T3, LAB-3626), recorded with the send. They are never told. */
+  aboutMemberUid?: string | null;
   subject: string;
   preheader: string;
   /**
@@ -232,7 +236,8 @@ export class ActivationEmailService {
    * - the gap: any activation email to this member, of any kind, on today's UTC date or the 6 before it;
    * - the email's own repeat window: M1 and J3 to this member in the last 30 UTC dates, "update your team" in the last 14
    *   UTC dates, whatever the team; F1 about the same team to this member in the last 14 days (a send about another team
-   *   does not block F1); T2 about the same team to this member, ever.
+   *   does not block F1); T2 about the same team, or T3 about the same viewed member, to this member, ever; and any T2
+   *   or T3 to this member in the last 30 UTC dates (`TEAM_MEMBER_FALLBACK_REPEAT_DAYS`, LAB-3624).
    */
   private async capped(
     db: Pick<PrismaService, 'activationEmailSend'>,
@@ -260,7 +265,13 @@ export class ActivationEmailService {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`activation-email:${input.memberUid}`}))::text`;
       if (await this.capped(tx, input, now)) return null;
       const row = await tx.activationEmailSend.create({
-        data: { memberUid: input.memberUid, kind: input.kind, teamUid: input.teamUid ?? null, sentAt: now },
+        data: {
+          memberUid: input.memberUid,
+          kind: input.kind,
+          teamUid: input.teamUid ?? null,
+          aboutMemberUid: input.aboutMemberUid ?? null,
+          sentAt: now,
+        },
         select: { uid: true },
       });
       return row.uid;
@@ -349,9 +360,20 @@ function repeatWhere(input: ActivationEmailInput, now: Date): Prisma.ActivationE
       // Per lead, not per team: two teams taking turns would fill every week and keep M1 and J3 behind the gap.
       return { kind: 'team-update', sentAt: { gte: utcDateWindowStart(now, TEAM_UPDATE_REPEAT_DAYS) } };
     case 'viewed-team':
-      // No window: once per viewer and team, ever (LAB-3625). With no team, any earlier T2 blocks.
-      return { kind: 'viewed-team', teamUid: input.teamUid ?? undefined };
+      // Once per viewer and team, ever (LAB-3625); with no team, any earlier T2 blocks. Plus the T2/T3 window.
+      return { OR: [{ kind: 'viewed-team', teamUid: input.teamUid ?? undefined }, ...fallbackWindow(now)] };
+    case 'viewed-member':
+      // Once per viewer and viewed member, ever; with no viewed member, any earlier T3 blocks. Plus the T2/T3 window.
+      return {
+        OR: [{ kind: 'viewed-member', aboutMemberUid: input.aboutMemberUid ?? undefined }, ...fallbackWindow(now)],
+      };
   }
+}
+
+/** A T2 or T3 to the member in the last `TEAM_MEMBER_FALLBACK_REPEAT_DAYS` UTC dates, whatever it was about (LAB-3624). */
+function fallbackWindow(now: Date): Prisma.ActivationEmailSendWhereInput[] {
+  const since = utcDateWindowStart(now, TEAM_MEMBER_FALLBACK_REPEAT_DAYS);
+  return TEAM_MEMBER_FALLBACK_KINDS.map((kind) => ({ kind, sentAt: { gte: since } }));
 }
 
 function apiBase(): string {

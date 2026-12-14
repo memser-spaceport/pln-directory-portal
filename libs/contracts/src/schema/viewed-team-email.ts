@@ -7,11 +7,11 @@ import { z } from 'zod';
  * answers 400 itself; there is no ts-rest router for it.
  */
 
-/** `POST v1/service/activation-emails/viewed-team/run`: run T2 now (QA). No `memberUids`: the cron's own selection. */
+/** `POST v1/service/activation-emails/viewed-team/run`: run T2 now (QA) for 1 to 20 viewers. `memberUids` is required (LAB-3624), so a missing body never runs the cron's whole selection. */
 export const ViewedTeamEmailRunRequestSchema = z
   .object({
     /** The viewers (the members who would get the email). */
-    memberUids: z.array(z.string().trim().min(1)).min(1).max(20).optional(),
+    memberUids: z.array(z.string().trim().min(1)).min(1).max(20),
     /** Send and record nothing; return each rendered email. */
     renderOnly: z.boolean().optional(),
   })

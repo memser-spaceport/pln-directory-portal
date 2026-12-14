@@ -371,27 +371,31 @@ describe('ViewedTeamEmailRunner (LAB-3625)', () => {
     });
     afterEach(() => jest.useRealTimers());
 
-    it('AC3 and AC4: never twice about the same team, and not within 7 days of any activation email', async () => {
+    it('AC3 and AC4: never twice about the same team, not within 7 days of any activation email, and at most one T2 or T3 in 30 UTC dates (LAB-3624)', async () => {
       const sends: Send[] = [
         { uid: 'old', memberUid: 'once', kind: 'viewed-team', teamUid: 'acme', sentAt: daysAgo(200) },
         { uid: 'm1', memberUid: 'busy', kind: 'member-viewers', teamUid: null, sentAt: daysAgo(1) },
-        { uid: 'other', memberUid: 'fresh', kind: 'viewed-team', teamUid: 'beta', sentAt: daysAgo(14) },
+        // A T2 about another team past the 30-date T2/T3 window does not block.
+        { uid: 'other', memberUid: 'fresh', kind: 'viewed-team', teamUid: 'beta', sentAt: daysAgo(31) },
+        // A T3 (about anyone) 14 days ago does: one T2 or T3 per 30 UTC dates.
+        { uid: 't3', memberUid: 'recent', kind: 'viewed-member', teamUid: null, sentAt: daysAgo(14) },
       ];
       const { service, aws } = shared(sends);
       const { make } = setup({
         // The query did not flag `once` (for example a send recorded during the run): the shared rule still holds.
-        views: [view('once', 'acme'), view('busy', 'acme'), view('fresh', 'acme')],
+        views: [view('once', 'acme'), view('busy', 'acme'), view('fresh', 'acme'), view('recent', 'acme')],
       });
       const result = await make(service).run({}, NOW);
       expect(result.members.map((m) => [m.memberUid, m.status, m.recipient])).toEqual([
         ['once', 'ran', { status: 'skipped', reason: 'cap' }],
         ['busy', 'ran', { status: 'skipped', reason: 'cap' }],
         ['fresh', 'ran', { status: 'sent' }],
+        ['recent', 'ran', { status: 'skipped', reason: 'cap' }],
       ]);
       expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(1);
-      expect(sends[sends.length - 1]).toEqual(
-        expect.objectContaining({ memberUid: 'fresh', kind: 'viewed-team', teamUid: 'acme', sentAt: NOW })
-      );
+      expect(sends.filter((send) => send.sentAt.getTime() === NOW.getTime())).toEqual([
+        expect.objectContaining({ memberUid: 'fresh', kind: 'viewed-team', teamUid: 'acme', sentAt: NOW }),
+      ]);
     });
   });
 });

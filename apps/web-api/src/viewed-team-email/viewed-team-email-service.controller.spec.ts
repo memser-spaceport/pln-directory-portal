@@ -26,6 +26,9 @@ describe('POST v1/service/activation-emails/viewed-team/run (LAB-3625)', () => {
     ['a misspelled member list', { memberUid: ['alex'] }],
     ['an unknown key next to valid ones', { memberUids: ['alex'], renderonly: true }],
     ['a non-object body', 'alex'],
+    ['no body', undefined],
+    ['an empty body', {}],
+    ['renderOnly without members', { renderOnly: true }],
   ])('is 400 for %s', async (_label, body) => {
     await expect(controller.run(body)).rejects.toBeInstanceOf(BadRequestException);
     expect(runner.run).not.toHaveBeenCalled();
@@ -37,12 +40,9 @@ describe('POST v1/service/activation-emails/viewed-team/run (LAB-3625)', () => {
     expect(ViewedTeamEmailRunResponseSchema.parse(response)).toEqual(response);
   });
 
-  it('runs the cron selection without members, and sends by default', async () => {
-    for (const body of [undefined, {}]) await controller.run(body);
-    expect(runner.run.mock.calls).toEqual([
-      [{ memberUids: undefined, renderOnly: false }],
-      [{ memberUids: undefined, renderOnly: false }],
-    ]);
+  it('sends by default', async () => {
+    await controller.run({ memberUids: ['alex'] });
+    expect(runner.run).toHaveBeenCalledWith({ memberUids: ['alex'], renderOnly: false });
   });
 });
 
