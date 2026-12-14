@@ -13,6 +13,8 @@ export const ACTIVATION_EMAIL_KINDS = [
   'member-viewers',
   /** "Update your team", to team leads (LAB-3606). The gap and `TEAM_UPDATE_REPEAT_DAYS`. Copied to `LABOS_EMAIL`, same as F1. */
   'team-update',
+  /** T2 "Viewed a team", to the viewer (LAB-3625). The gap, then once per viewer and team (`teamUid`), ever. */
+  'viewed-team',
 ] as const;
 export type ActivationEmailKind = typeof ACTIVATION_EMAIL_KINDS[number];
 
