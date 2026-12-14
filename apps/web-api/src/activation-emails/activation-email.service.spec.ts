@@ -670,6 +670,26 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       await expect(service.send(update('m2', 't1'), now)).resolves.toEqual({ status: 'sent' });
     });
 
+    it('caps T2 about the same team forever, not about another team past the gap (LAB-3625)', async () => {
+      const t2 = (teamUid?: string) =>
+        input({ kind: 'viewed-team', teamUid, notSeenSince: null, profilePrompt: false });
+      const { service, aws, sends, addMember } = setup();
+      addMember('m1');
+      sends.push(sent('s0', 'viewed-team', daysAgo(400), 't1'));
+      sends.push(sent('s1', 'viewed-team', daysAgo(8), 't2'));
+      // Another kind about the same team does not count as T2.
+      sends.push(sent('s2', 'team-viewers', daysAgo(9), 't3'));
+      await expect(service.send(t2('t1'), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      await expect(service.send(t2('t2'), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      // With no team, any earlier T2 blocks.
+      await expect(service.skipReason(t2(), NOW)).resolves.toBe('cap');
+      await expect(service.send(t2('t3'), NOW)).resolves.toEqual({ status: 'sent' });
+      expect(sends.find((send) => send.uid !== 's0' && send.teamUid === 't3' && send.kind === 'viewed-team')).toEqual(
+        expect.objectContaining({ memberUid: 'm1', sentAt: NOW })
+      );
+      expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(1);
+    });
+
     it('caps F1 with no team only by the gap', async () => {
       const { service, sends, addMember } = setup();
       addMember('m1');
