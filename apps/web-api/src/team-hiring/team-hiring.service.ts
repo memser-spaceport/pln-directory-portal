@@ -37,7 +37,10 @@ import {
  * board to move people across.
  */
 
-const VISIBLE_JOB_WHERE = { status: { notIn: HIDDEN_JOB_OPENING_STATUSES as JobOpeningStatus[] } };
+const VISIBLE_JOB_WHERE = {
+  status: { notIn: HIDDEN_JOB_OPENING_STATUSES as JobOpeningStatus[] },
+  inactiveAt: null,
+};
 
 /** Newest first, the order both lists are drawn in. */
 const NEWEST_FIRST = [{ createdAt: 'desc' as const }, { uid: 'desc' as const }];

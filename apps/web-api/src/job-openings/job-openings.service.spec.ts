@@ -298,6 +298,8 @@ describe('JobOpeningsService ownership and publication', () => {
         expect(update).not.toHaveProperty(key);
       }
       expect(update).not.toHaveProperty('companyName');
+      expect(update).not.toHaveProperty('inactiveAt');
+      expect(update).not.toHaveProperty('restoredAt');
     });
   });
 

@@ -301,31 +301,39 @@ export class TeamsController {
   @UseGuards(OptionalUserTokenCheckGuard)
   async searchTeams(@Req() request: Request) {
     const params = request.query as unknown as z.infer<typeof TeamFilterQueryParams>;
+    const result = await this.teamsService.searchTeams(params || {}, await this.teamSearchOptions(request));
+    await this.stampIsFollowed(result.teams, request['userEmail']);
+    return result;
+  }
+
+  /**
+   * Counts for the team set `GET /v1/teams-search` lists with the same params and viewer.
+   */
+  @TsRest(server.route.searchTeamsStats)
+  @ApiQueryFromZod(TeamFilterQueryParams.optional())
+  @QueryCache()
+  @CacheTTL(60)
+  @UseGuards(OptionalUserTokenCheckGuard)
+  async searchTeamsStats(@Req() request: Request) {
+    const params = request.query as unknown as z.infer<typeof TeamFilterQueryParams>;
+    return this.teamsService.searchTeamsStats(params || {}, await this.teamSearchOptions(request));
+  }
+
+  private async teamSearchOptions(request: Request) {
+    const params = request.query as unknown as z.infer<typeof TeamFilterQueryParams>;
     const followingOnly = params?.followingOnly === true || (params as any)?.followingOnly === 'true';
 
     let followedTeamUids: string[] | undefined;
-    let restrictToTeamUids: string[] | undefined;
-
     if (request['userEmail']) {
       const member = await this.membersService.findMemberByEmail(request['userEmail']);
       if (member) {
-        const followed = await this.followsService.getFollowedTeamUids(member.uid);
-        followedTeamUids = Array.from(followed);
+        followedTeamUids = Array.from(await this.followsService.getFollowedTeamUids(member.uid));
       }
     }
 
-    if (followingOnly) {
-      restrictToTeamUids = followedTeamUids ?? [];
-    }
-
+    const restrictToTeamUids = followingOnly ? followedTeamUids ?? [] : undefined;
     const statusFilter = await this.resolveTeamStatusFilter(request);
-    const result = await this.teamsService.searchTeams(params || {}, {
-      restrictToTeamUids,
-      followedTeamUids,
-      statusFilter,
-    });
-    await this.stampIsFollowed(result.teams, request['userEmail']);
-    return result;
+    return { restrictToTeamUids, followedTeamUids, statusFilter };
   }
 
   /**

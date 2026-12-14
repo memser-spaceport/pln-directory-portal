@@ -1,0 +1,1 @@
+export const TEAM_STATS_NEWS_WINDOW_DAYS = 30;

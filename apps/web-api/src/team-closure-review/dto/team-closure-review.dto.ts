@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import { createZodDto } from '@abitia/zod-dto';
-import { TeamClosureCandidateState } from '@prisma/client';
+import { TeamClosureCandidateSource, TeamClosureCandidateState } from '@prisma/client';
 
 const intParam = (schema: z.ZodNumber, fallback: number) =>
   z.preprocess((value) => (value === undefined || value === '' ? fallback : Number(value)), schema.int());
 
 export const ListClosureCandidatesQuerySchema = z.object({
   state: z.nativeEnum(TeamClosureCandidateState).optional().default(TeamClosureCandidateState.OPEN),
+  source: z.nativeEnum(TeamClosureCandidateSource).optional(),
   page: intParam(z.number().min(1), 1),
   pageSize: intParam(z.number().min(1).max(100), 20),
 });
@@ -18,3 +19,8 @@ export const DismissClosureCandidateBodySchema = z.object({
   note: z.string().max(500).optional(),
 });
 export class DismissClosureCandidateBodyDto extends createZodDto(DismissClosureCandidateBodySchema) {}
+
+export const ReactivateClosureCandidateBodySchema = z.object({
+  note: z.string().max(500).optional(),
+});
+export class ReactivateClosureCandidateBodyDto extends createZodDto(ReactivateClosureCandidateBodySchema) {}

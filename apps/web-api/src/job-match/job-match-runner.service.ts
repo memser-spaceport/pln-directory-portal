@@ -566,6 +566,7 @@ export class JobMatchRunner {
             SELECT 1 FROM "JobOpening" j
             WHERE j."teamUid" = t.uid
               AND j."publishedAt" IS NOT NULL
+              AND j."inactiveAt" IS NULL
               AND j.status::text NOT IN (${hidden})
           )
         ORDER BY t.uid
@@ -578,6 +579,7 @@ export class JobMatchRunner {
         SELECT 1 FROM "JobOpening" j
         WHERE j."teamUid" = t.uid
           AND j."publishedAt" IS NOT NULL
+          AND j."inactiveAt" IS NULL
           AND j.status::text NOT IN (${hidden})
       )
       ORDER BY t.uid
@@ -592,6 +594,7 @@ export class JobMatchRunner {
       FROM "JobOpening"
       WHERE "teamUid" = ${teamUid}
         AND "publishedAt" IS NOT NULL
+        AND "inactiveAt" IS NULL
         AND status::text NOT IN (${hidden})
       ORDER BY "roleTitle"
     `;

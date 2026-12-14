@@ -71,3 +71,13 @@ The team enrichment batch (`POST /v1/service/team-enrichment/batch`) MAY carry `
 - **GIVEN** a PL Portfolio team with priority 5
 - **WHEN** the crawler pages through `teams-with-enrichment` with no filter
 - **THEN** the team is in the list
+
+### Requirement: JI-7. A hide flag survives the crawl
+
+The crawler update SHALL NOT write `inactiveAt` or `restoredAt`. A `MANUAL` row SHALL stay skipped. Hiding a role and bringing it back are not ingest fields.
+
+#### Scenario: A hidden crawler row is seen again
+
+- **GIVEN** a crawler-owned row with `inactiveAt` set
+- **WHEN** the crawler ingests the same dedupKey
+- **THEN** `inactiveAt` is unchanged

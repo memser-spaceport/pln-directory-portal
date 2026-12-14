@@ -123,6 +123,10 @@ export const JobRoleSchema = z.object({
   // True when the authenticated caller has marked interest. Always false
   // for anonymous requests.
   viewerIsInterested: z.boolean(),
+  // True when a Directory Admin approved a form submission into this row.
+  isManual: z.boolean(),
+  // Null on older crawler rows. INTEGRATION rows cannot be hidden by a team lead.
+  managedBy: z.enum(['ENRICHMENT', 'INTEGRATION', 'MANUAL']).nullable(),
 });
 
 export const JobTeamSchema = z.object({

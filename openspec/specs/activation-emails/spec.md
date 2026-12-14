@@ -16,6 +16,16 @@ Every activation email (LAB-3399: F1, J3 and any later one) SHALL be sent throug
 - **WHEN** an activation email is sent for an eligible member
 - **THEN** the email is logged, SES is not called and no send is recorded
 
+### Requirement: Activation emails use the member-services display name
+
+The From header of an activation email SHALL be `"Protocol Labs - Member Services" <mailbox>`. The display name SHALL match the digest sender name. The mailbox SHALL be `SES_SOURCE_EMAIL` when that variable is set, and `no-reply@plnetwork.io` when it is not. The display name SHALL NOT come from an environment variable.
+
+#### Scenario: SES source is set
+
+- **GIVEN** `SES_SOURCE_EMAIL` is `labos@example.com`
+- **WHEN** an activation email is sent
+- **THEN** the From header is `"Protocol Labs - Member Services" <labos@example.com>`
+
 ### Requirement: 90-day pause after a profile update
 
 For a profile-prompt email (`profilePrompt: true`, today J3 and M1), a member whose `profileUpdatedAt` is within 90 days SHALL be skipped with reason `profile-updated`. For a profile-prompt email about a team (`teamUid` given), the team's `profileUpdatedAt` within 90 days SHALL also skip it. F1 is not a profile-prompt email (LAB-3534): a recent update of the lead's profile or of the team profile SHALL NOT skip it. `MemberActivity.profileUpdatedAt` SHALL be set when the signed-in member edits their own profile through the app: `PUT v1/member/:uid`, `PATCH v1/members/:uid`, `PATCH members/:uid/self-role`, `DELETE members/:uid/image`, `PUT members/:uid/investor-profile`, the `v1/member-experiences` create, update and delete routes, and `POST members/:uid/cv-imports/apply`. `TeamActivity.profileUpdatedAt` SHALL be set when a signed-in member of the team (any team role) edits the team through the app: `PUT v1/teams/:uid`, `PATCH v1/teams/:uid/profile-update`, the team asks route, a deal submission for the team, and an IRL guest add or edit that carries the team. Background jobs, the back office, MCP tools, an admin editing another member's profile and a directory admin editing a team they are not a member of SHALL NOT set them.

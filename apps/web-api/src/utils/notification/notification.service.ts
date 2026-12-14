@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import * as path from 'path';
 import { AwsService } from '../aws/aws.service';
+import { defaultMemberServicesFrom } from '../email/member-services-from';
 import { SlackService } from '../slack/slack.service';
 import { getRandomId, isEmails } from '../helper/helper';
 import { ONBOARDING_SUBJECT } from '../constants';
@@ -214,7 +215,7 @@ export class NotificationService {
       },
       '',
       subject,
-      process.env.SES_SOURCE_EMAIL || '',
+      defaultMemberServicesFrom(),
       [memberEmail],
       [],
       this.getSupportEmail()
@@ -235,7 +236,7 @@ export class NotificationService {
       },
       '',
       `Welcome, ${memberName} to Protocol Labs!`,
-      process.env.SES_SOURCE_EMAIL || '',
+      defaultMemberServicesFrom(),
       [memberEmail],
       [],
       this.getSupportEmail()
@@ -250,7 +251,7 @@ export class NotificationService {
       },
       '',
       `Your application to join Protocol Labs network`,
-      process.env.SES_SOURCE_EMAIL || '',
+      defaultMemberServicesFrom(),
       [memberEmail],
       [],
       this.getSupportEmail()

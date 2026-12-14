@@ -189,7 +189,7 @@ export const MemberFilterQueryParams = z.object({
   topics: z.array(z.string()).optional(),
   roles: z.array(z.string()).optional(),
   search: z.string().optional(),
-  sort: z.enum(['name:asc', 'name:desc']).optional(),
+  sort: z.enum(['name:asc', 'name:desc', 'priority:asc']).optional(),
   page: z.number().positive().optional(),
   limit: z.number().positive().max(100).optional(),
   // Investor-related filters
@@ -199,6 +199,7 @@ export const MemberFilterQueryParams = z.object({
   maxTypicalCheckSize: z.number().min(0).optional(),
   investmentFocus: z.array(z.string()).optional(),
   isPortCoFounder: z.boolean().optional(),
+  isRecent: z.boolean().optional(),
 });
 
 export const AutocompleteQueryParams = z.object({

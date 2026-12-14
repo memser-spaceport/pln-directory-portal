@@ -153,6 +153,8 @@ export class JobOpeningsForYouService {
             equityNote: role.equityNote ?? null,
             interestedCount: counts.get(role.uid) ?? 0,
             viewerIsInterested: viewerInterested.has(role.uid),
+            isManual: role.managedBy === 'MANUAL',
+            managedBy: role.managedBy,
           })),
         };
       }),
@@ -196,6 +198,7 @@ function loadCandidates(prisma: PrismaService, ownTeamUids: ReadonlySet<string>)
   return prisma.jobOpening.findMany({
     where: {
       status: { notIn: HIDDEN_JOB_OPENING_STATUSES },
+      inactiveAt: null,
       teamUid: { not: null },
       ...(and.length > 0 ? { AND: and } : {}),
     },
@@ -218,6 +221,7 @@ function loadCandidates(prisma: PrismaService, ownTeamUids: ReadonlySet<string>)
       payCurrency: true,
       payPeriod: true,
       equityNote: true,
+      managedBy: true,
       team: {
         select: {
           uid: true,

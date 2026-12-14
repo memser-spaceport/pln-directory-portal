@@ -80,4 +80,18 @@ export const apiTeam = contract.router({
     },
     summary: 'Search teams with advanced filters',
   },
+  searchTeamsStats: {
+    method: 'GET',
+    path: `${getAPIVersionAsPath('1')}/teams-search/stats`,
+    query: TeamFilterQueryParams,
+    responses: {
+      200: z.object({
+        teams: z.number(),
+        members: z.number(),
+        projects: z.number(),
+        postsThisMonth: z.number(),
+      }),
+    },
+    summary: 'Counts for the team set /teams-search lists with the same filters',
+  },
 });

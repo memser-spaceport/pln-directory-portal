@@ -9,39 +9,109 @@ import { ApprovalLayout } from '../../layout/approval-layout';
 import { useAuth } from '../../context/auth-context';
 import { WEB_UI_BASE_URL } from '../../utils/constants';
 import {
+  AffinitySignal,
   ClosureCandidate,
+  ClosureCandidateSource,
   ClosureCandidateState,
-  ClosureSignal,
   useConfirmTeamClosure,
   useDismissTeamClosure,
+  useReactivateTeamClosure,
   useTeamClosureCandidates,
+  useTeamClosureStats,
 } from '../../hooks/teams/useTeamClosureCandidates';
+import { EvidenceList } from '../../components/team-closure/EvidenceList';
+import { ScorecardsTab } from '../../components/team-closure/ScorecardsTab';
 import s from './closure-review.module.scss';
 
-const STATE_TABS: { value: ClosureCandidateState; label: string }[] = [
+type Tab = ClosureCandidateState | 'SCORECARDS';
+
+const TABS: { value: Tab; label: string }[] = [
   { value: 'OPEN', label: 'Open' },
   { value: 'CONFIRMED', label: 'Confirmed' },
   { value: 'DISMISSED', label: 'Dismissed' },
+  { value: 'REACTIVATED', label: 'Reactivated' },
+  { value: 'SCORECARDS', label: 'Scorecards' },
+];
+
+const SOURCE_OPTIONS: { value: ClosureCandidateSource | ''; label: string }[] = [
+  { value: '', label: 'All sources' },
+  { value: 'AFFINITY', label: 'Affinity' },
+  { value: 'ACTIVITY_SCORECARD', label: 'Activity scorecard' },
 ];
 
 // Affinity dates are stored as UTC midnight; format in UTC so they don't shift a day back in the Americas.
 const formatDate = (value: string | null) =>
   value ? new Date(value).toLocaleDateString(undefined, { timeZone: 'UTC' }) : '—';
 
-const signalLabel = (signal: ClosureSignal) =>
+const signalLabel = (signal: AffinitySignal) =>
   `${signal.field === 'dealStatus' ? 'Deal status' : 'Tag'}: “${signal.keyword}”`;
+
+const CandidateEvidence: React.FC<{ candidate: ClosureCandidate }> = ({ candidate }) => {
+  if (candidate.source === 'ACTIVITY_SCORECARD') {
+    const evidence = candidate.evidence;
+    const items = [...(evidence.evidence ?? [])].sort(
+      (a, b) => (a.strength === 'STRONG' ? 0 : 1) - (b.strength === 'STRONG' ? 0 : 1)
+    );
+    return (
+      <div>
+        {evidence.summary && <p className={s.summary}>{evidence.summary}</p>}
+        {items.length > 0 ? <EvidenceList items={items} /> : <div className={s.muted}>No evidence items</div>}
+        <div className={s.muted}>
+          Website: {evidence.websiteOutcome ?? '—'} · Scored {formatDate(evidence.scoredAt)}
+        </div>
+      </div>
+    );
+  }
+  const evidence = candidate.evidence;
+  return (
+    <dl className={s.evidence}>
+      <dt>Company</dt>
+      <dd>{evidence.affinityCompanyName}</dd>
+      <dt>Deal status</dt>
+      <dd>{evidence.dealStatus ?? '—'}</dd>
+      <dt>Tags</dt>
+      <dd>{evidence.tags.length ? evidence.tags.join(', ') : '—'}</dd>
+      <dt>Exit date</dt>
+      <dd>{formatDate(evidence.exitDate)}</dd>
+      <dt>Last contact</dt>
+      <dd>{formatDate(evidence.lastContactAt)}</dd>
+      <dt>Pulled</dt>
+      <dd>{formatDate(evidence.pulledAt)}</dd>
+    </dl>
+  );
+};
+
+const CandidateSignals: React.FC<{ candidate: ClosureCandidate }> = ({ candidate }) => (
+  <div className={s.chips}>
+    <span className={s.sourceChip}>{candidate.source === 'AFFINITY' ? 'Affinity' : 'Scorecard'}</span>
+    {candidate.autoConfirmed && <span className={s.autoChip}>Auto</span>}
+    {candidate.source === 'ACTIVITY_SCORECARD' ? (
+      <span className={s.scoreChip}>{candidate.score ?? '—'}% inactive</span>
+    ) : (
+      candidate.signals.map((signal, index) => (
+        <span key={index} className={s.chip}>
+          {signalLabel(signal)}
+        </span>
+      ))
+    )}
+  </div>
+);
 
 const ClosureReviewPage: React.FC = () => {
   const router = useRouter();
   const { isDirectoryAdmin, isLoading, user } = useAuth();
   const [authToken] = useCookie('plnadmin');
-  const [state, setState] = useState<ClosureCandidateState>('OPEN');
+  const [tab, setTab] = useState<Tab>('OPEN');
+  const [source, setSource] = useState<ClosureCandidateSource | ''>('');
   const [dismissing, setDismissing] = useState<ClosureCandidate | null>(null);
   const [note, setNote] = useState('');
 
-  const { data, isLoading: listLoading, isError } = useTeamClosureCandidates(authToken, state);
+  const state: ClosureCandidateState = tab === 'SCORECARDS' ? 'OPEN' : tab;
+  const { data, isLoading: listLoading, isError } = useTeamClosureCandidates(authToken, state, source || null);
+  const { data: stats } = useTeamClosureStats(authToken);
   const confirmMutation = useConfirmTeamClosure();
   const dismissMutation = useDismissTeamClosure();
+  const reactivateMutation = useReactivateTeamClosure();
 
   useEffect(() => {
     if (!isLoading && user && !isDirectoryAdmin) router.replace('/access-denied');
@@ -67,6 +137,20 @@ const ClosureReviewPage: React.FC = () => {
     }
   };
 
+  const onReactivate = async (candidate: ClosureCandidate) => {
+    if (!authToken) return;
+    const ok = window.confirm(
+      `Reactivate "${candidate.team.name}"?\n\nThe team becomes Active again and shows in search, lists and its page. It is not closed again on the same evidence.`
+    );
+    if (!ok) return;
+    try {
+      await reactivateMutation.mutateAsync({ authToken, candidateUid: candidate.uid });
+      toast.success(`${candidate.team.name} is active again`);
+    } catch {
+      toast.error('Could not reactivate the team. Please try again.');
+    }
+  };
+
   const onDismiss = async () => {
     if (!authToken || !dismissing) return;
     try {
@@ -80,7 +164,8 @@ const ClosureReviewPage: React.FC = () => {
   };
 
   const items = data?.items ?? [];
-  const busy = confirmMutation.isLoading || dismissMutation.isLoading;
+  const busy = confirmMutation.isLoading || dismissMutation.isLoading || reactivateMutation.isLoading;
+  const totals = stats ? (['AFFINITY', 'ACTIVITY_SCORECARD'] as const).map((key) => ({ key, counts: stats[key] })) : [];
 
   return (
     <ApprovalLayout>
@@ -89,23 +174,53 @@ const ClosureReviewPage: React.FC = () => {
           <div>
             <span className={s.title}>Teams — Closure Review</span>
             <p className={s.subtitle}>
-              Teams whose Affinity record suggests they may have closed. Nothing changes until you confirm.
+              Teams that may have closed, from Affinity and the activity scorecard. Open items change nothing until you
+              confirm. Auto items were closed by a rule and can be reactivated.
             </p>
+            {totals.length > 0 && (
+              <p className={s.stats}>
+                {totals.map(({ key, counts }) => (
+                  <span key={key}>
+                    {key === 'AFFINITY' ? 'Affinity' : 'Scorecard'}: {counts.open} open · {counts.autoConfirmed} auto ·{' '}
+                    {counts.adminConfirmed} confirmed · {counts.adminDismissed + counts.systemDismissed} dismissed ·{' '}
+                    {counts.reactivated} reactivated
+                  </span>
+                ))}
+              </p>
+            )}
           </div>
-          <div className={s.tabs}>
-            {STATE_TABS.map((tab) => (
-              <button
-                key={tab.value}
-                className={tab.value === state ? s.tabActive : s.tab}
-                onClick={() => setState(tab.value)}
+          <div className={s.controls}>
+            {tab !== 'SCORECARDS' && (
+              <select
+                className={s.select}
+                value={source}
+                onChange={(e) => setSource(e.target.value as ClosureCandidateSource | '')}
+                aria-label="Source"
               >
-                {tab.label}
-              </button>
-            ))}
+                {SOURCE_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            )}
+            <div className={s.tabs}>
+              {TABS.map((option) => (
+                <button
+                  key={option.value}
+                  className={option.value === tab ? s.tabActive : s.tab}
+                  onClick={() => setTab(option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
-        {listLoading ? (
+        {tab === 'SCORECARDS' ? (
+          <ScorecardsTab authToken={authToken} />
+        ) : listLoading ? (
           <div className={s.empty}>Loading…</div>
         ) : items.length === 0 ? (
           <div className={s.empty}>No {state.toLowerCase()} candidates.</div>
@@ -115,7 +230,7 @@ const ClosureReviewPage: React.FC = () => {
               <tr>
                 <th>Team</th>
                 <th>Signals</th>
-                <th>Affinity evidence</th>
+                <th>Evidence</th>
                 <th>Detected</th>
                 <th>{state === 'OPEN' ? 'Actions' : 'Review'}</th>
               </tr>
@@ -145,29 +260,10 @@ const ClosureReviewPage: React.FC = () => {
                     </div>
                   </td>
                   <td>
-                    <div className={s.chips}>
-                      {candidate.signals.map((signal, index) => (
-                        <span key={index} className={s.chip}>
-                          {signalLabel(signal)}
-                        </span>
-                      ))}
-                    </div>
+                    <CandidateSignals candidate={candidate} />
                   </td>
                   <td>
-                    <dl className={s.evidence}>
-                      <dt>Company</dt>
-                      <dd>{candidate.evidence.affinityCompanyName}</dd>
-                      <dt>Deal status</dt>
-                      <dd>{candidate.evidence.dealStatus ?? '—'}</dd>
-                      <dt>Tags</dt>
-                      <dd>{candidate.evidence.tags.length ? candidate.evidence.tags.join(', ') : '—'}</dd>
-                      <dt>Exit date</dt>
-                      <dd>{formatDate(candidate.evidence.exitDate)}</dd>
-                      <dt>Last contact</dt>
-                      <dd>{formatDate(candidate.evidence.lastContactAt)}</dd>
-                      <dt>Pulled</dt>
-                      <dd>{formatDate(candidate.evidence.pulledAt)}</dd>
-                    </dl>
+                    <CandidateEvidence candidate={candidate} />
                   </td>
                   <td>{formatDate(candidate.detectedAt)}</td>
                   <td>
@@ -181,9 +277,24 @@ const ClosureReviewPage: React.FC = () => {
                         </button>
                       </div>
                     ) : (
-                      <div className={s.muted}>
-                        {formatDate(candidate.reviewedAt)} · {candidate.reviewedByEmail ?? '—'}
+                      <div className={s.review}>
+                        <div className={s.muted}>
+                          {formatDate(candidate.reviewedAt)} ·{' '}
+                          {candidate.reviewedByEmail === 'system' ? 'Automatic' : candidate.reviewedByEmail ?? '—'}
+                        </div>
+                        {candidate.reactivatedAt && (
+                          <div className={s.muted}>
+                            Reactivated {formatDate(candidate.reactivatedAt)} · {candidate.reactivatedByEmail ?? '—'}
+                          </div>
+                        )}
                         {candidate.reviewNote && <div className={s.note}>“{candidate.reviewNote}”</div>}
+                        {state === 'CONFIRMED' && (
+                          <div className={s.actions}>
+                            <button className={s.secondary} disabled={busy} onClick={() => onReactivate(candidate)}>
+                              Reactivate
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </td>
@@ -198,7 +309,11 @@ const ClosureReviewPage: React.FC = () => {
         <div className={s.backdrop} onClick={() => !busy && setDismissing(null)}>
           <div className={s.modal} onClick={(e) => e.stopPropagation()}>
             <h3 className={s.modalTitle}>Keep {dismissing.team.name} active?</h3>
-            <p className={s.muted}>The team is not flagged again unless its Affinity evidence changes.</p>
+            <p className={s.muted}>
+              {dismissing.source === 'AFFINITY'
+                ? 'The team is not flagged again unless its Affinity evidence changes.'
+                : 'The team is not flagged again for 90 days unless new strong evidence appears.'}
+            </p>
             <textarea
               className={s.textarea}
               placeholder="Note (optional), e.g. Rebranded, still operating"

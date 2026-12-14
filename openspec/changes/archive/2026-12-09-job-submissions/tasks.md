@@ -1,0 +1,4 @@
+- [x] Submission table, submit, team list, and private list
+- [x] Approve and reject, including the manual job and `isManual`
+- [x] `inactiveAt`, public visibility, and bring back
+- [x] Edit a submission and its job without changing status

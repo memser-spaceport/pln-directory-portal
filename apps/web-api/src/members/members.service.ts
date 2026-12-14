@@ -21,14 +21,18 @@ import { NotificationService } from '../utils/notification/notification.service'
 import { EmailOtpService } from '../otp/email-otp.service';
 import { AuthService } from '../auth/auth.service';
 import { LogService } from '../shared/log.service';
-import { PL_PORTFOLIO_COMMUNITY_AFFILIATION } from '../teams/team-affiliation.constants';
 import { DEFAULT_MEMBER_ROLES, MemberRole, isDirectoryAdmin } from '../utils/constants';
 import { hashFileName } from '../utils/hashing';
 import { buildMultiRelationMapping, copyObj } from '../utils/helper/helper';
 import { CacheService } from '../utils/cache/cache.service';
 import { MembersHooksService } from './members.hooks.service';
 import { toPreferencePatch } from './member-preferences';
-import { investorMemberWhere } from './member-investor-where';
+import { recentMemberWhere } from './member-recent-where';
+import { MemberSearchFilters } from './member-search-filters';
+import { memberSearchWhere } from './member-search-where';
+import { memberSearchStats } from './member-search-stats';
+import { MEMBER_PRIORITY_SORT, MEMBER_SEARCH_MAX_RESULTS } from './member-search.constants';
+import { memberPriorityPage } from './member-priority-page';
 import { NewsTagVocabularyService } from '../team-news/news-tag-vocabulary.service';
 import { resolveNewsTags } from '../team-news/utils/news-tags';
 import { defaultCategoryTagsForTagSave, resolveNewsCategoryTags } from '../team-news/utils/news-category-tags';
@@ -2045,13 +2049,7 @@ export class MembersService {
   buildRecentMembersFilter(queryParams) {
     const { isRecent } = queryParams;
     if (isRecent === 'true') {
-      return {
-        createdAt: {
-          gte: new Date(
-            Date.now() - parseInt(process.env.RECENT_RECORD_DURATION_IN_DAYS || '30') * 24 * 60 * 60 * 1000
-          ),
-        },
-      };
+      return recentMemberWhere();
     }
     return {};
   }
@@ -2227,318 +2225,12 @@ export class MembersService {
    * @param filters - Filter parameters including office hours, topics, roles, investor filters, and sorting
    * @returns Paginated search results with members and metadata
    */
-  async searchMembers(filters: {
-    hasOfficeHours?: boolean;
-    topics?: string[];
-    roles?: string[];
-    search?: string;
-    sort?: 'name:asc' | 'name:desc';
-    page?: number;
-    limit?: number;
-    // Investor-related filters
-    isInvestor?: boolean;
-    investorType?: ('ANGEL' | 'FUND' | 'ANGEL_AND_FUND')[];
-    minTypicalCheckSize?: number;
-    maxTypicalCheckSize?: number;
-    investmentFocus?: string[];
-    isPortCoFounder?: boolean;
-  }) {
+  async searchMembers(filters: MemberSearchFilters) {
     const page = filters.page || 1;
     const limit = Math.min(filters.limit || 20, 100);
     const skip = (page - 1) * limit;
 
-    const baseWhere: Prisma.MemberWhereInput = directoryListedMemberWhere();
-
-    const whereConditions: Prisma.MemberWhereInput[] = [baseWhere];
-
-    // Office hours filter
-    if (filters.hasOfficeHours) {
-      whereConditions.push({
-        AND: [
-          {
-            officeHours: {
-              not: null,
-            },
-          },
-          {
-            officeHours: {
-              not: '',
-            },
-          },
-        ],
-      });
-    }
-
-    // Topics filter - search across skills, experiences, ohInterest, ohHelpWith
-    if (filters.topics && filters.topics.length > 0) {
-      // Ensure topics is always an array (query params might come as string)
-      const topicsArray = Array.isArray(filters.topics) ? filters.topics : [filters.topics];
-      const topicsConditions: Prisma.MemberWhereInput[] = [];
-
-      // Search in skills
-      topicsConditions.push({
-        skills: {
-          some: {
-            title: {
-              in: topicsArray,
-              mode: 'insensitive',
-            },
-          },
-        },
-      });
-
-      // Search in member experiences
-      topicsConditions.push({
-        experiences: {
-          some: {
-            title: {
-              in: topicsArray,
-              mode: 'insensitive',
-            },
-          },
-        },
-      });
-
-      // Get member IDs that match ohInterest/ohHelpWith topics using raw SQL
-      if (topicsArray.length > 0) {
-        const [ohInterestMemberIds, ohHelpWithMemberIds, customSkillsMemberIds] = await Promise.all([
-          this.prisma.$queryRaw<{ id: number }[]>`
-            SELECT DISTINCT id FROM "Member"
-            WHERE ${Prisma.raw(
-              topicsArray
-                .map(
-                  (topic) => `
-                  EXISTS (
-                    SELECT 1 FROM unnest("ohInterest") AS interest_item
-                    WHERE LOWER(interest_item) LIKE LOWER('%${topic.replace(/'/g, "''")}%')
-                  )
-                `
-                )
-                .join(' OR ')
-            )}
-          `,
-          this.prisma.$queryRaw<{ id: number }[]>`
-            SELECT DISTINCT id FROM "Member"
-            WHERE ${Prisma.raw(
-              topicsArray
-                .map(
-                  (topic) => `
-                  EXISTS (
-                    SELECT 1 FROM unnest("ohHelpWith") AS help_item
-                    WHERE LOWER(help_item) LIKE LOWER('%${topic.replace(/'/g, "''")}%')
-                  )
-                `
-                )
-                .join(' OR ')
-            )}
-          `,
-          this.prisma.$queryRaw<{ id: number }[]>`
-            SELECT DISTINCT id FROM "Member"
-            WHERE ${Prisma.raw(
-              topicsArray
-                .map(
-                  (topic) => `
-                  EXISTS (
-                    SELECT 1 FROM unnest("customSkills") AS skill_item
-                    WHERE LOWER(skill_item) LIKE LOWER('%${topic.replace(/'/g, "''")}%')
-                  )
-                `
-                )
-                .join(' OR ')
-            )}
-          `,
-        ]);
-
-        const allOhMemberIds = [
-          ...ohInterestMemberIds.map((row) => row.id),
-          ...ohHelpWithMemberIds.map((row) => row.id),
-          ...customSkillsMemberIds.map((row) => row.id),
-        ];
-
-        if (allOhMemberIds.length > 0) {
-          topicsConditions.push({
-            id: {
-              in: allOhMemberIds,
-            },
-          });
-        }
-      }
-
-      whereConditions.push({
-        OR: topicsConditions,
-      });
-    }
-
-    // Roles filter - search in team roles, experiences, and project contributions
-    if (filters.roles && filters.roles.length > 0) {
-      // Ensure roles is always an array (query params might come as string)
-      const rolesArray = Array.isArray(filters.roles) ? filters.roles : [filters.roles];
-      const rolesConditions: Prisma.MemberWhereInput[] = [];
-
-      // Search in team member roles
-      rolesConditions.push({
-        teamMemberRoles: {
-          some: {
-            role: {
-              in: rolesArray,
-              mode: 'insensitive',
-            },
-          },
-        },
-      });
-
-      // Search in member experiences (title field)
-      rolesConditions.push({
-        experiences: {
-          some: {
-            title: {
-              in: rolesArray,
-              mode: 'insensitive',
-            },
-          },
-        },
-      });
-
-      // Search in project contributions (role field)
-      rolesConditions.push({
-        projectContributions: {
-          some: {
-            role: {
-              in: rolesArray,
-              mode: 'insensitive',
-            },
-          },
-        },
-      });
-
-      // Add OR condition to match any of the three sources
-      whereConditions.push({
-        OR: rolesConditions,
-      });
-    }
-
-    // Search filter - search by member name and team name
-    if (filters.search && filters.search.trim()) {
-      const searchTerm = filters.search.trim();
-      whereConditions.push({
-        OR: [
-          {
-            name: {
-              contains: searchTerm,
-              mode: 'insensitive',
-            },
-          },
-          {
-            teamMemberRoles: {
-              some: {
-                team: {
-                  name: {
-                    contains: searchTerm,
-                    mode: 'insensitive',
-                  },
-                },
-              },
-            },
-          },
-        ],
-      });
-    }
-
-    // Investor filters
-    if (filters.isInvestor) {
-      whereConditions.push(investorMemberWhere());
-    }
-
-    // Investor types filter
-    if (filters.investorType && filters.investorType.length > 0) {
-      const typesArray = Array.isArray(filters.investorType) ? filters.investorType : [filters.investorType];
-      whereConditions.push({
-        investorProfile: {
-          type: {
-            in: typesArray,
-          },
-        },
-      });
-    }
-
-    // Typical check size filters
-    if (
-      (filters.minTypicalCheckSize && Number(filters.minTypicalCheckSize) > 0) ||
-      (filters.maxTypicalCheckSize && Number(filters.maxTypicalCheckSize) > 0)
-    ) {
-      const checkSizeFilter: any = {};
-
-      if (filters.minTypicalCheckSize && Number(filters.minTypicalCheckSize) > 0) {
-        checkSizeFilter.gte = Number(filters.minTypicalCheckSize);
-      }
-
-      if (filters.maxTypicalCheckSize && Number(filters.maxTypicalCheckSize) > 0) {
-        checkSizeFilter.lte = Number(filters.maxTypicalCheckSize);
-      }
-
-      whereConditions.push({
-        investorProfile: {
-          typicalCheckSize: checkSizeFilter,
-        },
-      });
-    }
-
-    // Investment focus filter - using substring matching
-    if (filters.investmentFocus && filters.investmentFocus.length > 0) {
-      // Ensure investmentFocus is always an array (query params might come as string)
-      const focusArray = Array.isArray(filters.investmentFocus) ? filters.investmentFocus : [filters.investmentFocus];
-
-      // Get member IDs that match investment focus using substring matching
-      const matchingMemberIds = await this.prisma.$queryRaw<{ id: number }[]>`
-        SELECT DISTINCT m.id FROM "Member" m
-        INNER JOIN "InvestorProfile" ip ON m."investorProfileId" = ip.uid
-        WHERE ${Prisma.raw(
-          focusArray
-            .map(
-              (focus) => `
-              EXISTS (
-                SELECT 1 FROM unnest(ip."investmentFocus") AS focus_item
-                WHERE LOWER(focus_item) LIKE LOWER('%${focus.replace(/'/g, "''")}%')
-              )
-            `
-            )
-            .join(' OR ')
-        )}
-      `;
-
-      if (matchingMemberIds.length > 0) {
-        whereConditions.push({
-          id: {
-            in: matchingMemberIds.map((row) => row.id),
-          },
-        });
-      } else {
-        // If no members match, add an impossible condition to return no results
-        whereConditions.push({
-          id: {
-            in: [],
-          },
-        });
-      }
-    }
-
-    if (filters.isPortCoFounder === true || (filters as { isPortCoFounder?: string }).isPortCoFounder === 'true') {
-      whereConditions.push({
-        teamMemberRoles: {
-          some: {
-            teamLead: true,
-            team: {
-              accessLevel: { not: 'L0' },
-              communityAffiliations: { some: { title: PL_PORTFOLIO_COMMUNITY_AFFILIATION } },
-            },
-          },
-        },
-      });
-    }
-
-    const where: Prisma.MemberWhereInput = {
-      AND: whereConditions,
-    };
+    const where = await memberSearchWhere(this.prisma, filters);
 
     // Sorting
     const orderBy: Prisma.MemberOrderByWithRelationInput = {};
@@ -2624,7 +2316,7 @@ export class MembersService {
       // When search is provided, use relevance-based sorting
       if (filters.search && filters.search.trim()) {
         const searchTerm = filters.search.trim();
-        const maxResults = 500; // Reasonable max for in-memory sorting
+        const maxResults = MEMBER_SEARCH_MAX_RESULTS;
 
         // Fetch results without pagination (up to maxResults) for relevance sorting
         const [allMatches, total] = await Promise.all([
@@ -2674,16 +2366,26 @@ export class MembersService {
       }
 
       // Standard query path (no search term)
-      const [members, total] = await Promise.all([
-        this.prisma.member.findMany({
-          where,
-          orderBy,
-          skip,
-          take: limit,
-          select: memberSelect,
-        }),
-        this.prisma.member.count({ where }),
-      ]);
+      const [members, total] =
+        filters.sort === MEMBER_PRIORITY_SORT
+          ? await memberPriorityPage({
+              prisma: this.prisma,
+              where,
+              skip,
+              take: limit,
+              loadMembers: (uids) =>
+                this.prisma.member.findMany({ where: { uid: { in: uids } }, select: memberSelect }),
+            })
+          : await Promise.all([
+              this.prisma.member.findMany({
+                where,
+                orderBy,
+                skip,
+                take: limit,
+                select: memberSelect,
+              }),
+              this.prisma.member.count({ where }),
+            ]);
 
       const filteredMembers = members.map((member) => {
         if (!this.memberHasInvestorPolicyRole(member)) {
@@ -2698,6 +2400,17 @@ export class MembersService {
         page: Number(page),
         hasMore: page * limit < total,
       };
+    } catch (error) {
+      return this.handleErrors(error);
+    }
+  }
+
+  async searchMembersStats(filters: MemberSearchFilters) {
+    try {
+      const where = await memberSearchWhere(this.prisma, filters);
+      const stats = await memberSearchStats(this.prisma, where);
+      const hasSearch = Boolean(filters.search && filters.search.trim());
+      return { ...stats, members: hasSearch ? Math.min(stats.members, MEMBER_SEARCH_MAX_RESULTS) : stats.members };
     } catch (error) {
       return this.handleErrors(error);
     }

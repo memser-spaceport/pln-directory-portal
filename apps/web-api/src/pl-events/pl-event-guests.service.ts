@@ -18,6 +18,7 @@ import { FormattedLocationWithEvents, PLEvent } from './pl-event-locations.types
 import { CacheService } from '../utils/cache/cache.service';
 import { CREATE, EventInvitationToMember, UPDATE, isIRLNotificationsEnabled } from '../utils/constants';
 import { AwsService } from '../utils/aws/aws.service';
+import { defaultMemberServicesFrom } from '../utils/email/member-services-from';
 import { PLEventsService } from './pl-events.service';
 import { TeamsService } from '../teams/teams.service';
 import path from 'path';
@@ -2022,7 +2023,7 @@ export class PLEventGuestsService {
         },
         '',
         'Request to Log Attendance for Past In-Person Events',
-        process.env.SES_SOURCE_EMAIL || '',
+        defaultMemberServicesFrom(),
         adminEmailIds,
         []
       );

@@ -233,7 +233,11 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(1);
       const sent = aws.sendHtmlEmail.mock.calls[0][0];
       expect(sent).toEqual(
-        expect.objectContaining({ from: 'labos@example.com', to: ['m1@example.com'], subject: 'New roles for you' })
+        expect.objectContaining({
+          from: '"Protocol Labs - Member Services" <labos@example.com>',
+          to: ['m1@example.com'],
+          subject: 'New roles for you',
+        })
       );
 
       const unsubscribe = sent.headers['List-Unsubscribe'] as string;

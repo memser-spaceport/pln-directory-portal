@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Req, UnprocessableEntityException, UseGuards } from '@nestjs/common';
 import { Api, initNestServer } from '@ts-rest/nest';
 import { Request } from 'express';
 import { ZodError, ZodType } from 'zod';
@@ -9,12 +9,19 @@ import {
   MarkJobInterestSchema,
   MarkTeamInterestSchema,
 } from 'libs/contracts/src/schema/job-opening';
+import {
+  CreateJobSubmissionSchema,
+  JobSubmissionListQuerySchema,
+  PatchJobSubmissionSchema,
+  SetJobInactiveSchema,
+} from 'libs/contracts/src/schema/job-opening-submission';
 import { CreateJobReferralSchema, JobReferralDraftQuerySchema } from 'libs/contracts/src/schema/job-referral';
 import { NoCache } from '../decorators/no-cache.decorator';
 import { UserAuthValidateGuard } from '../guards/user-auth-validate.guard';
 import { JobOpeningsApplicationService } from './job-openings-application.service';
 import { JobOpeningsForYouService } from './job-openings-for-you.service';
 import { JobOpeningsInterestService } from './job-openings-interest.service';
+import { JobOpeningSubmissionsService } from './job-opening-submissions.service';
 import { JobOpeningsQueryService } from './job-openings-query.service';
 import { JobOpeningsReferralService } from './job-openings-referral.service';
 import { JobOpeningsSavedService } from './job-openings-saved.service';
@@ -31,7 +38,8 @@ export class JobOpeningsController {
     private readonly jobOpeningsSignUpService: JobOpeningsSignUpService,
     private readonly jobOpeningsInterestService: JobOpeningsInterestService,
     private readonly jobOpeningsSavedService: JobOpeningsSavedService,
-    private readonly jobOpeningsForYouService: JobOpeningsForYouService
+    private readonly jobOpeningsForYouService: JobOpeningsForYouService,
+    private readonly jobOpeningSubmissionsService: JobOpeningSubmissionsService
   ) {}
 
   @Api(server.route.getJobs)
@@ -117,6 +125,40 @@ export class JobOpeningsController {
     return this.jobOpeningsSavedService.listMine(request.userEmail);
   }
 
+  @Api(server.route.getSubmissionTeams)
+  @UseGuards(UserAuthValidateGuard)
+  @NoCache()
+  async getSubmissionTeams(@Req() request: Request & { userEmail?: string }) {
+    return this.jobOpeningSubmissionsService.listTeams(request.userEmail);
+  }
+
+  @Api(server.route.listSubmissions)
+  @UseGuards(UserAuthValidateGuard)
+  @NoCache()
+  async listSubmissions(@Req() request: Request & { userEmail?: string }) {
+    const query = this.parse(JobSubmissionListQuerySchema, request.query);
+    return this.jobOpeningSubmissionsService.list(request.userEmail, query.page, query.limit, {
+      status: query.status,
+      teamUid: query.teamUid,
+    });
+  }
+
+  @Api(server.route.createSubmission)
+  @UseGuards(UserAuthValidateGuard)
+  @NoCache()
+  async createSubmission(@Req() request: Request & { userEmail?: string }) {
+    const body = this.parseSubmission(CreateJobSubmissionSchema, request.body);
+    return this.jobOpeningSubmissionsService.create(request.userEmail, body);
+  }
+
+  @Api(server.route.patchSubmission)
+  @UseGuards(UserAuthValidateGuard)
+  @NoCache()
+  async patchSubmission(@Req() request: Request & { userEmail?: string }) {
+    const body = this.parseSubmission(PatchJobSubmissionSchema, request.body);
+    return this.jobOpeningSubmissionsService.patch(request.userEmail, request.params.uid, body);
+  }
+
   @Api(server.route.getJob)
   @UseGuards(UserAuthValidateGuard)
   @NoCache()
@@ -153,6 +195,14 @@ export class JobOpeningsController {
     return this.jobOpeningsSavedService.unsave(request.params.uid, request.userEmail);
   }
 
+  @Api(server.route.setJobInactive)
+  @UseGuards(UserAuthValidateGuard)
+  @NoCache()
+  async setJobInactive(@Req() request: Request & { userEmail?: string }) {
+    const body = this.parseSubmission(SetJobInactiveSchema, request.body);
+    return this.jobOpeningSubmissionsService.setInactive(request.userEmail, request.params.uid, body.inactive);
+  }
+
   @Api(server.route.markTeamInterest)
   @UseGuards(UserAuthValidateGuard)
   @NoCache()
@@ -166,11 +216,23 @@ export class JobOpeningsController {
   // 500 instead of a 400. Route contract-schema parsing through here so
   // invalid input surfaces as a proper 400.
   private parse<T>(schema: ZodType<T, any, any>, data: unknown): T {
+    return this.parseWith(schema, data, (message) => new BadRequestException(message));
+  }
+
+  private parseSubmission<T>(schema: ZodType<T, any, any>, data: unknown): T {
+    return this.parseWith(schema, data, (message) => new UnprocessableEntityException(message));
+  }
+
+  private parseWith<T>(
+    schema: ZodType<T, any, any>,
+    data: unknown,
+    toError: (message: string) => BadRequestException | UnprocessableEntityException
+  ): T {
     try {
       return schema.parse(data);
     } catch (err) {
       if (err instanceof ZodError) {
-        throw new BadRequestException(err.errors.map((e) => `${e.path.join('.')}: ${e.message}`).join('; '));
+        throw toError(err.errors.map((e) => `${e.path.join('.')}: ${e.message}`).join('; '));
       }
       throw err;
     }

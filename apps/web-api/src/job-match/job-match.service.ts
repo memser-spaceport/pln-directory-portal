@@ -15,6 +15,7 @@ import { jobBoardDetailUrl, memberProfileUrl } from '../job-openings/job-opening
 import { MembersService } from '../members/members.service';
 import { PrismaService } from '../shared/prisma.service';
 import { AwsService } from '../utils/aws/aws.service';
+import { defaultMemberServicesFrom } from '../utils/email/member-services-from';
 import { maskEmail } from '../utils/mask-email';
 import { renderCandidateIntroEmail, type RenderedEmail } from './emails/candidate-intro-email';
 import { currentRoleCriteria, listRunSuggestions, suggestionCriteria } from './job-match-suggestions';
@@ -216,7 +217,7 @@ export class JobMatchService {
       throw error;
     }
 
-    const from = process.env.SES_SOURCE_EMAIL ?? '';
+    const from = defaultMemberServicesFrom();
     const replyTo = lead.email ?? undefined;
     if (!this.awsService.isEmailServiceEnabled()) {
       this.previewToConsole(email, from, candidate.email, replyTo);

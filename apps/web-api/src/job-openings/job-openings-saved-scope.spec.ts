@@ -6,7 +6,7 @@ import { HIDDEN_JOB_OPENING_STATUSES, JobOpeningsQueryService } from './job-open
 
 const SAVED_BY_MEMBER_1 = { savedBy: { some: { memberUid: 'member-1' } } };
 
-type Where = { status: unknown; teamUid: unknown; AND?: Record<string, unknown>[] };
+type Where = { status: unknown; inactiveAt: unknown; teamUid: unknown; AND?: Record<string, unknown>[] };
 
 describe('the saved scope in buildWhere', () => {
   const service = new JobOpeningsQueryService({} as PrismaService);
@@ -23,6 +23,7 @@ describe('the saved scope in buildWhere', () => {
     const where = buildWhere({ saved: 'true' }, 'member-1');
 
     expect(where.status).toEqual({ notIn: HIDDEN_JOB_OPENING_STATUSES });
+    expect(where.inactiveAt).toBeNull();
     expect(where.teamUid).toEqual({ not: null });
   });
 
@@ -158,6 +159,7 @@ describe('the saved scope on the board list', () => {
     for (const where of wheres()) {
       expect(where.AND).toContainEqual(SAVED_BY_MEMBER_1);
       expect(where.status).toEqual({ notIn: HIDDEN_JOB_OPENING_STATUSES });
+      expect(where.inactiveAt).toBeNull();
       expect(where.teamUid).toEqual({ not: null });
     }
   });

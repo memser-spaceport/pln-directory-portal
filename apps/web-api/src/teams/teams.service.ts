@@ -39,6 +39,13 @@ import { OpenSearchService } from '../opensearch/opensearch.service';
 import { TeamEnrichmentService } from '../team-enrichment/team-enrichment.service';
 import { ENRICHABLE_TEAM_FIELDS } from '../team-enrichment/team-enrichment.types';
 import { MEMBER_PERMISSIONS, TEAM_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
+import { TEAM_SEARCH_SELECT } from './team-search-select';
+import { TeamSearchFilters, TeamSearchOptions } from './team-search-filters';
+import { teamSearchWhere } from './team-search-where';
+import { teamSearchStats } from './team-search-stats';
+import { recentTeamWhere } from './team-recent-where';
+import { teamTierWhere } from './team-tier-where';
+import { teamPriorityWhere } from './team-priority-where';
 
 /**
  * Interface for team search match result (used by entity association)
@@ -1169,31 +1176,17 @@ export class TeamsService {
    */
   buildRecentTeamsFilter(queryParams, filter?) {
     const { isRecent } = queryParams;
-    const recentFilter = {
-      createdAt: {
-        gte: new Date(Date.now() - parseInt(process.env.RECENT_RECORD_DURATION_IN_DAYS || '30') * 24 * 60 * 60 * 1000),
-      },
-    };
     if (isRecent === 'true' && !filter) {
-      return recentFilter;
+      return recentTeamWhere();
     }
     if (isRecent === 'true' && filter) {
-      filter.push(recentFilter);
+      filter.push(recentTeamWhere());
     }
     return {};
   }
 
   buildTierFilter(tiersCsv?: string) {
-    if (!tiersCsv) return {};
-    const tiers = tiersCsv
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => s !== '')
-      .map((n) => Number(n))
-      .filter((n) => !Number.isNaN(n));
-
-    if (tiers.length === 0) return {};
-    return { tier: { in: tiers } };
+    return teamTierWhere(tiersCsv);
   }
 
   /**
@@ -1202,25 +1195,7 @@ export class TeamsService {
    * In DB we store NA as 99.
    */
   buildPriorityFilter(prioritiesCsv?: string) {
-    if (!prioritiesCsv) return {};
-
-    const tokens = prioritiesCsv
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => s !== '');
-
-    const priorities: number[] = [];
-    for (const t of tokens) {
-      if (t.toLowerCase() === 'na') {
-        priorities.push(99);
-        continue;
-      }
-      const n = Number(t);
-      if (!Number.isNaN(n) && n >= 1 && n <= 5) priorities.push(n);
-    }
-
-    if (priorities.length === 0) return {};
-    return { priority: { in: priorities } };
+    return teamPriorityWhere(prioritiesCsv);
   }
 
   /**
@@ -1776,260 +1751,15 @@ export class TeamsService {
    * @param options - Optional follow-aware filters (restrictToTeamUids, followedTeamUids for followingTotal)
    * @returns Paginated search results with teams and metadata
    */
-  async searchTeams(
-    filters: {
-      searchBy?: string;
-      membershipSources?: string;
-      communityAffiliations?: string;
-      focusAreas?: string;
-      fundingStage?: string;
-      tags?: string;
-      isFund?: boolean | string;
-      minTypicalCheckSize?: number | string;
-      maxTypicalCheckSize?: number | string;
-      investmentFocus?: string[];
-      sort?: 'name:asc' | 'name:desc';
-      page?: number | string;
-      limit?: number | string;
-      tiers?: string | number[];
-      plnFriend?: string;
-      followingOnly?: boolean | string;
-    },
-    options?: {
-      restrictToTeamUids?: string[];
-      followedTeamUids?: string[];
-      /**
-       * ACTIVE (default) excludes inactive teams; INACTIVE returns only inactive teams;
-       * ALL applies no status filter. Callers must gate INACTIVE/ALL to Directory Admins
-       * themselves — this method does not check the caller's role.
-       */
-      statusFilter?: 'ACTIVE' | 'INACTIVE' | 'ALL';
-    }
-  ) {
+  async searchTeams(filters: TeamSearchFilters, options?: TeamSearchOptions) {
     const page = Number(filters.page) || 1;
     const limit = Math.min(Number(filters.limit) || 20, 100);
     const skip = (page - 1) * limit;
 
-    const statusFilter = options?.statusFilter ?? 'ACTIVE';
-    const statusWhere =
-      statusFilter === 'ALL'
-        ? {}
-        : statusFilter === 'INACTIVE'
-        ? { status: TeamStatus.INACTIVE }
-        : { status: { not: TeamStatus.INACTIVE } };
-
-    // Base where clause excluding L0 access level and inactive teams
-    const baseWhere: Prisma.TeamWhereInput = {
-      accessLevel: {
-        not: 'L0',
-      },
-      ...statusWhere,
-    };
-
-    const whereConditions: Prisma.TeamWhereInput[] = [baseWhere];
-
-    // isFund filter - convert string to boolean
-    if (filters.isFund !== undefined) {
-      const isFundValue = typeof filters.isFund === 'string' ? filters.isFund === 'true' : filters.isFund;
-      whereConditions.push({
-        isFund: isFundValue,
-      });
-    }
-
-    // plnFriend filter - only apply if explicitly specified
-    if (filters.plnFriend !== undefined) {
-      whereConditions.push({
-        plnFriend: filters.plnFriend === 'true',
-      });
-    }
-
-    // Search filter - search by team name
-    if (filters.searchBy && filters.searchBy.trim()) {
-      const searchTerm = filters.searchBy.trim();
-      whereConditions.push({
-        name: {
-          contains: searchTerm,
-          mode: 'insensitive',
-        },
-      });
-    }
-
-    if (filters.membershipSources && filters.membershipSources.length > 0) {
-      whereConditions.push({
-        membershipSources: {
-          some: {
-            title: {
-              in: filters.membershipSources.split('|'),
-              mode: 'insensitive',
-            },
-          },
-        },
-      });
-    }
-
-    if (filters.communityAffiliations && filters.communityAffiliations.length > 0) {
-      whereConditions.push({
-        communityAffiliations: {
-          some: {
-            title: {
-              in: filters.communityAffiliations.split('|'),
-              mode: 'insensitive',
-            },
-          },
-        },
-      });
-    }
-
-    if (filters.focusAreas && filters.focusAreas.length > 0) {
-      console.log('filters.focusAreas', filters.focusAreas);
-      whereConditions.push({
-        teamFocusAreas: {
-          some: {
-            ancestorArea: {
-              title: {
-                in: filters.focusAreas.split('|'),
-                mode: 'insensitive',
-              },
-            },
-          },
-        },
-      });
-    }
-
-    if (filters.tags && filters.tags.length > 0) {
-      whereConditions.push({
-        industryTags: {
-          some: {
-            title: {
-              in: filters.tags.split('|'),
-              mode: 'insensitive',
-            },
-          },
-        },
-      });
-    }
-
-    if (filters.fundingStage && filters.fundingStage.length > 0) {
-      whereConditions.push({
-        fundingStage: {
-          title: {
-            in: filters.fundingStage.split('|'),
-            mode: 'insensitive',
-          },
-        },
-      });
-    }
-
-    // Typical check size filter
-    if (
-      (filters.minTypicalCheckSize && Number(filters.minTypicalCheckSize) > 0) ||
-      (filters.maxTypicalCheckSize && Number(filters.maxTypicalCheckSize) > 0)
-    ) {
-      const checkSizeFilter: any = {};
-
-      if (filters.minTypicalCheckSize && Number(filters.minTypicalCheckSize) > 0) {
-        checkSizeFilter.gte = Number(filters.minTypicalCheckSize);
-      }
-
-      if (filters.maxTypicalCheckSize && Number(filters.maxTypicalCheckSize) > 0) {
-        checkSizeFilter.lte = Number(filters.maxTypicalCheckSize);
-      }
-
-      whereConditions.push({
-        investorProfile: {
-          typicalCheckSize: checkSizeFilter,
-        },
-      });
-    }
-
-    // Support both legacy tiers and new priorities.
-    // If both are provided, we apply OR-union.
-    const tierWhereConditions: any[] = [];
-
-    if (filters.tiers) {
-      const tiersCsv = Array.isArray(filters.tiers) ? filters.tiers.join(',') : (filters.tiers as string);
-      const tierWhere = this.buildTierFilter(tiersCsv);
-      if (Object.keys(tierWhere).length) {
-        tierWhereConditions.push(tierWhere);
-        this.logger.info('[Teams] Legacy filter `tiers` used in search endpoint.');
-      }
-    }
-
-    if ((filters as any).priorities) {
-      const prioritiesCsv = Array.isArray((filters as any).priorities)
-        ? (filters as any).priorities.join(',')
-        : ((filters as any).priorities as string);
-      const priorityWhere = this.buildPriorityFilter(prioritiesCsv);
-      if (Object.keys(priorityWhere).length) {
-        tierWhereConditions.push(priorityWhere);
-      }
-    }
-
-    if (tierWhereConditions.length === 1) {
-      whereConditions.push(tierWhereConditions[0]);
-    } else if (tierWhereConditions.length > 1) {
-      whereConditions.push({ OR: tierWhereConditions });
-      this.logger.info('[Teams] Both tiers and priorities filters provided. Applying OR-union.');
-    }
-
-    // Investment focus filter - using substring matching
-    if (filters.investmentFocus && filters.investmentFocus.length > 0) {
-      // Ensure investmentFocus is always an array (query params might come as string)
-      const focusArray = Array.isArray(filters.investmentFocus) ? filters.investmentFocus : [filters.investmentFocus];
-
-      // Get team IDs that match investment focus using substring matching
-      const matchingTeamIds = await this.prisma.$queryRaw<{ id: number }[]>`
-        SELECT DISTINCT t.id FROM "Team" t
-        INNER JOIN "InvestorProfile" ip ON t."investorProfileId" = ip.uid
-        WHERE ${Prisma.raw(
-          focusArray
-            .map(
-              (focus) => `
-              EXISTS (
-                SELECT 1 FROM unnest(ip."investmentFocus") AS focus_item
-                WHERE LOWER(focus_item) LIKE LOWER('%${focus.replace(/'/g, "''")}%')
-              )
-            `
-            )
-            .join(' OR ')
-        )}
-      `;
-
-      if (matchingTeamIds.length > 0) {
-        whereConditions.push({
-          id: {
-            in: matchingTeamIds.map((row) => row.id),
-          },
-        });
-      } else {
-        // If no teams match, add an impossible condition to return no results
-        whereConditions.push({
-          id: {
-            in: [],
-          },
-        });
-      }
-    }
-
-    if (options?.restrictToTeamUids !== undefined) {
-      whereConditions.push({
-        uid: { in: options.restrictToTeamUids },
-      });
-    }
-
-    const where: Prisma.TeamWhereInput = {
-      AND: whereConditions,
-    };
+    const where = await teamSearchWhere({ prisma: this.prisma, logger: this.logger, filters, options });
 
     const followingWhere: Prisma.TeamWhereInput | undefined =
-      options?.followedTeamUids !== undefined
-        ? {
-            AND: [
-              ...whereConditions,
-              { uid: { in: options.followedTeamUids.length > 0 ? options.followedTeamUids : [] } },
-            ],
-          }
-        : undefined;
+      options?.followedTeamUids !== undefined ? { AND: [where, { uid: { in: options.followedTeamUids } }] } : undefined;
 
     // Sorting - always include a unique secondary sort (uid) to ensure deterministic pagination
     const orderBy: Prisma.TeamOrderByWithRelationInput[] = [];
@@ -2045,47 +1775,7 @@ export class TeamsService {
 
     try {
       const [teams, total, followingTotal] = await Promise.all([
-        this.prisma.team.findMany({
-          where,
-          orderBy,
-          skip,
-          take: limit,
-          select: {
-            uid: true,
-            name: true,
-            isFund: true,
-            shortDescription: true,
-            tier: true,
-            priority: true,
-            accessLevel: true,
-            website: true,
-            logo: {
-              select: {
-                uid: true,
-                url: true,
-              },
-            },
-            investorProfile: {
-              select: {
-                uid: true,
-                investmentFocus: true,
-                typicalCheckSize: true,
-                investInStartupStages: true,
-                type: true,
-              },
-            },
-            industryTags: {
-              select: {
-                title: true,
-              },
-            },
-            fundingStage: {
-              select: {
-                title: true,
-              },
-            },
-          },
-        }),
+        this.prisma.team.findMany({ where, orderBy, skip, take: limit, select: TEAM_SEARCH_SELECT }),
         this.prisma.team.count({ where }),
         followingWhere ? this.prisma.team.count({ where: followingWhere }) : Promise.resolve(0),
       ]);
@@ -2099,6 +1789,17 @@ export class TeamsService {
       };
     } catch (error) {
       this.logger.error('Error searching teams:', error);
+      throw error;
+    }
+  }
+
+  /** Counts for the team set `searchTeams` lists with the same filters and options. */
+  async searchTeamsStats(filters: TeamSearchFilters, options?: TeamSearchOptions) {
+    try {
+      const where = await teamSearchWhere({ prisma: this.prisma, logger: this.logger, filters, options });
+      return await teamSearchStats({ prisma: this.prisma, where, now: new Date() });
+    } catch (error) {
+      this.logger.error('Error counting team search stats:', error);
       throw error;
     }
   }
