@@ -4,6 +4,7 @@ import { PL_PORTFOLIO_COMMUNITY_AFFILIATION } from '../teams/team-affiliation.co
 import { MemberSearchFilters } from './member-search-filters';
 import { directoryListedMemberWhere } from './member-visibility';
 import { investorMemberWhere } from './member-investor-where';
+import { memberCollectionWhere } from './member-collection-where';
 import { recentMemberWhere } from './member-recent-where';
 
 type RawQueryPrisma = Pick<PrismaService, '$queryRaw'>;
@@ -30,6 +31,7 @@ export async function memberSearchWhere(
     await investmentFocusWhere(prisma, filters.investmentFocus),
     isTrue(filters.isPortCoFounder) ? portCoFounderWhere() : undefined,
     isTrue(filters.isRecent) ? recentMemberWhere() : undefined,
+    memberCollectionWhere(filters.collection, new Date()),
   ];
   return { AND: conditions.filter((condition): condition is Prisma.MemberWhereInput => Boolean(condition)) };
 }

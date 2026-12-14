@@ -13,4 +13,5 @@ export interface MemberSearchFilters {
   investmentFocus?: string[];
   isPortCoFounder?: boolean;
   isRecent?: boolean;
+  collection?: 'founders' | 'researchers' | 'investors' | 'plStaff';
 }
