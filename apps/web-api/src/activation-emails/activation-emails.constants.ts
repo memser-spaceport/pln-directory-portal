@@ -46,6 +46,17 @@ export const J3_REPEAT_DAYS = 30;
  */
 export const TEAM_UPDATE_REPEAT_DAYS = 14;
 
+/**
+ * T2 "Viewed a team" and T3 "Viewed a member" together (LAB-3624): a member gets one of them only when neither went out
+ * on today's UTC date or the 29 UTC dates before it, as for M1 and J3. Without it the 7-day gap alone would let a member
+ * who browses every week get T2 or T3 every Thursday or Friday, and F1, "update your team", J3 and M1 would never reach
+ * them.
+ */
+export const TEAM_MEMBER_FALLBACK_REPEAT_DAYS = 30;
+
+/** The kinds `TEAM_MEMBER_FALLBACK_REPEAT_DAYS` counts together. */
+export const TEAM_MEMBER_FALLBACK_KINDS: readonly ActivationEmailKind[] = ['viewed-team', 'viewed-member'];
+
 /** A profile-prompt email waits this many days after a member's (or the team's) last profile update. */
 export const PROFILE_UPDATE_PAUSE_DAYS = 90;
 

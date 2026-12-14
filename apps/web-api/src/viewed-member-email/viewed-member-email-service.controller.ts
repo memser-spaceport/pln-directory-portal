@@ -14,7 +14,7 @@ export class ViewedMemberEmailServiceController {
   constructor(private readonly runner: ViewedMemberEmailRunner) {}
 
   /**
-   * Runs T3 now (LAB-3626, QA): for 1 to 20 given viewers, or without `memberUids` for the cron's selection. Ignores
+   * Runs T3 now (LAB-3626, QA): for 1 to 20 given viewers (`memberUids` is required, LAB-3624; only the cron runs everyone). Ignores
    * `ACTIVATION_T3_ENABLED`; every T3 check and send rule, the dry run and `IS_EMAIL_ENABLED` still apply.
    * `renderOnly` sends and records nothing and returns each rendered email.
    */
@@ -23,7 +23,7 @@ export class ViewedMemberEmailServiceController {
   async run(@Body() body?: unknown): Promise<ViewedMemberEmailRunResponse> {
     const parsed = ViewedMemberEmailRunRequestSchema.safeParse(body ?? {});
     if (!parsed.success) {
-      throw new BadRequestException('memberUids must be 1 to 20 non-empty strings when given; renderOnly a boolean');
+      throw new BadRequestException('memberUids is required: 1 to 20 non-empty strings; renderOnly a boolean');
     }
     return this.runner.run({ memberUids: parsed.data.memberUids, renderOnly: parsed.data.renderOnly === true });
   }

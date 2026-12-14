@@ -709,7 +709,8 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       const { service, aws, sends, addMember } = setup();
       addMember('m1');
       sends.push(sent('s0', 'viewed-team', daysAgo(400), 't1'));
-      sends.push(sent('s1', 'viewed-team', daysAgo(8), 't2'));
+      // Past the 30-day T2/T3 window (LAB-3624), so only the per-team rule can block t2.
+      sends.push(sent('s1', 'viewed-team', daysAgo(31), 't2'));
       // Another kind about the same team does not count as T2.
       sends.push(sent('s2', 'team-viewers', daysAgo(9), 't3'));
       await expect(service.send(t2('t1'), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
@@ -721,6 +722,61 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
         expect.objectContaining({ memberUid: 'm1', sentAt: NOW })
       );
       expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(1);
+    });
+
+    describe('T2 and T3 together at most once in 30 UTC dates (LAB-3624)', () => {
+      const t2 = (teamUid = 'acme') => input({ kind: 'viewed-team', teamUid, notSeenSince: null });
+      const t3 = (aboutMemberUid = 'maya') => input({ kind: 'viewed-member', aboutMemberUid, notSeenSince: null });
+      const about = (send: FakeSend, aboutMemberUid: string): FakeSend => ({ ...send, aboutMemberUid });
+
+      it('a T2 20 UTC dates ago blocks T3 today, and a T3 10 UTC dates ago blocks T2', async () => {
+        const { service, sends, addMember } = setup();
+        addMember('m1');
+        sends.push(sent('s0', 'viewed-team', daysAgo(20), 'beta'));
+        await expect(service.send(t3(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+        await expect(service.send(t2(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+
+        sends.splice(0, sends.length, about(sent('s1', 'viewed-member', daysAgo(10)), 'sam'));
+        await expect(service.send(t2(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+        await expect(service.send(t3(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      });
+
+      it.each([
+        ['T2', (send: FakeSend) => send, 'viewed-team'],
+        ['T3', (send: FakeSend) => about(send, 'sam'), 'viewed-member'],
+      ])(
+        'counts UTC dates: a %s at 00:00 UTC 29 dates ago blocks, one a millisecond earlier does not',
+        async (_name, make, kind) => {
+          const { service, sends, addMember } = setup();
+          addMember('m1');
+          sends.push(make(sent('s0', kind, at('2026-11-03T00:00:00Z'), 'beta')));
+          await expect(service.skipReason(t2(), NOW)).resolves.toBe('cap');
+          await expect(service.skipReason(t3(), NOW)).resolves.toBe('cap');
+          sends[0].sentAt = at('2026-11-02T23:59:59.999Z');
+          await expect(service.send(t3(), NOW)).resolves.toEqual({ status: 'sent' });
+          sends.splice(1);
+          await expect(service.send(t2(), NOW)).resolves.toEqual({ status: 'sent' });
+        }
+      );
+
+      it('does not touch the other kinds: T2 or T3 8 days ago blocks no F1, J3, M1 or update, and they block no T2 or T3', async () => {
+        const { service, sends, addMember } = setup();
+        const others = [f1(), j3(), m1(), input({ kind: 'team-update', teamUid: 't1', notSeenSince: null })];
+        for (const [i, other] of others.entries()) {
+          const uid = `o${i}`;
+          addMember(uid);
+          sends.push({ ...sent(`s${i}`, i % 2 ? 'viewed-team' : 'viewed-member', daysAgo(8), 'beta'), memberUid: uid });
+          await expect(service.send({ ...other, memberUid: uid }, NOW)).resolves.toEqual({ status: 'sent' });
+        }
+        for (const [i, kind] of ['team-viewers', 'new-roles', 'member-viewers', 'team-update'].entries()) {
+          const uid = `p${i}`;
+          addMember(uid);
+          sends.push({ ...sent(`q${i}`, kind, daysAgo(8), 't1'), memberUid: uid });
+          await expect(service.send({ ...(i % 2 ? t2() : t3()), memberUid: uid }, NOW)).resolves.toEqual({
+            status: 'sent',
+          });
+        }
+      });
     });
 
     it('caps F1 with no team only by the gap', async () => {

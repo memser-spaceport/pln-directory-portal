@@ -235,7 +235,7 @@ J3 SHALL run from a cron (`ACTIVATION_J3_CRON`, default Tuesday 09:00 UTC) only 
 
 ### Requirement: LabOS gets a copy of F1, M1 and "Update your team" only
 
-A real send of F1 (`team-viewers`), M1 (`member-viewers`) or "Update your team" (`team-update`, LAB-3606) SHALL BCC `LABOS_EMAIL` when that variable is set and, after trim, it is not the recipient address. J3 and T3 SHALL have no BCC. When `LABOS_EMAIL` is empty or unset, no email SHALL have a BCC.
+A real send of F1 (`team-viewers`), M1 (`member-viewers`) or "Update your team" (`team-update`, LAB-3606) SHALL BCC `LABOS_EMAIL` when that variable is set and, after trim, it is not the recipient address. J3, T2 and T3 SHALL have no BCC. When `LABOS_EMAIL` is empty or unset, no email SHALL have a BCC.
 
 #### Scenario: M1 copies LabOS
 
@@ -252,7 +252,7 @@ A real send of F1 (`team-viewers`), M1 (`member-viewers`) or "Update your team" 
 #### Scenario: J3
 
 - **GIVEN** `LABOS_EMAIL` is set
-- **WHEN** J3 or T3 is sent
+- **WHEN** J3, T2 or T3 is sent
 - **THEN** the email has no BCC
 
 #### Scenario: Update your team
@@ -263,7 +263,7 @@ A real send of F1 (`team-viewers`), M1 (`member-viewers`) or "Update your team" 
 
 ### Requirement: Seven-day gap between activation emails, and a repeat window per email
 
-A member SHALL get no activation email, of any kind (F1, J3, M1, "Update your team", T2, T3 and any later one), when an activation email was sent to them on today's UTC date or on one of the 6 UTC dates before it (`ACTIVATION_EMAIL_GAP_DAYS`, LAB-3566). The gap SHALL be counted in UTC dates, not as 7 x 24 hours: the weekly runs start at 09:00 UTC and each send is recorded a few seconds or minutes later, so a rolling 7 x 24 hours would block the next week's run and move every weekly email to every other week. On top of the gap, each email SHALL have its own repeat window: F1 for the same member and the same team only after 14 days (`F1_REPEAT_DAYS`, counted from `sentAt`; a send about another team SHALL NOT block it); "Update your team" (LAB-3606) for the same member, whatever the team, only when none went out on today's UTC date or the 13 UTC dates before it (`TEAM_UPDATE_REPEAT_DAYS`); J3 (`J3_REPEAT_DAYS`) and M1 (`M1_REPEAT_DAYS`, equal to the M1 viewers window, so each M1 covers new views) for the same member only when no email of that kind went out on today's UTC date or the 29 UTC dates before it. T2 (LAB-3625) SHALL go to the same member about the same team only once, ever (`teamUid` on the send row); a T2 about another team SHALL NOT block it. T3 (LAB-3626) SHALL go to the same member about the same viewed member only once, ever (`aboutMemberUid` on the send row); a T3 about another member SHALL NOT block it, and a T3 with no viewed member is blocked by any earlier T3. There SHALL be no 90-day cap across kinds. An email skipped by the gap or its repeat window SHALL return skipped with reason `cap`, and the next weekly run SHALL send it when the member still qualifies. Which email goes first when several are due is left to the cron days (F1 Monday, J3 Tuesday, M1 Wednesday, T2 Thursday, T3 Friday, 09:00 UTC). Each sent email SHALL be recorded as an `ActivationEmailSend` row (`memberUid`, `kind`, optional `teamUid`, optional `aboutMemberUid` (the viewed member of a T3), `sentAt`). The check and the record SHALL happen in one transaction under a per-member lock, before SES is called, so two senders cannot both send. If SES fails, the row SHALL be deleted.
+A member SHALL get no activation email, of any kind (F1, J3, M1, "Update your team", T2, T3 and any later one), when an activation email was sent to them on today's UTC date or on one of the 6 UTC dates before it (`ACTIVATION_EMAIL_GAP_DAYS`, LAB-3566). The gap SHALL be counted in UTC dates, not as 7 x 24 hours: the weekly runs start at 09:00 UTC and each send is recorded a few seconds or minutes later, so a rolling 7 x 24 hours would block the next week's run and move every weekly email to every other week. On top of the gap, each email SHALL have its own repeat window: F1 for the same member and the same team only after 14 days (`F1_REPEAT_DAYS`, counted from `sentAt`; a send about another team SHALL NOT block it); "Update your team" (LAB-3606) for the same member, whatever the team, only when none went out on today's UTC date or the 13 UTC dates before it (`TEAM_UPDATE_REPEAT_DAYS`); J3 (`J3_REPEAT_DAYS`) and M1 (`M1_REPEAT_DAYS`, equal to the M1 viewers window, so each M1 covers new views) for the same member only when no email of that kind went out on today's UTC date or the 29 UTC dates before it. T2 (LAB-3625) SHALL go to the same member about the same team only once, ever (`teamUid` on the send row); a T2 about another team SHALL NOT block it. T3 (LAB-3626) SHALL go to the same member about the same viewed member only once, ever (`aboutMemberUid` on the send row); a T3 about another member SHALL NOT block it, and a T3 with no viewed member is blocked by any earlier T3. T2 and T3 together SHALL go to a member at most once in 30 UTC dates (`TEAM_MEMBER_FALLBACK_REPEAT_DAYS`, LAB-3624): neither when a T2 or a T3, about anything, went out to them on today's UTC date or the 29 UTC dates before it. Without it the 7-day gap alone would let a member who browses every week get T2 or T3 every Thursday or Friday, and F1, "Update your team", J3 and M1 would never reach them. Other kinds SHALL NOT count toward it, and it SHALL NOT block them. There SHALL be no 90-day cap across kinds. An email skipped by the gap or its repeat window SHALL return skipped with reason `cap`, and the next weekly run SHALL send it when the member still qualifies. Which email goes first when several are due is left to the cron days (F1 Monday, J3 Tuesday, M1 Wednesday, T2 Thursday, T3 Friday, 09:00 UTC). Each sent email SHALL be recorded as an `ActivationEmailSend` row (`memberUid`, `kind`, optional `teamUid`, optional `aboutMemberUid` (the viewed member of a T3), `sentAt`). The check and the record SHALL happen in one transaction under a per-member lock, before SES is called, so two senders cannot both send. If SES fails, the row SHALL be deleted.
 
 #### Scenario: F1 yesterday, M1 today
 
@@ -324,6 +324,30 @@ A member SHALL get no activation email, of any kind (F1, J3, M1, "Update your te
 - **WHEN** T3 about Maya is sent for that member
 - **THEN** it is skipped with reason `cap`; T3 about Sam, or T3 about Maya to another member, is sent
 
+#### Scenario: T2 then T3
+
+- **GIVEN** a member got T2 about Beta 20 UTC dates ago
+- **WHEN** T3 or T2 about another team is sent for that member today
+- **THEN** it is skipped with reason `cap`
+
+#### Scenario: T3 then T2
+
+- **GIVEN** a member got T3 about Sam 10 UTC dates ago
+- **WHEN** T2 or T3 about another member is sent for that member today
+- **THEN** it is skipped with reason `cap`
+
+#### Scenario: Thirty UTC dates
+
+- **GIVEN** a member's last T2 or T3 went out at 00:00 UTC 29 UTC dates before today
+- **WHEN** T2 or T3 is sent for that member
+- **THEN** it is skipped with reason `cap`; one sent a millisecond earlier, 30 UTC dates before today, does not block it
+
+#### Scenario: Other kinds
+
+- **GIVEN** a member got T2 or T3 8 days ago
+- **WHEN** F1, J3, M1 or "Update your team" is sent for that member
+- **THEN** it is sent; and F1, J3, M1 or "Update your team" 8 days ago does not block T2 or T3
+
 ### Requirement: F2, F3 and F4 are rules, not emails
 
 The "Add a deal" (F2), "Add events you're going to" (F3) and "Set up Office Hours" (F4) rules SHALL only read: they say whether an item applies, else the first check that failed. None of them SHALL have a send kind, a cron or a service route of its own (LAB-3561, LAB-3605). The email that uses a rule SHALL pick the team leads with the F1 lead rule.
@@ -331,7 +355,7 @@ The "Add a deal" (F2), "Add events you're going to" (F3) and "Set up Office Hour
 #### Scenario: No separate sends
 
 - **WHEN** the registered crons and service routes are listed
-- **THEN** none is for F2, F3, F4 or T2, and F1, M1 and J3 each have one cron and one run route
+- **THEN** none is for F2, F3 or F4, and F1, M1 and J3 each have one cron and one run route
 
 ### Requirement: Add a deal rule (F2)
 
@@ -718,7 +742,7 @@ The T2 email SHALL have the subject "Want an intro to {Team}?", the preheader "W
 
 T2 SHALL run from a cron (`ACTIVATION_T2_CRON`, default Thursday 09:00 UTC, after F1 or "Update your team" on Monday, J3 on Tuesday and M1 on Wednesday) only when `ACTIVATION_T2_ENABLED` is exactly `true`, for every member or only those in `ACTIVATION_T2_MEMBER_UIDS` (comma list) when it is set. `ACTIVATION_EMAIL_DRY_RUN` and `IS_EMAIL_ENABLED` SHALL apply as for every activation email.
 
-`POST v1/service/activation-emails/viewed-team/run` (service auth) SHALL run T2 for 1 to 20 given viewers, or with no `memberUids` for the cron's selection, ignoring `ACTIVATION_T2_ENABLED` and keeping every rule. It SHALL report one entry per viewer and team with the status (the first failing check: `unknown-member`, `rejected`, `not-approved`, `pl-infra`, `cannot-request-intro`, `no-view`, `team-member`, `requested-intro`, `viewed-recently`, `already-sent`, `not-picked`, or `ran`), the view days and the last view, and the send result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of every pair. A bad body or one with an unknown key SHALL get 400.
+`POST v1/service/activation-emails/viewed-team/run` (service auth) SHALL run T2 for 1 to 20 given viewers (`memberUids` is required, LAB-3624: only the cron runs every member), ignoring `ACTIVATION_T2_ENABLED` and keeping every rule. It SHALL report one entry per viewer and team with the status (the first failing check: `unknown-member`, `rejected`, `not-approved`, `pl-infra`, `cannot-request-intro`, `no-view`, `team-member`, `requested-intro`, `viewed-recently`, `already-sent`, `not-picked`, or `ran`), the view days and the last view, and the send result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of every pair. A bad body or one with an unknown key SHALL get 400.
 
 #### Scenario: Cron off by default
 
@@ -729,6 +753,11 @@ T2 SHALL run from a cron (`ACTIVATION_T2_CRON`, default Thursday 09:00 UTC, afte
 #### Scenario: A misspelled key
 
 - **WHEN** the route gets `{ "memberUid": ["m1"] }`
+- **THEN** it answers 400 and runs nothing
+
+#### Scenario: No member list
+
+- **WHEN** the route gets no body, `{}` or `{ "renderOnly": true }`
 - **THEN** it answers 400 and runs nothing
 
 ### Requirement: T3 Viewed a member
@@ -747,7 +776,7 @@ The subject SHALL be "Still want to connect with {name}?". The body SHALL have, 
 
 When the viewed member has Office Hours (`officeHours` is not blank) and the viewer can book them (the effective `oh.demand.read` permission, without which the profile shows no "Schedule Meeting"), the button SHALL be "Book office hours", the preheader "{first name} holds office hours. Book a slot from the profile.", the body SHALL add "{first name} holds office hours, so you can book time directly.", and the card SHALL add "Holds office hours" before the place. Otherwise the button SHALL be "View {first name}'s profile", the preheader "You opened {first name}'s profile last month.", and the email SHALL NOT mention Office Hours. A failed permission lookup SHALL count as no.
 
-T3 SHALL run from a cron (`ACTIVATION_T3_CRON`, default Friday 09:00 UTC, the last activation email of the week) only when `ACTIVATION_T3_ENABLED` is `true`, for every viewer, or only the viewers in `ACTIVATION_T3_MEMBER_UIDS` (comma list) when it is set. The run SHALL log how many views it checked, how many are eligible, the count of each other status, and the count of each send result. `POST v1/service/activation-emails/viewed-member/run` (service auth) SHALL run T3 for 1 to 20 given viewers, or for the cron's selection without `memberUids`, ignoring `ACTIVATION_T3_ENABLED` and keeping every T3 check and send rule. It SHALL report each viewer and viewed member with the status, the team, the day, the button and the recipient result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each known pair, whatever the status. A bad body, or one with an unknown key, SHALL get 400.
+T3 SHALL run from a cron (`ACTIVATION_T3_CRON`, default Friday 09:00 UTC, the last activation email of the week) only when `ACTIVATION_T3_ENABLED` is `true`, for every viewer, or only the viewers in `ACTIVATION_T3_MEMBER_UIDS` (comma list) when it is set. The run SHALL log how many views it checked, how many are eligible, the count of each other status, and the count of each send result. `POST v1/service/activation-emails/viewed-member/run` (service auth) SHALL run T3 for 1 to 20 given viewers (`memberUids` is required, LAB-3624: only the cron runs every viewer), ignoring `ACTIVATION_T3_ENABLED` and keeping every T3 check and send rule. It SHALL report each viewer and viewed member with the status, the team, the day, the button and the recipient result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each known pair, whatever the status. A bad body, one with an unknown key, or one with no `memberUids` SHALL get 400.
 
 #### Scenario: Viewed a member with Office Hours
 
@@ -826,3 +855,8 @@ T3 SHALL run from a cron (`ACTIVATION_T3_CRON`, default Friday 09:00 UTC, the la
 - **GIVEN** `ACTIVATION_T3_ENABLED` is unset
 - **WHEN** the cron fires
 - **THEN** no view is read and no email is sent
+
+#### Scenario: No member list
+
+- **WHEN** the route gets no body, `{}` or `{ "renderOnly": true }`
+- **THEN** it answers 400 and runs nothing
