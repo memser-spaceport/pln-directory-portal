@@ -315,9 +315,7 @@ export function proposeTool(
   ctx: McpActorContext,
   deps: ProposalDeps & { store: LabosAgentProposalStore; proposals: LabosAgentProposal[]; threadId?: string }
 ): CoreTool {
-  // LAB-3615: the job card reports a missing field itself, by its label (R5b).
-  const shape = z.object(def.inputSchema ?? {});
-  const fields = def.name === 'submit_job' ? shape.partial() : shape;
+  const fields = z.object(def.inputSchema ?? {});
   const schema = fields.strict();
   return tool({
     description:

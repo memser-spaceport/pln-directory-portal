@@ -28,16 +28,18 @@ export function submitJobTool(deps: { submissions: Pick<JobOpeningSubmissionsSer
     name: 'submit_job',
     description:
       'Submit a new job for one of your teams, the same as the job submit form. The job waits in review and is not ' +
-      'on the public Job Board until a Directory Admin approves it. Needs teamUid, roleTitle, roleCategory (for ' +
+      'on the public Job Board until a Directory Admin approves it. Required: teamUid, roleTitle, roleCategory (for ' +
       'example Engineering) and descriptionHtml. seniority, workMode, location and applyUrl are optional: send them ' +
       'only when the person gave them. Only an approved member of the team, or a Directory Admin, can submit.',
     visibility: 'always',
     keepUnknownArgs: true,
+    // R6a: the four required fields are optional here, so a missing one gets the form's 422 text from
+    // `parseJobSubmission`, not the MCP SDK's own validation message. The description says they are required.
     inputSchema: {
-      teamUid: z.string(),
-      roleTitle: z.string(),
-      roleCategory: z.string(),
-      descriptionHtml: z.string(),
+      teamUid: z.string().optional(),
+      roleTitle: z.string().optional(),
+      roleCategory: z.string().optional(),
+      descriptionHtml: z.string().optional(),
       seniority: z.enum(ROLE_SENIORITY_VALUES).optional(),
       workMode: WorkModeSchema.optional(),
       location: z.array(z.string()).optional(),

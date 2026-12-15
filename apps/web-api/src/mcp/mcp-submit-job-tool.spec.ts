@@ -81,6 +81,20 @@ describe('MCP submit_job (LAB-3615 R6)', () => {
     }
   );
 
+  it.each(['roleTitle', 'roleCategory', 'descriptionHtml', 'teamUid'])(
+    'returns the form field error when %s is not sent at all',
+    async (field) => {
+      const h = setup();
+      const args: Record<string, unknown> = { ...ARGS };
+      delete args[field];
+      const error = await h.tool.execute(CTX, args).catch((e) => e);
+      expect(error).toBeInstanceOf(UnprocessableEntityException);
+      expect(error.message).toBe(formError(args));
+      expect(error.message).toBe(`${field}: Required`);
+      expect(h.submissions.create).not.toHaveBeenCalled();
+    }
+  );
+
   it('gives the form refusal for a team the caller cannot submit for', async () => {
     const h = setup();
     const error = await h.tool.execute(CTX, { ...ARGS, teamUid: 'team-2' }).catch((e) => e);
