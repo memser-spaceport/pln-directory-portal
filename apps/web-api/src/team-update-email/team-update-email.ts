@@ -61,7 +61,7 @@ const COPY = {
   intro: (team: string) =>
     ` viewed ${possessive(team)} profile in ${TEAM_VIEWERS_WINDOW_PHRASE}. Make sure what they see is up to date.`,
   viewersTitle: (viewerCount: number) => `${viewerCount} viewers in ${TEAM_VIEWERS_WINDOW_PHRASE}`,
-  todosTitle: 'Increase your product’s reach by keeping your profile up to date',
+  todosTitle: (team: string) => `Reach more of the network: add what’s missing to ${possessive(team)} profile`,
   deal: { title: 'Add a deal for network teams', detail: 'Increase your product’s reach with a deal, like 10% off.' },
   eventsTitle: 'Add events you’re going to',
   officeHoursTitle: 'Set up Office Hours',
@@ -178,7 +178,7 @@ export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailConte
 
   const subject = COPY.subject(views.viewerCount, team);
   const people = `${views.viewerCount} people`;
-  const todosTitle = COPY.todosTitle;
+  const todosTitle = COPY.todosTitle(team);
   const intro = COPY.intro(team);
 
   const blocks = [
