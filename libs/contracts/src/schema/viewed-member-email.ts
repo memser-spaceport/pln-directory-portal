@@ -36,6 +36,10 @@ export const VIEWED_MEMBER_RUN_STATUSES = [
   'requested-office-hours',
   'requested-intro',
   'already-sent',
+  /** The viewed member has no Office Hours (`officeHours` is blank): T3 only offers booking them. */
+  'no-office-hours',
+  /** The viewer lacks the effective `oh.demand.read` permission (or the lookup failed), so cannot book Office Hours. */
+  'cannot-book',
   /** This run mails the viewer about another member they viewed more recently: one T3 per viewer and run. */
   'not-picked',
   'ran',
@@ -71,8 +75,8 @@ export const ViewedMemberEmailRunResponseSchema = z.object({
           day: z.string(),
         })
         .nullable(),
-      /** The email's button. Null when no email was built. */
-      action: z.enum(['book-office-hours', 'view-profile']).nullable(),
+      /** The email's button, always "Book office hours". Null when no email was built. */
+      action: z.enum(['book-office-hours']).nullable(),
       /** Null when nothing was sent or rendered. `reason` is the send-rule skip reason (`cap`, `opted-out`, ...). */
       recipient: z
         .object({ status: z.enum(VIEWED_MEMBER_RUN_RECIPIENT_STATUSES), reason: z.string().optional() })

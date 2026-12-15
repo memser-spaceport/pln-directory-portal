@@ -10,7 +10,6 @@ const ARGS: T3EmailArgs = {
     location: 'Berlin, Germany',
   },
   teamName: 'Lattice Compute',
-  canBook: true,
 };
 const URL = 'https://ui.example.com/members/maya-uid?utm_source=activation_email&utm_medium=email&utm_campaign=t3';
 
@@ -30,7 +29,7 @@ describe('T3 email (LAB-3626)', () => {
     process.env = { ...env };
   });
 
-  it('has the Figma copy, top to bottom, for a member the viewer can book', () => {
+  it('has the Figma copy, top to bottom', () => {
     const { subject, preheader, html, text } = t3Email(ARGS);
     expect(subject).toBe('Still want to connect with Maya Okonkwo?');
     expect(preheader).toBe('Maya holds office hours. Book a slot from the profile.');
@@ -50,33 +49,23 @@ describe('T3 email (LAB-3626)', () => {
     expect(html).toContain('>MO</td>');
   });
 
-  it('says nothing about office hours when the viewer cannot book, and opens the profile', () => {
-    const { subject, preheader, html, text } = t3Email({ ...ARGS, canBook: false });
-    expect(subject).toBe('Still want to connect with Maya Okonkwo?');
-    expect(preheader).toBe('You opened Maya’s profile last month.');
-    for (const body of [subject, preheader, visible(html), text]) expect(body).not.toMatch(/office hours|book/i);
-    expect(text).toContain('\nLast month you opened Maya Okonkwo’s profile from the Lattice Compute team page.\n');
-    expect(text).toContain('Co-founder & CEO · Lattice Compute\nBerlin, Germany\n');
-    expect(text).toContain(`View Maya’s profile: ${URL}`);
-    expect(html).toMatch(/<a [^>]*>View Maya’s profile<\/a>/);
+  it('has one link, the "Book office hours" button to the viewed member’s profile with the T3 UTM parameters', () => {
+    expect(t3ProfileUrl('maya-uid')).toBe(URL);
+    const { html, text } = t3Email(ARGS);
+    expect(html.match(/<a /g)).toHaveLength(1);
+    expect(html).toMatch(
+      new RegExp(`<a [^>]*href="${URL.replace(/[?]/g, '\\?').replace(/&/g, '&amp;')}"[^>]*>Book office hours</a>`)
+    );
+    expect(text).toContain(`Book office hours: ${URL}`);
+    expect(visible(html)).not.toMatch(/View .*profile/);
   });
 
-  it.each([true, false])(
-    'has one link, the viewed member’s profile with the T3 UTM parameters (canBook %s)',
-    (canBook) => {
-      expect(t3ProfileUrl('maya-uid')).toBe(URL);
-      const { html } = t3Email({ ...ARGS, canBook });
-      expect(html.match(/<a /g)).toHaveLength(1);
-      expect(html).toContain(`href="${URL.replace(/&/g, '&amp;')}"`);
-    }
-  );
-
-  it('drops an unknown role and location', () => {
+  it('drops an unknown role and location, and keeps "Holds office hours"', () => {
     const bare = { ...ARGS.viewed, role: ' ', location: null };
-    expect(t3Email({ ...ARGS, viewed: bare }).text).toContain('Maya Okonkwo\nLattice Compute\nHolds office hours\n');
-    const { html, text } = t3Email({ ...ARGS, viewed: bare, canBook: false });
-    expect(text).toContain('Maya Okonkwo\nLattice Compute\n\nView Maya’s profile');
-    expect(html).not.toContain('margin: 10px 0 0 0;');
+    const { html, text } = t3Email({ ...ARGS, viewed: bare });
+    expect(text).toContain('Maya Okonkwo\nLattice Compute\nHolds office hours\n\nBook office hours');
+    expect(visible(html)).toContain('\nHolds office hours\n');
+    expect(visible(html)).not.toContain('Berlin');
   });
 
   it('shows the photo, with the initials as its alt text', () => {

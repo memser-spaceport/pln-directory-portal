@@ -20,6 +20,7 @@ type FakeMember = {
   accessLevel?: string | null;
   /** `memberApproval.state`; null: no approval row. Default APPROVED. */
   approval?: string | null;
+  /** Default `https://cal.com/<uid>`; null or blank: no Office Hours. */
   officeHours?: string | null;
   location?: { city: string | null; country: string } | null;
   /** Effective permissions. Default: `oh.demand.read`. */
@@ -44,7 +45,7 @@ const view = (memberUid: string, viewedMemberUid: string, over: Partial<ViewedMe
 
 function setup(opts: {
   views: ViewedMemberRow[];
-  /** Members that differ from the default: live, approved, no Office Hours, allowed to book. */
+  /** Members that differ from the default: live, approved, with Office Hours, allowed to book. */
   members?: FakeMember[];
   missing?: string[];
   results?: Record<string, ActivationEmailResult | Error>;
@@ -73,7 +74,7 @@ function setup(opts: {
             deletedAt: m.deletedAt ?? null,
             accessLevel: m.accessLevel ?? null,
             memberApproval: m.approval === null ? null : { state: m.approval ?? 'APPROVED' },
-            officeHours: m.officeHours ?? null,
+            officeHours: m.officeHours === undefined ? `https://cal.com/${m.uid}` : m.officeHours,
             image: null,
             location: m.location ?? null,
           }));
@@ -174,36 +175,96 @@ describe('ViewedMemberEmailRunner (LAB-3626)', () => {
     expect(text).toContain('CEO · Lattice Compute\nHolds office hours · Berlin, Germany');
   });
 
-  it('offers booking only when the member has Office Hours and the viewer can book them', async () => {
+  it('mails only when the member has Office Hours and the viewer can book them', async () => {
     const { runner, sent } = setup({
       views: [view('a', 'has'), view('b', 'blank'), view('c', 'none'), view('barred', 'has')],
       members: [
-        { uid: 'has', officeHours: 'https://cal.com/has' },
         { uid: 'blank', officeHours: ' ' },
+        { uid: 'none', officeHours: null },
         { uid: 'barred', permissions: ['oh.demand.write', 'oh.supply.read'] },
       ],
     });
     const result = await runner.run({}, NOW);
-    expect(result.members.map((m) => [m.memberUid, m.action])).toEqual([
-      ['a', 'book-office-hours'],
-      ['b', 'view-profile'],
-      ['c', 'view-profile'],
-      ['barred', 'view-profile'],
+    expect(ViewedMemberEmailRunResponseSchema.parse(result)).toEqual(result);
+    expect(result.members.map((m) => [m.memberUid, m.status, m.action, m.recipient])).toEqual([
+      ['a', 'ran', 'book-office-hours', { status: 'sent' }],
+      ['b', 'no-office-hours', null, null],
+      ['c', 'no-office-hours', null, null],
+      ['barred', 'cannot-book', null, null],
     ]);
-    expect(sent.map((input) => /Book office hours/.test(input.html('')))).toEqual([true, false, false, false]);
+    expect(sent.map((input) => input.memberUid)).toEqual(['a']);
+    expect(sent[0].html('')).toContain('Book office hours');
   });
 
-  it('falls back to the profile button when the access check fails', async () => {
-    const { runner, accessControl } = setup({
-      views: [view('a', 'has')],
-      members: [{ uid: 'has', officeHours: 'https://cal.com/has' }],
-    });
+  it('counts a failed access check as cannot-book, and logs it', async () => {
+    const { runner, accessControl, sent } = setup({ views: [view('a', 'has')] });
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
     accessControl.hasPermission.mockRejectedValueOnce(new Error('db down'));
     const [entry] = (await runner.run({}, NOW)).members;
-    expect(entry).toEqual(expect.objectContaining({ action: 'view-profile', recipient: { status: 'sent' } }));
-    expect(warn).toHaveBeenCalledWith('T3 access check for member a failed, using the profile button: db down');
+    expect(entry).toEqual(expect.objectContaining({ status: 'cannot-book', action: null, recipient: null }));
+    expect(sent).toEqual([]);
+    expect(warn).toHaveBeenCalledWith('T3 access check for member a failed, counted as cannot-book: db down');
     warn.mockRestore();
+  });
+
+  it('mails about the next member viewed when the last one has no Office Hours', async () => {
+    const { runner, sent } = setup({
+      views: [
+        view('a', 'older', { lastViewedAt: daysAgo(34) }),
+        view('a', 'latest', { lastViewedAt: daysAgo(30) }),
+        view('a', 'oldest', { lastViewedAt: daysAgo(36) }),
+        view('a', 'bare', { lastViewedAt: daysAgo(35) }),
+        view('b', 'latest'),
+      ],
+      members: [
+        { uid: 'latest', officeHours: null },
+        { uid: 'bare', officeHours: null },
+      ],
+    });
+    // The Office Hours checks come before `not-picked`: after the pick, `bare` still says why it would not get T3.
+    expect(statuses(await runner.run({}, NOW))).toEqual([
+      ['a', 'latest', 'no-office-hours'],
+      ['a', 'older', 'ran'],
+      ['a', 'bare', 'no-office-hours'],
+      ['a', 'oldest', 'not-picked'],
+      ['b', 'latest', 'no-office-hours'],
+    ]);
+    expect(sent.map((input) => [input.memberUid, input.aboutMemberUid])).toEqual([['a', 'older']]);
+  });
+
+  it('looks up the permission once per viewer and run, and only for a viewer who gets that far', async () => {
+    const { runner, accessControl, sent } = setup({
+      views: [
+        view('a', 'x', { lastViewedAt: daysAgo(30) }),
+        view('a', 'y', { lastViewedAt: daysAgo(31) }),
+        view('a', 'z', { lastViewedAt: daysAgo(32) }),
+        view('barred', 'x', { lastViewedAt: daysAgo(30) }),
+        view('barred', 'y', { lastViewedAt: daysAgo(31) }),
+        view('mailed', 'x', { alreadySent: true }),
+        view('late', 'none'),
+        view('pending', 'x'),
+      ],
+      members: [
+        { uid: 'barred', permissions: [] },
+        { uid: 'none', officeHours: null },
+        { uid: 'pending', approval: 'PENDING' },
+      ],
+    });
+    expect(statuses(await runner.run({}, NOW))).toEqual([
+      ['a', 'x', 'ran'],
+      ['a', 'y', 'not-picked'],
+      ['a', 'z', 'not-picked'],
+      ['barred', 'x', 'cannot-book'],
+      ['barred', 'y', 'cannot-book'],
+      ['mailed', 'x', 'already-sent'],
+      ['late', 'none', 'no-office-hours'],
+      ['pending', 'x', 'not-approved'],
+    ]);
+    expect(accessControl.hasPermission.mock.calls).toEqual([
+      ['a', 'oh.demand.read'],
+      ['barred', 'oh.demand.read'],
+    ]);
+    expect(sent.map((input) => input.memberUid)).toEqual(['a']);
   });
 
   it('mails only live, approved viewers', async () => {
@@ -241,11 +302,15 @@ describe('ViewedMemberEmailRunner (LAB-3626)', () => {
         view('d', 'mailed', { alreadySent: true }),
         view('e', 'gone'),
         view('f', 'level'),
+        view('i', 'no-oh'),
+        view('j', 'ok'),
         view('g', 'ok'),
       ],
       members: [
         { uid: 'gone', deletedAt: daysAgo(1) },
         { uid: 'level', accessLevel: 'Rejected' },
+        { uid: 'no-oh', officeHours: null },
+        { uid: 'j', permissions: [] },
       ],
     });
     const log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
@@ -257,12 +322,14 @@ describe('ViewedMemberEmailRunner (LAB-3626)', () => {
       ['d', 'mailed', 'already-sent'],
       ['e', 'gone', 'viewed-member-hidden'],
       ['f', 'level', 'viewed-member-hidden'],
+      ['i', 'no-oh', 'no-office-hours'],
+      ['j', 'ok', 'cannot-book'],
       ['g', 'ok', 'ran'],
     ]);
     expect(sent.map((input) => input.memberUid)).toEqual(['g']);
     expect(log).toHaveBeenCalledWith(
-      'T3 run: 8 views checked, 1 eligible; excluded: same-team=1, viewed-again=1, requested-office-hours=1, ' +
-        'requested-intro=1, already-sent=1, viewed-member-hidden=2; sent=1'
+      'T3 run: 10 views checked, 1 eligible; excluded: same-team=1, viewed-again=1, requested-office-hours=1, ' +
+        'requested-intro=1, already-sent=1, viewed-member-hidden=2, no-office-hours=1, cannot-book=1; sent=1'
     );
     log.mockRestore();
   });
@@ -324,27 +391,47 @@ describe('ViewedMemberEmailRunner (LAB-3626)', () => {
     ]);
   });
 
-  it('renderOnly sends nothing and renders every known pair, with the real reason in status', async () => {
+  it('renderOnly sends nothing and renders every known pair with bookable Office Hours, with the real reason in status', async () => {
     const { runner, sent } = setup({
-      views: [view('alex', 'maya'), view('alex', 'sam', { sameTeam: true, lastViewedAt: daysAgo(30) })],
-      members: [{ uid: 'alex', name: 'Alex Kim' }],
+      views: [
+        view('alex', 'maya'),
+        view('alex', 'sam', { sameTeam: true, lastViewedAt: daysAgo(30) }),
+        view('alex', 'nooh', { lastViewedAt: daysAgo(29) }),
+        view('alex', 'mate', { sameTeam: true, lastViewedAt: daysAgo(28) }),
+        view('barred', 'maya'),
+      ],
+      members: [
+        { uid: 'alex', name: 'Alex Kim' },
+        { uid: 'nooh', officeHours: '' },
+        { uid: 'mate', officeHours: null },
+        { uid: 'barred', permissions: [] },
+      ],
     });
-    const result = await runner.run({ memberUids: ['alex', 'idle'], renderOnly: true }, NOW);
+    const result = await runner.run({ memberUids: ['alex', 'idle', 'barred'], renderOnly: true }, NOW);
     expect(sent).toEqual([]);
     expect(result.mode).toBe('render');
+    expect(ViewedMemberEmailRunResponseSchema.parse(result)).toEqual(result);
     expect(statuses(result)).toEqual([
+      ['alex', 'mate', 'same-team'],
+      ['alex', 'nooh', 'no-office-hours'],
       ['alex', 'sam', 'same-team'],
       ['alex', 'maya', 'ran'],
       ['idle', null, 'no-view'],
+      ['barred', 'maya', 'cannot-book'],
     ]);
-    const [sam, maya, idle] = result.members;
+    const [mate, nooh, sam, maya, idle, barred] = result.members;
     for (const entry of [sam, maya]) {
       expect(entry.recipient).toEqual({ status: 'rendered' });
+      expect(entry.action).toBe('book-office-hours');
       expect(entry.email?.html).toContain('Hi Alex,');
+      expect(entry.email?.html).toContain('Book office hours');
       expect(entry.email?.html).toContain('>Unsubscribe</a>');
     }
-    expect(idle).toEqual(expect.objectContaining({ recipient: null, action: null }));
-    expect(idle.email).toBeUndefined();
+    // No Office Hours to book (whatever the status) or a viewer who cannot book: no email to show.
+    for (const entry of [mate, nooh, idle, barred]) {
+      expect(entry).toEqual(expect.objectContaining({ recipient: null, action: null }));
+      expect(entry.email).toBeUndefined();
+    }
   });
 
   describe('through the real ActivationEmailService', () => {
