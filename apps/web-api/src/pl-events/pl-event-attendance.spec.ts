@@ -95,6 +95,10 @@ function makeStore(initial: Partial<Row>[] = []) {
       data.forEach(add);
       return { count: data.length };
     }),
+    create: jest.fn(async ({ data }: any) => {
+      add(data);
+      return rows[rows.length - 1];
+    }),
     updateMany: jest.fn(async ({ where, data }: any) => {
       const hit = rows.filter((r) => matches(r, where));
       hit.forEach((r) =>
@@ -119,12 +123,35 @@ function makeStore(initial: Partial<Row>[] = []) {
     }),
   };
 
+  // LAB-3638: "not going" records, unique on (eventUid, memberUid).
+  const optOuts: Array<{ eventUid: string; memberUid: string }> = [];
+  const pLEventGuestOptOut = {
+    createMany: jest.fn(async ({ data, skipDuplicates }: any) => {
+      let count = 0;
+      for (const row of data) {
+        const exists = optOuts.some((o) => o.eventUid === row.eventUid && o.memberUid === row.memberUid);
+        if (exists && skipDuplicates) continue;
+        if (exists) throw new Error('unique violation');
+        optOuts.push({ eventUid: row.eventUid, memberUid: row.memberUid });
+        count += 1;
+      }
+      return { count };
+    }),
+    deleteMany: jest.fn(async ({ where }: any) => {
+      const before = optOuts.length;
+      for (let i = optOuts.length - 1; i >= 0; i--) if (matches(optOuts[i] as any, where)) optOuts.splice(i, 1);
+      return { count: before - optOuts.length };
+    }),
+  };
+
   const prisma: any = {
     pLEventGuest,
+    pLEventGuestOptOut,
     pLEvent: { findMany: jest.fn(async () => []) },
     $transaction: jest.fn(async (arg: any) => (typeof arg === 'function' ? arg(prisma) : Promise.all(arg))),
   };
-  return { rows, prisma };
+  const notGoing = () => optOuts.map((o) => `${o.memberUid}:${o.eventUid}`).sort();
+  return { rows, prisma, optOuts, notGoing };
 }
 
 function makeService(prisma: any, overrides: { isAdmin?: boolean; locationEvents?: any[] } = {}) {
@@ -389,6 +416,101 @@ describe('Not going (POST /v1/irl/locations/:uid/events/guests, LAB-3213)', () =
       ),
     ).rejects.toMatchObject({ status: 403 });
     expect(rows).toHaveLength(3);
+  });
+});
+
+describe('"Not going" is recorded (LAB-3638, R14)', () => {
+  const seed = () =>
+    makeStore([{ eventUid: 'A' }, { eventUid: 'B' }, { eventUid: null }, { eventUid: 'A', memberUid: OTHER }]);
+
+  it('events: [A] records A only', async () => {
+    const { prisma, notGoing } = seed();
+    const { service, memberService } = makeService(prisma);
+    await makeController(service, memberService).deletePLEventGuestsByLocation(
+      LOC,
+      { membersAndEvents: [{ memberUid: ME.uid, events: ['A'] }] },
+      request
+    );
+    expect(notGoing()).toEqual([`${ME.uid}:A`]);
+  });
+
+  it('events: [] records every event row of that member at the gathering, not the location-only row', async () => {
+    const { prisma, notGoing, rows } = seed();
+    const { service, memberService } = makeService(prisma);
+    await makeController(service, memberService).deletePLEventGuestsByLocation(
+      LOC,
+      { membersAndEvents: [{ memberUid: ME.uid, events: [] }] },
+      request
+    );
+    expect(notGoing()).toEqual([`${ME.uid}:A`, `${ME.uid}:B`]);
+    expect(rows.map((r) => r.memberUid)).toEqual([OTHER]);
+  });
+
+  it('a directory admin removing a member records it for the removed member', async () => {
+    const { prisma, notGoing } = seed();
+    const { service } = makeService(prisma, { isAdmin: true });
+    await service.deletePLEventGuests(LOC, [{ memberUid: OTHER, events: ['A'] }]);
+    expect(notGoing()).toEqual([`${OTHER}:A`]);
+  });
+
+  it('an event the member had no row for records nothing, and a second "not going" keeps one record', async () => {
+    const { prisma, notGoing } = seed();
+    const { service } = makeService(prisma);
+    await service.deletePLEventGuests(LOC, [{ memberUid: ME.uid, events: ['unknown-event'] }]);
+    expect(notGoing()).toEqual([]);
+
+    await service.deletePLEventGuests(LOC, [{ memberUid: ME.uid, events: ['A'] }]);
+    await service.deletePLEventGuests(LOC, [{ memberUid: ME.uid, events: ['A'] }]);
+    expect(notGoing()).toEqual([`${ME.uid}:A`]);
+  });
+});
+
+describe('"Not going" twice (LAB-3638, R14)', () => {
+  it('a member who already has a record and a row again (added another way) says not going again: one record', async () => {
+    const { prisma, notGoing, optOuts } = makeStore([{ eventUid: 'A' }]);
+    optOuts.push({ eventUid: 'A', memberUid: ME.uid });
+    const { service } = makeService(prisma);
+    await service.deletePLEventGuests(LOC, [{ memberUid: ME.uid, events: ['A'] }]);
+    expect(notGoing()).toEqual([`${ME.uid}:A`]);
+  });
+});
+
+describe('Plans form and "going" clear or record "not going" (LAB-3638, R14)', () => {
+  const location = {
+    uid: LOC,
+    location: 'Lisbon',
+    upcomingEvents: [{ uid: 'A' }, { uid: 'B' }],
+    pastEvents: [],
+  } as any;
+  const plans = (events: string[]) =>
+    ({ memberUid: ME.uid, teamUid: '', officeHours: '', events: events.map((uid) => ({ uid })) } as any);
+
+  it('dropping B from the plans form records B; selecting B again clears it', async () => {
+    const { prisma, notGoing, rows } = makeStore([{ eventUid: 'A' }, { eventUid: 'B' }]);
+    const { service } = makeService(prisma, { locationEvents: [{ uid: 'A' }, { uid: 'B' }] });
+
+    await service.modifyPLEventGuestByLocation(plans(['A']), location, ME, ME.email, 'upcoming');
+    expect(rows.map((r) => r.eventUid)).toEqual(['A']);
+    expect(notGoing()).toEqual([`${ME.uid}:B`]);
+
+    await service.modifyPLEventGuestByLocation(plans(['A', 'B']), location, ME, ME.email, 'upcoming');
+    expect(rows.map((r) => r.eventUid).sort()).toEqual(['A', 'B']);
+    expect(notGoing()).toEqual([]);
+  });
+
+  it('clearing every event in the plans form records each event the member had', async () => {
+    const { prisma, notGoing } = makeStore([{ eventUid: 'A' }, { eventUid: 'B' }]);
+    const { service } = makeService(prisma, { locationEvents: [{ uid: 'A' }, { uid: 'B' }] });
+    await service.modifyPLEventGuestByLocation(plans([]), location, ME, ME.email, 'upcoming');
+    expect(notGoing()).toEqual([`${ME.uid}:A`, `${ME.uid}:B`]);
+  });
+
+  it('POST .../guests with events: [B] clears B and leaves the record of another event', async () => {
+    const { prisma, notGoing, optOuts } = makeStore([{ eventUid: 'A' }]);
+    optOuts.push({ eventUid: 'B', memberUid: ME.uid }, { eventUid: 'C', memberUid: ME.uid });
+    const { service } = makeService(prisma, { locationEvents: [{ uid: 'A' }, { uid: 'B' }] });
+    await service.createPLEventGuestByLocation(plans(['B']), ME, LOC, ME.email, { location: 'Lisbon' });
+    expect(notGoing()).toEqual([`${ME.uid}:C`]);
   });
 });
 

@@ -709,3 +709,277 @@ describe('who may edit and delete', () => {
     expect(pushCandidates.refreshCandidatesForEvents).toHaveBeenLastCalledWith([uid]);
   });
 });
+
+/** LAB-3638: host and co-host names that match one member link that member (design D5, D7). */
+describe('host links from names (LAB-3638)', () => {
+  const APPROVED = { memberApproval: { state: 'APPROVED' } };
+  const named = (uid: string, name: string) => ({ uid, name, deletedAt: null, ...APPROVED });
+  const DIRECTORY: InMemoryTables = {
+    member: [
+      ...(BASE_TABLES.member ?? []),
+      named('m-jane', 'Jane Doe'),
+      named('m-john', 'John Roe'),
+      named('m-twin-1', 'Alex Twin'),
+      named('m-twin-2', 'Alex Twin'),
+      named('m-tie', 'Same Name'),
+      named('m-lead', 'Team Lead'),
+    ],
+    team: [
+      ...(BASE_TABLES.team ?? []),
+      { uid: 't-pl', name: 'Protocol Labs', status: 'ACTIVE', accessLevel: 'L1' },
+      { uid: 't-tie', name: 'Same Name', status: 'ACTIVE', accessLevel: 'L1' },
+    ],
+    teamMemberRole: [
+      ...(BASE_TABLES.teamMemberRole ?? []),
+      { memberUid: 'm-lead', teamUid: 't-pl', teamLead: true, mainTeam: true },
+    ],
+  };
+  /** Jane's guest row; fails the test when she has none. */
+  const janeOf = (rows: Array<Record<string, any>>) => {
+    const row = rows.find((item) => item.memberUid === 'm-jane');
+    if (!row) throw new Error('Jane has no guest row');
+    return row;
+  };
+  const hostSetup = (tables: InMemoryTables = {}) => {
+    const ctx = setup({ ...DIRECTORY, ...tables });
+    const links = (eventUid: string) =>
+      ctx.db
+        .all('pLEventAssociation')
+        .filter((row) => row.eventUid === eventUid)
+        .map((row) => `${row.role}:${row.memberUid ?? row.teamUid}:${row.fromHostName ? 'derived' : 'sent'}`)
+        .sort();
+    const goingUids = (eventUid: string) =>
+      ctx
+        .guests(eventUid)
+        .map((row) => row.memberUid)
+        .sort();
+    return { ...ctx, links, goingUids };
+  };
+
+  describe('links (task 3.2)', () => {
+    it('host " jane DOE " links Jane as HOST, and a co-host links as CO_HOST', async () => {
+      const { service, links } = hostSetup();
+      const { uid } = await service.createEvent(
+        { ...body({ coHosts: [{ name: 'john roe' }] }), hostName: ' jane DOE ' },
+        FORUM_MEMBER
+      );
+      expect(links(uid)).toEqual(['CO_HOST:m-john:derived', 'HOST:m-jane:derived']);
+    });
+
+    it('a team host, a member and team tie, two members and an unknown name link nobody', async () => {
+      const { service, links } = hostSetup();
+      for (const hostName of ['Protocol Labs', 'Same Name', 'Alex Twin', 'Nobody Here']) {
+        const { uid } = await service.createEvent(
+          body({ hostName, coHosts: [{ name: 'Same Name' }, { name: 'Alex Twin' }, { name: 'Protocol Labs' }] }),
+          FORUM_MEMBER
+        );
+        expect(links(uid)).toEqual([]);
+      }
+    });
+
+    it('changing the host from Jane to John moves the link and the guest row', async () => {
+      const { service, links, goingUids, event } = hostSetup();
+      const { uid } = await service.createEvent(body({ hostName: 'Jane Doe' }), FORUM_MEMBER);
+      expect(goingUids(uid)).toEqual(['m-jane']);
+
+      await service.updateEvent(event(uid) as any, { hostName: 'John Roe' }, FORUM_MEMBER);
+      expect(links(uid)).toEqual(['HOST:m-john:derived']);
+      expect(goingUids(uid)).toEqual(['m-john']);
+    });
+
+    it('a sent SPEAKER plus a derived HOST gives both links; a sent HOST to Jane plus host "Jane Doe" gives one', async () => {
+      const { service, links, guests } = hostSetup();
+      const speaker = await service.createEvent(
+        body({ hostName: 'Jane Doe', associations: [{ role: 'SPEAKER', memberUid: 'm-jane' }] }),
+        FORUM_MEMBER
+      );
+      expect(links(speaker.uid)).toEqual(['HOST:m-jane:derived', 'SPEAKER:m-jane:sent']);
+      expect(guests(speaker.uid)).toHaveLength(1);
+      expect(guests(speaker.uid)[0]).toMatchObject({ memberUid: 'm-jane', isHost: true, isSpeaker: true });
+
+      const host = await service.createEvent(
+        body({ hostName: 'Jane Doe', associations: [{ role: 'HOST', memberUid: 'm-jane' }] }),
+        FORUM_MEMBER
+      );
+      expect(links(host.uid)).toEqual(['HOST:m-jane:sent']);
+    });
+
+    it('an edit that sends the same HOST link as the derived one keeps a single link', async () => {
+      const { service, links, event } = hostSetup();
+      const { uid } = await service.createEvent(body({ hostName: 'Jane Doe' }), FORUM_MEMBER);
+      await service.updateEvent(
+        event(uid) as any,
+        { associations: [{ role: 'HOST', memberUid: 'm-jane' }] as any },
+        FORUM_MEMBER
+      );
+      expect(links(uid)).toEqual(['HOST:m-jane:sent']);
+    });
+
+    it('an edit without associations keeps both kinds, and the guest row keeps its createdAt', async () => {
+      const { service, links, guests, event, db } = hostSetup();
+      const linkRowUids = (eventUid: string) =>
+        db
+          .all('pLEventAssociation')
+          .filter((row) => row.eventUid === eventUid)
+          .map((row) => row.uid)
+          .sort();
+      const { uid } = await service.createEvent(
+        body({ hostName: 'Jane Doe', associations: [{ role: 'SPEAKER', memberUid: 'm-speaker' }] }),
+        FORUM_MEMBER
+      );
+      const before = janeOf(guests(uid));
+      const linksBefore = linkRowUids(uid);
+
+      await service.updateEvent(event(uid) as any, { name: 'Renamed night' }, FORUM_MEMBER);
+      expect(links(uid)).toEqual(['HOST:m-jane:derived', 'SPEAKER:m-speaker:sent']);
+      expect(linkRowUids(uid)).toEqual(linksBefore);
+      const after = janeOf(guests(uid));
+      expect(after.uid).toBe(before.uid);
+      expect(after.createdAt).toEqual(before.createdAt);
+      expect(
+        guests(uid)
+          .map((row) => row.memberUid)
+          .sort()
+      ).toEqual(['m-jane', 'm-speaker']);
+    });
+
+    it('the member form, MCP (memberActor) and partner-key actors all derive', async () => {
+      const { service, links } = hostSetup();
+      const mcpActor = await service.memberActor({ uid: 'm-plain' });
+      for (const actor of [FORUM_MEMBER, PLAIN_MEMBER, mcpActor, PARTNER]) {
+        const { uid } = await service.createEvent(body({ hostName: 'Jane Doe' }), actor);
+        expect(links(uid)).toEqual(['HOST:m-jane:derived']);
+      }
+    });
+  });
+
+  describe('sent links (task 3.1)', () => {
+    it('an edit that sends associations replaces the sent links and keeps a derived HOST link and its guest row', async () => {
+      const { service, links, guests, event } = hostSetup();
+      const { uid } = await service.createEvent(
+        body({ hostName: 'Jane Doe', associations: [{ role: 'SPEAKER', memberUid: 'm-speaker' }] }),
+        FORUM_MEMBER
+      );
+      const janeRow = janeOf(guests(uid));
+      const derivedLink = (uidOf: string) => guests(uidOf).find((row) => row.memberUid === 'm-jane')?.associationUid;
+      const linkBefore = derivedLink(uid);
+
+      await service.updateEvent(
+        event(uid) as any,
+        { associations: [{ role: 'SPEAKER', memberUid: 'm-john' }] as any },
+        FORUM_MEMBER
+      );
+      expect(links(uid)).toEqual(['HOST:m-jane:derived', 'SPEAKER:m-john:sent']);
+      const after = janeOf(guests(uid));
+      expect(after.uid).toBe(janeRow.uid);
+      expect(after.createdAt).toEqual(janeRow.createdAt);
+      expect(derivedLink(uid)).toBe(linkBefore);
+      expect(
+        guests(uid)
+          .map((row) => row.memberUid)
+          .sort()
+      ).toEqual(['m-jane', 'm-john']);
+    });
+  });
+
+  describe('going on approval (task 3.3)', () => {
+    it('a pending event with member host Jane, approved, gives Jane one row with isHost and the submitter none', async () => {
+      const { service, guests, event } = hostSetup();
+      const { uid, status } = await service.createEvent(body({ hostName: 'Jane Doe' }), PLAIN_MEMBER);
+      expect(status).toBe('PENDING');
+      expect(guests(uid)).toHaveLength(0);
+
+      await service.decide(event(uid) as any, 'APPROVED' as any);
+      expect(guests(uid)).toHaveLength(1);
+      expect(guests(uid)[0]).toMatchObject({ memberUid: 'm-jane', isHost: true, isSpeaker: false });
+    });
+
+    it("a team host gives no row to the team's members or lead", async () => {
+      const { service, guests } = hostSetup();
+      const { uid } = await service.createEvent(body({ hostName: 'Protocol Labs' }), FORUM_MEMBER);
+      expect(guests(uid)).toEqual([]);
+    });
+
+    it('a virtual event gives no row', async () => {
+      const { service, guests, links } = hostSetup();
+      const { uid } = await service.createEvent(
+        body({ hostName: 'Jane Doe', format: 'VIRTUAL', address: undefined }),
+        FORUM_MEMBER
+      );
+      expect(links(uid)).toEqual(['HOST:m-jane:derived']);
+      expect(guests(uid)).toEqual([]);
+    });
+
+    it("reject and delete remove Jane's row", async () => {
+      const { service, guests, event } = hostSetup();
+      const { uid } = await service.createEvent(body({ hostName: 'Jane Doe' }), FORUM_MEMBER);
+      await service.decide(event(uid) as any, 'REJECTED' as any);
+      expect(guests(uid)).toEqual([]);
+      await service.decide(event(uid) as any, 'APPROVED' as any);
+      expect(guests(uid)).toHaveLength(1);
+      await service.deleteEvent(event(uid) as any);
+      expect(guests(uid)).toEqual([]);
+    });
+  });
+
+  describe('"not going" stays (task 4.1)', () => {
+    it('a named host with a record gets no row on approval, edit or re-approval', async () => {
+      const { service, guests, event, db } = hostSetup();
+      const { uid } = await service.createEvent(body({ hostName: 'Jane Doe' }), PLAIN_MEMBER);
+      db.all('pLEventGuestOptOut').push({ uid: 'o1', eventUid: uid, memberUid: 'm-jane' });
+
+      await service.decide(event(uid) as any, 'APPROVED' as any);
+      expect(guests(uid)).toEqual([]);
+      await service.updateEvent(event(uid) as any, { name: 'Edited' }, PLAIN_MEMBER);
+      expect(guests(uid)).toEqual([]);
+      await service.decide(event(uid) as any, 'REJECTED' as any);
+      await service.decide(event(uid) as any, 'APPROVED' as any);
+      expect(guests(uid)).toEqual([]);
+    });
+
+    it('a named member with a record who still has a row keeps it and gets their flags', async () => {
+      const { service, guests, event, db } = hostSetup();
+      const { uid } = await service.createEvent(body({ hostName: 'Jane Doe' }), PLAIN_MEMBER);
+      db.all('pLEventGuestOptOut').push({ uid: 'o1', eventUid: uid, memberUid: 'm-jane' });
+      db.all('pLEventGuest').push({
+        uid: 'g-self',
+        memberUid: 'm-jane',
+        eventUid: uid,
+        locationUid: event(uid).locationUid,
+        isHost: false,
+      });
+
+      await service.decide(event(uid) as any, 'APPROVED' as any);
+      expect(guests(uid)).toHaveLength(1);
+      expect(guests(uid)[0]).toMatchObject({ uid: 'g-self', isHost: true });
+    });
+
+    it('a named speaker with a record (sent link) is not added back on an edit', async () => {
+      const { service, guests, event, db } = hostSetup();
+      const { uid } = await service.createEvent(
+        body({ associations: [{ role: 'SPEAKER', memberUid: 'm-speaker' }] }),
+        FORUM_MEMBER
+      );
+      expect(guests(uid).map((row) => row.memberUid)).toEqual(['m-speaker']);
+      db.all('pLEventGuestOptOut').push({ uid: 'o1', eventUid: uid, memberUid: 'm-speaker' });
+      db.all('pLEventGuest').splice(
+        db.all('pLEventGuest').findIndex((row) => row.eventUid === uid),
+        1
+      );
+
+      await service.updateEvent(
+        event(uid) as any,
+        { associations: [{ role: 'SPEAKER', memberUid: 'm-speaker' }] as any },
+        FORUM_MEMBER
+      );
+      expect(guests(uid)).toEqual([]);
+    });
+
+    it('a record of one event does not keep the member out of another', async () => {
+      const { service, guests, db } = hostSetup();
+      db.all('pLEventGuestOptOut').push({ uid: 'o1', eventUid: 'other-event', memberUid: 'm-jane' });
+      const { uid } = await service.createEvent(body({ hostName: 'Jane Doe' }), FORUM_MEMBER);
+      expect(guests(uid).map((row) => row.memberUid)).toEqual(['m-jane']);
+    });
+  });
+});

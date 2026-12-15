@@ -122,6 +122,8 @@ export class PLEventGuestsService {
       const plEvents: PLEvent[] = await this.getPLEventsByMemberAndLocation(eventMember, locationUid);
 
       const result = await (tx || this.prisma).pLEventGuest.createMany({ data: guests });
+      // LAB-3638: "going" again to an event clears the member's "not going" record of it.
+      await this.clearNotGoing(tx || this.prisma, data.memberUid, requestedEventUids);
 
       if (type === CREATE) {
         await this.eventLocationsService.subscribeLocationByUid(locationUid, data.memberUid);
@@ -221,6 +223,20 @@ export class PLEventGuestsService {
       const targetMemberUid = isAdmin ? data.memberUid : member.uid;
 
       const result = await this.prisma.$transaction(async (tx) => {
+        // LAB-3638: the window events the member had and did not select again are "not going" (the selected ones are
+        // cleared by createPLEventGuestByLocation below).
+        if (windowEventUids.length > 0) {
+          const had = await tx.pLEventGuest.findMany({
+            where: { locationUid: location.uid, memberUid: targetMemberUid, eventUid: { in: windowEventUids } },
+            select: { memberUid: true, eventUid: true },
+          });
+          const selected = new Set((data?.events ?? []).map((event) => event?.uid));
+          await this.recordNotGoing(
+            tx,
+            had.filter((row) => !selected.has(row.eventUid as string))
+          );
+        }
+
         // 1) ALWAYS clear event-level rows in the window (this is the core fix)
         if (windowEventUids.length > 0) {
           await tx.pLEventGuest.deleteMany({
@@ -378,6 +394,26 @@ export class PLEventGuestsService {
       const result = await this.prisma.$transaction(async (tx) => {
         const r: any = { events: { count: 0 }, full: { count: 0 } };
 
+        // LAB-3638 (R14): the event rows this call removes, so each member stays "not going" to those events after
+        // later edits and approvals. Whoever acts (the member, or a directory admin for them). Only rows that exist:
+        // an unknown event uid in the body records nothing.
+        const removedEventRows =
+          uniqueEventDeleteConditions.length > 0 || uniqueFullDeleteMemberUids.length > 0
+            ? await tx.pLEventGuest.findMany({
+                where: {
+                  locationUid,
+                  eventUid: { not: null },
+                  OR: [
+                    ...uniqueEventDeleteConditions,
+                    ...(uniqueFullDeleteMemberUids.length > 0
+                      ? [{ memberUid: { in: uniqueFullDeleteMemberUids } }]
+                      : []),
+                  ],
+                },
+                select: { memberUid: true, eventUid: true },
+              })
+            : [];
+
         // 1) Delete ONLY event-level rows (scoped to this location)
         if (uniqueEventDeleteConditions.length > 0) {
           r.events = await tx.pLEventGuest.deleteMany({
@@ -398,6 +434,7 @@ export class PLEventGuestsService {
           });
         }
 
+        await this.recordNotGoing(tx, removedEventRows);
         return r;
       });
 
@@ -429,6 +466,32 @@ export class PLEventGuestsService {
     } catch (err) {
       this.handleErrors(err);
     }
+  }
+
+  /**
+   * LAB-3638 (R14): stores "not going" for each (member, event) pair, so the named-member sync of the event write path
+   * does not add the member back. A pair already stored is skipped.
+   */
+  private async recordNotGoing(
+    tx: Prisma.TransactionClient,
+    rows: Array<{ memberUid: string; eventUid: string | null }>
+  ): Promise<void> {
+    const data = rows
+      .filter((row): row is { memberUid: string; eventUid: string } => !!row.eventUid)
+      .map((row) => ({ memberUid: row.memberUid, eventUid: row.eventUid }));
+    if (data.length) {
+      await tx.pLEventGuestOptOut.createMany({ data, skipDuplicates: true });
+    }
+  }
+
+  /** LAB-3638: "going" again clears the member's "not going" records of those events. */
+  private async clearNotGoing(
+    db: Prisma.TransactionClient,
+    memberUid: string | undefined,
+    eventUids: string[]
+  ): Promise<void> {
+    if (!memberUid || !eventUids.length) return;
+    await db.pLEventGuestOptOut.deleteMany({ where: { memberUid, eventUid: { in: eventUids } } });
   }
 
   private guestListFetchOptions(query): Record<string, unknown> {

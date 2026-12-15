@@ -222,6 +222,7 @@ model Member {
   projectContributions               ProjectContribution[]
   createdProjects                    Project[]
   eventGuests                        PLEventGuest[]
+  eventGuestOptOuts                  PLEventGuestOptOut[]
   teamFocusAreasVersionHistory       TeamFocusAreaVersionHistory[]
   modifiedTeams                      Team[]                            @relation("LastModification")
   interactions                       MemberInteraction[]               @relation("SourceMemberInteractions")
@@ -783,6 +784,7 @@ model PLEvent {
   pLEventLocationAssociationUid String?
   pLEventLocationAssociation    PLEventLocationAssociation? @relation(fields: [pLEventLocationAssociationUid], references: [uid])
   eventAssociations             PLEventAssociation[]
+  guestOptOuts                  PLEventGuestOptOut[]
   status                        PLEventStatus               @default(APPROVED)
   // The member who submitted the event. Null for a partner event and for an event from the events service.
   submitterUid                  String?
@@ -863,11 +865,27 @@ model PLEventAssociation {
   role                  AssociationRole
   externalEventId       String?
   externalAssociationId String?
+  // LAB-3638: true for a link the write path derived from the host or co-host name; false for a link that was sent.
+  fromHostName          Boolean               @default(false)
   createdAt             DateTime              @default(now())
   updatedAt             DateTime              @updatedAt
   guests                PLEventGuest[]
 
   @@unique([externalEventId, externalAssociationId])
+}
+
+// LAB-3638: a member said "not going" to an event. Named-member sync does not add them back until they say "going".
+model PLEventGuestOptOut {
+  id        Int      @id @default(autoincrement())
+  uid       String   @unique @default(cuid())
+  eventUid  String
+  event     PLEvent  @relation(fields: [eventUid], references: [uid], onDelete: Cascade)
+  memberUid String
+  member    Member   @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([eventUid, memberUid])
+  @@index([memberUid])
 }
 
 model FocusArea {

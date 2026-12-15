@@ -20,6 +20,8 @@ import { AccessControlV2Service } from '../access-control-v2/services/access-con
 import { LogService } from '../shared/log.service';
 import { PrismaService } from '../shared/prisma.service';
 import { CacheService } from '../utils/cache/cache.service';
+import { assembleEventDetails } from './pl-event-details.mapper';
+import { HostMatcher, hostNamesOf, matchOf } from './pl-event-host-match';
 import { IrlGatheringPushCandidatesService } from './push/irl-gathering-push-candidates.service';
 import {
   EventActor,
@@ -129,6 +131,7 @@ export class PLEventWriteService {
         },
       });
       await this.replaceAssociations(created.uid, body.associations ?? [], tx);
+      await this.syncHostLinks(created, tx);
       await this.syncNamedGuests(created, tx);
       return created;
     });
@@ -203,6 +206,8 @@ export class PLEventWriteService {
       if (patch.associations !== undefined) {
         await this.replaceAssociations(event.uid, patch.associations ?? [], tx);
       }
+      // LAB-3638: every edit re-derives the host links, so a changed host or co-host moves them.
+      await this.syncHostLinks(saved, tx);
       await this.syncNamedGuests(saved, tx);
       return saved;
     });
@@ -401,10 +406,13 @@ export class PLEventWriteService {
     return { locationUid: location.uid, associationUid: created.uid, timezone: location.timezone };
   }
 
-  /** Replaces the event's links to members and teams with the given list. */
+  /**
+   * Replaces the event's sent links to members and teams with the given list. The links derived from the host and
+   * co-host names (`fromHostName`, LAB-3638) are left to `syncHostLinks`.
+   */
   private async replaceAssociations(eventUid: string, associations: PLEventBodyAssociation[], tx: Tx): Promise<void> {
     // Guest rows that came from a link are removed with it (cascade); syncNamedGuests writes the current ones.
-    await tx.pLEventAssociation.deleteMany({ where: { eventUid } });
+    await tx.pLEventAssociation.deleteMany({ where: { eventUid, fromHostName: false } });
     const seen = new Set<string>();
     for (const item of associations) {
       const key = `${item.role}:${item.memberUid ?? ''}:${item.teamUid ?? ''}`;
@@ -423,9 +431,60 @@ export class PLEventWriteService {
   }
 
   /**
+   * LAB-3638 (design D5): links the host and the co-hosts to the member their name matches (`HostMatcher`: exactly
+   * one visible member or team, trimmed, ignoring case) as `HOST` / `CO_HOST`, with `fromHostName: true`. A team, or
+   * a name a member and a team share, links nobody. A pair a sent link already has is not linked again. Derived links
+   * that no longer match are deleted (their guest rows go with them); the ones that stay are left alone, so their
+   * guest rows keep `createdAt`. Runs on every create and edit, whoever the actor is (member, MCP, partner key).
+   */
+  private async syncHostLinks(event: PLEvent, tx: Tx): Promise<void> {
+    const details = assembleEventDetails(event.additionalInfo, event);
+    const matches = await HostMatcher.resolve(tx, hostNamesOf(details));
+    const linkKey = (role: AssociationRole, memberUid: string) => `${role}:${memberUid}`;
+
+    const wanted = new Map<string, { role: AssociationRole; memberUid: string }>();
+    const want = (role: AssociationRole, name: string | null | undefined) => {
+      const match = matchOf(matches, name);
+      if (match?.kind === 'member') wanted.set(linkKey(role, match.uid), { role, memberUid: match.uid });
+    };
+    want(AssociationRole.HOST, details.host?.name);
+    details.coHosts.forEach((coHost) => want(AssociationRole.CO_HOST, coHost.name));
+
+    const rows = await tx.pLEventAssociation.findMany({
+      where: { eventUid: event.uid, entityType: AssociationEntityType.MEMBER, memberUid: { not: null } },
+      select: { uid: true, role: true, memberUid: true, fromHostName: true },
+    });
+    const links = rows.flatMap((row) => (row.memberUid ? [{ ...row, key: linkKey(row.role, row.memberUid) }] : []));
+    const sent = new Set(links.filter((link) => !link.fromHostName).map((link) => link.key));
+    sent.forEach((key) => wanted.delete(key));
+
+    const derived = links.filter((link) => link.fromHostName);
+    const stale = derived.filter((link) => !wanted.has(link.key));
+    if (stale.length) {
+      await tx.pLEventAssociation.deleteMany({ where: { uid: { in: stale.map((link) => link.uid) } } });
+    }
+    const kept = new Set(derived.map((link) => link.key));
+    for (const [key, link] of wanted) {
+      if (kept.has(key)) continue;
+      await tx.pLEventAssociation.create({
+        data: {
+          eventUid: event.uid,
+          role: link.role,
+          entityType: AssociationEntityType.MEMBER,
+          memberUid: link.memberUid,
+          fromHostName: true,
+        },
+      });
+    }
+  }
+
+  /**
    * Keeps the guest rows of the members an event names in step with its status (design D5): written when the event
    * is approved, visible and has a gathering, removed otherwise. So a member never shows as going to an event that
    * is not approved. Rows of members who chose "I'm going" themselves are left alone.
+   *
+   * LAB-3638 (R14): a named member who said "not going" (`PLEventGuestOptOut`) and has no row is not added back. A
+   * named member who has a row (they said "going" again) keeps it and gets their flags.
    */
   private async syncNamedGuests(event: PLEvent, tx: Tx): Promise<void> {
     const visible = event.status === PLEventStatus.APPROVED && !event.isDeleted && !!event.locationUid;
@@ -469,11 +528,23 @@ export class PLEventWriteService {
       },
     });
 
+    const optedOut = new Set(
+      byMember.size
+        ? (
+            await tx.pLEventGuestOptOut.findMany({
+              where: { eventUid: event.uid, memberUid: { in: [...byMember.keys()] } },
+              select: { memberUid: true },
+            })
+          ).map((row) => row.memberUid)
+        : []
+    );
+
     for (const [memberUid, entry] of byMember) {
       const existing = await tx.pLEventGuest.findFirst({
         where: { memberUid, eventUid: event.uid },
         select: { uid: true },
       });
+      if (!existing && optedOut.has(memberUid)) continue;
       if (existing) {
         await tx.pLEventGuest.update({
           where: { uid: existing.uid },
