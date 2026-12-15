@@ -19,8 +19,8 @@ import { T3_UTM_CAMPAIGN } from './viewed-member-email.constants';
  * T3 "Viewed a member" (LAB-3626), from the Figma frame "T3 · Viewed a member" (13362:2131). Only the email's
  * own rows: `ActivationEmailService.send` wraps them in the shell with the shared activation footer.
  *
- * Figma draws only the Office Hours version. Without Office Hours the email drops the sentences and the card text about
- * them, and the button opens the profile.
+ * There is one version, the Office Hours one Figma draws: the runner sends T3 only when the viewed member has Office
+ * Hours and the viewer can book them (LAB-3626).
  */
 
 export type T3EmailArgs = {
@@ -37,8 +37,6 @@ export type T3EmailArgs = {
   };
   /** The team whose page the viewer opened the same day. */
   teamName: string;
-  /** The viewed member has Office Hours and the viewer can book them. */
-  canBook: boolean;
 };
 
 export type T3EmailContent = { subject: string; preheader: string; html: string; text: string };
@@ -46,7 +44,7 @@ export type T3EmailContent = { subject: string; preheader: string; html: string;
 const BOOK_TEXT = 'Book office hours';
 const AVATAR_COLOR = '#dee8ff';
 
-/** The viewed member's profile, for both buttons: its Office Hours section has "Schedule Meeting". */
+/** The viewed member's profile, for the button: its Office Hours section has "Schedule Meeting". */
 export function t3ProfileUrl(memberUid: string): string {
   return `${memberProfileUrl(memberUid)}?${ACTIVATION_EMAIL_UTM}&${T3_UTM_CAMPAIGN}`;
 }
@@ -58,17 +56,11 @@ export function t3Email(args: T3EmailArgs): T3EmailContent {
   const team = oneLine(args.teamName);
   const url = t3ProfileUrl(args.viewed.uid);
 
-  const opened = `Last month you opened ${name}’s profile from the ${team} team page.`;
-  const intro = args.canBook ? `${opened} ${first} holds office hours, so you can book time directly.` : opened;
-  const preheader = args.canBook
-    ? `${first} holds office hours. Book a slot from the profile.`
-    : `You opened ${first}’s profile last month.`;
-  const buttonText = args.canBook ? BOOK_TEXT : `View ${first}’s profile`;
+  const intro = `Last month you opened ${name}’s profile from the ${team} team page. ${first} holds office hours, so you can book time directly.`;
+  const preheader = `${first} holds office hours. Book a slot from the profile.`;
 
   const roleLine = [oneLine(args.viewed.role), team].filter(Boolean).join(' · ');
-  const detailLine = [args.canBook ? 'Holds office hours' : '', oneLine(args.viewed.location)]
-    .filter(Boolean)
-    .join(' · ');
+  const detailLine = ['Holds office hours', oneLine(args.viewed.location)].filter(Boolean).join(' · ');
 
   const blocks = [
     rawText(
@@ -80,21 +72,11 @@ export function t3Email(args: T3EmailArgs): T3EmailContent {
     spacer(24),
     memberCard({ name, imageUrl: args.viewed.imageUrl, roleLine, detailLine }),
     spacer(24),
-    button(url, buttonText, { fullOnPhone: true }),
+    button(url, BOOK_TEXT, { fullOnPhone: true }),
   ];
   const html = row(blocks.join('\n'), { padding: '16px 60px 32px 60px', align: 'center', phonePadding: 'wide' });
 
-  const text = [
-    hi,
-    '',
-    intro,
-    '',
-    name,
-    roleLine,
-    ...(detailLine ? [detailLine] : []),
-    '',
-    `${buttonText}: ${url}`,
-  ].join('\n');
+  const text = [hi, '', intro, '', name, roleLine, detailLine, '', `${BOOK_TEXT}: ${url}`].join('\n');
 
   return { subject: `Still want to connect with ${name}?`, preheader, html, text };
 }
@@ -110,7 +92,7 @@ function memberCard(args: { name: string; imageUrl: string | null; roleLine: str
         args.imageUrl
       )}" width="40" height="40" alt="${letters}" style="display: block; width: 40px; height: 40px; border: 0; border-radius: 20px; object-fit: cover; ${letterStyle} text-align: center;" />`
     : letters;
-  const detail = args.detailLine ? rawText(escapeHtml(args.detailLine), meta, 'margin: 10px 0 0 0;') : '';
+  const detail = rawText(escapeHtml(args.detailLine), meta, 'margin: 10px 0 0 0;');
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%;">
   <tr>
     <td class="email-card" bgcolor="${COLORS.card}" align="left" style="background-color: ${

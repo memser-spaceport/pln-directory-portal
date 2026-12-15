@@ -56,8 +56,9 @@ type Pair = { viewerUid: string; view: ViewedMemberRow | null };
 
 /**
  * T3 "Viewed a member" (LAB-3626): an approved member who opened another member from a team page 30 to 36 UTC dates
- * ago, and since then neither opened that member again nor asked for their Office Hours, gets one email about them. One
- * email per viewer and run, about the member they viewed last. The viewed member is never told: no copy, no
+ * ago, and since then neither opened that member again nor asked for their Office Hours, gets one email about them. Only
+ * when the viewed member has Office Hours and the viewer can book them: the email is "Book office hours". One email
+ * per viewer and run, about the eligible member they viewed last. The viewed member is never told: no copy, no
  * notification. Sends go through `ActivationEmailService.send` (LAB-3506): the 7-day gap after any activation email,
  * once per viewer and viewed member ever, and the opt-out. `profilePrompt: false` and `notSeenSince: null`: a recent
  * profile update or visit to LabOS does not block it.
@@ -88,10 +89,20 @@ export class ViewedMemberEmailRunner {
     const excluded: Record<string, number> = {};
     const tally: Record<string, number> = {};
     const picked = new Set<string>();
+    // One permission lookup per viewer and run, only for a viewer who gets that far.
+    const bookable = new Map<string, Promise<boolean>>();
+    const canBook = (viewerUid: string): Promise<boolean> => {
+      let allowed = bookable.get(viewerUid);
+      if (!allowed) {
+        allowed = this.canBookOfficeHours(viewerUid);
+        bookable.set(viewerUid, allowed);
+      }
+      return allowed;
+    };
     for (const { viewerUid, view } of pairs) {
       const viewer = viewers.get(viewerUid);
       const member = view ? viewed.get(view.viewedMemberUid) : undefined;
-      const status = this.status(viewer, view, member, picked.has(viewerUid));
+      const status = await this.status(viewer, view, member, picked.has(viewerUid), () => canBook(viewerUid));
       if (status === 'ran') picked.add(viewerUid);
       else excluded[status] = (excluded[status] ?? 0) + 1;
 
@@ -112,10 +123,11 @@ export class ViewedMemberEmailRunner {
       report.push(entry);
       // A rendered preview also shows a pair that would not get T3 (`status` says why); a send never does.
       if (!viewer || viewer.deletedAt || !view || !member || (!options.renderOnly && status !== 'ran')) continue;
+      // There is no T3 without bookable Office Hours, so there is nothing to preview either.
+      if (isBlankProfileText(member.officeHours) || !(await canBook(viewerUid))) continue;
 
-      const canBook = !isBlankProfileText(member.officeHours) && (await this.canBookOfficeHours(viewerUid));
-      entry.action = canBook ? 'book-office-hours' : 'view-profile';
-      const input = this.input(viewer, view, member, canBook);
+      entry.action = 'book-office-hours';
+      const input = this.input(viewer, view, member);
       if (options.renderOnly) {
         const rendered = renderActivationEmail(input, await this.renderStopUrl(viewerUid, now));
         entry.email = {
@@ -141,7 +153,10 @@ export class ViewedMemberEmailRunner {
     return { mode: this.mode(), members: report };
   }
 
-  /** The views by viewer, the latest first (the one `run` picks), plus an empty pair for a requested viewer with none. */
+  /**
+   * The views by viewer, latest first (`run` takes the first eligible one), plus an empty pair for a requested viewer
+   * with none.
+   */
   private pairs(rows: ViewedMemberRow[], requested: string[] | null): Pair[] {
     const byViewer = new Map<string, ViewedMemberRow[]>((requested ?? []).map((uid) => [uid, []]));
     for (const row of rows) byViewer.set(row.memberUid, [...(byViewer.get(row.memberUid) ?? []), row]);
@@ -154,12 +169,13 @@ export class ViewedMemberEmailRunner {
   }
 
   /** Why a viewer does or does not get T3 about this member: the first failing check, in this order. */
-  private status(
+  private async status(
     viewer: Viewer | undefined,
     view: ViewedMemberRow | null,
     member: ViewedMember | undefined,
-    alreadyPicked: boolean
-  ): ViewedMemberRunStatus {
+    alreadyPicked: boolean,
+    canBook: () => Promise<boolean>
+  ): Promise<ViewedMemberRunStatus> {
     if (!viewer || viewer.deletedAt) return 'unknown-member';
     if (viewer.accessLevel === 'Rejected' || viewer.memberApproval?.state === 'REJECTED') return 'rejected';
     if (!viewer.memberApproval || !M1_APPROVED_STATES.includes(viewer.memberApproval.state)) return 'not-approved';
@@ -170,20 +186,22 @@ export class ViewedMemberEmailRunner {
     if (view.requestedOfficeHours) return 'requested-office-hours';
     if (view.requestedIntro) return 'requested-intro';
     if (view.alreadySent) return 'already-sent';
+    if (isBlankProfileText(member.officeHours)) return 'no-office-hours';
+    if (!(await canBook())) return 'cannot-book';
     if (alreadyPicked) return 'not-picked';
     return 'ran';
   }
 
   /**
    * Whether the viewer can book from a profile: the frontend shows "Schedule Meeting" only with the effective
-   * `oh.demand.read` permission. Without it the email offers the profile instead. A failed lookup is a no (logged).
+   * `oh.demand.read` permission. Without it the viewer gets no T3. A failed lookup is a no (logged).
    */
   private async canBookOfficeHours(viewerUid: string): Promise<boolean> {
     try {
       return (await this.accessControl.hasPermission(viewerUid, OFFICE_HOURS_PERMISSIONS.DEMAND_READ)).allowed;
     } catch (error) {
       this.logger.warn(
-        `T3 access check for member ${viewerUid} failed, using the profile button: ${
+        `T3 access check for member ${viewerUid} failed, counted as cannot-book: ${
           error instanceof Error ? error.message : String(error)
         }`
       );
@@ -204,7 +222,7 @@ export class ViewedMemberEmailRunner {
     return result.status === 'skipped' ? { status: 'skipped', reason: result.reason } : { status: result.status };
   }
 
-  private input(viewer: Viewer, view: ViewedMemberRow, member: ViewedMember, canBook: boolean): ActivationEmailInput {
+  private input(viewer: Viewer, view: ViewedMemberRow, member: ViewedMember): ActivationEmailInput {
     const email = t3Email({
       viewer: { name: viewer.name },
       viewed: {
@@ -215,7 +233,6 @@ export class ViewedMemberEmailRunner {
         location: [member.location?.city, member.location?.country].filter(Boolean).join(', ') || null,
       },
       teamName: view.teamName,
-      canBook,
     });
     return {
       memberUid: viewer.uid,
@@ -227,7 +244,7 @@ export class ViewedMemberEmailRunner {
       preheader: email.preheader,
       html: () => email.html,
       text: () => email.text,
-      trackProperties: { viewedMemberUid: member.uid, action: canBook ? 'book-office-hours' : 'view-profile' },
+      trackProperties: { viewedMemberUid: member.uid, action: 'book-office-hours' },
     };
   }
 
