@@ -229,6 +229,7 @@ export class McpToolCatalog {
         interests: this.jobInterests,
         referrals: this.jobReferrals,
         submissions: this.jobSubmissions,
+        images: this.images,
         jobMatch: this.jobMatch,
         hiring: this.hiring,
         upvotes: this.newsUpvotes,

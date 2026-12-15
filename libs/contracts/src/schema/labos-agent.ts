@@ -272,6 +272,8 @@ export const LABOS_AGENT_PROPOSE_TOOLS = [
   'update_team',
   // LAB-3615 R5: a job for review, the same as the job submit form.
   'submit_job',
+  // LAB-3620: an event, the same as the event submit form.
+  'submit_event',
 ] as const;
 export type LabosAgentProposeTool = typeof LABOS_AGENT_PROPOSE_TOOLS[number];
 

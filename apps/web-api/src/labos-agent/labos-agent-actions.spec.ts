@@ -35,12 +35,20 @@ import { appTools } from '../mcp/mcp-tool-plan';
 import { toolsForPermissions } from '../mcp/mcp-tools';
 import { directoryWriteTools, profileTools } from '../mcp/mcp-write-tools';
 import { submitJobTool } from '../mcp/mcp-job-submit-tool';
+import { submitEventTool } from '../mcp/mcp-event-submit-tool';
 import { LabosAgentAccessService } from './labos-agent-access.service';
 import { LabosAgentController } from './labos-agent.controller';
 import { LabosAgentProposalStore, proposalRecordKey } from './labos-agent-proposals';
 import { LabosAgentService } from './labos-agent.service';
 
-const WRITE_TOOLS = ['update_my_profile', 'add_experience', 'update_experience', 'update_team', 'submit_job'];
+const WRITE_TOOLS = [
+  'update_my_profile',
+  'add_experience',
+  'update_experience',
+  'update_team',
+  'submit_job',
+  'submit_event',
+];
 /** Admin caps with no limit: every scope at write. */
 const ALL_WRITE = Object.fromEntries(MCP_SCOPE_KEYS.map((key) => [key, 'write']));
 
@@ -96,13 +104,24 @@ function setup() {
     isCurrent: true,
   };
   const prisma = {
-    member: { findUnique: jest.fn(async () => ({ uid: callerUid, deletedAt: null })) },
+    member: {
+      findUnique: jest.fn(async () => ({ uid: callerUid, deletedAt: null })),
+      // LAB-3620: the event host lookup by uid.
+      findMany: jest.fn(async ({ where }) =>
+        [{ uid: 'member-2', name: 'Grace Hopper' }].filter((row) => where.uid.in.includes(row.uid))
+      ),
+    },
     teamMemberRole: {
       findFirst: jest.fn(async ({ where }) =>
         where.memberUid === 'member-1' && leads.has(where.teamUid) ? { teamUid: where.teamUid } : null
       ),
     },
-    team: { findFirst: jest.fn(async ({ where }) => (where.uid === team.uid ? team : null)) },
+    team: {
+      findFirst: jest.fn(async ({ where }) => (where.uid === team.uid ? team : null)),
+      findMany: jest.fn(async ({ where }) =>
+        [{ uid: 'team-led', name: 'Team Led' }].filter((row) => where.uid.in.includes(row.uid))
+      ),
+    },
     memberExperience: { findFirst: jest.fn(async ({ where }) => (where.uid === 'exp-1' ? experience : null)) },
     skill: { findMany: jest.fn(async () => []) },
   };
@@ -137,6 +156,12 @@ function setup() {
       return { uid: 'sub-1', status: 'IN_REVIEW', ...body };
     }),
   };
+  // LAB-3620: the event write path. `forum` says whether the member's event is published at once.
+  const eventRules = { forum: false };
+  const eventWrite = {
+    memberActor: jest.fn(async (member: { uid: string }) => ({ kind: 'member', memberUid: member.uid })),
+    createEvent: jest.fn(async () => ({ uid: 'ev-1', status: eventRules.forum ? 'APPROVED' : 'PENDING' })),
+  };
   /** Names of the write tools whose real `execute` ran. */
   const runs: string[] = [];
   const forPermissions = (permissions: Set<string>) =>
@@ -145,6 +170,7 @@ function setup() {
       ...experienceTools(experiences as any, prisma as any),
       ...directoryWriteTools(teams as any, {} as any, members as any, prisma as any),
       submitJobTool({ submissions: submissions as any }),
+      submitEventTool({ events: {} as any, eventWrite: eventWrite as any, prisma: prisma as any, images: {} as any }),
     ]).map((def) => ({
       ...def,
       execute: (ctx: any, args: any) => {
@@ -213,7 +239,8 @@ function setup() {
     experiences.create.mock.calls.length +
     experiences.update.mock.calls.length +
     teams.updateTeamProfileFields.mock.calls.length +
-    submissions.create.mock.calls.length;
+    submissions.create.mock.calls.length +
+    eventWrite.createEvent.mock.calls.length;
   return {
     propose,
     confirm,
@@ -230,6 +257,8 @@ function setup() {
     threads,
     submissions,
     jobRules,
+    eventWrite,
+    eventRules,
     setCaps: (next: Record<string, string> | Error) => (caps = next),
     setCaller: (uid: string) => (callerUid = uid),
   };
@@ -739,5 +768,120 @@ describe('LabOS agent job submission (LAB-3615 R5)', () => {
     h.setCaps({ ...ALL_WRITE, profile: 'read' });
     const { tools } = await h.chat();
     expect(tools.submit_job).toBeUndefined();
+  });
+});
+
+describe('LabOS agent event submission (LAB-3620)', () => {
+  const flag = process.env.EVENTS_LOCAL_SUBMIT_ENABLED;
+  beforeEach(() => {
+    jest.spyOn(Date, 'now').mockReturnValue(NOW);
+    process.env.EVENTS_LOCAL_SUBMIT_ENABLED = 'true';
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    process.env.EVENTS_LOCAL_SUBMIT_ENABLED = flag;
+  });
+
+  const EVENT = {
+    event_name: 'Lisbon Builders Night',
+    start_date: '2026-07-24T18:00:00+01:00',
+    end_date: '2026-07-24T21:00:00+01:00',
+    timezone: 'Europe/Lisbon',
+    format: 'IN_PERSON',
+    tags: ['Networking Event'],
+    host_team_uid: 'team-led',
+  };
+
+  it('shows the event on a card and writes nothing before confirm', async () => {
+    const h = setup();
+    const { text, proposal } = await h.propose('submit_event', {
+      ...EVENT,
+      co_hosts: [{ member_uid: 'member-2' }],
+      city: 'Lisbon',
+      country: 'Portugal',
+    });
+    expect(text).toContain('Nothing is saved yet');
+    expect(proposal).toEqual(
+      expect.objectContaining({
+        tool: 'submit_event',
+        title: 'Submit Lisbon Builders Night',
+        targetType: 'member',
+        targetUid: 'member-1',
+      })
+    );
+    expect(proposal.changes.map((change: any) => [change.label, change.newValue])).toEqual([
+      ['Name', 'Lisbon Builders Night'],
+      ['Start', '2026-07-24T18:00:00+01:00'],
+      ['End', '2026-07-24T21:00:00+01:00'],
+      ['Time zone', 'Europe/Lisbon'],
+      ['Format', 'In person'],
+      ['Tags', ['Networking Event']],
+      ['Host', 'Team Led'],
+      ['Co-hosts', ['Grace Hopper']],
+      ['Location', 'Lisbon, Portugal'],
+    ]);
+    expect(proposal.changes.every((change: any) => change.oldValue === null)).toBe(true);
+    expect(h.writes()).toBe(0);
+  });
+
+  it('confirm creates the event once and says it waits for approval; cancel creates nothing', async () => {
+    const h = setup();
+    const { proposal } = await h.propose('submit_event', EVENT);
+    await expect(h.confirm(proposal.proposalId)).resolves.toEqual(
+      expect.objectContaining({
+        status: 'done',
+        tool: 'submit_event',
+        summary:
+          'Lisbon Builders Night is submitted. It waits for admin approval and shows in My Submissions with its status.',
+        result: expect.objectContaining({ submitted: true, published: false }),
+      })
+    );
+    expect(h.eventWrite.createEvent).toHaveBeenCalledTimes(1);
+    expect(h.eventWrite.createEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Lisbon Builders Night',
+        hostName: 'Team Led',
+        associations: [{ role: 'HOST', teamUid: 'team-led' }],
+      }),
+      expect.objectContaining({ memberUid: 'member-1' })
+    );
+
+    const other = await h.propose('submit_event', EVENT);
+    await expect(h.confirm(other.proposal.proposalId, 'cancel')).resolves.toEqual(
+      expect.objectContaining({ status: 'cancelled' })
+    );
+    expect(h.eventWrite.createEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('says the event is published when the member has forum access', async () => {
+    const h = setup();
+    h.eventRules.forum = true;
+    const { proposal } = await h.propose('submit_event', EVENT);
+    const done = await h.confirm(proposal.proposalId);
+    expect(done.summary).toBe('Lisbon Builders Night is submitted and published on LabOS.');
+  });
+
+  it('names a missing host and makes no card', async () => {
+    const h = setup();
+    const { host_team_uid, ...noHost } = EVENT;
+    const { text, proposal } = await h.propose('submit_event', { ...noHost });
+    expect(text).toContain('hostName: hostName is required');
+    expect(text).toContain('(Host)');
+    expect(proposal).toBeUndefined();
+    expect(h.writes()).toBe(0);
+  });
+
+  it('names an end before the start with the form error and makes no card', async () => {
+    const h = setup();
+    const { text, proposal } = await h.propose('submit_event', { ...EVENT, end_date: '2026-07-24T17:00:00+01:00' });
+    expect(text).toContain('endDate: endDate is before startDate');
+    expect(proposal).toBeUndefined();
+  });
+
+  it('refuses the card when the events scope is read only, as MCP does', async () => {
+    const h = setup();
+    h.setCaps({ ...ALL_WRITE, events: 'read' });
+    const turn = await h.chat();
+    expect(turn.tools.submit_event).toBeUndefined();
   });
 });

@@ -12,6 +12,7 @@ import { CreateJobSubmissionSchema } from 'libs/contracts/src/schema/job-opening
 import { ADMIN_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
 import type { JobOpeningSubmissionsService } from '../job-openings/job-opening-submissions.service';
 import { McpActorContext, McpToolDef } from '../mcp/mcp-tools';
+import { checkEventSubmission } from '../mcp/mcp-event-submit-tool';
 import { PrismaService } from '../shared/prisma.service';
 import { keyPrefix } from './labos-agent-key-prefix';
 
@@ -187,6 +188,7 @@ async function draft(
 ): Promise<Draft | string> {
   const member = { targetType: 'member' as const, targetUid: ctx.memberUid };
   if (name === 'submit_job') return draftJobSubmission(ctx, args, deps);
+  if (name === 'submit_event') return draftEventSubmission(ctx, args, deps);
   if (name === 'update_my_profile') {
     const current = (await deps.reads.get('get_my_profile')?.execute(ctx, {})) ?? {};
     const list = changes(args, current);
@@ -298,12 +300,121 @@ async function draftJobSubmission(
   };
 }
 
+/** LAB-3620: the `submit_event` card labels by arg, in card order. */
+const EVENT_ARG_LABELS: Record<string, string> = {
+  event_name: 'Name',
+  start_date: 'Start',
+  end_date: 'End',
+  timezone: 'Time zone',
+  format: 'Format',
+  tags: 'Tags',
+  host: 'Host',
+  co_hosts: 'Co-hosts',
+  description: 'Description',
+  access_option: 'Access',
+  location: 'Location',
+  website: 'Website',
+  registration_url: 'Registration link',
+  meeting_url: 'Meeting link',
+  logo_url: 'Logo',
+  agenda: 'Agenda',
+  contact_infos: 'Contacts',
+};
+
+/** The card text of the format and access values, as the form names them. */
+const EVENT_VALUE_TEXT: Record<string, string> = {
+  IN_PERSON: 'In person',
+  VIRTUAL: 'Virtual',
+  HYBRID: 'Hybrid',
+  OPEN: 'Open',
+  INVITE: 'Invite only',
+  PAID: 'Paid',
+};
+
+/** The form's field names in a refusal, as the member knows them. */
+const EVENT_FORM_LABELS: Record<string, string> = {
+  name: 'Name',
+  startDate: 'Start',
+  endDate: 'End',
+  allDay: 'All day',
+  timezone: 'Time zone',
+  format: 'Format',
+  tags: 'Tags',
+  hostName: 'Host',
+  hostEmail: 'Host email',
+  coHosts: 'Co-hosts',
+  logoUid: 'Logo',
+  agenda: 'Agenda',
+  address: 'Location',
+};
+
+/**
+ * LAB-3620: the event card. The same body rules as the submit form (the same field errors), with no write. Any
+ * signed-in member can submit an event; the server decides on confirm whether it is published or waits for approval.
+ */
+async function draftEventSubmission(
+  ctx: McpActorContext,
+  raw: Record<string, unknown>,
+  deps: ProposalDeps
+): Promise<Draft | string> {
+  const args = Object.fromEntries(Object.entries(raw).filter(([, value]) => given(value)));
+  const checked = await checkEventSubmission(args, deps.prisma);
+  if (checked.success === false) {
+    const missing = checked.fields.map((field) => EVENT_FORM_LABELS[field] ?? fieldLabel(field)).join(', ');
+    return (
+      `The submit_event proposal was refused: ${checked.message}. Make no proposal. Tell the member what is ` +
+      `missing or wrong (${missing}) and ask for it. An event needs a name, a start and an end, a time zone, a ` +
+      'format, at least one tag and a host.'
+    );
+  }
+  const { body } = checked;
+  const place = [body.address?.address, body.address?.city, body.address?.state, body.address?.country]
+    .filter(Boolean)
+    .join(', ');
+  const sessions = body.agenda?.sessions?.length ?? 0;
+  const values: Record<string, LabosAgentChangeValue> = {
+    event_name: body.name,
+    start_date: cardValue(body.startDate),
+    end_date: cardValue(body.endDate),
+    timezone: cardValue(body.timezone),
+    format: body.format ? EVENT_VALUE_TEXT[body.format] : null,
+    tags: body.tags ?? null,
+    host: body.hostName ?? null,
+    co_hosts: body.coHosts?.length ? body.coHosts.map((row) => row.name) : null,
+    description: cardValue(body.description),
+    access_option: body.accessOption ? EVENT_VALUE_TEXT[body.accessOption] : null,
+    location: place || null,
+    website: cardValue(body.websiteUrl),
+    registration_url: cardValue(body.registrationUrl),
+    meeting_url: cardValue(body.meetingUrl),
+    logo_url: cardValue(args.logo_url),
+    agenda: sessions ? `${sessions} session${sessions === 1 ? '' : 's'}` : cardValue(body.agenda?.agendaSummary),
+    contact_infos: body.contactInfos ? Object.keys(body.contactInfos) : null,
+  };
+  const list = Object.keys(EVENT_ARG_LABELS)
+    .filter((field) => values[field] !== null && values[field] !== undefined)
+    .map((field) => ({ field, label: EVENT_ARG_LABELS[field], oldValue: null, newValue: values[field] }));
+  return {
+    tool: 'submit_event',
+    title: `Submit ${body.name}`,
+    targetType: 'member',
+    targetUid: ctx.memberUid,
+    changes: list,
+    storedArgs: args,
+  };
+}
+
 /** LAB-3615 R5c: in the chat the team is optional; the card picks it. */
 const PROPOSE_NOTES: Partial<Record<LabosAgentProposeTool, string>> = {
   submit_job:
     " In this chat teamUid is optional: without it the card uses the member's primary team. Use only the values " +
     'the member gave; never invent seniority, work mode, location or a link. A missing title, category or ' +
     'description makes no card: ask the member for it.',
+  submit_event:
+    ' Use only the values the member gave; never invent a date, time zone, tag, host, link or logo. When the host ' +
+    'is a LabOS member or team, find its uid with the search tools and send host_member_uid or host_team_uid. A ' +
+    'missing required field makes no card: ask the member for it. The card does not say if the event is published; ' +
+    'the answer after confirm does.',
 };
 
 /**
