@@ -61,8 +61,8 @@ const COPY = {
   intro: (team: string) =>
     ` viewed ${possessive(team)} profile in ${TEAM_VIEWERS_WINDOW_PHRASE}. Make sure what they see is up to date.`,
   viewersTitle: (viewerCount: number) => `${viewerCount} viewers in ${TEAM_VIEWERS_WINDOW_PHRASE}`,
-  todosTitle: (team: string) => `Ways to keep ${possessive(team)} profile up to date`,
-  deal: { title: 'Add a deal for network teams', detail: 'For example, 10% off your product.' },
+  todosTitle: (team: string) => `Reach more of the network: add what’s missing to ${possessive(team)} profile`,
+  deal: { title: 'Add a deal for network teams', detail: 'Increase your product’s reach with a deal, like 10% off.' },
   eventsTitle: 'Add events you’re going to',
   officeHoursTitle: 'Set up Office Hours',
   officeHoursDetail: (viewerCount: number) =>
@@ -100,34 +100,56 @@ export function teamUpdateRows(todos: TeamUpdateTodos): TeamUpdateRow[] {
   return TEAM_UPDATE_ROWS.filter((key) => todos[key] !== undefined);
 }
 
+/**
+ * The row icons (Figma "F1 · Who viewed your team · checklist with icons"): Phosphor regular icons in the link colour,
+ * as 60x60 PNGs drawn at 20x20 (email clients render no SVG), in the frontend's `public/images/email/`. Office Hours has
+ * no icon in Figma yet; `Clock` is a stand-in.
+ */
+export const TEAM_UPDATE_ICONS: Record<TeamUpdateRow, string> = {
+  'focus-areas': 'target',
+  'office-hours': 'clock',
+  deal: 'tag',
+  events: 'calendar-blank',
+};
+
+export function teamUpdateIconUrl(row: TeamUpdateRow): string {
+  return `${webUiBase()}/images/email/email-icon-${TEAM_UPDATE_ICONS[row]}@3x.png`;
+}
+
 /** `unbroken`: the part of `detail` that stays on one line on a phone. */
-type Step = { title: string; detail: string; unbroken?: string; href: string };
+type Step = { row: TeamUpdateRow; title: string; detail: string; unbroken?: string; href: string };
 
 function steps(args: TeamUpdateEmailArgs): Step[] {
   const links = teamUpdateLinks(args.team.uid, args.lead.uid);
+  return teamUpdateRows(args.todos).flatMap((row) => rowStep(row, args, links).map((step) => ({ ...step, row })));
+}
+
+function rowStep(
+  key: TeamUpdateRow,
+  args: TeamUpdateEmailArgs,
+  links: ReturnType<typeof teamUpdateLinks>
+): Omit<Step, 'row'>[] {
   const { events, 'office-hours': officeHours } = args.todos;
-  return teamUpdateRows(args.todos).flatMap((key): Step[] => {
-    switch (key) {
-      case 'deal':
-        return [{ ...COPY.deal, href: links.deals }];
-      case 'events':
-        return events
-          ? [{ title: COPY.eventsTitle, detail: eventLine(events), unbroken: `${events.dates}.`, href: links.events }]
-          : [];
-      case 'office-hours':
-        return officeHours
-          ? [
-              {
-                title: COPY.officeHoursTitle,
-                detail: COPY.officeHoursDetail(officeHours.viewerCount),
-                href: links.officeHours,
-              },
-            ]
-          : [];
-      case 'focus-areas':
-        return [{ ...COPY.focusAreas, href: links.team }];
-    }
-  });
+  switch (key) {
+    case 'deal':
+      return [{ ...COPY.deal, href: links.deals }];
+    case 'events':
+      return events
+        ? [{ title: COPY.eventsTitle, detail: eventLine(events), unbroken: `${events.dates}.`, href: links.events }]
+        : [];
+    case 'office-hours':
+      return officeHours
+        ? [
+            {
+              title: COPY.officeHoursTitle,
+              detail: COPY.officeHoursDetail(officeHours.viewerCount),
+              href: links.officeHours,
+            },
+          ]
+        : [];
+    case 'focus-areas':
+      return [{ ...COPY.focusAreas, href: links.team }];
+  }
 }
 
 /** "FIL Dev Summit is in Lisbon on Dec 9–11." (F3's line); without a place "FIL Dev Summit is on Dec 9–11." */
@@ -171,7 +193,7 @@ export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailConte
     ),
     spacer(24),
     [
-      card(COPY.viewersTitle(views.viewerCount), views.roleMixLabel, 700),
+      card(COPY.viewersTitle(views.viewerCount), views.roleMixLabel),
       ...(todos.length ? [todoCard(todosTitle, todos)] : []),
     ].join(`\n${spacer(12)}\n`),
     spacer(24),
@@ -205,27 +227,29 @@ export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailConte
   return { subject, preheader: preheaderOf(views), html, text };
 }
 
-/** The empty circle before a row (F4's step card): a 2px line, 20px across. */
-const CIRCLE_COLOR = '#c5ccd6';
-
 function rawDetail({ detail, unbroken }: Step): string {
   if (!unbroken || !detail.endsWith(unbroken)) return escapeHtml(detail);
   const start = detail.slice(0, -unbroken.length);
   return `${escapeHtml(start)}<span style="white-space: nowrap;">${escapeHtml(unbroken)}</span>`;
 }
 
-/** The grey card with the rows, 14px apart (20px padding; 16px on a phone). A row's title is its link, in bold. */
+/**
+ * The grey card with the rows, 14px apart (20px padding; 16px on a phone). Each row: its 20px icon, 2px down so it sits
+ * in the middle of the title's 24px line, 12px gap, then the title, which is the row's link, and the detail.
+ */
 function todoCard(title: string, todos: Step[]): string {
   const rows = todos.map(
     (todo) => `        <tr>
-          <td width="20" valign="top" style="width: 20px; padding-top: 14px;">
-            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse: separate;"><tr><td width="16" height="16" style="width: 16px; height: 16px; border: 2px solid ${CIRCLE_COLOR}; border-radius: 10px; font-size: 0; line-height: 0;">&nbsp;</td></tr></table>
+          <td width="20" valign="top" style="width: 20px; padding-top: 16px;">
+            <img src="${teamUpdateIconUrl(
+              todo.row
+            )}" width="20" height="20" alt="" style="display: block; width: 20px; height: 20px; border: 0; outline: none; text-decoration: none;" />
           </td>
           <td valign="top" align="left" style="padding-top: 14px; padding-left: 12px; text-align: left;">
-            <p style="margin: 0; ${font({ size: 15, line: 20, weight: 600, color: COLORS.link })}">${link(
+            <p style="margin: 0; ${font({ size: 15, line: 24, weight: 600, color: COLORS.link })}">${link(
       todo.href,
       escapeHtml(todo.title),
-      { size: 15, line: 20, weight: 600, decoration: 'rule' }
+      { size: 15, line: 24, weight: 600, decoration: 'rule' }
     )}</p>
             <p style="margin: 2px 0 0 0; ${font({
               size: 14,
@@ -244,7 +268,7 @@ function todoCard(title: string, todos: Step[]): string {
       <p style="margin: 0; ${font({
         size: 16,
         line: 24,
-        weight: 700,
+        weight: 500,
         color: COLORS.text,
         tracking: -0.3,
       })}">${escapeHtml(title)}</p>

@@ -45,10 +45,10 @@ describe('renderCandidateIntroEmail', () => {
     process.env.WEB_UI_BASE_URL = env;
   });
 
-  it('loads the 193x44 logo from the directory domain (LAB-2855)', () => {
+  it('loads the outlined logo from the directory domain (LAB-2855, LAB-3606)', () => {
     const { html } = renderCandidateIntroEmail(baseInput());
     expect(html).toContain(
-      `<img src="${BASE}/images/email/email-logo-protocol-labs@2x.png" width="193" height="44" alt="Protocol Labs"`
+      `<img src="${BASE}/images/email/digest-logo-protocol-labs.png" width="198" height="49" alt="Protocol Labs"`
     );
     expect(html).not.toContain('protocol-labs-logo-246');
     expect(html).not.toContain('pfps.plnetwork.io');
