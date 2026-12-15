@@ -24,19 +24,19 @@ export type TeamUpdateRow = typeof TEAM_UPDATE_ROWS[number];
 
 /**
  * Why a team's leads did or did not run, the first that applies. `unknown-team` also covers an `INACTIVE` team;
- * `hidden-team` is an `L0` team, whose page is a 404 for signed-out visitors; `no-leads` means no current lead who is
- * approved; `nothing-to-show` means no such lead has the views block or a row.
+ * `hidden-team` is an `L0` team, whose page is a 404 for signed-out visitors; `too-few-viewers` means fewer than 2
+ * different signed-in members viewed the team (visitors who were not signed in do not count); `no-leads` means no
+ * current lead who is approved.
  */
 export const TEAM_UPDATE_RUN_TEAM_STATUSES = [
   'unknown-team',
   'hidden-team',
+  'too-few-viewers',
   'no-leads',
-  'nothing-to-show',
   'ran',
 ] as const;
 
 /**
- * `nothing-to-show` is per lead: the Office Hours row can give one lead of a team an email and another none.
  * `not-approved`: a lead whose membership is not approved (`PENDING`, or no approval row).
  * `not-sent` with the reason `other-team`: this lead's one email of the run was about another team.
  */
@@ -48,7 +48,6 @@ export const TEAM_UPDATE_RUN_RECIPIENT_STATUSES = [
   'preview',
   'not-sent',
   'not-approved',
-  'nothing-to-show',
   'rendered',
 ] as const;
 
@@ -59,9 +58,11 @@ export const TeamUpdateEmailRunResponseSchema = z.object({
       teamUid: z.string(),
       teamName: z.string().nullable(),
       status: z.enum(TEAM_UPDATE_RUN_TEAM_STATUSES),
-      /** F1's count: signed-in viewers and visitors who were not signed in. Reported also when the block is not shown. */
+      /** F1's count, the one the email shows: signed-in viewers and visitors who were not signed in. */
       viewerCount: z.number().int(),
-      /** Whether the team passes F1's viewer minimum, so its emails have the views block. */
+      /** The different signed-in viewers: the team qualifies with 2 or more. */
+      signedInViewerCount: z.number().int(),
+      /** Whether the team has enough signed-in viewers, so its leads can get the email (every email has the views block). */
       viewsBlock: z.boolean(),
       recipients: z.array(
         z.object({
