@@ -24,7 +24,7 @@ import { TEAM_UPDATE_UTM_CAMPAIGN } from './team-update-email.constants';
  * `ActivationEmailService.send` wraps them in the shell with the shared activation footer. It names no viewer.
  */
 
-/** What the views block shows; null when the team does not pass F1's viewer minimum. */
+/** What the views block shows. Every email has it: only a team with `TEAM_UPDATE_MIN_SIGNED_IN_VIEWERS` gets one. */
 export type TeamUpdateViews = {
   /** Signed-in viewers and visitors who were not signed in. */
   viewerCount: number;
@@ -45,7 +45,7 @@ export type TeamUpdateTodos = {
 export type TeamUpdateEmailArgs = {
   team: { uid: string; name: string };
   lead: { uid: string; name: string | null };
-  views: TeamUpdateViews | null;
+  views: TeamUpdateViews;
   todos: TeamUpdateTodos;
   /** `TEAM_VIEWERS_PAGE_ENABLED` (on unless `false`): "See who viewed" only while the page exists. */
   viewersPageEnabled: boolean;
@@ -56,17 +56,12 @@ export type TeamUpdateEmailContent = { subject: string; preheader: string; html:
 /** Every string of the email that Anuj and Polina still review (LAB-3561, open questions) is here. */
 const COPY = {
   /** F1's subject, so a lead sees the same line as before. */
-  subjectWithViews: (viewerCount: number, team: string) =>
+  subject: (viewerCount: number, team: string) =>
     `${viewerCount} people viewed ${team} in ${TEAM_VIEWERS_WINDOW_PHRASE}`,
-  subjectWithoutViews: (count: number, team: string) =>
-    `${count} ${count === 1 ? 'way' : 'ways'} to keep ${team} up to date`,
-  introWithViews: (team: string) =>
+  intro: (team: string) =>
     ` viewed ${possessive(team)} profile in ${TEAM_VIEWERS_WINDOW_PHRASE}. Make sure what they see is up to date.`,
-  introWithoutViews: (count: number, team: string) =>
-    `Keep ${possessive(team)} profile up to date with ${count === 1 ? 'one quick step' : `${count} quick steps`}.`,
   viewersTitle: (viewerCount: number) => `${viewerCount} viewers in ${TEAM_VIEWERS_WINDOW_PHRASE}`,
-  todosTitleWithViews: (team: string) => `Ways to keep ${possessive(team)} profile up to date`,
-  todosTitleWithoutViews: (team: string) => `Add to ${possessive(team)} profile`,
+  todosTitle: (team: string) => `Ways to keep ${possessive(team)} profile up to date`,
   deal: { title: 'Add a deal for network teams', detail: 'For example, 10% off your product.' },
   eventsTitle: 'Add events you’re going to',
   officeHoursTitle: 'Set up Office Hours',
@@ -140,10 +135,8 @@ function eventLine(event: { name: string; place: string | null; dates: string })
   return `${oneLine(event.name)} is ${event.place ? `in ${oneLine(event.place)} ` : ''}on ${event.dates}.`;
 }
 
-/** F1's preheader with the views block; else what the rows are about. */
-function preheaderOf(views: TeamUpdateViews | null, todos: Step[]): string {
-  if (!views) return `${todos.map((todo) => todo.title).join(' · ')}`;
-  const { investorCount } = views;
+/** F1's preheader. */
+function preheaderOf({ investorCount }: TeamUpdateViews): string {
   const investors =
     investorCount <= 0
       ? ''
@@ -156,16 +149,15 @@ function preheaderOf(views: TeamUpdateViews | null, todos: Step[]): string {
 export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailContent {
   const { views } = args;
   const todos = steps(args);
-  if (!views && !todos.length) throw new Error('team-update needs the views block or at least one row');
   const team = oneLine(args.team.name);
   const name = firstName(args.lead.name) || 'there';
   const links = teamUpdateLinks(args.team.uid, args.lead.uid);
-  const viewersButton = views !== null && args.viewersPageEnabled;
+  const viewersButton = args.viewersPageEnabled;
 
-  const subject = views ? COPY.subjectWithViews(views.viewerCount, team) : COPY.subjectWithoutViews(todos.length, team);
-  const people = views ? `${views.viewerCount} people` : '';
-  const todosTitle = views ? COPY.todosTitleWithViews(team) : COPY.todosTitleWithoutViews(team);
-  const intro = views ? COPY.introWithViews(team) : COPY.introWithoutViews(todos.length, team);
+  const subject = COPY.subject(views.viewerCount, team);
+  const people = `${views.viewerCount} people`;
+  const todosTitle = COPY.todosTitle(team);
+  const intro = COPY.intro(team);
 
   const blocks = [
     rawText(
@@ -174,12 +166,12 @@ export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailConte
     ),
     spacer(8),
     rawText(
-      `${people ? `<strong style="font-weight: 700;">${people}</strong>` : ''}${escapeHtml(intro)}`,
+      `<strong style="font-weight: 700;">${people}</strong>${escapeHtml(intro)}`,
       `${font({ size: 15, line: 24, color: COLORS.text })} text-align: center;`
     ),
     spacer(24),
     [
-      ...(views ? [card(COPY.viewersTitle(views.viewerCount), views.roleMixLabel, 700)] : []),
+      card(COPY.viewersTitle(views.viewerCount), views.roleMixLabel, 700),
       ...(todos.length ? [todoCard(todosTitle, todos)] : []),
     ].join(`\n${spacer(12)}\n`),
     spacer(24),
@@ -199,7 +191,9 @@ export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailConte
     `Hi ${name},`,
     '',
     `${people}${intro}`,
-    ...(views ? ['', COPY.viewersTitle(views.viewerCount), views.roleMixLabel] : []),
+    '',
+    COPY.viewersTitle(views.viewerCount),
+    views.roleMixLabel,
     ...(todos.length
       ? ['', `${todosTitle}:`, ...todos.flatMap((todo) => [`- ${todo.title}. ${todo.detail}`, `  ${todo.href}`])]
       : []),
@@ -208,7 +202,7 @@ export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailConte
     ...(viewersButton ? [`${COPY.viewers(team)}: ${links.viewers}`] : []),
   ].join('\n');
 
-  return { subject, preheader: preheaderOf(views, todos), html, text };
+  return { subject, preheader: preheaderOf(views), html, text };
 }
 
 /** The empty circle before a row (F4's step card): a 2px line, 20px across. */
