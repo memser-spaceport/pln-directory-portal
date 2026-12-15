@@ -342,6 +342,7 @@ export const MCP_TOOL_PROPERTY_BUILDERS: Readonly<Record<string, McpToolProperty
   remove_job_interest: uidsOnly('jobUid'),
   mark_team_hiring_interest: uidsOnly('teamUid'),
   refer_job: uidsOnly('jobUid'),
+  submit_job: fieldsOnly('teamUid'),
   create_guide_comment: uidsOnly('guideUid'),
   reply_guide_comment: uidsOnly('guideUid', 'parentUid'),
   update_guide_comment: uidsOnly('commentUid'),

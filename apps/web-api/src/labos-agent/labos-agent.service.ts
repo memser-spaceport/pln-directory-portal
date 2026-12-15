@@ -33,6 +33,7 @@ import {
 } from '../husky/husky-ai.service';
 import { IntroRequestsService } from '../intro-requests/intro-requests.service';
 import { JobOpeningsQueryService } from '../job-openings/job-openings-query.service';
+import { JobOpeningSubmissionsService } from '../job-openings/job-opening-submissions.service';
 import { McpToolCatalog } from '../mcp/mcp-tool-catalog';
 import { McpAdminCaps, McpScopesService } from '../mcp/mcp-scopes.service';
 import { McpActorContext, McpToolDef } from '../mcp/mcp-tools';
@@ -224,7 +225,8 @@ export class LabosAgentService {
     private teams: TeamsService,
     private jobs: JobOpeningsQueryService,
     private threads: LabosAgentThreadStore,
-    private chatLimit: LabosAgentChatLimit
+    private chatLimit: LabosAgentChatLimit,
+    private jobSubmissions?: JobOpeningSubmissionsService
   ) {}
 
   private readonly logger = new Logger(LabosAgentService.name);
@@ -288,6 +290,7 @@ export class LabosAgentService {
     const deps = {
       prisma: this.prisma,
       reads: new Map(reads.map((def) => [def.name, def])),
+      submissions: this.jobSubmissions,
       store: this.proposalStore,
       proposals,
       // LAB-3457: C2 writes the card state into the saved thread.
@@ -1113,5 +1116,10 @@ function summary(stored: StoredProposal): string {
   if (stored.tool === 'update_my_profile') return `Your profile is updated: ${labels}.`;
   if (stored.tool === 'add_experience') return 'The experience is added to your profile.';
   if (stored.tool === 'update_experience') return `Your experience is updated: ${labels}.`;
+  if (stored.tool === 'submit_job') {
+    return `${stored.proposal.title
+      .replace(/^Submit /, '')
+      .replace(/ for review$/, '')} is submitted. It is in review and not on the Job Board until approved.`;
+  }
   return `${stored.proposal.title.replace(/^Update /, '')} is updated: ${labels}.`;
 }

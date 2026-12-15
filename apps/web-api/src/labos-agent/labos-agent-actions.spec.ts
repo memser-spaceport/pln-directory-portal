@@ -27,19 +27,20 @@ jest.mock('../job-alerts/job-alerts.service', () => ({ JobAlertsService: jest.fn
 jest.mock('../intro-requests/intro-requests.service', () => ({ IntroRequestsService: jest.fn() }));
 jest.mock('ai', () => ({ tool: (def: unknown) => def }));
 
-import { Logger } from '@nestjs/common';
+import { ForbiddenException, Logger } from '@nestjs/common';
 import { APP_ENV } from '../utils/constants';
 import { experienceTools } from '../mcp/mcp-member-action-tools';
 import { MCP_SCOPE_KEYS } from 'libs/contracts/src/schema/mcp-scopes';
 import { appTools } from '../mcp/mcp-tool-plan';
 import { toolsForPermissions } from '../mcp/mcp-tools';
 import { directoryWriteTools, profileTools } from '../mcp/mcp-write-tools';
+import { submitJobTool } from '../mcp/mcp-job-submit-tool';
 import { LabosAgentAccessService } from './labos-agent-access.service';
 import { LabosAgentController } from './labos-agent.controller';
 import { LabosAgentProposalStore, proposalRecordKey } from './labos-agent-proposals';
 import { LabosAgentService } from './labos-agent.service';
 
-const WRITE_TOOLS = ['update_my_profile', 'add_experience', 'update_experience', 'update_team'];
+const WRITE_TOOLS = ['update_my_profile', 'add_experience', 'update_experience', 'update_team', 'submit_job'];
 /** Admin caps with no limit: every scope at write. */
 const ALL_WRITE = Object.fromEntries(MCP_SCOPE_KEYS.map((key) => [key, 'write']));
 
@@ -116,6 +117,26 @@ function setup() {
     update: jest.fn(async (uid, data) => ({ ...experience, ...data })),
   };
   const teams = { updateTeamProfileFields: jest.fn(async (uid, data) => ({ ...team, ...data })) };
+  // LAB-3615: the job submit rules. Ada can submit for team-led and team-other; team-led is her primary team.
+  const jobTeams: Record<string, string> = { 'team-led': 'Team Led', 'team-other': 'Team Other' };
+  const jobRules = { primaryTeamUid: 'team-led' as string | null, allowed: new Set(Object.keys(jobTeams)) };
+  const refuse = (teamUid: string) => {
+    if (!jobRules.allowed.has(teamUid)) throw new ForbiddenException('Not a member of this team');
+  };
+  const submissions = {
+    listTeams: jest.fn(async () => ({
+      teams: Object.entries(jobTeams).map(([uid, name]) => ({ uid, name })),
+      primaryTeamUid: jobRules.primaryTeamUid,
+    })),
+    checkCanSubmit: jest.fn(async (_email: string, teamUid: string) => {
+      refuse(teamUid);
+      return { uid: teamUid, name: jobTeams[teamUid] };
+    }),
+    create: jest.fn(async (_email: string, body: Record<string, unknown>) => {
+      refuse(String(body.teamUid));
+      return { uid: 'sub-1', status: 'IN_REVIEW', ...body };
+    }),
+  };
   /** Names of the write tools whose real `execute` ran. */
   const runs: string[] = [];
   const forPermissions = (permissions: Set<string>) =>
@@ -123,6 +144,7 @@ function setup() {
       ...profileTools(members as any, hooks as any, prisma as any),
       ...experienceTools(experiences as any, prisma as any),
       ...directoryWriteTools(teams as any, {} as any, members as any, prisma as any),
+      submitJobTool({ submissions: submissions as any }),
     ]).map((def) => ({
       ...def,
       execute: (ctx: any, args: any) => {
@@ -161,7 +183,8 @@ function setup() {
     // LAB-3457: every thread id here is new (no saved thread).
     threads as any,
     // LAB-3358: the daily limit is not under test here.
-    { take: jest.fn().mockResolvedValue(undefined) } as any
+    { take: jest.fn().mockResolvedValue(undefined) } as any,
+    submissions as any
   );
   const controller = new LabosAgentController(service);
   const req = { userEmail: 'ada@example.com' };
@@ -189,7 +212,8 @@ function setup() {
     members.updateMemberByUid.mock.calls.length +
     experiences.create.mock.calls.length +
     experiences.update.mock.calls.length +
-    teams.updateTeamProfileFields.mock.calls.length;
+    teams.updateTeamProfileFields.mock.calls.length +
+    submissions.create.mock.calls.length;
   return {
     propose,
     confirm,
@@ -204,6 +228,8 @@ function setup() {
     chat,
     stored,
     threads,
+    submissions,
+    jobRules,
     setCaps: (next: Record<string, string> | Error) => (caps = next),
     setCaller: (uid: string) => (callerUid = uid),
   };
@@ -584,5 +610,134 @@ describe('C2 writes the card state into the saved thread (LAB-3457)', () => {
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const { proposal } = await h.propose('update_my_profile', { bio: 'New bio' }, SAVED);
     await expect(h.confirm(proposal.proposalId)).resolves.toEqual(expect.objectContaining({ status: 'done' }));
+  });
+});
+
+describe('LabOS agent job submission (LAB-3615 R5)', () => {
+  beforeEach(() => jest.spyOn(Date, 'now').mockReturnValue(NOW));
+  afterEach(() => jest.restoreAllMocks());
+
+  const JOB = {
+    teamUid: 'team-other',
+    roleTitle: 'Protocol Engineer',
+    roleCategory: 'Engineering',
+    descriptionHtml: '<p>Build things</p>',
+  };
+
+  it('shows team, title, category and description only, and writes nothing before confirm (R5, R5a)', async () => {
+    const h = setup();
+    const { text, proposal } = await h.propose('submit_job', JOB);
+    expect(text).toContain('Nothing is saved yet');
+    expect(proposal).toEqual(
+      expect.objectContaining({
+        tool: 'submit_job',
+        title: 'Submit Protocol Engineer at Team Other for review',
+        targetType: 'team',
+        targetUid: 'team-other',
+        changes: [
+          { field: 'teamUid', label: 'Team', oldValue: null, newValue: 'Team Other' },
+          { field: 'roleTitle', label: 'Title', oldValue: null, newValue: 'Protocol Engineer' },
+          { field: 'roleCategory', label: 'Category', oldValue: null, newValue: 'Engineering' },
+          { field: 'descriptionHtml', label: 'Description', oldValue: null, newValue: '<p>Build things</p>' },
+        ],
+      })
+    );
+    expect(h.writes()).toBe(0);
+  });
+
+  it('adds seniority, work mode, location and the apply link only when the member gave them (R5a)', async () => {
+    const h = setup();
+    const { proposal } = await h.propose('submit_job', {
+      ...JOB,
+      seniority: 'Senior (L4)',
+      location: ['Remote'],
+      applyUrl: '',
+    });
+    expect(proposal.changes.map((change: any) => change.label)).toEqual([
+      'Team',
+      'Title',
+      'Category',
+      'Description',
+      'Seniority',
+      'Location',
+    ]);
+    expect(proposal.changes.find((change: any) => change.field === 'location').newValue).toEqual(['Remote']);
+  });
+
+  it('confirm creates the job once through submit_job; cancel creates nothing (R5, R7)', async () => {
+    const h = setup();
+    const { proposal } = await h.propose('submit_job', JOB);
+    await expect(h.confirm(proposal.proposalId)).resolves.toEqual(
+      expect.objectContaining({
+        status: 'done',
+        tool: 'submit_job',
+        summary:
+          'Protocol Engineer at Team Other is submitted. It is in review and not on the Job Board until approved.',
+        result: { submitted: true, job: expect.objectContaining({ status: 'IN_REVIEW' }) },
+      })
+    );
+    expect(h.submissions.create).toHaveBeenCalledTimes(1);
+    expect(h.submissions.create).toHaveBeenCalledWith('ada@example.com', JOB);
+
+    const other = await h.propose('submit_job', JOB);
+    await expect(h.confirm(other.proposal.proposalId, 'cancel')).resolves.toEqual(
+      expect.objectContaining({ status: 'cancelled' })
+    );
+    expect(h.submissions.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('names a missing title, category or description and makes no card (R5b)', async () => {
+    const h = setup();
+    const { text, proposal } = await h.propose('submit_job', { teamUid: 'team-led', roleTitle: 'Engineer' });
+    expect(text).toContain('missing or invalid Category, Description');
+    expect(proposal).toBeUndefined();
+    const blank = await h.propose('submit_job', { ...JOB, roleTitle: '  ' });
+    expect(blank.text).toContain('missing or invalid Title');
+    expect(blank.proposal).toBeUndefined();
+    expect(h.writes()).toBe(0);
+  });
+
+  it('uses the eligible primary team when none is named, and the confirm submits for it (R5c)', async () => {
+    const h = setup();
+    const { teamUid, ...noTeam } = JOB;
+    const { proposal } = await h.propose('submit_job', { ...noTeam });
+    expect(proposal).toEqual(
+      expect.objectContaining({ targetUid: 'team-led', title: expect.stringContaining('Team Led') })
+    );
+    await h.confirm(proposal.proposalId);
+    expect(h.submissions.create).toHaveBeenCalledWith('ada@example.com', { ...noTeam, teamUid: 'team-led' });
+  });
+
+  it('asks which team when there is no eligible primary team (R5c)', async () => {
+    const h = setup();
+    h.jobRules.primaryTeamUid = null;
+    const { teamUid, ...noTeam } = JOB;
+    const { text, proposal } = await h.propose('submit_job', { ...noTeam });
+    expect(text).toContain('Ask the member which team');
+    expect(text).toContain('Team Other (team-other)');
+    expect(proposal).toBeUndefined();
+  });
+
+  it('refuses a member who cannot submit on the form, and confirm creates no job (R5d)', async () => {
+    const h = setup();
+    const refused = await h.propose('submit_job', { ...JOB, teamUid: 'team-x' });
+    expect(refused.text).toContain('cannot submit a job for this team: Not a member of this team');
+    expect(refused.proposal).toBeUndefined();
+
+    // The rule changed after the card: the form check refuses at confirm.
+    const { proposal } = await h.propose('submit_job', JOB);
+    h.jobRules.allowed.delete('team-other');
+    expect(body(await h.confirm(proposal.proposalId))).toEqual(
+      expect.objectContaining({ statusCode: 403, code: 'ACTION_NOT_ALLOWED' })
+    );
+    expect(h.submissions.create).toHaveBeenCalledTimes(1);
+    expect(h.stored(proposal.proposalId).status).toBe('failed');
+  });
+
+  it('has no submit_job card when an admin sets profile to read', async () => {
+    const h = setup();
+    h.setCaps({ ...ALL_WRITE, profile: 'read' });
+    const { tools } = await h.chat();
+    expect(tools.submit_job).toBeUndefined();
   });
 });
