@@ -14,4 +14,6 @@ export interface MemberSearchFilters {
   isPortCoFounder?: boolean;
   isRecent?: boolean;
   collection?: 'founders' | 'researchers' | 'investors' | 'plStaff';
+  /** Teams collection whose current members this list shows. */
+  teamCollection?: string;
 }
