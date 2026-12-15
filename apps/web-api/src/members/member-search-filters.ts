@@ -16,4 +16,6 @@ export interface MemberSearchFilters {
   collection?: 'founders' | 'researchers' | 'investors' | 'plStaff';
   /** Teams collection whose current members this list shows. */
   teamCollection?: string;
+  /** Top-level focus area titles of the member's current Research teams. */
+  researchFocusAreas?: string[];
 }

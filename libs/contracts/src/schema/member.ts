@@ -201,6 +201,7 @@ export const MemberFilterQueryParams = z.object({
   isPortCoFounder: z.boolean().optional(),
   isRecent: z.boolean().optional(),
   collection: z.enum(['founders', 'researchers', 'investors', 'plStaff']).optional(),
+  researchFocusAreas: z.array(z.string()).optional(),
 });
 
 export const AutocompleteQueryParams = z.object({
