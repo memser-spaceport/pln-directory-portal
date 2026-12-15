@@ -15,6 +15,7 @@ import { TeamStatus } from '@prisma/client';
 import { MembersService } from './members.service';
 import { MemberSearchFilters } from './member-search-filters';
 import { memberSearchWhere } from './member-search-where';
+import { MEMBER_SEARCH_MAX_RESULTS } from './member-search.constants';
 import { researchFocusAreasWhere } from './research-focus-areas-where';
 
 // LAB-3630: the Researchers "Team focus area" filter (`researchFocusAreas`) and its options endpoint.
@@ -65,6 +66,10 @@ const role = (onTeam: TeamFixture, endDate: Date | null = null, title = 'Enginee
 describe('researchFocusAreasWhere', () => {
   it.each([undefined, [], [''], ['  '], ''])('adds no filter for %p', (value) => {
     expect(researchFocusAreasWhere(value as string[] | undefined, NOW)).toBeUndefined();
+  });
+
+  it('drops a value that is not a string, as `key[x]=y` sends', () => {
+    expect(researchFocusAreasWhere({ x: 'y' } as unknown as string[], NOW)).toBeUndefined();
   });
 
   it('accepts a single value as a one-element list, and matches titles without case', () => {
@@ -185,6 +190,15 @@ describe('MembersService.searchMembersResearchFocusAreas', () => {
     expect(await service.searchMembersResearchFocusAreas({ search: 'nobody' })).toEqual({ items: [] });
   });
 
+  it('caps each count at the list total cap when a search term is set, like the list', async () => {
+    const { service, prisma } = build();
+    prisma.member.count.mockResolvedValue(MEMBER_SEARCH_MAX_RESULTS + 10);
+    const { items } = await service.searchMembersResearchFocusAreas({ search: 'a' });
+    expect(items.map((item) => item.count)).toEqual(AREAS.map(() => MEMBER_SEARCH_MAX_RESULTS));
+    const uncapped = await service.searchMembersResearchFocusAreas({ search: '  ' });
+    expect(uncapped.items[0].count).toBe(MEMBER_SEARCH_MAX_RESULTS + 10);
+  });
+
   it('ignores the selected areas and always counts the researchers collection', async () => {
     const { service } = build();
     const all = await service.searchMembersResearchFocusAreas({});
@@ -236,6 +250,9 @@ function matchesKey(record: any, key: string, condition: any): boolean {
   }
   const value = record?.[key];
   if (Array.isArray(value)) {
+    if (Object.keys(condition).join() !== 'some') {
+      throw new Error(`Unsupported list filter ${Object.keys(condition).join()}`);
+    }
     return value.some((item) => matches(item, condition.some));
   }
   if (value !== null && typeof value === 'object' && !(value instanceof Date)) {

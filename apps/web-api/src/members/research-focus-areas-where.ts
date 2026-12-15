@@ -14,8 +14,11 @@ export function researchFocusAreasWhere(
   return researchTeamFocusAreaWhere(titles, now);
 }
 
-// A query param given once arrives as a plain string.
+// A query param given once arrives as a plain string; `key[x]=y` arrives as an object and is dropped.
 function toTitles(value: string[] | string | undefined): string[] {
-  const values = value === undefined ? [] : [value].flat();
-  return values.map((title) => title.trim()).filter(Boolean);
+  const values: unknown[] = value === undefined ? [] : [value].flat();
+  return values
+    .filter((title): title is string => typeof title === 'string')
+    .map((title) => title.trim())
+    .filter(Boolean);
 }

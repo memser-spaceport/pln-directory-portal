@@ -124,7 +124,7 @@ The system SHALL serve `GET /v1/members-search/stats` with the same query params
 
 ### Requirement: `researchFocusAreas` narrows to members of Research teams in a focus area
 
-`GET /v1/members-search` and `GET /v1/members-search/stats` SHALL accept `researchFocusAreas`, a list of top-level focus area titles sent as a repeated query param (`researchFocusAreas=A&researchFocusAreas=B`; a single value is a one-element list). Both SHALL apply it in `memberSearchWhere`, AND-ed with every other filter, `collection` included. A member SHALL match when one of their current roles is on a team that, on that same role, is a Research team (the `researchers` collection definition), is listed on the Teams list (access level not `L0`, or none, and status not `INACTIVE`), and has a focus area whose top-level ancestor title is one of the given titles (any case; any of the titles). No value, or only blank values, SHALL add no filter. A title that names no focus area SHALL match nothing.
+`GET /v1/members-search` and `GET /v1/members-search/stats` SHALL accept `researchFocusAreas`, a list of top-level focus area titles sent as a repeated query param (`researchFocusAreas=A&researchFocusAreas=B`; a single value is a one-element list). Both SHALL apply it in `memberSearchWhere`, AND-ed with every other filter, `collection` included. A member SHALL match when one of their current roles is on a team that, on that same role, is a Research team (the `researchers` collection definition), is publicly visible and not deleted (access level not `L0`, or none, and status not `INACTIVE`, the rule the stats `teams` count uses), and has a focus area whose top-level ancestor title is one of the given titles (any case; any of the titles). No value, or only blank values, SHALL add no filter. A title that names no focus area SHALL match nothing.
 
 #### Scenario: One focus area
 
@@ -160,7 +160,7 @@ The system SHALL serve `GET /v1/members-search/research-focus-areas` with the sa
 #### Scenario: Other filters apply
 
 - **WHEN** `GET /v1/members-search/research-focus-areas?search=ra` is called
-- **THEN** each `count` equals the `total` of `GET /v1/members-search?collection=researchers&search=ra&researchFocusAreas=<title>`
+- **THEN** each `count` equals the `total` of `GET /v1/members-search?collection=researchers&search=ra&researchFocusAreas=<title>`, capped at 500 like that `total`
 
 ### Requirement: `sort=priority:asc` orders the list by main team priority
 
