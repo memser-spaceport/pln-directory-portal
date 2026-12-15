@@ -599,7 +599,7 @@ A lead SHALL get at most one email per run: about the team with the most rows, t
 
 ### Requirement: Update your team, content
 
-The subject SHALL be F1's: "{N} people viewed {Team} in the last 2 weeks", and the preheader F1's. The body SHALL have, in order: "Hi {first name}," ("Hi there," without a name); "{N} people viewed {Team}’s profile in the last 2 weeks. Make sure what they see is up to date."; F1's viewers card "{N} viewers in the last 2 weeks" with the role mix; the card with the rows, only when there is one, titled "Increase your product’s reach by keeping your profile up to date"; both card titles in Inter 16/24 medium (500), as F1's card; the button "Keep your team profile up to date" to the team page; the button "See who viewed {Team}" to the viewers page, unless `TEAM_VIEWERS_PAGE_ENABLED` is `false`; then the shared activation footer. N SHALL be F1's count: signed-in viewers and visitors who were not signed in. In every "{Team}’s" a name ending in "s" SHALL take only the apostrophe ("Protocol Labs’").
+The subject SHALL be F1's: "{N} people viewed {Team} in the last 2 weeks", and the preheader F1's. The body SHALL have, in order: "Hi {first name}," ("Hi there," without a name); "{N} people viewed {Team}’s profile in the last 2 weeks. Make sure what they see is up to date."; F1's viewers card "{N} viewers in the last 2 weeks" with the role mix; the card with the rows, only when there is one, titled "Reach more of the network: add what’s missing to {Team}’s profile"; both card titles in Inter 16/24 medium (500), as F1's card; the button "Keep your team profile up to date" to the team page; the button "See who viewed {Team}" to the viewers page, unless `TEAM_VIEWERS_PAGE_ENABLED` is `false`; then the shared activation footer. N SHALL be F1's count: signed-in viewers and visitors who were not signed in. In every "{Team}’s" a name ending in "s" SHALL take only the apostrophe ("Protocol Labs’").
 
 Each row SHALL start with its icon, 20px square in the link colour (#1B4DFF), 2px below the top of the title's 24px line and 12px before the text, from `{WEB_UI}/images/email/email-icon-<name>@3x.png` (a 60x60 PNG; email clients draw no SVG): `target` for focus areas, `clock` for Office Hours, `tag` for the deal and `calendar-blank` for events (Phosphor, regular). Then a semibold 15/24 title that is the row's link, and one line of detail: "Add focus areas", with "Show what your team works on.", to the team profile; "Set up Office Hours", with "{N} members viewed your profile this month.", to the lead's own profile; "Add a deal for network teams", with "Increase your product’s reach with a deal, like 10% off.", to the Deals page; "Add events you’re going to", with "{Event} is in {City} on {dates}." for the team's first matching event (F3's order, place and dates), to the Events section of the team profile (`#events`). Every link of the body SHALL carry `utm_source=activation_email&utm_medium=email&utm_campaign=team_update`. The email SHALL name no viewer.
 
@@ -619,7 +619,7 @@ Each row SHALL start with its icon, 20px square in the link colour (#1B4DFF), 2p
 
 - **GIVEN** the teams "Acme" and "Protocol Labs", each with a row
 - **WHEN** their emails are rendered
-- **THEN** both card titles are "Increase your product’s reach by keeping your profile up to date", without the team name"
+- **THEN** the card titles are "Reach more of the network: add what’s missing to Acme’s profile" and "… to Protocol Labs’ profile"
 
 #### Scenario: No row
 
