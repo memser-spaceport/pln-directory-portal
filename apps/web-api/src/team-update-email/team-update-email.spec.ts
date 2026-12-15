@@ -38,12 +38,12 @@ describe('the "update your team" email (LAB-3606)', () => {
         '5 viewers in the last 2 weeks',
         '1 investor · 2 founders · 2 outside the network',
         '',
-        'Ways to keep Acme’s profile up to date:',
+        'Increase your product’s reach by keeping your profile up to date:',
         '- Add focus areas. Show what your team works on.',
         `  https://ui.example.com/teams/t1?${UTM}`,
         '- Set up Office Hours. 3 members viewed your profile this month.',
         `  https://ui.example.com/members/m1?${UTM}`,
-        '- Add a deal for network teams. For example, 10% off your product.',
+        '- Add a deal for network teams. Increase your product’s reach with a deal, like 10% off.',
         `  https://ui.example.com/deals?${UTM}`,
         '- Add events you’re going to. FIL Dev Summit is in Lisbon on Dec 9–11.',
         `  https://ui.example.com/teams/t1?${UTM}#events`,
@@ -69,9 +69,10 @@ describe('the "update your team" email (LAB-3606)', () => {
       ['See who viewed Acme', '/teams/t1/viewers'],
     ]);
     for (const part of [
-      'Ways to keep Acme’s profile up to date',
+      'Increase your product’s reach by keeping your profile up to date',
       '5 viewers in the last 2 weeks',
       '3 members viewed your profile this month.',
+      'Increase your product’s reach with a deal, like 10% off.',
     ]) {
       expect(html).toContain(part);
     }
@@ -110,7 +111,7 @@ describe('the "update your team" email (LAB-3606)', () => {
       ].join('\n')
     );
     expect(html).toContain('5 viewers in the last 2 weeks');
-    expect(html).not.toMatch(/Ways to keep|Add to|quick step/);
+    expect(html).not.toMatch(/Increase your product|email-icon-/);
   });
 
   it('leaves out the place of an event without one, says "1 member", and greets a lead without a name', () => {
@@ -134,7 +135,6 @@ describe('the "update your team" email (LAB-3606)', () => {
       })
     );
     expect(html).not.toMatch(/<(b|i|u|s)>/);
-    expect(html).toContain('Ways to keep A&lt;b&gt;’s profile up to date');
     expect(html).toContain('viewed A&lt;b&gt;’s profile');
     expect(html).toContain('E&lt;u&gt; is in L&lt;s&gt; on <span style="white-space: nowrap;">Dec 9.</span>');
   });
@@ -146,22 +146,17 @@ describe('the "update your team" email (LAB-3606)', () => {
     ['Labs\n', 'Labs’'],
   ])('has every "{Team}’s" in the possessive: %j', (name, possessive) => {
     const { html, text } = teamUpdateEmail(args({ team: { uid: 't1', name } }));
-    expect(html).toContain(`>Ways to keep ${possessive} profile up to date<`);
     expect(html).toContain(` viewed ${possessive} profile in the last 2 weeks.`);
-    expect(text).toContain(`\nWays to keep ${possessive} profile up to date:\n`);
     expect(text).toContain(`5 people viewed ${possessive} profile in the last 2 weeks.`);
   });
 
-  it('has the to-do card title in bold', () => {
+  it('has both card titles in Inter 16/24 medium, as F1’s card (Polina’s Figma update)', () => {
+    const titleStyle = (html: string, title: string) => new RegExp(`<p style="([^"]+)">${title}</p>`).exec(html)?.[1];
     const { html } = teamUpdateEmail(args());
-    const title = 'Ways to keep Acme’s profile up to date';
-    expect(new RegExp(`<p style="([^"]+)">${title}</p>`).exec(html)?.[1]).toContain('font-weight: 700;');
-  });
-
-  it('has the viewers card title in bold too, and F1 keeps its own weight', () => {
-    const weight = (html: string) =>
-      /<p style="[^"]*font-weight: (\d+);[^"]*">5 viewers in the last 2 weeks<\/p>/.exec(html)?.[1];
-    expect(weight(teamUpdateEmail(args()).html)).toBe('700');
+    const medium =
+      'font-family: Inter, Arial, Helvetica, sans-serif; font-size: 16px; line-height: 24px; font-weight: 500; letter-spacing: -0.3px; color: #000000;';
+    expect(titleStyle(html, '5 viewers in the last 2 weeks')).toContain(medium);
+    expect(titleStyle(html, 'Increase your product’s reach by keeping your profile up to date')).toContain(medium);
     const f1 = f1Email({
       team: { uid: 't1', name: 'Acme' },
       leadName: 'Maria Silva',
@@ -169,10 +164,33 @@ describe('the "update your team" email (LAB-3606)', () => {
       missing: [],
       viewersPageEnabled: true,
     });
-    expect(weight(f1.html)).toBe('500');
+    expect(titleStyle(f1.html, '5 viewers in the last 2 weeks')).toContain(medium);
   });
 
-  it('has the row titles in bold on the link itself, underlined and in the link color as before', () => {
+  it('starts each row with its 20px icon from the directory domain, 2px down, then a 12px gap', () => {
+    const { html } = teamUpdateEmail(args());
+    const rows = [
+      ...html.matchAll(
+        /<td width="20" valign="top" style="([^"]+)">\s*<img src="([^"]+)" ([^>]+)\/>\s*<\/td>\s*<td [^>]*style="([^"]+)">\s*<p[^>]*><a[^>]*>([^<]+)<\/a>/g
+      ),
+    ];
+    expect(rows.map((m) => [m[5], m[2].replace('https://ui.example.com/images/email/', '')])).toEqual([
+      ['Add focus areas', 'email-icon-target@3x.png'],
+      ['Set up Office Hours', 'email-icon-clock@3x.png'],
+      ['Add a deal for network teams', 'email-icon-tag@3x.png'],
+      ['Add events you’re going to', 'email-icon-calendar-blank@3x.png'],
+    ]);
+    for (const [, cell, , img, text] of rows) {
+      expect(cell).toBe('width: 20px; padding-top: 16px;');
+      expect(img).toBe(
+        'width="20" height="20" alt="" style="display: block; width: 20px; height: 20px; border: 0; outline: none; text-decoration: none;" '
+      );
+      expect(text).toBe('padding-top: 14px; padding-left: 12px; text-align: left;');
+    }
+    expect(html).not.toContain('border-radius: 10px; font-size: 0;');
+  });
+
+  it('has the row titles in semibold on the link itself, on a 24px line, underlined and in the link color', () => {
     const { html } = teamUpdateEmail(args());
     const styles = [
       'Add focus areas',
@@ -181,7 +199,7 @@ describe('the "update your team" email (LAB-3606)', () => {
       'Add events you’re going to',
     ].map((title) => new RegExp(`<a href="[^"]+" style="([^"]+)">${title}</a>`).exec(html)?.[1]);
     for (const style of styles) {
-      expect(style).toContain('font-weight: 600;');
+      expect(style).toContain('font-size: 15px; line-height: 24px; font-weight: 600;');
       expect(style).toContain('color: #1b4dff; text-decoration: none; border-bottom: 1px solid #1b4dff;');
     }
   });

@@ -474,7 +474,7 @@ describe('renderSuggestedCandidatesEmail', () => {
   it('loads the logo and the arrow icon from the directory domain, and no SVG', () => {
     const { html } = renderSuggestedCandidatesEmail(baseInput());
     expect(html).toContain(
-      `<img src="${BASE}/images/email/email-logo-protocol-labs@2x.png" width="193" height="44" alt="Protocol Labs"`
+      `<img src="${BASE}/images/email/digest-logo-protocol-labs.png" width="198" height="49" alt="Protocol Labs"`
     );
     expect(html).toContain(`src="${BASE}/images/email/email-icon-arrow@2x.png" width="14" height="14"`);
     expect(html).not.toContain('pfps.plnetwork.io');
