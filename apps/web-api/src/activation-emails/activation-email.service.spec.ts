@@ -276,6 +276,18 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       );
     });
 
+    it('loads Inter up to 600, and 700 only for an email that asks for it', async () => {
+      const { service, aws, addMember } = setup();
+      addMember('m1');
+      addMember('m2');
+      await service.send(input(), NOW);
+      await service.send(input({ memberUid: 'm2', interBold: true }), NOW);
+      const weights = aws.sendHtmlEmail.mock.calls.map(
+        ([sent]) => /<link href="[^"]*family=Inter:wght@([\d;]+)&amp;family=Montserrat/.exec(sent.html)?.[1]
+      );
+      expect(weights).toEqual(['400;500;600', '400;500;600;700']);
+    });
+
     it('BCCs LABOS_EMAIL on an F1 or M1 send, and not when it is unset, it is the recipient, or the email is J3', async () => {
       const { service, aws, addMember } = setup();
       addMember('m1');
@@ -592,6 +604,17 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       }
     );
 
+    it('tells why a send would be skipped, and sends and records nothing (LAB-3598)', async () => {
+      const { service, sends, addMember, aws } = setup();
+      for (const uid of ['m1', 'm2']) addMember(uid);
+      sends.push(sent('s0', 'member-viewers', daysAgo(3)));
+      await expect(service.skipReason(j3(), NOW)).resolves.toBe('cap');
+      await expect(service.skipReason({ ...j3(), memberUid: 'm2' }, NOW)).resolves.toBeNull();
+      await expect(service.skipReason({ ...j3(), memberUid: 'nobody' }, NOW)).resolves.toBe('no-email');
+      expect(sends).toHaveLength(1);
+      expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
+    });
+
     it('does not repeat-cap M1 or J3 on the other kind past the gap', async () => {
       const { service, sends, addMember } = setup();
       addMember('m1');
@@ -612,9 +635,7 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       await expect(service.send(j3(), NOW)).resolves.toEqual({ status: 'sent' });
       expect(aws.sendHtmlEmail).toHaveBeenLastCalledWith(expect.objectContaining({ bcc: [] }));
       await expect(service.send({ ...m1(), memberUid: 'm2' }, NOW)).resolves.toEqual({ status: 'sent' });
-      expect(aws.sendHtmlEmail).toHaveBeenLastCalledWith(
-        expect.objectContaining({ bcc: ['labos-copy@example.com'] })
-      );
+      expect(aws.sendHtmlEmail).toHaveBeenLastCalledWith(expect.objectContaining({ bcc: ['labos-copy@example.com'] }));
       expect(sends[3]).toEqual(expect.objectContaining({ memberUid: 'm2', kind: 'member-viewers', teamUid: null }));
     });
 
@@ -629,6 +650,24 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       sends.push({ ...sent('s1', 'team-viewers', daysAgo(15), 't1'), memberUid: 'm2' });
       await expect(service.send({ ...f1('t1'), memberUid: 'm2' }, NOW)).resolves.toEqual({ status: 'sent' });
       expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(2);
+    });
+
+    it('caps "update your team" on 14 UTC dates for the lead, whatever the team (LAB-3606)', async () => {
+      const update = (memberUid: string, teamUid: string) =>
+        input({ memberUid, kind: 'team-update', teamUid, notSeenSince: null, profilePrompt: false });
+      const { service, sends, addMember } = setup();
+      const now = at('2026-12-14T14:00:00Z');
+      for (const [uid, sentAt] of [
+        ['m1', '2026-12-01T00:00:00Z'],
+        // 14 dates ago, one minute short of 14 x 24 h: the weekly cron must not slip.
+        ['m2', '2026-11-30T14:01:00Z'],
+      ]) {
+        addMember(uid);
+        sends.push({ ...sent(`s-${uid}`, 'team-update', at(sentAt), 't1'), memberUid: uid });
+      }
+      await expect(service.send(update('m1', 't1'), now)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      await expect(service.send(update('m1', 't2'), now)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      await expect(service.send(update('m2', 't1'), now)).resolves.toEqual({ status: 'sent' });
     });
 
     it('caps F1 with no team only by the gap', async () => {

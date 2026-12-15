@@ -16,5 +16,7 @@ import { TeamViewersService } from './team-viewers.service';
   imports: [SharedModule, ActivationEmailsModule, MembersModule],
   controllers: [TeamViewersController, TeamViewersServiceController],
   providers: [TeamViewersService, TeamViewersEmailRunner, TeamViewersEmailJob],
+  // "Update your team" (LAB-3606) uses the F1 lead rule and the F1 viewers.
+  exports: [TeamViewersEmailRunner, TeamViewersService],
 })
 export class TeamViewersModule {}

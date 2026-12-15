@@ -21,14 +21,16 @@ const STAMP_CALLERS = [
 ];
 
 /**
- * Files that name the activity tables or columns: the stamp service itself, the send (which only reads them) and the
- * one-off backfill script for `lastSeenAt` (LAB-3546), run by hand, never by the app.
+ * Files that name the activity tables or columns: the stamp service itself, the send and the team auto-close scorecard
+ * (which only read them) and the one-off backfill script for `lastSeenAt` (LAB-3546), run by hand, never by the app.
  */
 const COLUMN_NAMERS = [
   'activation-emails/activation-email.service.ts',
   'activation-emails/profile-activity.service.ts',
   'scripts/backfill-member-last-seen.ts',
   'scripts/backfill-member-last-seen.util.ts',
+  // Reads TeamActivity.profileUpdatedAt as an alive signal for auto-close (LAB-3567); writes nothing.
+  'team-activity-scorecard/alive-signals.ts',
 ];
 
 function sourceFiles(dir: string): string[] {

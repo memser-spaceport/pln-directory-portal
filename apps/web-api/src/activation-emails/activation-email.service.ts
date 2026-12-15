@@ -17,6 +17,7 @@ import {
   F1_REPEAT_DAYS,
   J3_REPEAT_DAYS,
   M1_REPEAT_DAYS,
+  TEAM_UPDATE_REPEAT_DAYS,
   ACTIVATION_EMAIL_UTM,
   DAY_MS,
   PROFILE_UPDATE_PAUSE_DAYS,
@@ -25,9 +26,11 @@ import {
   type ActivationEmailKind,
 } from './activation-emails.constants';
 
-/** A copy of an F1 or M1 send, when `LABOS_EMAIL` is set and it is not the recipient. J3 is not copied. */
+const LABOS_COPIED_KINDS: readonly ActivationEmailKind[] = ['team-viewers', 'member-viewers', 'team-update'];
+
+/** A copy of an F1, M1 or "update your team" send, when `LABOS_EMAIL` is set and it is not the recipient. J3 is not copied. */
 function labosBcc(to: string, kind: ActivationEmailKind): string[] {
-  if (kind !== 'team-viewers' && kind !== 'member-viewers') return [];
+  if (!LABOS_COPIED_KINDS.includes(kind)) return [];
   const email = process.env.LABOS_EMAIL?.trim();
   if (!email || email.toLowerCase() === to.toLowerCase()) return [];
   return [email];
@@ -65,6 +68,8 @@ export interface ActivationEmailInput {
   html: (stopUrl: string) => string;
   /** The plain-text body; the service appends the footer text with the stop link. */
   text: (stopUrl: string) => string;
+  /** The email has text in weight 700 and loads Inter 700 for it ("update your team" only). */
+  interBold?: boolean;
   /** Extra PostHog properties for `activation-email-sent` (F1: viewerCount, investorCount, missing). */
   trackProperties?: Record<string, string | number | boolean | string[] | null>;
 }
@@ -154,6 +159,16 @@ export class ActivationEmailService {
     return { status: 'sent' };
   }
 
+  /**
+   * Read-only: why `send` would skip this email now, null when it would go out. For a run that only lists who would get
+   * the email (LAB-3598). Sends, records and claims nothing.
+   */
+  async skipReason(input: ActivationEmailInput, now = new Date()): Promise<ActivationEmailSkipReason | null> {
+    const checked = await this.check(input, now);
+    if ('skip' in checked) return checked.skip;
+    return (await this.capped(this.prisma, input, now)) ? 'cap' : null;
+  }
+
   /** `activation-email-sent` in PostHog (LAB-3504 goal metric). Fire-and-forget: a failure is only logged. */
   private trackSent(input: ActivationEmailInput): void {
     const fail = (error: unknown) =>
@@ -215,8 +230,9 @@ export class ActivationEmailService {
   /**
    * Capped by either rule (LAB-3566):
    * - the gap: any activation email to this member, of any kind, on today's UTC date or the 6 before it;
-   * - the email's own repeat window: M1 and J3 to this member in the last 30 UTC dates; F1 about the same team to
-   *   this member in the last 14 days (a send about another team does not block F1).
+   * - the email's own repeat window: M1 and J3 to this member in the last 30 UTC dates, "update your team" in the last 14
+   *   UTC dates, whatever the team; F1 about the same team to this member in the last 14 days (a send about another team
+   *   does not block F1).
    */
   private async capped(
     db: Pick<PrismaService, 'activationEmailSend'>,
@@ -298,6 +314,7 @@ export function renderActivationEmail(input: ActivationEmailInput, stopUrl: stri
       title: input.subject,
       preheader: input.preheader,
       rawRows: [input.html(stopUrl)],
+      interBold: input.interBold,
       stopUrl,
       activationPreferencesUrl: activationPreferencesUrl(),
     }),
@@ -328,6 +345,9 @@ function repeatWhere(input: ActivationEmailInput, now: Date): Prisma.ActivationE
       return { kind: 'new-roles', sentAt: { gte: utcDateWindowStart(now, J3_REPEAT_DAYS) } };
     case 'member-viewers':
       return { kind: 'member-viewers', sentAt: { gte: utcDateWindowStart(now, M1_REPEAT_DAYS) } };
+    case 'team-update':
+      // Per lead, not per team: two teams taking turns would fill every week and keep M1 and J3 behind the gap.
+      return { kind: 'team-update', sentAt: { gte: utcDateWindowStart(now, TEAM_UPDATE_REPEAT_DAYS) } };
   }
 }
 

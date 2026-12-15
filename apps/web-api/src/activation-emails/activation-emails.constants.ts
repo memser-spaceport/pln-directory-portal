@@ -11,6 +11,8 @@ export const ACTIVATION_EMAIL_KINDS = [
   'new-roles',
   /** M1 "Who viewed your profile", to members (LAB-3547). The gap and `M1_REPEAT_DAYS`. Copied to `LABOS_EMAIL`, same as F1. */
   'member-viewers',
+  /** "Update your team", to team leads (LAB-3606). The gap and `TEAM_UPDATE_REPEAT_DAYS`. Copied to `LABOS_EMAIL`, same as F1. */
+  'team-update',
 ] as const;
 export type ActivationEmailKind = typeof ACTIVATION_EMAIL_KINDS[number];
 
@@ -33,6 +35,12 @@ export const M1_REPEAT_DAYS = 30;
 
 /** A member gets J3 again only after this many UTC dates (LAB-3566), as for the gap. */
 export const J3_REPEAT_DAYS = 30;
+
+/**
+ * A lead gets "update your team" again, about any team, only after this many UTC dates (LAB-3606), as for the gap, so a
+ * weekly cron can reach them every second week. Anuj may ask for 30 (LAB-3561).
+ */
+export const TEAM_UPDATE_REPEAT_DAYS = 14;
 
 /** A profile-prompt email waits this many days after a member's (or the team's) last profile update. */
 export const PROFILE_UPDATE_PAUSE_DAYS = 90;
