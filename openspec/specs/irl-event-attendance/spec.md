@@ -213,6 +213,35 @@ Links sent in the body's `associations` SHALL be stored as before, and an edit t
 - **WHEN** the submitter edits only the description
 - **THEN** both links remain, and Jane's guest row keeps its creation time
 
+### Requirement: A read sent back keeps host links
+
+The `associations` in the event editor fields and in the curation API SHALL list only the sent links, not the host links. An edit that sends a link with the same role and member as a stored host link SHALL NOT store it as a sent link: the host link and the member's guest row stay.
+
+#### Scenario: A client sends its read back
+
+- **GIVEN** an event with host "Jane Doe" (one member), Jane going as linked host, and a sent `SPEAKER` link to X
+- **WHEN** a partner reads the event through the curation API and sends the `associations` it read back
+- **THEN** the read lists only the `SPEAKER` link to X
+- **AND** Jane's host link stays a host link and her guest row keeps its uid and creation time
+- **AND** after a later edit changes the host to "John Roe", Jane is no longer linked or going
+
+### Requirement: A member's own going row stays theirs
+
+When a member the event names (by a host link or a sent link) already has their own guest row for the event (they said "I'm going" themselves), the system SHALL set only the role flags on that row and SHALL NOT link it to the association. When an edit stops naming that member, the system SHALL keep the row and set its role flags to false. Rejecting or deleting the event SHALL leave that row. An edit SHALL NOT change the flags of a member it did not name before or after.
+
+#### Scenario: Named, then not named
+
+- **GIVEN** an approved event and Jane, who said "I'm going" to it
+- **WHEN** the submitter sets the host to "Jane Doe" (one member)
+- **THEN** Jane's row is the same row, with the host flag
+- **AND** after the submitter changes the host to "John Roe", Jane is still going, with no host flag, and John is going as host
+
+#### Scenario: The event is rejected
+
+- **GIVEN** an approved event with host "Jane Doe" and Jane going with her own row
+- **WHEN** a directory admin rejects the event
+- **THEN** Jane's row stays
+
 ### Requirement: Host links apply from release on
 
 Host links SHALL be written only by creates and edits through the LabOS write path after this change. Events approved before it SHALL keep their links and guest rows until one is edited. Events synced from the PL events app SHALL NOT get host links.
@@ -250,6 +279,16 @@ When a member's row for an event is removed through the attendance routes (not g
 - **GIVEN** an approved event with Jane going as linked host
 - **WHEN** a directory admin removes Jane's row for that event
 - **THEN** a later edit does not mark Jane as going
+
+### Requirement: Not going waits for an event edit
+
+The routes that store "not going" (not going to an event, leaving the gathering, the plans form) SHALL lock the rows of those events (`SELECT ... FOR UPDATE`; leaving the gathering locks every event at it) before they read or remove guest rows. An event edit locks its event row when it updates it, so the two run one after the other: an edit at the same time cannot add the member back, and it does not fail.
+
+#### Scenario: Not going while the submitter edits
+
+- **GIVEN** an approved event with Jane going as linked host
+- **WHEN** Jane marks not going while the submitter saves an edit of the event
+- **THEN** Jane is not going after both finish, and the edit succeeds
 
 ### Requirement: Going again clears not going
 

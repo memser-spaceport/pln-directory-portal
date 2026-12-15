@@ -149,6 +149,8 @@ function makeStore(initial: Partial<Row>[] = []) {
     pLEventGuestOptOut,
     pLEvent: { findMany: jest.fn(async () => []) },
     $transaction: jest.fn(async (arg: any) => (typeof arg === 'function' ? arg(prisma) : Promise.all(arg))),
+    // The event row lock of the "not going" routes has nothing to lock here.
+    $queryRaw: jest.fn(async () => []),
   };
   const notGoing = () => optOuts.map((o) => `${o.memberUid}:${o.eventUid}`).sort();
   return { rows, prisma, optOuts, notGoing };

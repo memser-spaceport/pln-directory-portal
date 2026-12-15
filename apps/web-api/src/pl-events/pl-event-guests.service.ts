@@ -223,6 +223,7 @@ export class PLEventGuestsService {
       const targetMemberUid = isAdmin ? data.memberUid : member.uid;
 
       const result = await this.prisma.$transaction(async (tx) => {
+        await this.lockEvents(tx, [...windowEventUids, ...(data?.events ?? []).map((event) => event?.uid)], null);
         // LAB-3638: the window events the member had and did not select again are "not going" (the selected ones are
         // cleared by createPLEventGuestByLocation below).
         if (windowEventUids.length > 0) {
@@ -393,6 +394,12 @@ export class PLEventGuestsService {
 
       const result = await this.prisma.$transaction(async (tx) => {
         const r: any = { events: { count: 0 }, full: { count: 0 } };
+        // A full delete removes the member's rows of every event at the gathering, so it locks them all.
+        await this.lockEvents(
+          tx,
+          uniqueEventDeleteConditions.map((pair) => pair.eventUid),
+          uniqueFullDeleteMemberUids.length > 0 ? locationUid : null
+        );
 
         // LAB-3638 (R14): the event rows this call removes, so each member stays "not going" to those events after
         // later edits and approvals. Whoever acts (the member, or a directory admin for them). Only rows that exist:
@@ -466,6 +473,23 @@ export class PLEventGuestsService {
     } catch (err) {
       this.handleErrors(err);
     }
+  }
+
+  /**
+   * LAB-3638: locks the rows of the given events, and of every event at `locationUid` when it is set, before a route
+   * writes or clears "not going". An event edit updates its event row first, so the edit's sync of named members and
+   * this route run one after the other: a "not going" cannot be undone by an edit running at the same time, and the
+   * edit does not fail on a row this route just removed. Team attendance takes the same lock. Locked in uid order, so
+   * two routes cannot wait on each other.
+   */
+  private async lockEvents(
+    tx: Prisma.TransactionClient,
+    eventUids: Array<string | null | undefined>,
+    locationUid: string | null
+  ): Promise<void> {
+    const uids = [...new Set(eventUids.filter((uid): uid is string => !!uid))];
+    if (!uids.length && !locationUid) return;
+    await tx.$queryRaw`SELECT "uid" FROM "PLEvent" WHERE "uid" = ANY(${uids}) OR "locationUid" = ${locationUid} ORDER BY "uid" FOR UPDATE`;
   }
 
   /**

@@ -804,15 +804,26 @@ describe('host links from names (LAB-3638)', () => {
       expect(links(host.uid)).toEqual(['HOST:m-jane:sent']);
     });
 
-    it('an edit that sends the same HOST link as the derived one keeps a single link', async () => {
-      const { service, links, event } = hostSetup();
+    it('an edit that sends the same HOST link as the derived one keeps the derived link and its guest row', async () => {
+      const { service, links, event, guests, goingUids } = hostSetup();
       const { uid } = await service.createEvent(body({ hostName: 'Jane Doe' }), FORUM_MEMBER);
+      const before = janeOf(guests(uid));
+
+      // A client sends back an older read that listed the derived link.
       await service.updateEvent(
         event(uid) as any,
         { associations: [{ role: 'HOST', memberUid: 'm-jane' }] as any },
         FORUM_MEMBER
       );
-      expect(links(uid)).toEqual(['HOST:m-jane:sent']);
+      expect(links(uid)).toEqual(['HOST:m-jane:derived']);
+      const after = janeOf(guests(uid));
+      expect(after.uid).toBe(before.uid);
+      expect(after.createdAt).toEqual(before.createdAt);
+
+      // The link is still derived, so a later host rename unlinks Jane.
+      await service.updateEvent(event(uid) as any, { hostName: 'John Roe' }, FORUM_MEMBER);
+      expect(links(uid)).toEqual(['HOST:m-john:derived']);
+      expect(goingUids(uid)).toEqual(['m-john']);
     });
 
     it('an edit without associations keeps both kinds, and the guest row keeps its createdAt', async () => {
@@ -919,6 +930,97 @@ describe('host links from names (LAB-3638)', () => {
       expect(guests(uid)).toHaveLength(1);
       await service.deleteEvent(event(uid) as any);
       expect(guests(uid)).toEqual([]);
+    });
+  });
+
+  describe("a member's own going row (review of #3941)", () => {
+    /** An approved event with Jane's own "I'm going" row, made before anyone named her. */
+    const withOwnRow = async (ctx: ReturnType<typeof hostSetup>) => {
+      const { uid } = await ctx.service.createEvent(
+        body({ hostName: 'Nobody Here', associations: [{ role: 'SPEAKER', memberUid: 'm-speaker' }] }),
+        FORUM_MEMBER
+      );
+      ctx.db.all('pLEventGuest').push({
+        uid: 'g-self',
+        memberUid: 'm-jane',
+        eventUid: uid,
+        locationUid: ctx.event(uid).locationUid,
+        associationUid: null,
+        isHost: false,
+        isSpeaker: false,
+        isSponsor: false,
+        createdAt: new Date('2026-01-02'),
+      });
+      return uid;
+    };
+
+    it('naming her as host sets only the flag; renaming the host keeps her going with isHost false', async () => {
+      const ctx = hostSetup();
+      const { service, event, guests, links, goingUids } = ctx;
+      const uid = await withOwnRow(ctx);
+
+      await service.updateEvent(event(uid) as any, { hostName: 'Jane Doe' }, FORUM_MEMBER);
+      expect(links(uid)).toEqual(['HOST:m-jane:derived', 'SPEAKER:m-speaker:sent']);
+      expect(janeOf(guests(uid))).toMatchObject({ uid: 'g-self', associationUid: null, isHost: true });
+
+      await service.updateEvent(event(uid) as any, { hostName: 'John Roe' }, FORUM_MEMBER);
+      expect(janeOf(guests(uid))).toMatchObject({
+        uid: 'g-self',
+        associationUid: null,
+        isHost: false,
+        createdAt: new Date('2026-01-02'),
+      });
+      expect(goingUids(uid)).toEqual(['m-jane', 'm-john', 'm-speaker']);
+    });
+
+    it('a sent link to her that an edit drops resets her flags and keeps the row', async () => {
+      const ctx = hostSetup();
+      const { service, event, guests } = ctx;
+      const uid = await withOwnRow(ctx);
+      await service.updateEvent(
+        event(uid) as any,
+        { associations: [{ role: 'SPEAKER', memberUid: 'm-jane' }] as any },
+        FORUM_MEMBER
+      );
+      expect(janeOf(guests(uid))).toMatchObject({ uid: 'g-self', associationUid: null, isSpeaker: true });
+
+      await service.updateEvent(event(uid) as any, { associations: [] as any }, FORUM_MEMBER);
+      expect(janeOf(guests(uid))).toMatchObject({ uid: 'g-self', associationUid: null, isSpeaker: false });
+    });
+
+    it('reject and delete leave her own row while she is named', async () => {
+      const ctx = hostSetup();
+      const { service, event, guests } = ctx;
+      const uid = await withOwnRow(ctx);
+      await service.updateEvent(event(uid) as any, { hostName: 'Jane Doe' }, FORUM_MEMBER);
+      expect(janeOf(guests(uid))).toMatchObject({ uid: 'g-self', isHost: true });
+
+      await service.decide(event(uid) as any, 'REJECTED' as any);
+      expect(janeOf(guests(uid)).uid).toBe('g-self');
+      await service.decide(event(uid) as any, 'APPROVED' as any);
+      await service.deleteEvent(event(uid) as any);
+      expect(janeOf(guests(uid)).uid).toBe('g-self');
+    });
+
+    it('an edit leaves the flags of a member it never named', async () => {
+      const ctx = hostSetup();
+      const { service, event, guests } = ctx;
+      const uid = await withOwnRow(ctx);
+      await service.updateEvent(event(uid) as any, { hostName: 'Jane Doe' }, FORUM_MEMBER);
+      ctx.db.all('pLEventGuest').push({
+        uid: 'g-john',
+        memberUid: 'm-john',
+        eventUid: uid,
+        locationUid: event(uid).locationUid,
+        associationUid: null,
+        isHost: false,
+        isSpeaker: true,
+        isSponsor: false,
+      });
+
+      await service.updateEvent(event(uid) as any, { hostName: 'Nobody Here' }, FORUM_MEMBER);
+      expect(guests(uid).find((row) => row.uid === 'g-john')).toMatchObject({ isSpeaker: true });
+      expect(janeOf(guests(uid))).toMatchObject({ uid: 'g-self', isHost: false });
     });
   });
 

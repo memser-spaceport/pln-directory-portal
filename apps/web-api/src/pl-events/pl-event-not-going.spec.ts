@@ -82,7 +82,38 @@ function setup() {
   const event = (uid: string) => db.all('pLEvent').find((row) => row.uid === uid) as any;
   const janeRow = (uid: string) =>
     db.all('pLEventGuest').find((row) => row.eventUid === uid && row.memberUid === 'm-jane') ?? null;
-  return { db, write, guestsService, event, janeRow };
+  // Each `SELECT ... FOR UPDATE` the routes send, with what the database held at that moment.
+  const locks: Array<{ sql: string; values: unknown[]; guestRows: number; optOuts: number }> = [];
+  (prisma as any).$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    locks.push({
+      sql: strings.join('?'),
+      values,
+      guestRows: db.all('pLEventGuest').length,
+      optOuts: db.all('pLEventGuestOptOut').length,
+    });
+    return [];
+  };
+  return { db, write, guestsService, event, janeRow, locks };
+}
+
+const BODY = PLEventSubmitBodySchema.parse({
+  name: 'Denver Builders Night',
+  startDate: '2026-07-24T18:00:00-06:00',
+  endDate: '2026-07-24T21:00:00-06:00',
+  timezone: 'America/Denver',
+  format: 'IN_PERSON',
+  tags: ['Networking Event'],
+  hostName: 'Jane Doe',
+  address: { city: 'Denver', state: 'Colorado', country: 'United States' },
+});
+
+/** An approved event with Jane going as its linked host. */
+async function approvedWithJane(ctx: ReturnType<typeof setup>): Promise<string> {
+  const fields = { ...BODY };
+  delete fields.draft;
+  const { uid } = await ctx.write.createEvent(fields, SUBMITTER);
+  await ctx.write.decide(ctx.event(uid), 'APPROVED' as any);
+  return uid;
 }
 
 describe('"not going" stays across edits and approvals (LAB-3638, R14)', () => {
@@ -126,10 +157,57 @@ describe('"not going" stays across edits and approvals (LAB-3638, R14)', () => {
     await write.updateEvent(event(uid), { name: 'Denver Builders Night' }, SUBMITTER);
     expect(janeRow(uid)).toMatchObject({ isHost: true });
 
-    // Rejecting removes her linked row; approving again brings it back, since "going" cleared "not going".
+    // Her row is her own ("going"), so the edit only set the flag, and rejecting the event leaves it.
+    expect(janeRow(uid)?.associationUid ?? null).toBeNull();
     await write.decide(event(uid), 'REJECTED' as any);
-    expect(janeRow(uid)).toBeNull();
+    expect(janeRow(uid)).not.toBeNull();
     await write.decide(event(uid), 'APPROVED' as any);
     expect(janeRow(uid)).toMatchObject({ isHost: true });
+  });
+});
+
+describe('the routes that store "not going" lock the event rows first (review of #3941)', () => {
+  it('not going to one event locks that event before reading or deleting rows', async () => {
+    const ctx = setup();
+    const uid = await approvedWithJane(ctx);
+    const rowsBefore = ctx.db.all('pLEventGuest').length;
+
+    await ctx.guestsService.deletePLEventGuests('loc-denver', [{ memberUid: 'm-jane', events: [uid] }]);
+    expect(ctx.locks).toHaveLength(1);
+    expect(ctx.locks[0].sql).toContain('FROM "PLEvent"');
+    expect(ctx.locks[0].sql).toContain('FOR UPDATE');
+    expect(ctx.locks[0]).toMatchObject({ values: [[uid], null], guestRows: rowsBefore, optOuts: 0 });
+    expect(ctx.db.all('pLEventGuestOptOut')).toHaveLength(1);
+  });
+
+  it('leaving the whole gathering locks every event at it', async () => {
+    const ctx = setup();
+    await approvedWithJane(ctx);
+
+    await ctx.guestsService.deletePLEventGuests('loc-denver', [{ memberUid: 'm-jane', events: [] }]);
+    expect(ctx.locks).toHaveLength(1);
+    expect(ctx.locks[0]).toMatchObject({ values: [[], 'loc-denver'], optOuts: 0 });
+  });
+
+  it('the plans form locks the window events and the selected ones before it records or clears', async () => {
+    const ctx = setup();
+    const uid = await approvedWithJane(ctx);
+    const location = {
+      uid: 'loc-denver',
+      location: 'Denver, United States',
+      upcomingEvents: [{ uid }],
+      pastEvents: [],
+    };
+
+    await ctx.guestsService.modifyPLEventGuestByLocation(
+      { memberUid: 'm-jane', teamUid: '', officeHours: '', events: [] } as any,
+      location as any,
+      JANE,
+      JANE.email,
+      'upcoming'
+    );
+    expect(ctx.locks).toHaveLength(1);
+    expect(ctx.locks[0]).toMatchObject({ values: [[uid], null], optOuts: 0 });
+    expect(ctx.db.all('pLEventGuestOptOut')).toHaveLength(1);
   });
 });

@@ -203,12 +203,13 @@ export class PLEventWriteService {
             : {}),
         },
       });
+      const namedBefore = await this.namedMemberUids(event.uid, tx);
       if (patch.associations !== undefined) {
         await this.replaceAssociations(event.uid, patch.associations ?? [], tx);
       }
       // LAB-3638: every edit re-derives the host links, so a changed host or co-host moves them.
       await this.syncHostLinks(saved, tx);
-      await this.syncNamedGuests(saved, tx);
+      await this.syncNamedGuests(saved, tx, namedBefore);
       return saved;
     });
 
@@ -408,14 +409,21 @@ export class PLEventWriteService {
 
   /**
    * Replaces the event's sent links to members and teams with the given list. The links derived from the host and
-   * co-host names (`fromHostName`, LAB-3638) are left to `syncHostLinks`.
+   * co-host names (`fromHostName`, LAB-3638) are left to `syncHostLinks`, and a sent link that one of them already has
+   * (a client sending back an older read) is not stored, so the derived link and its guest row stay.
    */
   private async replaceAssociations(eventUid: string, associations: PLEventBodyAssociation[], tx: Tx): Promise<void> {
     // Guest rows that came from a link are removed with it (cascade); syncNamedGuests writes the current ones.
     await tx.pLEventAssociation.deleteMany({ where: { eventUid, fromHostName: false } });
-    const seen = new Set<string>();
+    const keyOf = (role: string, memberUid: string | null | undefined, teamUid: string | null | undefined) =>
+      `${role}:${memberUid ?? ''}:${teamUid ?? ''}`;
+    const derived = await tx.pLEventAssociation.findMany({
+      where: { eventUid, fromHostName: true },
+      select: { role: true, memberUid: true, teamUid: true },
+    });
+    const seen = new Set<string>(derived.map((link) => keyOf(link.role, link.memberUid, link.teamUid)));
     for (const item of associations) {
-      const key = `${item.role}:${item.memberUid ?? ''}:${item.teamUid ?? ''}`;
+      const key = keyOf(item.role, item.memberUid, item.teamUid);
       if (seen.has(key)) continue;
       seen.add(key);
       await tx.pLEventAssociation.create({
@@ -485,13 +493,26 @@ export class PLEventWriteService {
    *
    * LAB-3638 (R14): a named member who said "not going" (`PLEventGuestOptOut`) and has no row is not added back. A
    * named member who has a row (they said "going" again) keeps it and gets their flags.
+   *
+   * A row the member made themselves (`associationUid` null) stays theirs: naming them sets only its role flags and
+   * never links it, so a link that goes away cannot delete it (cascade). When an edit stops naming them
+   * (`formerlyNamed`, read before the edit changed the links), its flags go back to false.
    */
-  private async syncNamedGuests(event: PLEvent, tx: Tx): Promise<void> {
+  private async syncNamedGuests(event: PLEvent, tx: Tx, formerlyNamed: string[] = []): Promise<void> {
     const visible = event.status === PLEventStatus.APPROVED && !event.isDeleted && !!event.locationUid;
     const links = await tx.pLEventAssociation.findMany({
       where: { eventUid: event.uid, entityType: AssociationEntityType.MEMBER, memberUid: { not: null } },
       select: { uid: true, memberUid: true, role: true },
     });
+
+    const named = new Set(links.map((link) => link.memberUid));
+    const unnamed = formerlyNamed.filter((memberUid) => !named.has(memberUid));
+    if (unnamed.length) {
+      await tx.pLEventGuest.updateMany({
+        where: { eventUid: event.uid, associationUid: null, memberUid: { in: unnamed } },
+        data: { isHost: false, isSpeaker: false, isSponsor: false },
+      });
+    }
 
     if (!visible || !event.locationUid) {
       await tx.pLEventGuest.deleteMany({ where: { eventUid: event.uid, associationUid: { not: null } } });
@@ -542,13 +563,14 @@ export class PLEventWriteService {
     for (const [memberUid, entry] of byMember) {
       const existing = await tx.pLEventGuest.findFirst({
         where: { memberUid, eventUid: event.uid },
-        select: { uid: true },
+        select: { uid: true, associationUid: true },
       });
       if (!existing && optedOut.has(memberUid)) continue;
       if (existing) {
+        const { associationUid, ...flags } = entry;
         await tx.pLEventGuest.update({
           where: { uid: existing.uid },
-          data: { ...entry, locationUid: event.locationUid },
+          data: { ...flags, ...(existing.associationUid ? { associationUid } : {}), locationUid: event.locationUid },
         });
         continue;
       }
@@ -568,6 +590,15 @@ export class PLEventWriteService {
         },
       });
     }
+  }
+
+  /** The members the event links (sent or derived), before an edit changes the links. */
+  private async namedMemberUids(eventUid: string, tx: Tx): Promise<string[]> {
+    const links = await tx.pLEventAssociation.findMany({
+      where: { eventUid, entityType: AssociationEntityType.MEMBER, memberUid: { not: null } },
+      select: { memberUid: true },
+    });
+    return links.flatMap((link) => (link.memberUid ? [link.memberUid] : []));
   }
 
   /** Caches and push candidates read events; they are refreshed after the transaction commits. */
