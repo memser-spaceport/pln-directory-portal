@@ -21,7 +21,7 @@ describe('team-closure-config', () => {
 
   it('uses the defaults', () => {
     expect(activityThresholds({})).toEqual({ autoConfirm: 95, review: 50 });
-    expect(activityAiMaxPerRun({})).toBe(50);
+    expect(activityAiMaxPerRun({})).toBe(500);
     expect(activityRescoreDays({})).toBe(30);
     expect(activityDismissCooldownDays({})).toBe(90);
   });
@@ -41,8 +41,8 @@ describe('team-closure-config', () => {
       review: 50,
     });
     expect(activityThresholds({ TEAM_ACTIVITY_REVIEW_THRESHOLD: 'abc' })).toEqual({ autoConfirm: 95, review: 50 });
-    expect(activityAiMaxPerRun({ TEAM_ACTIVITY_AI_MAX_PER_RUN: '9999' })).toBe(50);
-    expect(activityAiMaxPerRun({ TEAM_ACTIVITY_AI_MAX_PER_RUN: '2.5' })).toBe(50);
+    expect(activityAiMaxPerRun({ TEAM_ACTIVITY_AI_MAX_PER_RUN: '9999' })).toBe(500);
+    expect(activityAiMaxPerRun({ TEAM_ACTIVITY_AI_MAX_PER_RUN: '2.5' })).toBe(500);
     expect(activityRescoreDays({ TEAM_ACTIVITY_RESCORE_DAYS: '-1' })).toBe(30);
   });
 
