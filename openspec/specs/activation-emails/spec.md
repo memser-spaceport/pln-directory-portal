@@ -881,7 +881,7 @@ T3 SHALL run from a cron (`ACTIVATION_T3_CRON`, default Friday 09:00 UTC, the la
 
 ### Requirement: Email masthead logo in dark mode
 
-The masthead of every email on the shared layout (`emailShell`: the activation emails F1, M1, J3 and "Update your team", and the job-match suggested-candidates, candidate-intro and time-request emails) SHALL show the black Protocol Labs logo with a white outline, `{WEB_UI}/images/email/digest-logo-protocol-labs.png` (the digest's file), at 198x49 so that the logo itself stays about 193px wide. The outline SHALL keep the logo visible when Gmail's forced dark mode darkens the header, which it does to backgrounds and text but never to images.
+The masthead of every email on the shared layout (`emailShell`: the activation emails F1, M1, J3, "Update your team", T2 "Viewed a team" and T3 "Viewed a member", and the job-match suggested-candidates, candidate-intro and time-request emails) SHALL show the black Protocol Labs logo with a white outline, `{WEB_UI}/images/email/digest-logo-protocol-labs.png` (the digest's file), at 198x49 so that the logo itself stays about 193px wide. The outline SHALL keep the logo visible when Gmail's forced dark mode darkens the header, which it does to backgrounds and text but never to images.
 
 #### Scenario: Gmail dark mode
 
