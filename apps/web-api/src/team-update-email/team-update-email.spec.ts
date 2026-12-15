@@ -38,7 +38,7 @@ describe('the "update your team" email (LAB-3606)', () => {
         '5 viewers in the last 2 weeks',
         '1 investor · 2 founders · 2 outside the network',
         '',
-        'Increase your product’s reach by keeping your profile up to date:',
+        'Reach more of the network: add what’s missing to Acme’s profile:',
         '- Add focus areas. Show what your team works on.',
         `  https://ui.example.com/teams/t1?${UTM}`,
         '- Set up Office Hours. 3 members viewed your profile this month.',
@@ -69,7 +69,7 @@ describe('the "update your team" email (LAB-3606)', () => {
       ['See who viewed Acme', '/teams/t1/viewers'],
     ]);
     for (const part of [
-      'Increase your product’s reach by keeping your profile up to date',
+      'Reach more of the network: add what’s missing to Acme’s profile',
       '5 viewers in the last 2 weeks',
       '3 members viewed your profile this month.',
       'Increase your product’s reach with a deal, like 10% off.',
@@ -148,6 +148,8 @@ describe('the "update your team" email (LAB-3606)', () => {
     const { html, text } = teamUpdateEmail(args({ team: { uid: 't1', name } }));
     expect(html).toContain(` viewed ${possessive} profile in the last 2 weeks.`);
     expect(text).toContain(`5 people viewed ${possessive} profile in the last 2 weeks.`);
+    expect(html).toContain(`>Reach more of the network: add what’s missing to ${possessive} profile</p>`);
+    expect(text).toContain(`Reach more of the network: add what’s missing to ${possessive} profile:`);
   });
 
   it('has both card titles in Inter 16/24 medium, as F1’s card (Polina’s Figma update)', () => {
@@ -156,7 +158,7 @@ describe('the "update your team" email (LAB-3606)', () => {
     const medium =
       'font-family: Inter, Arial, Helvetica, sans-serif; font-size: 16px; line-height: 24px; font-weight: 500; letter-spacing: -0.3px; color: #000000;';
     expect(titleStyle(html, '5 viewers in the last 2 weeks')).toContain(medium);
-    expect(titleStyle(html, 'Increase your product’s reach by keeping your profile up to date')).toContain(medium);
+    expect(titleStyle(html, 'Reach more of the network: add what’s missing to Acme’s profile')).toContain(medium);
     const f1 = f1Email({
       team: { uid: 't1', name: 'Acme' },
       leadName: 'Maria Silva',
