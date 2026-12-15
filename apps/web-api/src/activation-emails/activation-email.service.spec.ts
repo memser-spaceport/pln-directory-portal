@@ -17,22 +17,33 @@ type FakeMember = {
   profileUpdatedAt: Date | null;
   notificationSetting: { activationEmailsEnabled: boolean } | null;
 };
-type FakeSend = { uid: string; memberUid: string; kind: string; teamUid: string | null; sentAt: Date };
+type FakeSend = {
+  uid: string;
+  memberUid: string;
+  kind: string;
+  teamUid: string | null;
+  aboutMemberUid?: string | null;
+  sentAt: Date;
+};
 type SendWhere = {
   memberUid?: string;
   kind?: string;
   teamUid?: string | null;
+  aboutMemberUid?: string | null;
   sentAt?: { gt?: Date; gte?: Date };
   OR?: SendWhere[];
 };
 
 /** The `ActivationEmailSendWhereInput` subset the cap uses; any other key throws, so the fake never ignores a filter. */
 function sendMatches(send: FakeSend, where: SendWhere): boolean {
-  const unknown = Object.keys(where).filter((key) => !['memberUid', 'kind', 'teamUid', 'sentAt', 'OR'].includes(key));
+  const unknown = Object.keys(where).filter(
+    (key) => !['memberUid', 'kind', 'teamUid', 'aboutMemberUid', 'sentAt', 'OR'].includes(key)
+  );
   if (unknown.length) throw new Error(`fake activationEmailSend.findFirst: unsupported where ${unknown.join(', ')}`);
   if (where.memberUid !== undefined && send.memberUid !== where.memberUid) return false;
   if (where.kind !== undefined && send.kind !== where.kind) return false;
   if (where.teamUid !== undefined && send.teamUid !== where.teamUid) return false;
+  if (where.aboutMemberUid !== undefined && send.aboutMemberUid !== where.aboutMemberUid) return false;
   if (where.sentAt?.gt && !(send.sentAt.getTime() > where.sentAt.gt.getTime())) return false;
   if (where.sentAt?.gte && !(send.sentAt.getTime() >= where.sentAt.gte.getTime())) return false;
   if (where.OR && !where.OR.some((branch) => sendMatches(send, branch))) return false;
@@ -288,7 +299,7 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       expect(weights).toEqual(['400;500;600', '400;500;600;700']);
     });
 
-    it('BCCs LABOS_EMAIL on an F1 or M1 send, and not when it is unset, it is the recipient, or the email is J3', async () => {
+    it('BCCs LABOS_EMAIL on an F1 or M1 send, and not when it is unset, it is the recipient, or the email is J3 or T3', async () => {
       const { service, aws, addMember } = setup();
       addMember('m1');
       addMember('m2');
@@ -311,6 +322,11 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       aws.sendHtmlEmail.mockClear();
       process.env.LABOS_EMAIL = 'labos-copy@example.com';
       await service.send(input({ memberUid: 'm3', kind: 'new-roles' }), NOW);
+      expect(aws.sendHtmlEmail).toHaveBeenCalledWith(expect.objectContaining({ bcc: [] }));
+
+      aws.sendHtmlEmail.mockClear();
+      addMember('m6');
+      await service.send(input({ memberUid: 'm6', kind: 'viewed-member', aboutMemberUid: 'maya' }), NOW);
       expect(aws.sendHtmlEmail).toHaveBeenCalledWith(expect.objectContaining({ bcc: [] }));
 
       aws.sendHtmlEmail.mockClear();
@@ -615,6 +631,23 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
     });
 
+    it('sends T3 once per viewer and viewed member, ever, and records the viewed member (LAB-3626)', async () => {
+      const t3 = (aboutMemberUid?: string) => input({ kind: 'viewed-member', aboutMemberUid });
+      const { service, sends, addMember } = setup();
+      addMember('m1');
+      addMember('m2');
+      await expect(service.send(t3('maya'), daysAgo(400))).resolves.toEqual({ status: 'sent' });
+      expect(sends[0]).toEqual(
+        expect.objectContaining({ kind: 'viewed-member', aboutMemberUid: 'maya', teamUid: null })
+      );
+
+      await expect(service.send(t3('maya'), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      // With no viewed member the rule cannot tell them apart, so any earlier T3 blocks.
+      await expect(service.send(t3(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      await expect(service.send({ ...t3('maya'), memberUid: 'm2' }, NOW)).resolves.toEqual({ status: 'sent' });
+      await expect(service.send(t3('sam'), NOW)).resolves.toEqual({ status: 'sent' });
+    });
+
     it('does not repeat-cap M1 or J3 on the other kind past the gap', async () => {
       const { service, sends, addMember } = setup();
       addMember('m1');
@@ -668,6 +701,82 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       await expect(service.send(update('m1', 't1'), now)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
       await expect(service.send(update('m1', 't2'), now)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
       await expect(service.send(update('m2', 't1'), now)).resolves.toEqual({ status: 'sent' });
+    });
+
+    it('caps T2 about the same team forever, not about another team past the gap (LAB-3625)', async () => {
+      const t2 = (teamUid?: string) =>
+        input({ kind: 'viewed-team', teamUid, notSeenSince: null, profilePrompt: false });
+      const { service, aws, sends, addMember } = setup();
+      addMember('m1');
+      sends.push(sent('s0', 'viewed-team', daysAgo(400), 't1'));
+      // Past the 30-day T2/T3 window (LAB-3624), so only the per-team rule can block t2.
+      sends.push(sent('s1', 'viewed-team', daysAgo(31), 't2'));
+      // Another kind about the same team does not count as T2.
+      sends.push(sent('s2', 'team-viewers', daysAgo(9), 't3'));
+      await expect(service.send(t2('t1'), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      await expect(service.send(t2('t2'), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      // With no team, any earlier T2 blocks.
+      await expect(service.skipReason(t2(), NOW)).resolves.toBe('cap');
+      await expect(service.send(t2('t3'), NOW)).resolves.toEqual({ status: 'sent' });
+      expect(sends.find((send) => send.uid !== 's0' && send.teamUid === 't3' && send.kind === 'viewed-team')).toEqual(
+        expect.objectContaining({ memberUid: 'm1', sentAt: NOW })
+      );
+      expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(1);
+    });
+
+    describe('T2 and T3 together at most once in 30 UTC dates (LAB-3624)', () => {
+      const t2 = (teamUid = 'acme') => input({ kind: 'viewed-team', teamUid, notSeenSince: null });
+      const t3 = (aboutMemberUid = 'maya') => input({ kind: 'viewed-member', aboutMemberUid, notSeenSince: null });
+      const about = (send: FakeSend, aboutMemberUid: string): FakeSend => ({ ...send, aboutMemberUid });
+
+      it('a T2 20 UTC dates ago blocks T3 today, and a T3 10 UTC dates ago blocks T2', async () => {
+        const { service, sends, addMember } = setup();
+        addMember('m1');
+        sends.push(sent('s0', 'viewed-team', daysAgo(20), 'beta'));
+        await expect(service.send(t3(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+        await expect(service.send(t2(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+
+        sends.splice(0, sends.length, about(sent('s1', 'viewed-member', daysAgo(10)), 'sam'));
+        await expect(service.send(t2(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+        await expect(service.send(t3(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      });
+
+      it.each([
+        ['T2', (send: FakeSend) => send, 'viewed-team'],
+        ['T3', (send: FakeSend) => about(send, 'sam'), 'viewed-member'],
+      ])(
+        'counts UTC dates: a %s at 00:00 UTC 29 dates ago blocks, one a millisecond earlier does not',
+        async (_name, make, kind) => {
+          const { service, sends, addMember } = setup();
+          addMember('m1');
+          sends.push(make(sent('s0', kind, at('2026-11-03T00:00:00Z'), 'beta')));
+          await expect(service.skipReason(t2(), NOW)).resolves.toBe('cap');
+          await expect(service.skipReason(t3(), NOW)).resolves.toBe('cap');
+          sends[0].sentAt = at('2026-11-02T23:59:59.999Z');
+          await expect(service.send(t3(), NOW)).resolves.toEqual({ status: 'sent' });
+          sends.splice(1);
+          await expect(service.send(t2(), NOW)).resolves.toEqual({ status: 'sent' });
+        }
+      );
+
+      it('does not touch the other kinds: T2 or T3 8 days ago blocks no F1, J3, M1 or update, and they block no T2 or T3', async () => {
+        const { service, sends, addMember } = setup();
+        const others = [f1(), j3(), m1(), input({ kind: 'team-update', teamUid: 't1', notSeenSince: null })];
+        for (const [i, other] of others.entries()) {
+          const uid = `o${i}`;
+          addMember(uid);
+          sends.push({ ...sent(`s${i}`, i % 2 ? 'viewed-team' : 'viewed-member', daysAgo(8), 'beta'), memberUid: uid });
+          await expect(service.send({ ...other, memberUid: uid }, NOW)).resolves.toEqual({ status: 'sent' });
+        }
+        for (const [i, kind] of ['team-viewers', 'new-roles', 'member-viewers', 'team-update'].entries()) {
+          const uid = `p${i}`;
+          addMember(uid);
+          sends.push({ ...sent(`q${i}`, kind, daysAgo(8), 't1'), memberUid: uid });
+          await expect(service.send({ ...(i % 2 ? t2() : t3()), memberUid: uid }, NOW)).resolves.toEqual({
+            status: 'sent',
+          });
+        }
+      });
     });
 
     it('caps F1 with no team only by the gap', async () => {

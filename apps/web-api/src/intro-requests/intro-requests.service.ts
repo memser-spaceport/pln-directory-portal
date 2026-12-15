@@ -10,11 +10,10 @@ import {
 import { IntroRequestType, Prisma, TeamStatus } from '@prisma/client';
 import { CreateIntroRequestDto } from 'libs/contracts/src/schema';
 import { MembersService } from '../members/members.service';
-import { PL_INFRA_POLICY_CODE } from '../pl-infra-members/pl-infra-members.constants';
 import { PrismaService } from '../shared/prisma.service';
-import { PL_PORTFOLIO_COMMUNITY_AFFILIATION } from '../teams/team-affiliation.constants';
 import { enforceDeletedTeamHidden } from '../teams/team-public-visibility';
 import { introRequestTelegramText, requesterTeamLabel } from './intro-request-message';
+import { PL_INFRA_POLICY_ASSIGNMENT_WHERE, portfolioTeamRoleWhere } from './intro-requester-where';
 import { IntroRequestTelegram, redactAsksBotToken } from './intro-request-telegram';
 
 const NOT_ELIGIBLE = 'Only members of portfolio teams and PL Infra can send an intro request';
@@ -263,14 +262,11 @@ export class IntroRequestsService {
       uid: true,
       name: true,
       teamMemberRoles: {
-        where: {
-          OR: [{ endDate: null }, { endDate: { gte: now } }],
-          team: { communityAffiliations: { some: { title: PL_PORTFOLIO_COMMUNITY_AFFILIATION } } },
-        },
+        where: portfolioTeamRoleWhere(now),
         select: { mainTeam: true, team: { select: { name: true } } },
       },
       policyAssignmentsV2: {
-        where: { policy: { code: PL_INFRA_POLICY_CODE } },
+        where: PL_INFRA_POLICY_ASSIGNMENT_WHERE,
         select: { uid: true },
       },
     };
