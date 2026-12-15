@@ -18,11 +18,12 @@ import { TeamEventsEmailRunner } from '../team-events-email/team-events-email.ru
 import { LIVE_TEAM_WHERE } from '../team-viewers/team-lead-where';
 import { TeamViewersEmailRunner, type Lead } from '../team-viewers/team-viewers-email.runner';
 import { F1_MAX_VISITORS_TOWARD_MIN, isTeamViewersPageEnabled } from '../team-viewers/team-viewers.constants';
-import { meetsF1Minimum, parseTeamUidList } from '../team-viewers/team-viewers.logic';
+import { parseTeamUidList } from '../team-viewers/team-viewers.logic';
 import { TeamViewersService, type TeamViewersSummary } from '../team-viewers/team-viewers.service';
 import { isTeamHiddenFromPublic } from '../teams/team-public-visibility';
 import { AwsService } from '../utils/aws/aws.service';
 import { teamUpdateEmail, teamUpdateRows, type TeamUpdateTodos } from './team-update-email';
+import { TEAM_UPDATE_MIN_SIGNED_IN_VIEWERS } from './team-update-email.constants';
 
 export type TeamUpdateRunOptions = {
   /** Only these teams (the service route). Unset: every team, or `ACTIVATION_TEAM_UPDATE_TEAM_UIDS` when set (the cron). */
@@ -41,10 +42,13 @@ type Candidate = {
   name: string;
   /** An `L0` team: its page is a 404 for a signed-out lead, so nobody gets an email about it. */
   hidden: boolean;
+  /** Signed-in viewers and visitors who were not signed in: the count the email shows. */
   viewerCount: number;
+  signedInViewerCount: number;
   /** F1's rank: visitors who were not signed in count only up to the guard's cap, so fake ones cannot pick the team. */
   rankCount: number;
-  viewsBlock: boolean;
+  /** `TEAM_UPDATE_MIN_SIGNED_IN_VIEWERS` or more signed-in viewers: without them nobody gets an email about the team. */
+  enoughViewers: boolean;
   todos: Omit<TeamUpdateTodos, 'office-hours'>;
 };
 
@@ -53,8 +57,8 @@ type Draft = { lead: Lead; team: Candidate; todos: TeamUpdateTodos };
 
 /**
  * The "update your team" email (LAB-3606): every current lead (F1's rule) who is approved (M1's rule) of a live team that is
- * not `L0` gets one email per run when there is something to show: who viewed the team (F1's viewer minimum), or at least
- * one thing to do (the F2, F3 and F4 rules, no focus area). It is about the team with the most to show. Sends go through
+ * not `L0` and has `TEAM_UPDATE_MIN_SIGNED_IN_VIEWERS` signed-in viewers gets one email per run: who viewed the team, and
+ * the things to do (the F2, F3 and F4 rules, no focus area), if any. It is about the team with the most rows. Sends go through
  * `ActivationEmailService.send` (LAB-3506): the 7-day gap after any activation email, once per lead in
  * `TEAM_UPDATE_REPEAT_DAYS` whatever the team, and the opt-out.
  */
@@ -77,7 +81,7 @@ export class TeamUpdateEmailRunner {
     const requested = options.teamUids ? [...new Set(options.teamUids)] : null;
     const scope = requested ?? parseTeamUidList(process.env.ACTIVATION_TEAM_UPDATE_TEAM_UIDS);
     const teams = await this.teams(scope, now);
-    const open = [...teams.values()].filter((team) => !team.hidden).map((team) => team.uid);
+    const open = [...teams.values()].filter((team) => !team.hidden && team.enoughViewers).map((team) => team.uid);
     const allLeads = await this.f1.leads(open, now, null);
     const approved = await this.approved(allLeads);
     const leads = allLeads.filter((lead) => approved.has(lead.memberUid));
@@ -94,21 +98,17 @@ export class TeamUpdateEmailRunner {
           ? 'unknown-team'
           : team.hidden
           ? 'hidden-team'
+          : !team.enoughViewers
+          ? 'too-few-viewers'
           : !own.length
           ? 'no-leads'
-          : own.some((draft) => weight(draft) > 0)
-          ? 'ran'
-          : 'nothing-to-show',
+          : 'ran',
         viewerCount: team?.viewerCount ?? 0,
-        viewsBlock: team?.viewsBlock ?? false,
-        recipients: [
-          ...allLeads
-            .filter((lead) => lead.teamUid === uid && !approved.has(lead.memberUid))
-            .map(({ memberUid }): Recipient => ({ memberUid, status: 'not-approved', rows: [] })),
-          ...own
-            .filter((draft) => weight(draft) === 0)
-            .map(({ lead }): Recipient => ({ memberUid: lead.memberUid, status: 'nothing-to-show', rows: [] })),
-        ],
+        signedInViewerCount: team?.signedInViewerCount ?? 0,
+        viewsBlock: team?.enoughViewers ?? false,
+        recipients: allLeads
+          .filter((lead) => lead.teamUid === uid && !approved.has(lead.memberUid))
+          .map(({ memberUid }): Recipient => ({ memberUid, status: 'not-approved', rows: [] })),
       });
     }
     const add = (draft: Draft, outcome: Outcome, email?: Recipient['email']) =>
@@ -119,19 +119,18 @@ export class TeamUpdateEmailRunner {
         ...(email ? { email } : {}),
       });
 
-    const showing = drafts.filter((draft) => weight(draft) > 0);
     const summaries = new Map<string, Promise<TeamViewersSummary>>();
     const inputOf = async (draft: Draft) => {
       let summary = summaries.get(draft.team.uid);
-      if (draft.team.viewsBlock && !summary) {
+      if (!summary) {
         summary = this.teamViewers.summary({ uid: draft.team.uid, name: draft.team.name, logoUrl: null }, now);
         summaries.set(draft.team.uid, summary);
       }
-      return this.input(draft, summary ? await summary : null);
+      return this.input(draft, await summary);
     };
 
     if (options.renderOnly) {
-      for (const draft of showing) {
+      for (const draft of drafts) {
         const input = await inputOf(draft);
         const { subject, html, text } = renderActivationEmail(input, await this.renderStopUrl(draft.lead, now));
         add(draft, { status: 'rendered' }, { subject, preheader: input.preheader, html, text });
@@ -140,7 +139,7 @@ export class TeamUpdateEmailRunner {
     }
 
     const tally: Record<string, number> = {};
-    for (const [first, ...others] of byLead(showing)) {
+    for (const [first, ...others] of byLead(drafts)) {
       // One email per lead. Every skip is about the person (the repeat window too), so no other team is tried.
       const outcome = await this.sendOne(first, () => inputOf(first), now);
       add(first, outcome);
@@ -152,7 +151,7 @@ export class TeamUpdateEmailRunner {
     this.logger.log(
       `team-update run (${mode}): ${teams.size} teams, ${
         [...report.values()].filter((team) => team.status === 'ran').length
-      } with something to show, ${new Set(showing.map(({ lead }) => lead.memberUid)).size} leads; ${
+      } with enough viewers and a lead, ${new Set(drafts.map(({ lead }) => lead.memberUid)).size} leads; ${
         Object.entries(tally)
           .map(([key, count]) => `${key}=${count}`)
           .join(', ') || 'nothing sent'
@@ -182,6 +181,7 @@ export class TeamUpdateEmailRunner {
     return new Map(
       rows.map(({ uid, name, accessLevel, teamFocusAreas }) => {
         const signedIn = signedInCounts.get(uid) ?? 0;
+        // F1's count, not its minimum: visitors who were not signed in show in the email but never qualify a team.
         const outside = outsideCounts.get(uid) ?? 0;
         const todos: Candidate['todos'] = {};
         if (deals.get(uid)?.failed === null) todos.deal = true;
@@ -198,8 +198,9 @@ export class TeamUpdateEmailRunner {
             name,
             hidden: isTeamHiddenFromPublic(accessLevel),
             viewerCount: signedIn + outside,
+            signedInViewerCount: signedIn,
             rankCount: signedIn + Math.min(outside, F1_MAX_VISITORS_TOWARD_MIN),
-            viewsBlock: meetsF1Minimum(signedIn, outside),
+            enoughViewers: signedIn >= TEAM_UPDATE_MIN_SIGNED_IN_VIEWERS,
             todos,
           },
         ];
@@ -255,16 +256,16 @@ export class TeamUpdateEmailRunner {
     this.logger.log(
       `team-update lead ${lead.memberUid} about team ${team.uid}: ${outcome.status}${
         outcome.reason ? `:${outcome.reason}` : ''
-      }, views block: ${team.viewsBlock ? 'yes' : 'no'}, rows: ${teamUpdateRows(draft.todos).join(', ') || 'none'}`
+      }, viewers: ${team.viewerCount}, rows: ${teamUpdateRows(draft.todos).join(', ') || 'none'}`
     );
     return outcome;
   }
 
-  private input({ lead, team, todos }: Draft, summary: TeamViewersSummary | null): ActivationEmailInput {
+  private input({ lead, team, todos }: Draft, summary: TeamViewersSummary): ActivationEmailInput {
     const email = teamUpdateEmail({
       team,
       lead: { uid: lead.memberUid, name: lead.name },
-      views: summary && {
+      views: {
         viewerCount: summary.total,
         investorCount: summary.investorCount,
         roleMixLabel: summary.roleMixLabel,
@@ -284,7 +285,7 @@ export class TeamUpdateEmailRunner {
       html: () => email.html,
       text: () => email.text,
       interBold: true,
-      trackProperties: { viewsBlock: summary !== null, viewerCount: team.viewerCount, rows: teamUpdateRows(todos) },
+      trackProperties: { viewerCount: team.viewerCount, rows: teamUpdateRows(todos) },
     };
   }
 
@@ -304,9 +305,9 @@ export class TeamUpdateEmailRunner {
   }
 }
 
-/** How much the email has to show: its rows, and the views block as one. 0: no email. */
-function weight({ team, todos }: Draft): number {
-  return teamUpdateRows(todos).length + (team.viewsBlock ? 1 : 0);
+/** How much the email has to show: its rows, and the views block, which every email has, as one. */
+function weight({ todos }: Draft): number {
+  return teamUpdateRows(todos).length + 1;
 }
 
 /** Each lead's teams: the most to show first, then the most viewers, then the team name. */

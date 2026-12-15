@@ -1,10 +1,10 @@
-# Spec Delta
+# team-activity-scorecard Specification
 
 ## Purpose
 
 Estimates, for every active LabOS team, the chance that the team has stopped operating, from cheap signals first and an AI web search only when needed. Teams that score high enough go to closure review.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Every checked active team has a scorecard
 
@@ -86,7 +86,13 @@ An AI score SHALL include a short summary and a list of evidence items. Each ite
 
 ### Requirement: The scorecard runs on a schedule
 
-The system SHALL run the scorecard on a configurable schedule, weekly by default. It SHALL run only when the scorecard job is enabled in the environment. Only one run SHALL execute at a time across API instances. A directory admin SHALL be able to trigger a run on demand.
+The system SHALL run the scorecard on a configurable schedule, monthly by default. It SHALL run only when the scorecard job is enabled in the environment. Only one run SHALL execute at a time across API instances. A directory admin SHALL be able to trigger a run on demand.
+
+#### Scenario: The default schedule is monthly
+
+- **GIVEN** the scorecard job is enabled and no schedule override is set
+- **WHEN** 06:00 UTC on the 1st of a month is reached
+- **THEN** the scorecard runs once and does not run again until the 1st of the next month
 
 #### Scenario: The job is disabled
 

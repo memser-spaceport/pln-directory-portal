@@ -115,7 +115,7 @@ The scorecard `evidenceHash` is the sorted strong-evidence URLs plus the website
 Static routes (`stats`, `run`) are declared before `:uid` routes in the controller.
 
 ### D9. Jobs and config
-- `TeamActivityScorecardJob`: `@Cron(TEAM_ACTIVITY_SCORECARD_CRON || '0 6 * * 2')` (Tuesday, the day after the Monday Affinity review), gated by `TEAM_ACTIVITY_SCORECARD_JOB_ENABLED`.
+- `TeamActivityScorecardJob`: `@Cron(TEAM_ACTIVITY_SCORECARD_CRON || '0 6 1 * *')` (06:00 UTC on the 1st of each month), gated by `TEAM_ACTIVITY_SCORECARD_JOB_ENABLED`.
 - `TEAM_CLOSURE_AUTO_CONFIRM_ENABLED` is read on every call (not cached), so it can be flipped in config without a code change.
 - Thresholds and caps are parsed with bounds and fall back to their defaults on invalid values: 0 < review ≤ auto ≤ 100, cap 0–500.
 
@@ -143,7 +143,7 @@ The hooks are `useTeamClosureCandidates` (extended) and a new `useTeamActivitySc
 1. The migration adds the enum, the columns (backfill `source = AFFINITY`), the `REACTIVATED` value and the scorecard table. It is additive.
 2. Deploy web-api and back-office with every new flag off. Behavior is unchanged except the stale close and the Reactivate action.
 3. Feature env `lab-3393`: enable the scorecard job and auto-confirm. Seed one Affinity "Portfolio - Inactive" team, one team with a dead domain, and one with a known shutdown post. Run both `/run` endpoints and check every scenario in the specs and the stats.
-4. Dev: scorecard job on, auto-confirm **off**. Let one weekly run fill the scorecards and the queue. Share the counts from `/stats` (no team details) with the PO.
+4. Dev: scorecard job on, auto-confirm **off**. Let one scheduled run fill the scorecards and the queue. Share the counts from `/stats` (no team details) with the PO.
 5. Prod: the scorecard job on with auto-confirm off first, the same as dev. Before turning auto-confirm on, run a read-only SQL (via `pln-pg`) that lists the teams the flip would close: open Affinity deal-status candidates and scorecards > 95 with strong evidence. The PO approves. Then set `TEAM_CLOSURE_AUTO_CONFIRM_ENABLED=true`.
 
 Rollback: turn the flags off. Auto-closed teams are listed by `autoConfirmed = true` and can be reactivated one by one, or with a reviewed SQL in the CLAUDE.md dry-run/apply format.
