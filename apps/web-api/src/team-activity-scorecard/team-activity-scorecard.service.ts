@@ -11,7 +11,7 @@ import { FAILURE_OUTCOMES, SUSPICIOUS_OUTCOMES, WebsiteProbeResult, probeWebsite
 
 export const TEAM_ACTIVITY_SCORECARD_LOCK_KEY = 'team-activity-scorecard';
 export const CLAIM_LEASE_MS = 2 * 60 * 60 * 1000;
-export const MAX_TEAMS_PER_RUN = 2000;
+export const MAX_TEAMS_PER_RUN = 5000;
 export const PROBE_CONCURRENCY = 10;
 export const AI_CONCURRENCY = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -207,10 +207,9 @@ export class TeamActivityScorecardService {
       const eligible = pending.filter((entry) => this.isAiEligible(entry, now, rescoreMs));
       stats.aiEligible = eligible.length;
       eligible.sort((a, b) => {
-        if (a.suspicious !== b.suspicious) return a.suspicious ? -1 : 1;
         const at = a.team.activityScorecard?.aiScoredAt?.getTime() ?? 0;
         const bt = b.team.activityScorecard?.aiScoredAt?.getTime() ?? 0;
-        return at - bt;
+        return this.aiTier(a) - this.aiTier(b) || at - bt || (a.team.uid < b.team.uid ? -1 : 1);
       });
       const cap = activityAiMaxPerRun();
       const toScore = new Set(eligible.slice(0, cap).map((entry) => entry.team.uid));
@@ -361,8 +360,21 @@ export class TeamActivityScorecardService {
   isAiEligible(entry: Pending, now: Date, rescoreMs: number): boolean {
     const scoredAt = entry.team.activityScorecard?.aiScoredAt;
     if (!scoredAt || now.getTime() - scoredAt.getTime() >= rescoreMs) return true;
+    return this.hasNewSuspicion(entry);
+  }
+
+  /** Suspicious now, with a suspicion class the last AI score did not see. */
+  private hasNewSuspicion(entry: Pending): boolean {
     const seenClass = (entry.team.activityScorecard?.website as StoredWebsite | null)?.aiClass ?? 'ok';
     return entry.suspicious && entry.suspicionClass !== seenClass;
+  }
+
+  /** Order of AI calls: new suspicion, then never scored, then rescores, so rescores never hold back a new team. */
+  private aiTier(entry: Pending): number {
+    const neverScored = !entry.team.activityScorecard?.aiScoredAt;
+    if (entry.suspicious && (neverScored || this.hasNewSuspicion(entry))) return 1;
+    if (neverScored) return 2;
+    return entry.suspicious ? 3 : 4;
   }
 
   /**
@@ -388,6 +400,13 @@ export class TeamActivityScorecardService {
         },
         select: { uid: true, activityScorecard: { select: { checkedAt: true } } },
       });
+      if (candidates.length > MAX_TEAMS_PER_RUN) {
+        this.logger.warn(
+          `Team activity scorecard run leaves out ${candidates.length - MAX_TEAMS_PER_RUN} of ${
+            candidates.length
+          } teams`
+        );
+      }
       // Never-checked teams first, then the oldest check.
       const uids = candidates
         .map((team) => ({ uid: team.uid, checkedAt: team.activityScorecard?.checkedAt?.getTime() ?? -1 }))

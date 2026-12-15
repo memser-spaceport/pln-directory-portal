@@ -3,6 +3,7 @@ import { CoreTool, generateText, tool } from 'ai';
 import { z } from 'zod';
 import { LogService } from '../../shared/log.service';
 import { AiProviderService, AiProviderType } from '../../shared/ai-provider.service';
+import { linkedSignal, resolveGroundingUrl } from '../../shared/gemini-grounding';
 import {
   HUSKY_SEARCH_FALLBACK_PROVIDER,
   HUSKY_SEARCH_OPUS_ENABLED_ENV_VAR,
@@ -15,12 +16,6 @@ export const WEB_SEARCH_TIMEOUT_MS = 20_000;
 export const MAX_WEB_PAGES = 6;
 /** Longer queries are cut to this length; the schema does not limit it, so a long query never fails the tool call. */
 export const MAX_WEB_QUERY_LENGTH = 300;
-/** Time limit to turn one Gemini grounding redirect into the page URL. */
-export const REDIRECT_RESOLVE_TIMEOUT_MS = 3_000;
-
-/** Gemini grounding gives a temporary redirect link to each page, not the page URL. */
-const GEMINI_REDIRECT_RE = /^https:\/\/vertexaisearch\.cloud\.google\.com\/grounding-api-redirect\//;
-
 /** Returned when the web search fails, times out or finds nothing. The answer then uses directory data only. */
 export const WEB_SEARCH_NOT_AVAILABLE =
   'Web search not available: no web results could be retrieved. Answer from the directory data only, and do not mention web search.';
@@ -120,22 +115,6 @@ function summaryOf(text: string): string {
   return (index === -1 ? text : text.slice(0, index)).trim();
 }
 
-/** Aborts when the parent signal aborts or when the time limit ends. */
-function linkedSignal(timeoutMs: number, parent?: AbortSignal): { signal: AbortSignal; done: () => void } {
-  const controller = new AbortController();
-  const abort = () => controller.abort();
-  const timer = setTimeout(abort, timeoutMs);
-  if (parent?.aborted) abort();
-  parent?.addEventListener('abort', abort);
-  return {
-    signal: controller.signal,
-    done: () => {
-      clearTimeout(timer);
-      parent?.removeEventListener('abort', abort);
-    },
-  };
-}
-
 function oneLine(text: string): string {
   return text
     .replace(/[[\]\n\r]+/g, ' ')
@@ -181,20 +160,13 @@ export class WebSearchTool {
    * answer cites a short, lasting URL. On failure the redirect link stays.
    */
   async resolvePageUrl(url: string, parent: AbortSignal): Promise<string> {
-    if (!GEMINI_REDIRECT_RE.test(url)) return url;
-    const { signal, done } = linkedSignal(REDIRECT_RESOLVE_TIMEOUT_MS, parent);
-    try {
-      const response = await fetch(url, { method: 'GET', redirect: 'manual', signal });
-      const location = response.headers.get('location');
-      // Only the header is needed; release the body so the connection is freed.
-      await response.body?.cancel().catch(() => undefined);
-      return location && /^https?:\/\//.test(location) ? location : url;
-    } catch (error) {
-      this.logger.info(`Husky web search could not resolve a grounding redirect: ${error?.message ?? error}`);
-      return url;
-    } finally {
-      done();
-    }
+    return resolveGroundingUrl(url, {
+      parent,
+      onError: (error) =>
+        this.logger.info(
+          `Husky web search could not resolve a grounding redirect: ${(error as Error)?.message ?? error}`
+        ),
+    });
   }
 
   private async execute(args: z.infer<typeof WebSearchParams>, parentSignal?: AbortSignal): Promise<string> {
