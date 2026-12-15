@@ -225,6 +225,17 @@ export const apiMembers = contract.router({
     },
     summary: 'Counts for the member set /members-search lists with the same filters',
   },
+  searchMembersResearchFocusAreas: {
+    method: 'GET',
+    path: `${getAPIVersionAsPath('1')}/members-search/research-focus-areas`,
+    query: MemberFilterQueryParams,
+    responses: {
+      200: z.object({
+        items: z.array(z.object({ title: z.string(), count: z.number() })),
+      }),
+    },
+    summary: 'Researchers per Research team focus area, for the members /members-search lists with the same filters',
+  },
   autocompleteTopics: {
     method: 'GET',
     path: `${getAPIVersionAsPath('1')}/members/autocomplete/topics`,
