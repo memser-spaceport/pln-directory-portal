@@ -105,8 +105,15 @@ curl "http://localhost:3000/v1/irl/events?city=Lisbon&format=IN_PERSON&limit=2"
       "isFeatured": false,
       "logo": "https://example.org/logo.png",
       "banner": null,
-      "host": { "name": "Protocol Labs", "logo": null },
-      "coHosts": [{ "name": "Filecoin Foundation" }],
+      "host": {
+        "name": "Protocol Labs",
+        "logo": null,
+        "match": { "kind": "team", "uid": "cmteam1", "image": "https://example.org/pl-logo.png" }
+      },
+      "coHosts": [
+        { "name": "Jane Doe", "match": { "kind": "member", "uid": "cmmem7", "image": null } },
+        { "name": "Filecoin Foundation", "match": null }
+      ],
       "gathering": { "uid": "cmloc456", "city": "Lisbon", "country": "Portugal" },
       "venue": { "address": "Avenida da Liberdade 10", "latitude": 38.7205, "longitude": -9.1453 },
       "goingCount": 12,
@@ -134,7 +141,27 @@ Notes on an item:
   (`type: "INVITE_ONLY"` or `accessOption: "INVITE"`) has `goingCount: null` and no `faces`. The drawer, upcoming
   events, profile events and the digest page hide the attendance of such an event from signed-out viewers.
 - `isGoing` is true only for a signed-in viewer who goes to the event.
+- `host.match` and each `coHosts[].match` are the directory member or team the name is, or null (LAB-3637). See
+  [Host matches](#host-matches).
 - `externalId`, `websiteUrl`, `location`, `locationUid` and `flag` are the fields of `GET /v1/irl/events/upcoming`.
+
+## Host matches
+
+The list (`host`, `coHosts[]`) and `GET /v1/irl/events/:uid` (`details.host`, `details.coHosts[]`) give every host and
+co-host a `match`: `{ "kind": "member" | "team", "uid", "image" }`, or `null`. The frontend links it to
+`/members/<uid>` or `/teams/<uid>`. `image` is the member's photo or the team's logo, or null when they have none.
+Sponsors get no `match`. The existing `name` and `logo` fields do not change.
+
+- A name matches when, after trimming and ignoring case, it equals the name of exactly one member or team. There is no
+  nickname or partial match: "Anuj" does not match "Anuj Example".
+- Zero hits, or two or more (two members, or a member and a team with that name), give `null`.
+- Only members and teams that anyone can open count: a member who is not deleted and is approved (or holds
+  `member.profile.visible` and is not rejected), and a team that is not deleted (`INACTIVE`) and not `L0`. A hidden
+  member or team neither matches nor makes a name ambiguous.
+- The match is the same for every viewer, signed in or not.
+- It is worked out on every read and never stored, so old events, new events and events synced from the PL events app
+  behave the same. A response makes at most one members query and one teams query for all its names
+  (`pl-event-host-match.ts`).
 
 ## Submit an event
 

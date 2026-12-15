@@ -521,8 +521,9 @@ describe('event submission routes', () => {
         coHosts: [{ name: 'Ann', email: 'ann@example.org' }],
       });
       const res = await http().get(`/v1/irl/events/${body.uid}`).set(as('other@pl.xyz')).expect(200);
-      expect(res.body.details.host).toEqual({ name: 'Protocol Labs', logo: null });
-      expect(res.body.details.coHosts).toEqual([{ name: 'Ann', logo: null }]);
+      // LAB-3637: no member or team in this spec has these names, so neither matches.
+      expect(res.body.details.host).toEqual({ name: 'Protocol Labs', logo: null, match: null });
+      expect(res.body.details.coHosts).toEqual([{ name: 'Ann', logo: null, match: null }]);
       expect(res.body).not.toHaveProperty('status');
       expect(JSON.stringify(res.body)).not.toContain('@');
     });

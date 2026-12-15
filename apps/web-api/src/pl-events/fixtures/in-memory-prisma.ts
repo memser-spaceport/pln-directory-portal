@@ -13,6 +13,13 @@
  * Deleting a `pLEventAssociation` removes the guest rows that point at it, as the database cascade does.
  *
  * `pLEvent` rows get the column defaults (`status: 'APPROVED'`, `isDeleted: false`) when a spec leaves them out.
+ *
+ * LAB-3637: the member relations `directoryVisibleMemberWhere()` reads (`memberApproval`, `policyAssignmentsV2` down to
+ * `permission`, `memberPermissionsV2`), `member.image` and `team.logo` can come from their tables, and
+ * `findManyCalls(model)` counts the `findMany` calls per model, so a spec can pin how many queries a read makes.
+ *
+ * `equals` with `mode: 'insensitive'` on a string is Postgres `ILIKE`, as Prisma 4.4 sends it: `%` and `_` are
+ * wildcards, `\` escapes the next character, and a pattern that ends in `\` throws like the database does.
  */
 
 type Row = Record<string, any>;
@@ -34,6 +41,12 @@ export type InMemoryTables = {
   deal?: Row[];
   dealSubmission?: Row[];
   activationEmailSend?: Row[];
+  memberApproval?: Row[];
+  policyAssignment?: Row[];
+  policy?: Row[];
+  policyPermission?: Row[];
+  permission?: Row[];
+  memberPermissionV2?: Row[];
 };
 
 const RELATIONS: Record<string, Record<string, Relation>> = {
@@ -56,8 +69,19 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     vendorDeals: { model: 'deal', local: 'uid', foreign: 'vendorTeamUid', many: true },
     dealSubmissionsAsAuthor: { model: 'dealSubmission', local: 'uid', foreign: 'authorTeamUid', many: true },
     dealSubmissionsAsVendor: { model: 'dealSubmission', local: 'uid', foreign: 'vendorTeamUid', many: true },
+    logo: { model: 'image', local: 'logoUid', foreign: 'uid' },
   },
-  member: { teamMemberRoles: { model: 'teamMemberRole', local: 'uid', foreign: 'memberUid', many: true } },
+  member: {
+    teamMemberRoles: { model: 'teamMemberRole', local: 'uid', foreign: 'memberUid', many: true },
+    image: { model: 'image', local: 'imageUid', foreign: 'uid' },
+    memberApproval: { model: 'memberApproval', local: 'uid', foreign: 'memberUid' },
+    policyAssignmentsV2: { model: 'policyAssignment', local: 'uid', foreign: 'memberUid', many: true },
+    memberPermissionsV2: { model: 'memberPermissionV2', local: 'uid', foreign: 'memberUid', many: true },
+  },
+  policyAssignment: { policy: { model: 'policy', local: 'policyUid', foreign: 'uid' } },
+  policy: { policyPermissions: { model: 'policyPermission', local: 'uid', foreign: 'policyUid', many: true } },
+  policyPermission: { permission: { model: 'permission', local: 'permissionUid', foreign: 'uid' } },
+  memberPermissionV2: { permission: { model: 'permission', local: 'permissionUid', foreign: 'uid' } },
   teamMemberRole: {
     member: { model: 'member', local: 'memberUid', foreign: 'uid' },
     team: { model: 'team', local: 'teamUid', foreign: 'uid' },
@@ -101,6 +125,29 @@ function compare(a: unknown, b: unknown): number {
   return x < y ? -1 : x > y ? 1 : 0;
 }
 
+/** Postgres `value ILIKE pattern` with the default escape `\\` (LAB-3637 review). */
+function ilike(value: string, pattern: string): boolean {
+  let source = '';
+  for (let i = 0; i < pattern.length; i++) {
+    const char = pattern[i];
+    if (char === '\\') {
+      if (i + 1 >= pattern.length) throw new Error('LIKE pattern must not end with escape character');
+      source += escapeRegExp(pattern[++i]);
+    } else if (char === '%') {
+      source += '[\\s\\S]*';
+    } else if (char === '_') {
+      source += '[\\s\\S]';
+    } else {
+      source += escapeRegExp(char);
+    }
+  }
+  return new RegExp(`^${source}$`, 'i').test(value);
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 export class InMemoryPrisma {
   private tables: InMemoryTables;
 
@@ -137,6 +184,9 @@ export class InMemoryPrisma {
         case 'mode':
           return true;
         case 'equals':
+          if (filter.mode === 'insensitive' && typeof value === 'string' && typeof arg === 'string') {
+            return ilike(value, arg);
+          }
           return same(fold(value), fold(arg));
         case 'contains':
           return typeof value === 'string' && (fold(value) as string).includes(fold(arg) as string);
@@ -255,6 +305,13 @@ export class InMemoryPrisma {
 
   private sequence = 0;
 
+  private findManyCount: Record<string, number> = {};
+
+  /** How many times the service called `findMany` on this model. */
+  findManyCalls(model: string): number {
+    return this.findManyCount[model] ?? 0;
+  }
+
   /** The current rows of a table, for assertions. */
   all(model: string): Row[] {
     return this.table(model);
@@ -310,7 +367,10 @@ export class InMemoryPrisma {
       }),
       update: async (args: Row) => this.update(model, args),
       deleteMany: async (args?: Row) => this.deleteMany(model, args),
-      findMany: async (args?: Row) => this.findMany(model, args),
+      findMany: async (args?: Row) => {
+        this.findManyCount[model] = (this.findManyCount[model] ?? 0) + 1;
+        return this.findMany(model, args);
+      },
       findUnique: async (args: Row) => this.findMany(model, { ...args, take: 1 })[0] ?? null,
       findFirst: async (args: Row) => this.findMany(model, { ...args, take: 1 })[0] ?? null,
       groupBy: async (args: Row) => this.groupBy(model, args),
