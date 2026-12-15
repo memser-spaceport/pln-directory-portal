@@ -140,6 +140,10 @@ export const TeamFilterQueryParams = z.object({
   focusAreas: z.string().optional(),
   tags: z.string().optional(),
   fundingStage: z.string().optional(),
+  /** Startups collection: startup funding stages, or membership source Venture Investment. */
+  startups: z.boolean().optional(),
+  /** Members collection whose counted teams this list shows: founders, investors, researchers, plStaff, or recent. */
+  memberCollection: z.enum(['founders', 'investors', 'researchers', 'plStaff', 'recent']).optional(),
   isFund: z.boolean().optional(),
   isRecent: z.boolean().optional(),
   minTypicalCheckSize: z.number().min(0).optional(),

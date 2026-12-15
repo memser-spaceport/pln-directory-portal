@@ -10,6 +10,8 @@ import { LogService } from '../shared/log.service';
 import { PrismaService } from '../shared/prisma.service';
 import { Prisma } from '@prisma/client';
 import { MembersService } from '../members/members.service';
+import { memberSetWhere } from '../members/member-set-where';
+import { countedMemberProjectsWhere } from '../members/collection-count-where';
 import { CacheService } from '../utils/cache/cache.service';
 import { AskService } from '../asks/asks.service';
 import { HuskyRevalidationService } from '../husky/husky-revalidation.service';
@@ -386,6 +388,15 @@ export class ProjectsService {
       uniqueFocusAreas[uid] = { uid, title };
     });
     return Object.values(uniqueFocusAreas);
+  }
+
+  /** Projects a Members collection header counts: contributions by members in that set. */
+  async memberSetProjectsWhere(source: string | undefined): Promise<Prisma.ProjectWhereInput | undefined> {
+    const memberWhere = memberSetWhere(source);
+    if (!memberWhere) {
+      return undefined;
+    }
+    return countedMemberProjectsWhere(memberWhere);
   }
 
   buildProjectFilter(query) {
