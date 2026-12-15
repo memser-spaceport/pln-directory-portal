@@ -17,6 +17,9 @@
  * LAB-3637: the member relations `directoryVisibleMemberWhere()` reads (`memberApproval`, `policyAssignmentsV2` down to
  * `permission`, `memberPermissionsV2`), `member.image` and `team.logo` can come from their tables, and
  * `findManyCalls(model)` counts the `findMany` calls per model, so a spec can pin how many queries a read makes.
+ *
+ * `equals` with `mode: 'insensitive'` on a string is Postgres `ILIKE`, as Prisma 4.4 sends it: `%` and `_` are
+ * wildcards, `\` escapes the next character, and a pattern that ends in `\` throws like the database does.
  */
 
 type Row = Record<string, any>;
@@ -122,6 +125,29 @@ function compare(a: unknown, b: unknown): number {
   return x < y ? -1 : x > y ? 1 : 0;
 }
 
+/** Postgres `value ILIKE pattern` with the default escape `\\` (LAB-3637 review). */
+function ilike(value: string, pattern: string): boolean {
+  let source = '';
+  for (let i = 0; i < pattern.length; i++) {
+    const char = pattern[i];
+    if (char === '\\') {
+      if (i + 1 >= pattern.length) throw new Error('LIKE pattern must not end with escape character');
+      source += escapeRegExp(pattern[++i]);
+    } else if (char === '%') {
+      source += '[\\s\\S]*';
+    } else if (char === '_') {
+      source += '[\\s\\S]';
+    } else {
+      source += escapeRegExp(char);
+    }
+  }
+  return new RegExp(`^${source}$`, 'i').test(value);
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 export class InMemoryPrisma {
   private tables: InMemoryTables;
 
@@ -158,6 +184,9 @@ export class InMemoryPrisma {
         case 'mode':
           return true;
         case 'equals':
+          if (filter.mode === 'insensitive' && typeof value === 'string' && typeof arg === 'string') {
+            return ilike(value, arg);
+          }
           return same(fold(value), fold(arg));
         case 'contains':
           return typeof value === 'string' && (fold(value) as string).includes(fold(arg) as string);

@@ -34,6 +34,16 @@ export function pickHostMatch(key: string, members: HostMemberRow[], teams: Host
   return { kind: 'team', uid: teamHits[0].uid, image: teamHits[0].logo?.url ?? null };
 }
 
+/**
+ * `text` as a LIKE pattern that matches only itself: `\`, `%` and `_` are escaped with a backslash, Postgres' default
+ * LIKE escape. Prisma 4.4 sends `equals` with `mode: 'insensitive'` as `ILIKE $1` with the value bound unescaped, so
+ * a name ending in `\` would fail the query ("LIKE pattern must not end with escape character") and `%` or `_` would
+ * read rows of other names.
+ */
+export function likeLiteral(text: string): string {
+  return text.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
 /** Matches by key (`hostKey`). Read one with `matchOf`. */
 export type HostMatches = Map<string, PLEventHostMatch>;
 
@@ -69,14 +79,15 @@ export const HostMatcher = {
    *
    * The SQL only narrows the rows: `pickHostMatch` decides on the trimmed, lower-case names in code, so how Prisma
    * compiles `equals` with `mode: 'insensitive'` does not change the result (a row it returns for another name is
-   * dropped). A name stored in the directory with stray spaces is not found.
+   * dropped). That is `ILIKE`, so the key goes in through `likeLiteral`. A name stored in the directory with stray
+   * spaces is not found.
    */
   async resolve(db: HostMatchDb, names: Iterable<string | null | undefined>): Promise<HostMatches> {
     const keys = [...new Set([...names].map(hostKey).filter((key): key is string => !!key))];
     const matches: HostMatches = new Map();
     if (!keys.length) return matches;
 
-    const nameIn = keys.map((key) => ({ name: { equals: key, mode: 'insensitive' as const } }));
+    const nameIn = keys.map((key) => ({ name: { equals: likeLiteral(key), mode: 'insensitive' as const } }));
     const [members, teams] = (await Promise.all([
       db.member.findMany({
         where: { AND: [visibleMemberWhere(), { OR: nameIn }] },

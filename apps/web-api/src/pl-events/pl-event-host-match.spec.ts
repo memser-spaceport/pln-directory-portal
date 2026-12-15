@@ -1,5 +1,5 @@
 import { InMemoryPrisma, InMemoryTables } from './fixtures/in-memory-prisma';
-import { HostMatcher, hostKey, hostNamesOf, matchOf, pickHostMatch } from './pl-event-host-match';
+import { HostMatcher, hostKey, hostNamesOf, likeLiteral, matchOf, pickHostMatch } from './pl-event-host-match';
 
 /** LAB-3637: which directory member or team a host or co-host name is (design D2, D3). */
 
@@ -175,6 +175,80 @@ describe('HostMatcher.resolve', () => {
     expect(of('Protocol Labs')).toEqual({ kind: 'team', uid: 't-pl', image: 'https://img/pl.png' });
     expect(db.findManyCalls('member')).toBe(1);
     expect(db.findManyCalls('team')).toBe(1);
+  });
+});
+
+/**
+ * Review of PR #3940: Prisma 4.4 sends `equals` + `mode: 'insensitive'` as `ILIKE $1`. The fixture runs it as ILIKE too
+ * (a pattern ending in `\` throws, `%` and `_` are wildcards), so these fail when the key is not escaped.
+ */
+describe('LIKE characters in a host name', () => {
+  const LIKE_DIRECTORY: InMemoryTables = {
+    member: [
+      member('m-acme', 'Acme Labs\\'),
+      member('m-percent', '%'),
+      member('m-jane', 'Jane Doe'),
+      member('m-x', 'ProtocolXLabs'),
+    ],
+    team: [team('t-underscore', 'Protocol_Labs'), team('t-other', 'Other Team')],
+  };
+
+  /** Resolves on the fixture and counts the rows each query returned. */
+  async function resolveCounting(names: string[], tables: InMemoryTables = LIKE_DIRECTORY) {
+    const client = new InMemoryPrisma(tables).client() as any;
+    const read = { member: 0, team: 0 };
+    const counted = (model: 'member' | 'team') => ({
+      findMany: async (args: any) => {
+        const rows = await client[model].findMany(args);
+        read[model] += rows.length;
+        return rows;
+      },
+    });
+    const matches = await HostMatcher.resolve({ member: counted('member'), team: counted('team') }, names);
+    return { of: (name: string) => matchOf(matches, name), read };
+  }
+
+  it('likeLiteral escapes backslash, % and _ and leaves other text alone', () => {
+    expect(likeLiteral('Acme Labs\\')).toBe('Acme Labs\\\\');
+    expect(likeLiteral('%')).toBe('\\%');
+    expect(likeLiteral('protocol_labs')).toBe('protocol\\_labs');
+    expect(likeLiteral('a\\%_b')).toBe('a\\\\\\%\\_b');
+    expect(likeLiteral('Jane Doe')).toBe('Jane Doe');
+  });
+
+  it('a name ending in a backslash matches its member and does not fail the query', async () => {
+    const { of, read } = await resolveCounting(['acme labs\\']);
+    expect(of('acme labs\\')).toEqual({ kind: 'member', uid: 'm-acme', image: null });
+    expect(read).toEqual({ member: 1, team: 0 });
+  });
+
+  it('a name of "%" reads only rows named "%"', async () => {
+    const { of, read } = await resolveCounting(['%']);
+    expect(of('%')).toEqual({ kind: 'member', uid: 'm-percent', image: null });
+    expect(read).toEqual({ member: 1, team: 0 });
+  });
+
+  it('"_" in a name does not match another letter', async () => {
+    const both = await resolveCounting(['protocol_labs']);
+    expect(both.of('protocol_labs')).toEqual({ kind: 'team', uid: 't-underscore', image: null });
+    expect(both.read).toEqual({ member: 0, team: 1 });
+
+    const onlyX = await resolveCounting(['protocol_labs'], { member: [member('m-x', 'ProtocolXLabs')], team: [] });
+    expect(onlyX.of('protocol_labs')).toBeNull();
+    expect(onlyX.read).toEqual({ member: 0, team: 0 });
+  });
+
+  it('sends the escaped key in the typed where, still with mode insensitive', async () => {
+    const calls: any[] = [];
+    const db = {
+      member: { findMany: async (args: unknown) => (calls.push(args), []) },
+      team: { findMany: async (args: unknown) => (calls.push(args), []) },
+    };
+    await HostMatcher.resolve(db, [' 100% _Acme\\ ']);
+    for (const args of calls) {
+      expect(args.where.AND[1]).toEqual({ OR: [{ name: { equals: '100\\% \\_acme\\\\', mode: 'insensitive' } }] });
+    }
+    expect(calls).toHaveLength(2);
   });
 });
 

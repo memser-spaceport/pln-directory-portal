@@ -60,3 +60,32 @@ describe('InMemoryPrisma: member visibility relations', () => {
     expect(counted.findManyCalls('team')).toBe(0);
   });
 });
+
+describe('InMemoryPrisma: equals with mode insensitive is ILIKE', () => {
+  const client = new InMemoryPrisma({
+    team: [
+      { uid: 't1', name: 'Protocol_Labs' },
+      { uid: 't2', name: 'ProtocolXLabs' },
+      { uid: 't3', name: 'Acme\\' },
+    ],
+  }).client();
+  const uids = async (equals: string) =>
+    (await client.team.findMany({ where: { name: { equals, mode: 'insensitive' } } })).map((row: any) => row.uid);
+
+  it('treats % and _ as wildcards and a backslash as the escape, ignoring case', async () => {
+    expect(await uids('%')).toEqual(['t1', 't2', 't3']);
+    expect(await uids('protocol_labs')).toEqual(['t1', 't2']);
+    expect(await uids('protocol\\_labs')).toEqual(['t1']);
+    expect(await uids('ACME\\\\')).toEqual(['t3']);
+  });
+
+  it('throws on a pattern that ends in a backslash, as Postgres does', async () => {
+    await expect(uids('Acme\\')).rejects.toThrow('LIKE pattern must not end with escape character');
+  });
+
+  it('keeps plain equality without mode insensitive', async () => {
+    expect(
+      (await client.team.findMany({ where: { name: { equals: 'Protocol_Labs' } } })).map((r: any) => r.uid)
+    ).toEqual(['t1']);
+  });
+});
