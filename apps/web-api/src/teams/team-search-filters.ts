@@ -4,6 +4,10 @@ export interface TeamSearchFilters {
   communityAffiliations?: string;
   focusAreas?: string;
   fundingStage?: string;
+  /** Startups collection: startup funding stages, or the Venture Investment membership source. */
+  startups?: boolean | string;
+  /** Members collection whose main teams this list shows. */
+  memberCollection?: string;
   tags?: string;
   isFund?: boolean | string;
   minTypicalCheckSize?: number | string;

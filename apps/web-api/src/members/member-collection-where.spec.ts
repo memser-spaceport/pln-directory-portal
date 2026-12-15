@@ -17,10 +17,7 @@ const protocolLabs = {
         current,
         {
           team: {
-            OR: [
-              { uid: PROTOCOL_LABS_TEAM_UID },
-              { name: { equals: 'Protocol Labs', mode: 'insensitive' } },
-            ],
+            OR: [{ uid: PROTOCOL_LABS_TEAM_UID }, { name: { equals: 'Protocol Labs', mode: 'insensitive' } }],
           },
         },
       ],
@@ -47,12 +44,26 @@ describe('memberCollectionWhere', () => {
     });
   });
 
-  it('matches researcher, scientist, professor, or a current research-team tag, and leaves out Protocol Labs staff', () => {
+  it('matches researcher, scientist or professor, or a DeSci or BCI team, and leaves out market roles and Protocol Labs staff', () => {
     expect(memberCollectionWhere('researchers', NOW)).toEqual({
       AND: [
         {
           OR: [
-            roleWords(['researcher', 'scientist', 'professor']),
+            {
+              teamMemberRoles: {
+                some: {
+                  AND: [
+                    current,
+                    {
+                      OR: ['researcher', 'scientist', 'professor'].map((word) => ({
+                        role: { contains: word, mode: 'insensitive' },
+                      })),
+                    },
+                    { NOT: { OR: [{ role: { contains: 'market', mode: 'insensitive' } }] } },
+                  ],
+                },
+              },
+            },
             {
               teamMemberRoles: {
                 some: {
@@ -61,7 +72,7 @@ describe('memberCollectionWhere', () => {
                     {
                       team: {
                         industryTags: {
-                          some: { title: { in: ['DeSci', 'Frontier Tech', 'BCI'], mode: 'insensitive' } },
+                          some: { title: { in: ['DeSci', 'BCI'], mode: 'insensitive' } },
                         },
                       },
                     },
