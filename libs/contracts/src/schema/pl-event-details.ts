@@ -79,10 +79,38 @@ export const PLEventDetailsSchema = z.object({
   timezone: z.string().refine(isTimeZoneName, 'expected an IANA time zone').nullable().optional(),
 });
 
+/**
+ * LAB-3637: the directory member or team a host or co-host name matches, or null. Read only: worked out on every read
+ * (`pl-event-host-match.ts`), never stored. A name matches when it equals the name of exactly one visible member or
+ * team after trimming, ignoring case. `image` is the member's photo or the team's logo URL, or null when they have none.
+ * The frontend builds the link from `kind` and `uid` (`/members/<uid>`, `/teams/<uid>`).
+ */
+export const PLEventHostMatchSchema = z
+  .object({
+    kind: z.enum(['member', 'team']),
+    uid: z.string(),
+    image: z.string().nullable(),
+  })
+  .nullable();
+
+/** A host or co-host as the event reads return it: the stored party plus its directory match. */
+export const PLEventReadPartySchema = PLEventDetailsPartySchema.extend({ match: PLEventHostMatchSchema });
+
+/**
+ * `details` as `GET /v1/irl/events/:uid` returns it. `PLEventDetailsSchema` is also the stored shape, so `match` lives
+ * only here. `sponsors` get no match.
+ */
+export const PLEventReadDetailsSchema = PLEventDetailsSchema.extend({
+  host: PLEventReadPartySchema.nullable(),
+  coHosts: z.array(PLEventReadPartySchema),
+});
+
 export type PLEventDetailsParty = z.infer<typeof PLEventDetailsPartySchema>;
 export type PLEventDetailsTag = z.infer<typeof PLEventDetailsTagSchema>;
 export type PLEventDetailsAgenda = z.infer<typeof PLEventDetailsAgendaSchema>;
 export type PLEventDetails = z.infer<typeof PLEventDetailsSchema>;
+export type PLEventHostMatch = z.infer<typeof PLEventHostMatchSchema>;
+export type PLEventReadDetails = z.infer<typeof PLEventReadDetailsSchema>;
 
 /** What an event that was never synced with details (or sent none) reads as. */
 export function emptyPLEventDetails(): PLEventDetails {

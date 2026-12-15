@@ -8,6 +8,7 @@ import {
 import { isDateOnly, isDateTime } from 'libs/contracts/src/schema/pl-event-body';
 import { cityOf, eventVenue, GUEST_PERSON_SELECT, hidesEventAttendance, listedGuestsWhereIn } from './pl-event-detail';
 import { assembleEventDetails } from './pl-event-details.mapper';
+import { HostMatches, matchOf } from './pl-event-host-match';
 import { VISIBLE_PL_EVENT_WHERE } from './pl-event-visibility';
 
 /**
@@ -277,10 +278,12 @@ function countryOf(location: string | null | undefined): string | null {
   return country || null;
 }
 
+/** `hostMatches`: the page's `HostMatcher.resolve` result (LAB-3637). Without it every `match` is null. */
 export function toEventListItem(
   event: EventListRow,
   attendance: EventAttendance | undefined,
-  isGoing: boolean
+  isGoing: boolean,
+  hostMatches?: HostMatches
 ): ResponsePLEventListItem {
   const hidden = listHidesAttendance(event);
   const details = assembleEventDetails(event.additionalInfo, event);
@@ -300,8 +303,8 @@ export function toEventListItem(
     isFeatured: event.isFeatured === true,
     logo: event.logo?.url ?? null,
     banner: event.banner?.url ?? null,
-    host: details.host,
-    coHosts: details.coHosts.map((coHost) => ({ name: coHost.name })),
+    host: details.host ? { ...details.host, match: matchOf(hostMatches, details.host.name) } : null,
+    coHosts: details.coHosts.map((coHost) => ({ name: coHost.name, match: matchOf(hostMatches, coHost.name) })),
     gathering: event.location
       ? {
           uid: event.location.uid,

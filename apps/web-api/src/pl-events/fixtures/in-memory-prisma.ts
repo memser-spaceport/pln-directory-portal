@@ -13,6 +13,10 @@
  * Deleting a `pLEventAssociation` removes the guest rows that point at it, as the database cascade does.
  *
  * `pLEvent` rows get the column defaults (`status: 'APPROVED'`, `isDeleted: false`) when a spec leaves them out.
+ *
+ * LAB-3637: the member relations `directoryVisibleMemberWhere()` reads (`memberApproval`, `policyAssignmentsV2` down to
+ * `permission`, `memberPermissionsV2`), `member.image` and `team.logo` can come from their tables, and
+ * `findManyCalls(model)` counts the `findMany` calls per model, so a spec can pin how many queries a read makes.
  */
 
 type Row = Record<string, any>;
@@ -34,6 +38,12 @@ export type InMemoryTables = {
   deal?: Row[];
   dealSubmission?: Row[];
   activationEmailSend?: Row[];
+  memberApproval?: Row[];
+  policyAssignment?: Row[];
+  policy?: Row[];
+  policyPermission?: Row[];
+  permission?: Row[];
+  memberPermissionV2?: Row[];
 };
 
 const RELATIONS: Record<string, Record<string, Relation>> = {
@@ -56,8 +66,19 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     vendorDeals: { model: 'deal', local: 'uid', foreign: 'vendorTeamUid', many: true },
     dealSubmissionsAsAuthor: { model: 'dealSubmission', local: 'uid', foreign: 'authorTeamUid', many: true },
     dealSubmissionsAsVendor: { model: 'dealSubmission', local: 'uid', foreign: 'vendorTeamUid', many: true },
+    logo: { model: 'image', local: 'logoUid', foreign: 'uid' },
   },
-  member: { teamMemberRoles: { model: 'teamMemberRole', local: 'uid', foreign: 'memberUid', many: true } },
+  member: {
+    teamMemberRoles: { model: 'teamMemberRole', local: 'uid', foreign: 'memberUid', many: true },
+    image: { model: 'image', local: 'imageUid', foreign: 'uid' },
+    memberApproval: { model: 'memberApproval', local: 'uid', foreign: 'memberUid' },
+    policyAssignmentsV2: { model: 'policyAssignment', local: 'uid', foreign: 'memberUid', many: true },
+    memberPermissionsV2: { model: 'memberPermissionV2', local: 'uid', foreign: 'memberUid', many: true },
+  },
+  policyAssignment: { policy: { model: 'policy', local: 'policyUid', foreign: 'uid' } },
+  policy: { policyPermissions: { model: 'policyPermission', local: 'uid', foreign: 'policyUid', many: true } },
+  policyPermission: { permission: { model: 'permission', local: 'permissionUid', foreign: 'uid' } },
+  memberPermissionV2: { permission: { model: 'permission', local: 'permissionUid', foreign: 'uid' } },
   teamMemberRole: {
     member: { model: 'member', local: 'memberUid', foreign: 'uid' },
     team: { model: 'team', local: 'teamUid', foreign: 'uid' },
@@ -255,6 +276,13 @@ export class InMemoryPrisma {
 
   private sequence = 0;
 
+  private findManyCount: Record<string, number> = {};
+
+  /** How many times the service called `findMany` on this model. */
+  findManyCalls(model: string): number {
+    return this.findManyCount[model] ?? 0;
+  }
+
   /** The current rows of a table, for assertions. */
   all(model: string): Row[] {
     return this.table(model);
@@ -310,7 +338,10 @@ export class InMemoryPrisma {
       }),
       update: async (args: Row) => this.update(model, args),
       deleteMany: async (args?: Row) => this.deleteMany(model, args),
-      findMany: async (args?: Row) => this.findMany(model, args),
+      findMany: async (args?: Row) => {
+        this.findManyCount[model] = (this.findManyCount[model] ?? 0) + 1;
+        return this.findMany(model, args);
+      },
       findUnique: async (args: Row) => this.findMany(model, { ...args, take: 1 })[0] ?? null,
       findFirst: async (args: Row) => this.findMany(model, { ...args, take: 1 })[0] ?? null,
       groupBy: async (args: Row) => this.groupBy(model, args),

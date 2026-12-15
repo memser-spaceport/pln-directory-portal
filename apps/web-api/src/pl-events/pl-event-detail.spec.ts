@@ -12,8 +12,9 @@ jest.mock('../shared/log.service', () => ({ LogService: class {} }));
 
 import { NotFoundException } from '@nestjs/common';
 import { ResponsePLEventDetailSchema } from 'libs/contracts/src/schema/pl-event-attendance';
-import { emptyPLEventDetails } from 'libs/contracts/src/schema/pl-event-details';
+import { emptyPLEventDetails, PLEventDetails } from 'libs/contracts/src/schema/pl-event-details';
 import { EVENTS_SERVICE_EVENT } from './fixtures/events-service-event.fixture';
+import { InMemoryPrisma, InMemoryTables } from './fixtures/in-memory-prisma';
 import {
   cityOf,
   eventVenue,
@@ -75,7 +76,14 @@ function eventRow(overrides: Record<string, unknown> = {}) {
 
 function makeService(
   event: any,
-  guests: { going?: string[]; hosts?: string[]; rejected?: string[]; viewerRow?: any } = {}
+  guests: {
+    going?: string[];
+    hosts?: string[];
+    rejected?: string[];
+    viewerRow?: any;
+    /** LAB-3637: the member and team tables the host match reads, with their real `where`. */
+    directory?: InMemoryTables;
+  } = {}
 ) {
   const going = guests.going ?? ['m-1', 'm-2', 'm-3', 'm-4'];
   // Stands in for the database: a where that excludes REJECTED members drops guests.rejected.
@@ -93,6 +101,9 @@ function makeService(
       findFirst: jest.fn(async () => guests.viewerRow ?? null),
     },
   };
+  const directory = new InMemoryPrisma(guests.directory ?? {});
+  prisma.member = directory.delegate('member');
+  prisma.team = directory.delegate('team');
   // The real invite-only rule, without its database lookup: signed out drops INVITE_ONLY, signed in keeps everything.
   const eventGuestsService: any = {
     filterEventsByAttendanceAndAdminStatus: jest.fn(async (_uids: unknown, events: any[], viewer: unknown) =>
@@ -110,10 +121,19 @@ function makeService(
     {} as any,
     {} as any
   );
-  return { service, prisma, eventGuestsService };
+  return { service, prisma, eventGuestsService, directory };
 }
 
 const VIEWER = { uid: 'm-viewer' } as any;
+
+/** Stored details as the detail read returns them when no host name matches the directory (LAB-3637). */
+function withNoMatches(details: PLEventDetails) {
+  return {
+    ...details,
+    host: details.host ? { ...details.host, match: null } : null,
+    coHosts: details.coHosts.map((coHost) => ({ ...coHost, match: null })),
+  };
+}
 
 describe('PLEventsService.getPLEventDetail (LAB-3213)', () => {
   it('a deleted or unknown event is a 404', async () => {
@@ -198,7 +218,7 @@ describe('PLEventsService.getPLEventDetail (LAB-3213)', () => {
     );
     const detail = await service.getPLEventDetail('ev-1', null);
 
-    expect(detail.details).toEqual(stored);
+    expect(detail.details).toEqual(withNoMatches(stored));
     expect(detail.details.tags.length).toBeGreaterThan(0);
     expect(detail.details.agenda).not.toBeNull();
     expect(ResponsePLEventDetailSchema.safeParse(detail).success).toBe(true);
@@ -296,9 +316,9 @@ describe('PLEventsService.getPLEventDetail (LAB-3213)', () => {
       { name: 'DeSci', color: '#0af' },
       { name: 'Robotics', color: null },
     ]);
-    expect(details.host).toEqual({ name: 'Protocol Labs R&D', logo: stored.host?.logo });
+    expect(details.host).toEqual({ name: 'Protocol Labs R&D', logo: stored.host?.logo, match: null });
     expect(details.agenda).toEqual(stored.agenda);
-    expect(details.coHosts).toEqual(stored.coHosts);
+    expect(details.coHosts).toEqual(withNoMatches(stored).coHosts);
     expect(details.locationUrl).toBe(stored.locationUrl);
   });
 
@@ -393,7 +413,7 @@ describe('PLEventsService.getPLEventDetail (LAB-3213)', () => {
     });
     const detail = await makeService(approved).service.getPLEventDetail('ev-1', VIEWER);
 
-    expect(detail.details.host).toEqual({ name: 'Protocol Labs', logo: null });
+    expect(detail.details.host).toEqual({ name: 'Protocol Labs', logo: null, match: null });
     expect(detail).not.toHaveProperty('status');
     expect(detail).not.toHaveProperty('hostEmail');
     expect(JSON.stringify(detail)).not.toContain('@');
@@ -434,6 +454,105 @@ describe('PLEventsService.getPLEventDetail (LAB-3213)', () => {
       expect(detail.timezone).toBe(expected);
       expect(ResponsePLEventDetailSchema.safeParse(detail).success).toBe(true);
     }
+  });
+});
+
+describe('getPLEventDetail: host matches (LAB-3637)', () => {
+  const APPROVED = { memberApproval: { state: 'APPROVED' } };
+  const DIRECTORY: InMemoryTables = {
+    image: [
+      { uid: 'img-pl', url: 'https://img/pl-logo.png' },
+      { uid: 'img-jane', url: 'https://img/jane.jpg' },
+    ],
+    team: [
+      { uid: 't-pl', name: 'Protocol Labs', logoUid: 'img-pl', status: 'ACTIVE', accessLevel: 'L1' },
+      { uid: 't-ff', name: 'Filecoin Foundation', logoUid: null, status: 'ACTIVE', accessLevel: null },
+      { uid: 't-sponsor', name: 'Example Sponsor', status: 'ACTIVE', accessLevel: null },
+    ],
+    member: [
+      { uid: 'm-jane', name: 'Jane Doe', imageUid: 'img-jane', deletedAt: null, ...APPROVED },
+      { uid: 'm-ann', name: 'Ann', imageUid: null, deletedAt: null, ...APPROVED },
+    ],
+  };
+  const PL_MATCH = { kind: 'team', uid: 't-pl', image: 'https://img/pl-logo.png' };
+
+  it('sets details.host.match and details.coHosts[].match; sponsors get no match', async () => {
+    const stored = mapEventDetails(EVENTS_SERVICE_EVENT);
+    const { service } = makeService(
+      eventRow({
+        hostName: 'Protocol Labs',
+        additionalInfo: withEventDetails(null, {
+          ...stored,
+          coHosts: [
+            { name: ' jane DOE ', logo: null },
+            { name: 'Ann', logo: 'https://img/ann-logo.png' },
+            { name: 'Nobody Here', logo: null },
+          ],
+        }),
+      }),
+      { directory: DIRECTORY }
+    );
+    const detail = await service.getPLEventDetail('ev-1', null);
+
+    expect(detail.details.host).toEqual({ name: 'Protocol Labs', logo: stored.host?.logo, match: PL_MATCH });
+    expect(detail.details.coHosts).toEqual([
+      { name: 'jane DOE', logo: null, match: { kind: 'member', uid: 'm-jane', image: 'https://img/jane.jpg' } },
+      { name: 'Ann', logo: 'https://img/ann-logo.png', match: { kind: 'member', uid: 'm-ann', image: null } },
+      { name: 'Nobody Here', logo: null, match: null },
+    ]);
+    expect(detail.details.sponsors).toEqual([{ name: 'Example Sponsor', logo: null }]);
+    expect(ResponsePLEventDetailSchema.safeParse(detail).success).toBe(true);
+  });
+
+  it('a signed-out viewer and a signed-in member get the same match', async () => {
+    const event = eventRow({ hostName: 'Protocol Labs' });
+    const signedOut = await makeService(event, { directory: DIRECTORY }).service.getPLEventDetail('ev-1', null);
+    const signedIn = await makeService(event, { directory: DIRECTORY }).service.getPLEventDetail('ev-1', VIEWER);
+
+    expect(signedOut.details.host?.match).toEqual(PL_MATCH);
+    expect(signedIn.details.host?.match).toEqual(PL_MATCH);
+  });
+
+  it('an event synced from the events app (details only in additionalInfo, no hostName column) matches like a new one', async () => {
+    const synced = eventRow({
+      hostName: null,
+      additionalInfo: withEventDetails(null, mapEventDetails(EVENTS_SERVICE_EVENT)),
+    });
+    const created = eventRow({ hostName: 'Protocol Labs', additionalInfo: null });
+
+    const fromSync = await makeService(synced, { directory: DIRECTORY }).service.getPLEventDetail('ev-1', null);
+    const fromForm = await makeService(created, { directory: DIRECTORY }).service.getPLEventDetail('ev-1', null);
+
+    expect(fromSync.details.host?.match).toEqual(PL_MATCH);
+    expect(fromForm.details.host?.match).toEqual(PL_MATCH);
+    expect(fromSync.details.coHosts).toEqual([
+      {
+        name: 'Filecoin Foundation',
+        logo: 'https://example.org/logos/ff.png',
+        match: { kind: 'team', uid: 't-ff', image: null },
+      },
+    ]);
+  });
+
+  it('makes one members query and one teams query, and none for an event with no host or co-host', async () => {
+    const hosted = makeService(
+      eventRow({
+        hostName: 'Protocol Labs',
+        additionalInfo: withEventDetails(null, mapEventDetails(EVENTS_SERVICE_EVENT)),
+      }),
+      {
+        directory: DIRECTORY,
+      }
+    );
+    await hosted.service.getPLEventDetail('ev-1', null);
+    expect(hosted.directory.findManyCalls('member')).toBe(1);
+    expect(hosted.directory.findManyCalls('team')).toBe(1);
+
+    const bare = makeService(eventRow({ hostName: null, additionalInfo: null }), { directory: DIRECTORY });
+    const detail = await bare.service.getPLEventDetail('ev-1', null);
+    expect(detail.details.host).toBeNull();
+    expect(bare.directory.findManyCalls('member')).toBe(0);
+    expect(bare.directory.findManyCalls('team')).toBe(0);
   });
 });
 
