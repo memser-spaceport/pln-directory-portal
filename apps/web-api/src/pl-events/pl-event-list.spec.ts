@@ -216,6 +216,29 @@ describe('PLEventsService.listPLEvents', () => {
     expect(uids(await list(tables, { city: 'Lis' }))).toEqual([]);
   });
 
+  it('a city filter with LIKE characters matches only that city and does not fail (PR #3940 review)', async () => {
+    const tables = {
+      pLEventLocation: [
+        ...LOCATIONS,
+        { uid: 'loc-a_c', location: 'A_c, Portugal', country: 'Portugal', flag: null, timezone: 'UTC' },
+        { uid: 'loc-abc', location: 'Abc, Portugal', country: 'Portugal', flag: null, timezone: 'UTC' },
+        { uid: 'loc-back', location: 'Back\\', country: null, flag: null, timezone: 'UTC' },
+      ],
+      pLEvent: [
+        event('a_c', { locationUid: 'loc-a_c' }),
+        event('abc', { locationUid: 'loc-abc' }),
+        event('back', { locationUid: 'loc-back' }),
+        event('lisbon', { locationUid: 'loc-lisbon' }),
+      ],
+    };
+    // `startsWith` branch ("A_c, Portugal") and `equals` branch ("Back\").
+    expect(uids(await list(tables, { city: 'a_c' }))).toEqual(['a_c']);
+    expect(uids(await list(tables, { city: 'a_c, portugal' }))).toEqual(['a_c']);
+    expect(uids(await list(tables, { city: 'back\\' }))).toEqual(['back']);
+    expect(uids(await list(tables, { city: 'Nowhere\\' }))).toEqual([]);
+    expect(uids(await list(tables, { city: '%' }))).toEqual([]);
+  });
+
   it('filters by access, tag, host and featured', async () => {
     const tables = {
       pLEvent: [

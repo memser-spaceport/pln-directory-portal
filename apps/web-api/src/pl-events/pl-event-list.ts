@@ -143,11 +143,12 @@ export function eventListWhere(
     });
   }
   if (options.cities) {
-    // A gathering is named "Lisbon, Portugal" or just "Lisbon".
+    // A gathering is named "Lisbon, Portugal" or just "Lisbon". Both are `ILIKE` in Prisma 4.4 (`startsWith` binds
+    // `<value>%`), so the city goes in through `likeLiteral`.
     and.push({
       OR: options.cities.flatMap((city) => [
-        { location: { location: { equals: city, mode: insensitive } } },
-        { location: { location: { startsWith: `${city},`, mode: insensitive } } },
+        { location: { location: { equals: likeLiteral(city), mode: insensitive } } },
+        { location: { location: { startsWith: `${likeLiteral(city)},`, mode: insensitive } } },
       ]),
     });
   }

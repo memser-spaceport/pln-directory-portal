@@ -79,6 +79,19 @@ describe('InMemoryPrisma: equals with mode insensitive is ILIKE', () => {
     expect(await uids('ACME\\\\')).toEqual(['t3']);
   });
 
+  it('runs startsWith and contains with mode insensitive as ILIKE too, as Prisma 4.4 binds them', async () => {
+    const where = (op: 'startsWith' | 'contains', text: string) => ({
+      name: { [op]: text, mode: 'insensitive' as const },
+    });
+    const found = async (op: 'startsWith' | 'contains', text: string) =>
+      (await client.team.findMany({ where: where(op, text) })).map((row: any) => row.uid);
+    expect(await found('startsWith', 'protocol_')).toEqual(['t1', 't2']);
+    expect(await found('startsWith', 'protocol\\_')).toEqual(['t1']);
+    expect(await found('contains', '_')).toEqual(['t1', 't2', 't3']);
+    expect(await found('contains', '\\_')).toEqual(['t1']);
+    expect(await found('startsWith', 'ACME')).toEqual(['t3']);
+  });
+
   it('throws on a pattern that ends in a backslash, as Postgres does', async () => {
     await expect(uids('Acme\\')).rejects.toThrow('LIKE pattern must not end with escape character');
   });

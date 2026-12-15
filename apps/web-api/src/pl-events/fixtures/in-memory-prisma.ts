@@ -20,6 +20,8 @@
  *
  * `equals` with `mode: 'insensitive'` on a string is Postgres `ILIKE`, as Prisma 4.4 sends it: `%` and `_` are
  * wildcards, `\` escapes the next character, and a pattern that ends in `\` throws like the database does.
+ * `startsWith` and `contains` with `mode: 'insensitive'` are `ILIKE '<value>%'` and `ILIKE '%<value>%'`, also with the
+ * value unescaped (checked against Prisma 4.4's own SQL and binds).
  *
  * LAB-3638: the `pLEventGuestOptOut` table ("not going" records); `createMany` with `skipDuplicates` skips a row whose
  * unique key (`eventUid` + `memberUid`) is already stored, as the database does. `pLEventAssociation` rows get the
@@ -211,8 +213,14 @@ export class InMemoryPrisma {
           }
           return same(fold(value), fold(arg));
         case 'contains':
+          if (filter.mode === 'insensitive' && typeof value === 'string' && typeof arg === 'string') {
+            return ilike(value, `%${arg}%`);
+          }
           return typeof value === 'string' && (fold(value) as string).includes(fold(arg) as string);
         case 'startsWith':
+          if (filter.mode === 'insensitive' && typeof value === 'string' && typeof arg === 'string') {
+            return ilike(value, `${arg}%`);
+          }
           return typeof value === 'string' && (fold(value) as string).startsWith(fold(arg) as string);
         case 'has':
           return Array.isArray(value) && value.includes(arg);
