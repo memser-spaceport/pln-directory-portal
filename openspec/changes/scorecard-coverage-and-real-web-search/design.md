@@ -90,7 +90,7 @@ The 98 scores are less than 30 days old, so the job would keep them until then. 
 
 ## Migration Plan
 
-1. Branch `fix/LAB-3642-scorecard-coverage` from `lab-3393`, after merging `develop` into `lab-3393`. Task PR → `lab-3393` → `develop`.
+1. Branch `fix/LAB-3642-scorecard-coverage` from `develop`, with one PR into `develop`.
 2. On dev: score Mosaia and 9 other teams one by one. Check searches, links and cost.
 3. Release to prod with auto-confirm off.
 4. A person runs the rescore SQL, then an admin triggers a run for Mosaia only, then a full run.
