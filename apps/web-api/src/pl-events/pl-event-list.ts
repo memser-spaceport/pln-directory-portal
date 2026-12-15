@@ -8,7 +8,7 @@ import {
 import { isDateOnly, isDateTime } from 'libs/contracts/src/schema/pl-event-body';
 import { cityOf, eventVenue, GUEST_PERSON_SELECT, hidesEventAttendance, listedGuestsWhereIn } from './pl-event-detail';
 import { assembleEventDetails } from './pl-event-details.mapper';
-import { HostMatches, matchOf } from './pl-event-host-match';
+import { HostMatches, likeLiteral, matchOf } from './pl-event-host-match';
 import { VISIBLE_PL_EVENT_WHERE } from './pl-event-visibility';
 
 /**
@@ -155,7 +155,8 @@ export function eventListWhere(
   if (options.accessOptions) and.push({ accessOption: { in: options.accessOptions } });
   if (options.tags) and.push({ tags: { hasSome: options.tags } });
   if (options.hosts) {
-    and.push({ OR: options.hosts.map((host) => ({ hostName: { equals: host, mode: insensitive } })) });
+    // `equals` + `mode: 'insensitive'` is `ILIKE` in Prisma 4.4: escape the LIKE characters (PR #3940 review).
+    and.push({ OR: options.hosts.map((host) => ({ hostName: { equals: likeLiteral(host), mode: insensitive } })) });
   }
   if (options.featured !== undefined) {
     and.push(options.featured ? { isFeatured: true } : { NOT: { isFeatured: true } });

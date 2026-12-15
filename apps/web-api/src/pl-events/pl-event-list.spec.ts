@@ -232,6 +232,23 @@ describe('PLEventsService.listPLEvents', () => {
     expect(uids(await list(tables, { tag: 'AI', accessOption: 'PAID' }))).toEqual([]);
   });
 
+  it('a host filter with LIKE characters matches only that host name and does not fail (PR #3940 review)', async () => {
+    const tables = {
+      pLEvent: [
+        event('acme', { hostName: 'Acme Labs\\' }),
+        event('percent', { hostName: '100%' }),
+        event('underscore', { hostName: 'Protocol_Labs' }),
+        event('x', { hostName: 'ProtocolXLabs' }),
+        event('none', { hostName: null }),
+      ],
+    };
+    expect(uids(await list(tables, { host: 'acme labs\\' }))).toEqual(['acme']);
+    expect(uids(await list(tables, { host: 'Nobody\\' }))).toEqual([]);
+    expect(uids(await list(tables, { host: '%' }))).toEqual([]);
+    expect(uids(await list(tables, { host: '100%' }))).toEqual(['percent']);
+    expect(uids(await list(tables, { host: 'protocol_labs' }))).toEqual(['underscore']);
+  });
+
   it('searches the event name and the host name, ignoring case', async () => {
     const tables = {
       pLEvent: [
