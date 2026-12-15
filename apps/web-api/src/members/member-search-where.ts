@@ -6,6 +6,7 @@ import { directoryListedMemberWhere } from './member-visibility';
 import { investorMemberWhere } from './member-investor-where';
 import { memberCollectionWhere } from './member-collection-where';
 import { recentMemberWhere } from './member-recent-where';
+import { teamCollectionMemberRoleWhere, teamCollectionTeamWhere } from '../teams/team-collection-where';
 
 type RawQueryPrisma = Pick<PrismaService, '$queryRaw'>;
 
@@ -32,8 +33,20 @@ export async function memberSearchWhere(
     isTrue(filters.isPortCoFounder) ? portCoFounderWhere() : undefined,
     isTrue(filters.isRecent) ? recentMemberWhere() : undefined,
     memberCollectionWhere(filters.collection, new Date()),
+    await teamCollectionMemberWhere(prisma, filters.teamCollection),
   ];
   return { AND: conditions.filter((condition): condition is Prisma.MemberWhereInput => Boolean(condition)) };
+}
+
+async function teamCollectionMemberWhere(
+  prisma: RawQueryPrisma,
+  source: string | undefined
+): Promise<Prisma.MemberWhereInput | undefined> {
+  const teamWhere = await teamCollectionTeamWhere(prisma, source);
+  if (!teamWhere) {
+    return undefined;
+  }
+  return teamCollectionMemberRoleWhere(teamWhere);
 }
 
 function isTrue(value: unknown) {

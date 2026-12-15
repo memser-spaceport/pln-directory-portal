@@ -67,14 +67,16 @@ export class ProjectsController {
   async findAll(@Req() req) {
     const queryableFields = prismaQueryableFieldsFromZod(ResponseProjectWithRelationsSchema);
     const builder = new PrismaQueryBuilder(queryableFields);
-    const { focusAreas, tags, memberCollection }: any = req.query;
+    const { focusAreas, tags, memberCollection, teamCollection }: any = req.query;
     const listQuery = { ...req.query };
     delete listQuery.memberCollection;
+    delete listQuery.teamCollection;
     const builtQuery = builder.build(listQuery);
     if (tags) {
       delete builtQuery.where.tags;
     }
     const memberProjects = await this.projectsService.memberSetProjectsWhere(memberCollection);
+    const teamProjects = await this.projectsService.teamSetProjectsWhere(teamCollection);
     builtQuery.where = {
       AND: [
         {
@@ -86,6 +88,7 @@ export class ProjectsController {
         this.projectsService.buildAskTagFilter(req.query),
         this.projectsService.buildTagFilter(tags),
         ...(memberProjects ? [memberProjects] : []),
+        ...(teamProjects ? [teamProjects] : []),
       ],
     };
     const result = await this.projectsService.getProjects(builtQuery);
