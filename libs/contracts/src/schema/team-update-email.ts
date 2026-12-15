@@ -62,7 +62,7 @@ export const TeamUpdateEmailRunResponseSchema = z.object({
       viewerCount: z.number().int(),
       /** The different signed-in viewers: the team qualifies with 2 or more. */
       signedInViewerCount: z.number().int(),
-      /** Whether the team has enough signed-in viewers, so its leads can get the email (every email has the views block). */
+      /** Whether the team has 2 or more signed-in viewers (every email has the views block). A hidden (L0) team can be true here and still gets no email. */
       viewsBlock: z.boolean(),
       recipients: z.array(
         z.object({
