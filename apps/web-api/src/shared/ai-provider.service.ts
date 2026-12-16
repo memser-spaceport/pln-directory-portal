@@ -421,6 +421,11 @@ export class AiProviderService {
     };
   }
 
+  /** The provider a feature uses: its own env override, then its fallback, then the global AI_PROVIDER. */
+  getProvider(featureProviderEnvVar?: string, fallbackProvider?: AiProviderType): AiProviderType {
+    return this.resolveProvider(featureProviderEnvVar, fallbackProvider);
+  }
+
   /**
    * Returns the resolved model name string (e.g., "gpt-4o", "gemini-2.5-flash", "claude-sonnet-4-6").
    */

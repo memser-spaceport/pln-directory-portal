@@ -11,6 +11,12 @@ export const ACTIVATION_EMAIL_KINDS = [
   'new-roles',
   /** M1 "Who viewed your profile", to members (LAB-3547). The gap and `M1_REPEAT_DAYS`. Copied to `LABOS_EMAIL`, same as F1. */
   'member-viewers',
+  /** "Update your team", to team leads (LAB-3606). The gap and `TEAM_UPDATE_REPEAT_DAYS`. Copied to `LABOS_EMAIL`, same as F1. */
+  'team-update',
+  /** T2 "Viewed a team", to the viewer (LAB-3625). The gap, then once per viewer and team (`teamUid`), ever. */
+  'viewed-team',
+  /** T3 "Viewed a member", to the viewer (LAB-3626, built as LAB-3600). The gap, then once per viewer and viewed member, ever. */
+  'viewed-member',
 ] as const;
 export type ActivationEmailKind = typeof ACTIVATION_EMAIL_KINDS[number];
 
@@ -33,6 +39,23 @@ export const M1_REPEAT_DAYS = 30;
 
 /** A member gets J3 again only after this many UTC dates (LAB-3566), as for the gap. */
 export const J3_REPEAT_DAYS = 30;
+
+/**
+ * A lead gets "update your team" again, about any team, only after this many UTC dates (LAB-3606), as for the gap, so a
+ * weekly cron can reach them every second week. Anuj may ask for 30 (LAB-3561).
+ */
+export const TEAM_UPDATE_REPEAT_DAYS = 14;
+
+/**
+ * T2 "Viewed a team" and T3 "Viewed a member" together (LAB-3624): a member gets one of them only when neither went out
+ * on today's UTC date or the 29 UTC dates before it, as for M1 and J3. Without it the 7-day gap alone would let a member
+ * who browses every week get T2 or T3 every Thursday or Friday, and F1, "update your team", J3 and M1 would never reach
+ * them.
+ */
+export const TEAM_MEMBER_FALLBACK_REPEAT_DAYS = 30;
+
+/** The kinds `TEAM_MEMBER_FALLBACK_REPEAT_DAYS` counts together. */
+export const TEAM_MEMBER_FALLBACK_KINDS: readonly ActivationEmailKind[] = ['viewed-team', 'viewed-member'];
 
 /** A profile-prompt email waits this many days after a member's (or the team's) last profile update. */
 export const PROFILE_UPDATE_PAUSE_DAYS = 90;

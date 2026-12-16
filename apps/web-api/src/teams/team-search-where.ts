@@ -6,11 +6,27 @@ import { recentTeamWhere } from './team-recent-where';
 import { teamTierWhere } from './team-tier-where';
 import { teamPriorityWhere } from './team-priority-where';
 
+/** The funding stages the Startups collection keeps, matching the teams filter titles. */
+const STARTUP_FUNDING_STAGES = ['Pre-seed', 'Seed', 'Series A', 'Series B', 'Series C', 'Series D', 'Series E'];
+
+const VENTURE_INVESTMENT_SOURCE = 'Venture Investment';
+
 interface Input {
   prisma: Pick<PrismaService, '$queryRaw'>;
   logger: Pick<LogService, 'info'>;
   filters: TeamSearchFilters;
   options?: TeamSearchOptions;
+}
+
+/**
+ * Teams a Members collection header counts.
+ * Required lazily so this file does not statically import the members where graph into TeamsService.
+ */
+function memberCollectionTeamWhere(source: string | undefined): Prisma.TeamWhereInput | undefined {
+  const { memberSetWhere } = require('../members/member-set-where');
+  const { countedMemberTeamsWhere } = require('../members/collection-count-where');
+  const memberWhere = memberSetWhere(source);
+  return memberWhere ? countedMemberTeamsWhere(memberWhere) : undefined;
 }
 
 /**
@@ -20,7 +36,10 @@ interface Input {
 export async function teamSearchWhere(input: Input): Promise<Prisma.TeamWhereInput> {
   const { prisma, logger, filters, options } = input;
   const conditions = [
-    { accessLevel: { not: 'L0' }, ...statusWhere(options?.statusFilter) },
+    memberCollectionTeamWhere(filters.memberCollection) ?? {
+      accessLevel: { not: 'L0' },
+      ...statusWhere(options?.statusFilter),
+    },
     filters.isFund !== undefined ? { isFund: isTrue(filters.isFund) } : undefined,
     filters.plnFriend !== undefined ? { plnFriend: filters.plnFriend === 'true' } : undefined,
     nameWhere(filters.searchBy),
@@ -28,7 +47,7 @@ export async function teamSearchWhere(input: Input): Promise<Prisma.TeamWhereInp
     titleInWhere('communityAffiliations', filters.communityAffiliations),
     focusAreasWhere(filters.focusAreas),
     titleInWhere('industryTags', filters.tags),
-    fundingStageWhere(filters.fundingStage),
+    startupOrFundingWhere(filters),
     typicalCheckSizeWhere(filters),
     tierOrPriorityWhere({ filters, logger }),
     await investmentFocusWhere(prisma, filters.investmentFocus),
@@ -87,6 +106,26 @@ function fundingStageWhere(fundingStage?: string): Prisma.TeamWhereInput | undef
     return undefined;
   }
   return { fundingStage: { title: titlesIn(fundingStage) } };
+}
+
+function ventureInvestmentWhere(): Prisma.TeamWhereInput {
+  return {
+    membershipSources: {
+      some: { title: { equals: VENTURE_INVESTMENT_SOURCE, mode: 'insensitive' } },
+    },
+  };
+}
+
+/** Startups is the funding stages or Venture Investment. A rail funding-stage filter still narrows that set. */
+function startupOrFundingWhere(filters: TeamSearchFilters): Prisma.TeamWhereInput | undefined {
+  const stageWhere = fundingStageWhere(filters.fundingStage);
+  if (!isTrue(filters.startups)) {
+    return stageWhere;
+  }
+  const startupsWhere: Prisma.TeamWhereInput = {
+    OR: [{ fundingStage: { title: titlesIn(STARTUP_FUNDING_STAGES.join('|')) } }, ventureInvestmentWhere()],
+  };
+  return stageWhere ? { AND: [startupsWhere, stageWhere] } : startupsWhere;
 }
 
 function typicalCheckSizeWhere(filters: TeamSearchFilters): Prisma.TeamWhereInput | undefined {

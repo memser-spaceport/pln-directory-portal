@@ -1,29 +1,28 @@
 import { Prisma } from '@prisma/client';
 
 import { PROTOCOL_LABS_TEAM_UID } from '../team-news/team-news-public-list.config';
+import { currentTeamRoleWhere } from './current-team-role-where';
 import { investorMemberWhere } from './member-investor-where';
+import { researchTeamWhere } from './research-team-where';
 
 export const MEMBER_COLLECTIONS = ['founders', 'researchers', 'investors', 'plStaff'] as const;
 
 export type MemberCollection = typeof MEMBER_COLLECTIONS[number];
-
-/** The same tags as the Teams "Research teams" collection. */
-const RESEARCH_TEAM_TAGS = ['DeSci', 'Frontier Tech', 'BCI'];
 
 const ROLE_WORDS = {
   founders: ['founder'],
   researchers: ['researcher', 'scientist', 'professor'],
 } as const;
 
+/** "marketing" contains "market", so one word covers both. */
+const MARKET_ROLE_WORD = 'market';
+
 /**
  * The Members page groups. A current role has `endDate` null or not before `now`.
  * Founders and researchers do not use experience titles or project roles, and they leave out
  * current Protocol Labs staff. An unknown value matches nothing extra.
  */
-export function memberCollectionWhere(
-  collection: string | undefined,
-  now: Date
-): Prisma.MemberWhereInput | undefined {
+export function memberCollectionWhere(collection: string | undefined, now: Date): Prisma.MemberWhereInput | undefined {
   if (!isMemberCollection(collection)) {
     return undefined;
   }
@@ -40,8 +39,8 @@ export function memberCollectionWhere(
     AND: [
       {
         OR: [
-          currentRoleMatching(now, ROLE_WORDS.researchers),
-          currentTeamTagged(now, RESEARCH_TEAM_TAGS),
+          currentRoleMatching(now, ROLE_WORDS.researchers, [MARKET_ROLE_WORD]),
+          currentRoleOnTeam(now, researchTeamWhere()),
         ],
       },
       { NOT: protocolLabsStaffWhere(now) },
@@ -53,34 +52,27 @@ function isMemberCollection(value: string | undefined): value is MemberCollectio
   return (MEMBER_COLLECTIONS as readonly string[]).includes(value ?? '');
 }
 
-function currentRole(now: Date): Prisma.TeamMemberRoleWhereInput {
-  return { OR: [{ endDate: null }, { endDate: { gte: now } }] };
-}
-
-function currentRoleMatching(now: Date, words: readonly string[]): Prisma.MemberWhereInput {
+function currentRoleMatching(
+  now: Date,
+  words: readonly string[],
+  excludedWords: readonly string[] = []
+): Prisma.MemberWhereInput {
+  const exclusions = excludedWords.map((word) => ({ role: { contains: word, mode: 'insensitive' as const } }));
   return {
     teamMemberRoles: {
       some: {
         AND: [
-          currentRole(now),
+          currentTeamRoleWhere(now),
           { OR: words.map((word) => ({ role: { contains: word, mode: 'insensitive' as const } })) },
+          ...(exclusions.length > 0 ? [{ NOT: { OR: exclusions } }] : []),
         ],
       },
     },
   };
 }
 
-function currentTeamTagged(now: Date, tags: readonly string[]): Prisma.MemberWhereInput {
-  return {
-    teamMemberRoles: {
-      some: {
-        AND: [
-          currentRole(now),
-          { team: { industryTags: { some: { title: { in: [...tags], mode: 'insensitive' } } } } },
-        ],
-      },
-    },
-  };
+function currentRoleOnTeam(now: Date, team: Prisma.TeamWhereInput): Prisma.MemberWhereInput {
+  return { teamMemberRoles: { some: { AND: [currentTeamRoleWhere(now), { team }] } } };
 }
 
 function protocolLabsStaffWhere(now: Date): Prisma.MemberWhereInput {
@@ -88,13 +80,10 @@ function protocolLabsStaffWhere(now: Date): Prisma.MemberWhereInput {
     teamMemberRoles: {
       some: {
         AND: [
-          currentRole(now),
+          currentTeamRoleWhere(now),
           {
             team: {
-              OR: [
-                { uid: PROTOCOL_LABS_TEAM_UID },
-                { name: { equals: 'Protocol Labs', mode: 'insensitive' } },
-              ],
+              OR: [{ uid: PROTOCOL_LABS_TEAM_UID }, { name: { equals: 'Protocol Labs', mode: 'insensitive' } }],
             },
           },
         ],
