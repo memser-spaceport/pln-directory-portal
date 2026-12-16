@@ -116,13 +116,19 @@ The events of a contributor SHALL be the events of their counted event units plu
 
 ### Requirement: An event's region is the continent of its country
 
-Each event SHALL have one of `Europe`, `North America`, `Asia-Pacific`, `Latin America`, `Africa & Middle East`, or none. A virtual event has none. The country SHALL be the first known place among the venue address parts read from the end, the gathering's country, then the gathering's name parts. The Middle East SHALL go to Africa & Middle East, Mexico, Central and South America and the Caribbean to Latin America, Asia and Oceania to Asia-Pacific.
+Each event SHALL have one of `Europe`, `North America`, `Asia-Pacific`, `Latin America`, `Africa & Middle East`, or none. A virtual event has none. The country SHALL be the first known place among the venue address parts read from the end, the gathering's country, then the gathering's name parts. The country and name of the catch-all gathering `Others` SHALL NOT count: only the venue does. The Middle East SHALL go to Africa & Middle East, Mexico, Central and South America and the Caribbean to Latin America, Asia and Oceania to Asia-Pacific.
 
 #### Scenario: The venue wins over the gathering
 
 - **GIVEN** an event at a venue in Kyiv, Ukraine, in a gathering whose country is United States
 - **WHEN** its region is read
 - **THEN** the region is `Europe`
+
+#### Scenario: The catch-all gathering with no usable venue
+
+- **GIVEN** an in-person event on the `Others` gathering, whose country is United States, with no venue address that names a known place
+- **WHEN** its region is read
+- **THEN** it adds no region
 
 #### Scenario: An unknown place
 
