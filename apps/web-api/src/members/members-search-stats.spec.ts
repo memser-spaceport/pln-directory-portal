@@ -210,7 +210,10 @@ describe('memberSearchWhere for every filter', () => {
             },
           },
         },
-        { createdAt: { gte: new Date(NOW.getTime() - 30 * 24 * 60 * 60 * 1000) } },
+        {
+          createdAt: { gte: new Date(NOW.getTime() - 30 * 24 * 60 * 60 * 1000) },
+          NOT: { policyAssignmentsV2: { some: { policy: { code: 'job_aspirant' } } } },
+        },
       ],
     });
   });
