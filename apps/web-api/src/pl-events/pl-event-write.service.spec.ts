@@ -163,23 +163,34 @@ describe('gatherings are resolved from the address (design D6)', () => {
     }
   });
 
-  it('a virtual event has no gathering', async () => {
+  it('a virtual event uses the shared Online gathering', async () => {
     const { service, event, db } = setup();
     const { uid } = await service.createEvent(body({ format: 'VIRTUAL' }), FORUM_MEMBER);
+    const online = db.all('pLEventLocation').find((row) => row.location === 'Online');
     expect(event(uid)).toMatchObject({
-      locationUid: null,
+      locationUid: online?.uid,
       pLEventLocationAssociationUid: null,
-      locationStatus: null,
+      locationStatus: 'AUTO_MAPPED',
       type: 'VIRTUAL',
     });
-    expect(db.all('pLEventLocation')).toHaveLength(1);
+    const { uid: second } = await service.createEvent(
+      body({ format: 'VIRTUAL', name: 'Second call' }),
+      FORUM_MEMBER
+    );
+    expect(event(second).locationUid).toBe(online?.uid);
+    expect(db.all('pLEventLocation').filter((row) => row.location === 'Online')).toHaveLength(1);
   });
 
-  it('an in-person event with no address is stored with no gathering', async () => {
-    const { service, event } = setup();
+  it('an in-person event with no address uses the shared Online gathering', async () => {
+    const { service, event, db } = setup();
     const { uid, status } = await service.createEvent(body({ address: undefined }), FORUM_MEMBER);
+    const online = db.all('pLEventLocation').find((row) => row.location === 'Online');
     expect(status).toBe('APPROVED');
-    expect(event(uid)).toMatchObject({ locationUid: null, format: 'IN_PERSON', venueAddress: null });
+    expect(event(uid)).toMatchObject({
+      locationUid: online?.uid,
+      format: 'IN_PERSON',
+      venueAddress: null,
+    });
   });
 });
 

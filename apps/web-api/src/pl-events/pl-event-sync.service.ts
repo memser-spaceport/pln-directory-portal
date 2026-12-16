@@ -9,6 +9,7 @@ import { PLEventStatus, PLEventType } from '@prisma/client';
 import {IrlGatheringPushCandidatesService} from "./push/irl-gathering-push-candidates.service";
 import { mapEventDetails, withEventDetails } from './pl-event-details.mapper';
 import { mapEventColumns } from './pl-event-columns.mapper';
+import { ensureOnlineGathering } from './pl-event-online-gathering';
 import { isLocalEventSubmitEnabled } from './pl-event-submit.constants';
 
 /** Old events service status → LabOS status, for the events that wait or are drafts there. Rejected ones stay behind. */
@@ -244,7 +245,7 @@ export class PLEventSyncService {
         if (stored) {
           fields = await this.updateData(event, stored);
         } else {
-          if (event?.format != PLEventType.VIRTUAL) event.locationUid = await this.gatheringFor(event);
+          event.locationUid = await this.gatheringFor(event);
           fields = await this.mapEventData(event);
         }
         const data = { ...fields, status, submitterUid };
@@ -276,15 +277,18 @@ export class PLEventSyncService {
     return new Map(pairs);
   }
 
-  /** The event's gathering, as the pull sync finds it. A draft's address may be incomplete: then it has none. */
+  /**
+   * The event's gathering. An online event, and an event with no city, uses the shared Online gathering.
+   */
   private async gatheringFor(event): Promise<string | null> {
+    if (event?.format == PLEventType.VIRTUAL) return (await ensureOnlineGathering(this.prisma)).uid;
     try {
       const location = await this.eventsService.createEventLocation(event);
-      return location?.uid ?? null;
+      if (location?.uid) return location.uid;
     } catch (error) {
-      this.logger.warn(`Event ${event?.event_id}: no gathering (${error?.message}).`);
-      return null;
+      this.logger.warn(`Event ${event?.event_id}: no city gathering (${error?.message}).`);
     }
+    return (await ensureOnlineGathering(this.prisma)).uid;
   }
 
   /**
@@ -354,11 +358,7 @@ export class PLEventSyncService {
           this.logger.log(`No update needed for event: "${event.event_name}" (ID: ${event.event_id}), already up to date.`);
         }
       } else {
-        if (event?.format != PLEventType.VIRTUAL) {
-          const location = await this.eventsService.createEventLocation(event);
-          // Create a new event if it does not exist in the database
-          event.locationUid = location?.uid;
-        }
+        event.locationUid = await this.gatheringFor(event);
         const createdEvent = await this.prisma.pLEvent.create({
           data: await this.mapEventData(event)
         });
@@ -377,7 +377,7 @@ export class PLEventSyncService {
   private async updateData(event, existing: { additionalInfo?: unknown; locationUid?: string | null }) {
     if (existing.locationUid) {
       event.locationUid = existing.locationUid;
-    } else if (event?.format != PLEventType.VIRTUAL) {
+    } else {
       event.locationUid = await this.gatheringFor(event);
     }
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
