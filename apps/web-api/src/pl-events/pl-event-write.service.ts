@@ -21,6 +21,7 @@ import { LogService } from '../shared/log.service';
 import { PrismaService } from '../shared/prisma.service';
 import { CacheService } from '../utils/cache/cache.service';
 import { IrlGatheringPushCandidatesService } from './push/irl-gathering-push-candidates.service';
+import { ensureOnlineGathering } from './pl-event-online-gathering';
 import {
   EventActor,
   eventSlug,
@@ -324,7 +325,7 @@ export class PLEventWriteService {
   /**
    * The gathering of an event, from its city, state and country (design D6). A known triple reuses its gathering.
    * An unknown one creates a gathering named from the city and country, with the event's time zone, and an
-   * association. A virtual event, and an event with no city, has no gathering.
+   * association. A virtual event, and an event with no city, uses the shared Online gathering.
    */
   private async resolveGathering(
     format: string | null,
@@ -333,7 +334,8 @@ export class PLEventWriteService {
     tx: Tx
   ): Promise<{ locationUid: string | null; associationUid: string | null; timezone: string | null }> {
     if (format === 'VIRTUAL' || !address.city) {
-      return { locationUid: null, associationUid: null, timezone: null };
+      const online = await ensureOnlineGathering(tx);
+      return { locationUid: online.uid, associationUid: null, timezone: online.timezone };
     }
     const triple = { city: address.city, state: address.state, country: address.country };
 

@@ -35,6 +35,7 @@ import {
   toPLEventDetail,
 } from './pl-event-detail';
 import type { ResponsePLEventDetail } from 'libs/contracts/src/schema/pl-event-attendance';
+import { ONLINE_GATHERING_NAME } from './pl-event-online-gathering';
 import { VISIBLE_PL_EVENT_WHERE, withoutPrivateEventFields } from './pl-event-visibility';
 import {
   attendanceByEvent,
@@ -358,7 +359,13 @@ export class PLEventsService {
             timezone: true,
             resources: true,
             events: {
-              where: { ...VISIBLE_PL_EVENT_WHERE },
+              where: {
+                ...VISIBLE_PL_EVENT_WHERE,
+                // One Online gathering holds every event with no city. Those are not one city's siblings.
+                location: {
+                  is: { NOT: { location: { equals: ONLINE_GATHERING_NAME, mode: 'insensitive' } } },
+                },
+              },
               select: { uid: true, name: true, type: true, startDate: true, endDate: true },
               orderBy: { startDate: 'asc' },
             },
