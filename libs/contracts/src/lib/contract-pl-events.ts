@@ -25,6 +25,7 @@ import {
   ResponsePLEventAgendaParseSchema,
   ResponsePLEventPlaceSuggestionsSchema,
   ResponsePLEventPlaceSchema,
+  ResponsePLEventContributorsSchema,
 } from '../schema';
 import { SyncPLEventsBodySchema } from '../schema';
 import { getAPIVersionAsPath } from '../utils/versioned-path';
@@ -174,6 +175,15 @@ export const apiEvents = contract.router({
     responses: {
       200: ResponsePLEventLocationWithRelationsSchema.array(),
     },
+  },
+  getPLEventContributorsList: {
+    method: 'GET',
+    // Not under /irl/events, so `/irl/events/:uid` can never catch it.
+    path: `${getAPIVersionAsPath('1')}/irl/contributors`,
+    responses: {
+      200: ResponsePLEventContributorsSchema,
+    },
+    summary: 'People and teams with a host, speaker or sponsor mark on an event of the last 12 months (LAB-3645)',
   },
   getAllAggregatedData: {
     method: 'GET',

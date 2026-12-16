@@ -34,12 +34,15 @@ export type InMemoryTables = {
   deal?: Row[];
   dealSubmission?: Row[];
   activationEmailSend?: Row[];
+  location?: Row[];
+  memberApproval?: Row[];
 };
 
 const RELATIONS: Record<string, Record<string, Relation>> = {
   pLEventGuest: {
     member: { model: 'member', local: 'memberUid', foreign: 'uid' },
     event: { model: 'pLEvent', local: 'eventUid', foreign: 'uid' },
+    team: { model: 'team', local: 'teamUid', foreign: 'uid' },
   },
   pLEventAssociation: { event: { model: 'pLEvent', local: 'eventUid', foreign: 'uid' } },
   pLEventLocationAssociation: { location: { model: 'pLEventLocation', local: 'locationUid', foreign: 'uid' } },
@@ -52,12 +55,23 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     submitter: { model: 'member', local: 'submitterUid', foreign: 'uid' },
   },
   team: {
+    logo: { model: 'image', local: 'logoUid', foreign: 'uid' },
     maintainingProjects: { model: 'project', local: 'uid', foreign: 'maintainingTeamUid', many: true },
     vendorDeals: { model: 'deal', local: 'uid', foreign: 'vendorTeamUid', many: true },
     dealSubmissionsAsAuthor: { model: 'dealSubmission', local: 'uid', foreign: 'authorTeamUid', many: true },
     dealSubmissionsAsVendor: { model: 'dealSubmission', local: 'uid', foreign: 'vendorTeamUid', many: true },
   },
-  member: { teamMemberRoles: { model: 'teamMemberRole', local: 'uid', foreign: 'memberUid', many: true } },
+  member: {
+    teamMemberRoles: { model: 'teamMemberRole', local: 'uid', foreign: 'memberUid', many: true },
+    image: { model: 'image', local: 'imageUid', foreign: 'uid' },
+    location: { model: 'location', local: 'locationUid', foreign: 'uid' },
+    memberApproval: { model: 'memberApproval', local: 'uid', foreign: 'memberUid' },
+    // Given inline on the member row (`[{ permission: { code } }]`, `[{ policy: { policyPermissions: [...] } }]`).
+    memberPermissionsV2: { model: 'memberPermissionV2', local: 'uid', foreign: 'memberUid', many: true },
+    policyAssignmentsV2: { model: 'policyAssignmentV2', local: 'uid', foreign: 'memberUid', many: true },
+  },
+  policyAssignmentV2: { policy: { model: 'policy', local: 'policyUid', foreign: 'uid' } },
+  policy: { policyPermissions: { model: 'policyPermission', local: 'uid', foreign: 'policyUid', many: true } },
   teamMemberRole: {
     member: { model: 'member', local: 'memberUid', foreign: 'uid' },
     team: { model: 'team', local: 'teamUid', foreign: 'uid' },
