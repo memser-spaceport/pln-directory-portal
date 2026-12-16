@@ -1,5 +1,6 @@
 import * as countries from 'i18n-iso-countries';
 import type { PLEventContributorRegion } from 'libs/contracts/src/schema/pl-event-contributors';
+import { isNoPlace } from '../team-events-email/team-events-email.places';
 
 /**
  * The region of an IRL event for the Event contributors page (LAB-3645): the continent of the event's country, as
@@ -237,15 +238,17 @@ export type EventPlace = {
 
 /**
  * The region of one event. A virtual event has none. Otherwise the first part that names a known place wins, in this
- * order: the venue address read from its end (the event's own place; the catch-all "Others" gathering has a country
- * that does not match its events), the gathering's country, then the gathering's name read from its end.
+ * order: the venue address read from its end (the event's own place), the gathering's country, then the gathering's
+ * name read from its end. The catch-all "Others" gathering (`isNoPlace`) says nothing about where its events are, so
+ * for it only the venue counts.
  */
 export function eventRegion(event: EventPlace): PLEventContributorRegion | null {
   if (event.format === 'VIRTUAL') return null;
+  const gathering = isNoPlace(event.location?.location ?? '') ? null : event.location;
   const candidates = [
     ...partsFromEnd(event.venueAddress),
-    event.location?.country ?? '',
-    ...partsFromEnd(event.location?.location),
+    gathering?.country ?? '',
+    ...partsFromEnd(gathering?.location),
   ];
   for (const [index, candidate] of candidates.entries()) {
     // "Atlanta, Georgia": Georgia is a country and a US state; after a US place it is the state.

@@ -109,6 +109,13 @@ describe('eventRegion', () => {
     ).toBe('Latin America');
   });
 
+  it('takes nothing from the catch-all gathering, only the venue', () => {
+    const location = { location: ' Others ', country: 'United States' };
+    expect(eventRegion({ format: 'IN_PERSON', venueAddress: null, location })).toBeNull();
+    expect(eventRegion({ format: 'IN_PERSON', venueAddress: 'Somewhere', location })).toBeNull();
+    expect(eventRegion({ format: 'IN_PERSON', venueAddress: 'Berlin, Germany', location })).toBe('Europe');
+  });
+
   it('reads Georgia as the US state after a US place, else as the country', () => {
     expect(eventRegion({ format: 'IN_PERSON', venueAddress: '200 Peachtree St, Atlanta, Georgia' })).toBe(
       'North America'
