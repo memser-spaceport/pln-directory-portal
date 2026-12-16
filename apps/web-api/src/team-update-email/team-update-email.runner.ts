@@ -11,10 +11,7 @@ import { hasActivationEmailTokenSecret } from '../activation-emails/activation-e
 import { isActivationEmailDryRun } from '../activation-emails/activation-emails.constants';
 import { AddDealEmailRunner } from '../add-deal-email/add-deal-email.runner';
 import { M1_APPROVED_STATES } from '../member-viewers/member-viewers.constants';
-import { OfficeHoursEmailRunner } from '../office-hours-email/office-hours-email.runner';
 import { PrismaService } from '../shared/prisma.service';
-import { eventDates } from '../team-events-email/team-events-email.logic';
-import { TeamEventsEmailRunner } from '../team-events-email/team-events-email.runner';
 import { LIVE_TEAM_WHERE } from '../team-viewers/team-lead-where';
 import { TeamViewersEmailRunner, type Lead } from '../team-viewers/team-viewers-email.runner';
 import { F1_MAX_VISITORS_TOWARD_MIN, isTeamViewersPageEnabled } from '../team-viewers/team-viewers.constants';
@@ -49,16 +46,18 @@ type Candidate = {
   rankCount: number;
   /** `TEAM_UPDATE_MIN_SIGNED_IN_VIEWERS` or more signed-in viewers: without them nobody gets an email about the team. */
   enoughViewers: boolean;
-  todos: Omit<TeamUpdateTodos, 'office-hours'>;
+  /** The rows that depend on the team. Every lead of the team gets the same rows. */
+  todos: TeamUpdateTodos;
 };
 
 /** One possible email: this lead, about this team. */
-type Draft = { lead: Lead; team: Candidate; todos: TeamUpdateTodos };
+type Draft = { lead: Lead; team: Candidate };
 
 /**
  * The "update your team" email (LAB-3606): every current lead (F1's rule) who is approved (M1's rule) of a live team that is
  * not `L0` and has `TEAM_UPDATE_MIN_SIGNED_IN_VIEWERS` signed-in viewers gets one email per run: who viewed the team, and
- * the things to do (the F2, F3 and F4 rules, no focus area), if any. It is about the team with the most rows. Sends go through
+ * the rows (LAB-3640): no focus area and the F2 rule when they apply, events and post news always. It is about the team
+ * with the most rows that apply. Sends go through
  * `ActivationEmailService.send` (LAB-3506): the 7-day gap after any activation email, once per lead in
  * `TEAM_UPDATE_REPEAT_DAYS` whatever the team, and the opt-out.
  */
@@ -71,8 +70,6 @@ export class TeamUpdateEmailRunner {
     private readonly teamViewers: TeamViewersService,
     private readonly f1: TeamViewersEmailRunner,
     private readonly addDeal: AddDealEmailRunner,
-    private readonly teamEvents: TeamEventsEmailRunner,
-    private readonly officeHours: OfficeHoursEmailRunner,
     private readonly activationEmails: ActivationEmailService,
     private readonly awsService: AwsService
   ) {}
@@ -85,7 +82,7 @@ export class TeamUpdateEmailRunner {
     const allLeads = await this.f1.leads(open, now, null);
     const approved = await this.approved(allLeads);
     const leads = allLeads.filter((lead) => approved.has(lead.memberUid));
-    const drafts = await this.drafts(leads, teams, scope !== null, now);
+    const drafts = this.drafts(leads, teams);
 
     const report = new Map<string, RunTeam>();
     for (const uid of requested ?? teams.keys()) {
@@ -115,7 +112,7 @@ export class TeamUpdateEmailRunner {
       report.get(draft.team.uid)?.recipients.push({
         memberUid: draft.lead.memberUid,
         ...outcome,
-        rows: teamUpdateRows(draft.todos),
+        rows: teamUpdateRows(draft.team.todos),
         ...(email ? { email } : {}),
       });
 
@@ -160,9 +157,9 @@ export class TeamUpdateEmailRunner {
     return { mode, teams: [...report.values()] };
   }
 
-  /** The given live teams, or every live team, with their viewers and the rows that do not depend on the lead. */
+  /** The given live teams, or every live team, with their viewers and their rows. */
   private async teams(teamUids: string[] | null, now: Date): Promise<Map<string, Candidate>> {
-    const [rows, signedInRows, outsideRows, deals, events] = await Promise.all([
+    const [rows, signedInRows, outsideRows, deals] = await Promise.all([
       this.prisma.team.findMany({
         where: { ...LIVE_TEAM_WHERE, ...(teamUids ? { uid: { in: teamUids } } : {}) },
         // The focus area rule of F1's `missingFields`, for every team in one read.
@@ -172,7 +169,6 @@ export class TeamUpdateEmailRunner {
       this.teamViewers.viewerRows(teamUids, now),
       this.teamViewers.outsideRows(teamUids, now),
       this.addDeal.teams(teamUids),
-      this.teamEvents.eligibility(teamUids, now),
     ]);
     const signedInCounts = new Map<string, number>();
     for (const { teamUid } of signedInRows) signedInCounts.set(teamUid, (signedInCounts.get(teamUid) ?? 0) + 1);
@@ -183,13 +179,10 @@ export class TeamUpdateEmailRunner {
         const signedIn = signedInCounts.get(uid) ?? 0;
         // F1's count, not its minimum: visitors who were not signed in show in the email but never qualify a team.
         const outside = outsideCounts.get(uid) ?? 0;
-        const todos: Candidate['todos'] = {};
+        const todos: TeamUpdateTodos = {};
+        // The deal row is the F2 rule as it is. Whether it drops "maintains a project" is open with Anuj (LAB-3640):
+        // that is `ADD_DEAL_REQUIRES_PRODUCT` in `add-deal-email.constants.ts`.
         if (deals.get(uid)?.failed === null) todos.deal = true;
-        const eventTeam = events.get(uid);
-        if (eventTeam?.failed === null) {
-          const { event, place } = eventTeam.matches[0];
-          todos.events = { name: event.name, place, dates: eventDates(event).range };
-        }
         if (!teamFocusAreas.length) todos['focus-areas'] = true;
         return [
           uid,
@@ -222,19 +215,11 @@ export class TeamUpdateEmailRunner {
     );
   }
 
-  /** Each lead and team with what the email would show: the team's rows, and Office Hours by the lead's own profile. */
-  private async drafts(leads: Lead[], teams: Map<string, Candidate>, scoped: boolean, now: Date): Promise<Draft[]> {
-    const memberUids = scoped ? [...new Set(leads.map((lead) => lead.memberUid))] : null;
-    const viewerCounts = new Map<string, number>();
-    for (const member of await this.officeHours.eligibility(memberUids, now)) {
-      if (member.status === 'ran') viewerCounts.set(member.memberUid, member.viewerCount);
-    }
+  /** Each lead with each of their teams. The rows depend only on the team. */
+  private drafts(leads: Lead[], teams: Map<string, Candidate>): Draft[] {
     return leads.flatMap((lead): Draft[] => {
       const team = teams.get(lead.teamUid);
-      if (!team) return [];
-      const viewerCount = viewerCounts.get(lead.memberUid);
-      const todos = viewerCount === undefined ? team.todos : { ...team.todos, 'office-hours': { viewerCount } };
-      return [{ lead, team, todos }];
+      return team ? [{ lead, team }] : [];
     });
   }
 
@@ -256,12 +241,12 @@ export class TeamUpdateEmailRunner {
     this.logger.log(
       `team-update lead ${lead.memberUid} about team ${team.uid}: ${outcome.status}${
         outcome.reason ? `:${outcome.reason}` : ''
-      }, viewers: ${team.viewerCount}, rows: ${teamUpdateRows(draft.todos).join(', ') || 'none'}`
+      }, viewers: ${team.viewerCount}, rows: ${teamUpdateRows(team.todos).join(', ')}`
     );
     return outcome;
   }
 
-  private input({ lead, team, todos }: Draft, summary: TeamViewersSummary): ActivationEmailInput {
+  private input({ lead, team }: Draft, summary: TeamViewersSummary): ActivationEmailInput {
     const email = teamUpdateEmail({
       team,
       lead: { uid: lead.memberUid, name: lead.name },
@@ -270,7 +255,7 @@ export class TeamUpdateEmailRunner {
         investorCount: summary.investorCount,
         roleMixLabel: summary.roleMixLabel,
       },
-      todos,
+      todos: team.todos,
       viewersPageEnabled: isTeamViewersPageEnabled(),
     });
     return {
@@ -285,7 +270,7 @@ export class TeamUpdateEmailRunner {
       html: () => email.html,
       text: () => email.text,
       interBold: true,
-      trackProperties: { viewerCount: team.viewerCount, rows: teamUpdateRows(todos) },
+      trackProperties: { viewerCount: team.viewerCount, rows: teamUpdateRows(team.todos) },
     };
   }
 
@@ -305,12 +290,15 @@ export class TeamUpdateEmailRunner {
   }
 }
 
-/** How much the email has to show: its rows, and the views block, which every email has, as one. */
-function weight({ todos }: Draft): number {
-  return teamUpdateRows(todos).length + 1;
+/**
+ * How much the email has to show: the rows whose rule applies to the team (focus areas, deal). The views block, events
+ * and post news are in every email, so they do not change the order.
+ */
+function weight({ team }: Draft): number {
+  return Object.values(team.todos).filter(Boolean).length;
 }
 
-/** Each lead's teams: the most to show first, then the most viewers, then the team name. */
+/** Each lead's teams: the most rows that apply first, then the most viewers, then the team name. */
 function byLead(drafts: Draft[]): Draft[][] {
   const byMember = new Map<string, Draft[]>();
   for (const draft of drafts) {

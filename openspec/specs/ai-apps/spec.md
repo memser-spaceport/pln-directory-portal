@@ -149,3 +149,33 @@ The member-context skill SHALL tell the app server to refuse a change when the m
 
 - **WHEN** the member-context response has `isAgent` true and no `agentAccess`
 - **THEN** the skill tells the server to refuse the change
+
+### Requirement: An app admin can manage one app
+
+The system SHALL store an app admin as `AiAppAdmin` (`appUid`, `memberUid`, `addedByUid`, `createdAt`), unique on `(appUid, memberUid)`. An app admin SHALL be able to manage access, the production audience, deploys, secrets, deployment keys, logs, feedback, and testing users for that app. An app admin SHALL NOT delete the app or tear down a deployment. Metrics and the auth-gate rollout SHALL stay directory-admin only. Only the owner or a directory admin SHALL grant or revoke an app admin. The owner SHALL NOT be added as an app admin. The member SHALL exist and SHALL NOT be deleted. A connect token for an app admin SHALL deploy, read logs, and edit the owner's existing non-deleted app with that `appId`. The deploy SHALL NOT change `AiApp.memberUid`. List and detail responses SHALL include `canManage` and `canDelete`. `canDelete` SHALL be true only for the owner or a directory admin.
+
+#### Scenario: An app admin deploys and manages access
+
+- **GIVEN** a member who is an app admin of an existing app
+- **WHEN** that member deploys, changes access, or saves the audience lists
+- **THEN** the system accepts the change on the owner's app
+
+#### Scenario: An app admin deletes or tears down
+
+- **WHEN** an app admin calls delete or teardown
+- **THEN** the system responds with HTTP 403
+
+#### Scenario: A private-list member calls the audience routes
+
+- **GIVEN** a member who is on the private list and is not an app admin
+- **WHEN** that member calls the audience routes
+- **THEN** the system responds with HTTP 403
+
+### Requirement: LabOS can save the production audience lists
+
+`GET` and `PUT /v1/ai-apps/:uid/audience` SHALL be available to a member who can manage the app. The put body SHALL be `policyCodes`, `permissionCodes`, and `memberUids`. The save SHALL leave path, icon, More, and top navigation unchanged. `GET /v1/ai-apps/:uid/audience/options` SHALL return policy code and name, excluding hidden policies, and permission code and description. `GET /v1/ai-apps/:uid/audience/members` SHALL search approved members and SHALL NOT require AI Apps access. These routes SHALL NOT use `AdminAuthGuard`.
+
+#### Scenario: An audience save omits presentation fields
+
+- **WHEN** a manager saves policy, permission, and member lists
+- **THEN** the stored path and icon stay the same

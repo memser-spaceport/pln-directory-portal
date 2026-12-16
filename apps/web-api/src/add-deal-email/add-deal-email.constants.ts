@@ -2,6 +2,12 @@ import type { Prisma } from '@prisma/client';
 
 /** The "Add a deal" rule F2 (LAB-3598): network teams with a product and no deal. An item rule, not an email (LAB-3605). */
 
+/**
+ * Whether F2 asks for a product (`no-product`). "Update your team" keeps this for now; whether its deal row should drop
+ * it is open with Anuj (LAB-3640). Setting it to `false` drops the check and reads every live team.
+ */
+export const ADD_DEAL_REQUIRES_PRODUCT = true;
+
 /** The team's product: a project it maintains that is not deleted. */
 export const LIVE_PROJECT_WHERE: Prisma.ProjectWhereInput = { isDeleted: false };
 

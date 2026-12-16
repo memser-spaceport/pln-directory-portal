@@ -1,4 +1,4 @@
-import { CACHE_MANAGER, Inject, Injectable } from '@nestjs/common';
+import { CACHE_MANAGER, HttpException, Inject, Injectable } from '@nestjs/common';
 import { CoreTool, tool } from 'ai';
 import { Cache } from 'cache-manager';
 import { randomUUID } from 'crypto';
@@ -8,8 +8,11 @@ import {
   LabosAgentProposal,
   LabosAgentProposeTool,
 } from 'libs/contracts/src/schema/labos-agent';
+import { CreateJobSubmissionSchema } from 'libs/contracts/src/schema/job-opening-submission';
 import { ADMIN_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
+import type { JobOpeningSubmissionsService } from '../job-openings/job-opening-submissions.service';
 import { McpActorContext, McpToolDef } from '../mcp/mcp-tools';
+import { checkEventSubmission } from '../mcp/mcp-event-submit-tool';
 import { PrismaService } from '../shared/prisma.service';
 import { keyPrefix } from './labos-agent-key-prefix';
 
@@ -167,9 +170,14 @@ export type ProposalDeps = {
   prisma: PrismaService;
   /** The member's read tools by name (`get_my_profile`, `list_my_experiences`). */
   reads: Map<string, McpToolDef>;
+  /** LAB-3615: the job submit rules, for the `submit_job` card. */
+  submissions?: Pick<JobOpeningSubmissionsService, 'listTeams' | 'checkCanSubmit'>;
 };
 
-type Draft = Omit<LabosAgentProposal, 'proposalId' | 'expiresAt'>;
+type Draft = Omit<LabosAgentProposal, 'proposalId' | 'expiresAt'> & {
+  /** The args to store for confirm, when the card filled one in (the `submit_job` team). Default: the call's args. */
+  storedArgs?: Record<string, unknown>;
+};
 
 /** Builds the card for one propose-only call from the member's current data. A string is a refusal for the model. */
 async function draft(
@@ -179,6 +187,8 @@ async function draft(
   deps: ProposalDeps
 ): Promise<Draft | string> {
   const member = { targetType: 'member' as const, targetUid: ctx.memberUid };
+  if (name === 'submit_job') return draftJobSubmission(ctx, args, deps);
+  if (name === 'submit_event') return draftEventSubmission(ctx, args, deps);
   if (name === 'update_my_profile') {
     const current = (await deps.reads.get('get_my_profile')?.execute(ctx, {})) ?? {};
     const list = changes(args, current);
@@ -208,6 +218,205 @@ async function draft(
   return { tool: name, title: `Update ${team.name}`, targetType: 'team', targetUid: teamUid, changes: list };
 }
 
+/** LAB-3615: the `submit_job` card labels, in card order. */
+const JOB_FIELD_LABELS: Record<string, string> = {
+  teamUid: 'Team',
+  roleTitle: 'Title',
+  roleCategory: 'Category',
+  descriptionHtml: 'Description',
+  seniority: 'Seniority',
+  workMode: 'Work mode',
+  location: 'Location',
+  applyUrl: 'Apply link',
+};
+
+const given = (value: unknown) =>
+  value !== undefined &&
+  value !== null &&
+  !(typeof value === 'string' && value.trim() === '') &&
+  !(Array.isArray(value) && value.length === 0);
+
+/**
+ * LAB-3615 R5: the job card. The same body check and who-can-submit check as the form, with no write. No team named:
+ * the eligible primary team (R5c), else the model asks. Optional fields show only when the member gave them (R5a).
+ */
+async function draftJobSubmission(
+  ctx: McpActorContext,
+  raw: Record<string, unknown>,
+  deps: ProposalDeps
+): Promise<Draft | string> {
+  if (!deps.submissions || !ctx.email) return 'Job submission is not available here. Make no proposal.';
+  const args = Object.fromEntries(Object.entries(raw).filter(([, value]) => given(value)));
+
+  const checked = CreateJobSubmissionSchema.omit({ teamUid: true }).safeParse(args);
+  if (!checked.success) {
+    const fields = [...new Set(checked.error.issues.map((issue) => String(issue.path[0] ?? '')))];
+    const missing = fields.map((field) => JOB_FIELD_LABELS[field] ?? field).join(', ');
+    return (
+      `The submit_job proposal was refused: missing or invalid ${missing}. Make no proposal. Ask the member for ` +
+      `${missing}. A job needs a team, a title, a category and a description.`
+    );
+  }
+
+  if (typeof args.teamUid !== 'string') {
+    const { teams, primaryTeamUid } = await deps.submissions.listTeams(ctx.email);
+    if (!primaryTeamUid) {
+      const list = teams.map((team) => `${team.name} (${team.uid})`).join(', ');
+      return (
+        'The member named no team and has no primary team they can submit a job for. Make no proposal. Ask the ' +
+        `member which team the job is for.${list ? ` Their teams: ${list}.` : ''}`
+      );
+    }
+    args.teamUid = primaryTeamUid;
+  }
+
+  let team: { uid: string; name: string };
+  try {
+    team = await deps.submissions.checkCanSubmit(ctx.email, String(args.teamUid));
+  } catch (error) {
+    if (!(error instanceof HttpException)) throw error;
+    return (
+      `The member cannot submit a job for this team: ${error.message}. Make no proposal. Tell the member this. ` +
+      'A Directory Admin can submit for any team; any other member must be approved, not a Job Aspirant, and on the team.'
+    );
+  }
+
+  const list = Object.keys(JOB_FIELD_LABELS)
+    .filter((field) => field in args)
+    .map((field) => ({
+      field,
+      label: JOB_FIELD_LABELS[field],
+      oldValue: null,
+      newValue: field === 'teamUid' ? team.name : cardValue(args[field]),
+    }));
+  return {
+    tool: 'submit_job',
+    title: `Submit ${args.roleTitle} at ${team.name} for review`,
+    targetType: 'team',
+    targetUid: team.uid,
+    changes: list,
+    // Confirm runs `submit_job` with these, so it uses the team on the card.
+    storedArgs: args,
+  };
+}
+
+/** LAB-3620: the `submit_event` card labels by arg, in card order. */
+const EVENT_ARG_LABELS: Record<string, string> = {
+  event_name: 'Name',
+  start_date: 'Start',
+  end_date: 'End',
+  timezone: 'Time zone',
+  format: 'Format',
+  tags: 'Tags',
+  host: 'Host',
+  co_hosts: 'Co-hosts',
+  description: 'Description',
+  access_option: 'Access',
+  location: 'Location',
+  website: 'Website',
+  registration_url: 'Registration link',
+  meeting_url: 'Meeting link',
+  logo_url: 'Logo',
+  agenda: 'Agenda',
+  contact_infos: 'Contacts',
+};
+
+/** The card text of the format and access values, as the form names them. */
+const EVENT_VALUE_TEXT: Record<string, string> = {
+  IN_PERSON: 'In person',
+  VIRTUAL: 'Virtual',
+  HYBRID: 'Hybrid',
+  OPEN: 'Open',
+  INVITE: 'Invite only',
+  PAID: 'Paid',
+};
+
+/** The form's field names in a refusal, as the member knows them. */
+const EVENT_FORM_LABELS: Record<string, string> = {
+  name: 'Name',
+  startDate: 'Start',
+  endDate: 'End',
+  allDay: 'All day',
+  timezone: 'Time zone',
+  format: 'Format',
+  tags: 'Tags',
+  hostName: 'Host',
+  hostEmail: 'Host email',
+  coHosts: 'Co-hosts',
+  logoUid: 'Logo',
+  agenda: 'Agenda',
+  address: 'Location',
+};
+
+/**
+ * LAB-3620: the event card. The same body rules as the submit form (the same field errors), with no write. Any
+ * signed-in member can submit an event; the server decides on confirm whether it is published or waits for approval.
+ */
+async function draftEventSubmission(
+  ctx: McpActorContext,
+  raw: Record<string, unknown>,
+  deps: ProposalDeps
+): Promise<Draft | string> {
+  const args = Object.fromEntries(Object.entries(raw).filter(([, value]) => given(value)));
+  const checked = await checkEventSubmission(args, deps.prisma);
+  if (checked.success === false) {
+    const missing = checked.fields.map((field) => EVENT_FORM_LABELS[field] ?? fieldLabel(field)).join(', ');
+    return (
+      `The submit_event proposal was refused: ${checked.message}. Make no proposal. Tell the member what is ` +
+      `missing or wrong (${missing}) and ask for it. An event needs a name, a start and an end, a time zone, a ` +
+      'format, at least one tag and a host.'
+    );
+  }
+  const { body } = checked;
+  const place = [body.address?.address, body.address?.city, body.address?.state, body.address?.country]
+    .filter(Boolean)
+    .join(', ');
+  const sessions = body.agenda?.sessions?.length ?? 0;
+  const values: Record<string, LabosAgentChangeValue> = {
+    event_name: body.name,
+    start_date: cardValue(body.startDate),
+    end_date: cardValue(body.endDate),
+    timezone: cardValue(body.timezone),
+    format: body.format ? EVENT_VALUE_TEXT[body.format] : null,
+    tags: body.tags ?? null,
+    host: body.hostName ?? null,
+    co_hosts: body.coHosts?.length ? body.coHosts.map((row) => row.name) : null,
+    description: cardValue(body.description),
+    access_option: body.accessOption ? EVENT_VALUE_TEXT[body.accessOption] : null,
+    location: place || null,
+    website: cardValue(body.websiteUrl),
+    registration_url: cardValue(body.registrationUrl),
+    meeting_url: cardValue(body.meetingUrl),
+    logo_url: cardValue(args.logo_url),
+    agenda: sessions ? `${sessions} session${sessions === 1 ? '' : 's'}` : cardValue(body.agenda?.agendaSummary),
+    contact_infos: body.contactInfos ? Object.keys(body.contactInfos) : null,
+  };
+  const list = Object.keys(EVENT_ARG_LABELS)
+    .filter((field) => values[field] !== null && values[field] !== undefined)
+    .map((field) => ({ field, label: EVENT_ARG_LABELS[field], oldValue: null, newValue: values[field] }));
+  return {
+    tool: 'submit_event',
+    title: `Submit ${body.name}`,
+    targetType: 'member',
+    targetUid: ctx.memberUid,
+    changes: list,
+    storedArgs: args,
+  };
+}
+
+/** LAB-3615 R5c: in the chat the team is optional; the card picks it. */
+const PROPOSE_NOTES: Partial<Record<LabosAgentProposeTool, string>> = {
+  submit_job:
+    " In this chat teamUid is optional: without it the card uses the member's primary team. Use only the values " +
+    'the member gave; never invent seniority, work mode, location or a link. A missing title, category or ' +
+    'description makes no card: ask the member for it.',
+  submit_event:
+    ' Use only the values the member gave; never invent a date, time zone, tag, host, link or logo. When the host ' +
+    'is a LabOS member or team, find its uid with the search tools and send host_member_uid or host_team_uid. A ' +
+    'missing required field makes no card: ask the member for it. The card does not say if the event is published; ' +
+    'the answer after confirm does.',
+};
+
 /**
  * The propose variant of a write tool for the chat (LAB-3299). It checks the arguments against the tool's own
  * schema, builds the card from current data, stores the proposal and adds it to `proposals`. It never writes.
@@ -217,12 +426,14 @@ export function proposeTool(
   ctx: McpActorContext,
   deps: ProposalDeps & { store: LabosAgentProposalStore; proposals: LabosAgentProposal[]; threadId?: string }
 ): CoreTool {
-  const schema = z.object(def.inputSchema ?? {}).strict();
+  const fields = z.object(def.inputSchema ?? {});
+  const schema = fields.strict();
   return tool({
     description:
       `${def.description} In this chat the tool only makes a proposal. The member sees a card and confirms it. ` +
-      'Nothing changes before the member confirms.',
-    parameters: z.object(def.inputSchema ?? {}).passthrough(),
+      'Nothing changes before the member confirms.' +
+      (PROPOSE_NOTES[def.name as LabosAgentProposeTool] ?? ''),
+    parameters: fields.passthrough(),
     execute: async (raw: Record<string, unknown>) => {
       const parsed = schema.safeParse(raw);
       if (!parsed.success) {
@@ -233,17 +444,18 @@ export function proposeTool(
       try {
         const result = await draft(def.name as LabosAgentProposeTool, ctx, args, deps);
         if (typeof result === 'string') return result;
-        if (result.changes.length === 0) return `The ${def.name} proposal was refused: nothing to update.`;
+        const { storedArgs = args, ...card } = result;
+        if (card.changes.length === 0) return `The ${def.name} proposal was refused: nothing to update.`;
         const proposal: LabosAgentProposal = {
           proposalId: `ap_${randomUUID()}`,
-          ...result,
+          ...card,
           expiresAt: new Date(Date.now() + PROPOSAL_TTL_SECONDS * 1000).toISOString(),
         };
         await deps.store.save({
           proposal,
           memberUid: ctx.memberUid,
           tool: proposal.tool,
-          args,
+          args: storedArgs,
           status: 'open',
           ...(deps.threadId ? { threadId: deps.threadId } : {}),
         });

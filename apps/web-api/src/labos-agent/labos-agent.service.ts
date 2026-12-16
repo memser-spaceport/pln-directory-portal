@@ -33,6 +33,7 @@ import {
 } from '../husky/husky-ai.service';
 import { IntroRequestsService } from '../intro-requests/intro-requests.service';
 import { JobOpeningsQueryService } from '../job-openings/job-openings-query.service';
+import { JobOpeningSubmissionsService } from '../job-openings/job-opening-submissions.service';
 import { McpToolCatalog } from '../mcp/mcp-tool-catalog';
 import { McpAdminCaps, McpScopesService } from '../mcp/mcp-scopes.service';
 import { McpActorContext, McpToolDef } from '../mcp/mcp-tools';
@@ -224,7 +225,8 @@ export class LabosAgentService {
     private teams: TeamsService,
     private jobs: JobOpeningsQueryService,
     private threads: LabosAgentThreadStore,
-    private chatLimit: LabosAgentChatLimit
+    private chatLimit: LabosAgentChatLimit,
+    private jobSubmissions?: JobOpeningSubmissionsService
   ) {}
 
   private readonly logger = new Logger(LabosAgentService.name);
@@ -288,6 +290,7 @@ export class LabosAgentService {
     const deps = {
       prisma: this.prisma,
       reads: new Map(reads.map((def) => [def.name, def])),
+      submissions: this.jobSubmissions,
       store: this.proposalStore,
       proposals,
       // LAB-3457: C2 writes the card state into the saved thread.
@@ -699,8 +702,9 @@ export class LabosAgentService {
       throw error;
     }
     await this.proposalStore.close(stored, 'done');
-    await this.markSavedProposal(stored, 'done', summary(stored));
-    return { ...reply, status: 'done', summary: summary(stored), result };
+    const text = summary(stored, result);
+    await this.markSavedProposal(stored, 'done', text);
+    return { ...reply, status: 'done', summary: text, result };
   }
 
   /**
@@ -1108,10 +1112,21 @@ function uniqueTargets(targets: IntroTurnTarget[]): IntroTurnTarget[] {
   });
 }
 
-function summary(stored: StoredProposal): string {
+function summary(stored: StoredProposal, result: Record<string, unknown> = {}): string {
   const labels = stored.proposal.changes.map((change) => change.label).join(', ');
   if (stored.tool === 'update_my_profile') return `Your profile is updated: ${labels}.`;
   if (stored.tool === 'add_experience') return 'The experience is added to your profile.';
   if (stored.tool === 'update_experience') return `Your experience is updated: ${labels}.`;
+  if (stored.tool === 'submit_event') {
+    const name = stored.proposal.title.replace(/^Submit /, '');
+    return result.published === true
+      ? `${name} is submitted and published on LabOS.`
+      : `${name} is submitted. It waits for admin approval and shows in My Submissions with its status.`;
+  }
+  if (stored.tool === 'submit_job') {
+    return `${stored.proposal.title
+      .replace(/^Submit /, '')
+      .replace(/ for review$/, '')} is submitted. It is in review and not on the Job Board until approved.`;
+  }
   return `${stored.proposal.title.replace(/^Update /, '')} is updated: ${labels}.`;
 }

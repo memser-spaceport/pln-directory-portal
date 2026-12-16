@@ -348,14 +348,14 @@ A member SHALL get no activation email, of any kind (F1, J3, M1, "Update your te
 - **WHEN** F1, J3, M1 or "Update your team" is sent for that member
 - **THEN** it is sent; and F1, J3, M1 or "Update your team" 8 days ago does not block T2 or T3
 
-### Requirement: F2, F3 and F4 are rules, not emails
+### Requirement: F2 is a rule, not an email
 
-The "Add a deal" (F2), "Add events you're going to" (F3) and "Set up Office Hours" (F4) rules SHALL only read: they say whether an item applies, else the first check that failed. None of them SHALL have a send kind, a cron or a service route of its own (LAB-3561, LAB-3605). The email that uses a rule SHALL pick the team leads with the F1 lead rule.
+The "Add a deal" rule (F2) SHALL only read: it says whether the item applies to a team, else the first check that failed. It SHALL have no send kind, cron or service route of its own (LAB-3561, LAB-3605). "Update your team" SHALL use it for its deal row and pick the team leads with the F1 lead rule. The F3 ("Add events you're going to") and F4 ("Set up Office Hours") rules SHALL NOT exist (LAB-3640): "Update your team" shows its events row in every email and has no Office Hours row.
 
 #### Scenario: No separate sends
 
 - **WHEN** the registered crons and service routes are listed
-- **THEN** none is for F2, F3 or F4, and F1, M1 and J3 each have one cron and one run route
+- **THEN** none is for F2, and F1, M1 and J3 each have one cron and one run route
 
 ### Requirement: Add a deal rule (F2)
 
@@ -401,171 +401,33 @@ A listed deal SHALL be a `Deal` in `DRAFT` or `ACTIVE` with the team as vendor, 
 - **WHEN** the rule is read
 - **THEN** it does not apply (`deal-listed`)
 
-### Requirement: Add events rule (F3)
-
-The rule (LAB-3599) SHALL apply to a team that is not `INACTIVE` and passes these checks, in this order: it has a matching event (else `no-matching-events`); a logged-out visitor can open its profile, so its access level is not `L0` (else `team-not-public`); it lists no upcoming event (else `lists-events`). It SHALL give every matching event, city matches before focus area matches, each soonest first. An `INACTIVE` or unknown team SHALL be left out.
-
-#### Scenario: City match
-
-- **GIVEN** Acme's location is "Lisbon, Portugal", it lists no upcoming event, and an approved event of the gathering "lisbon" starts in 10 days
-- **WHEN** the rule is read
-- **THEN** it applies to Acme, with that event
-
-#### Scenario: A team that is not public
-
-- **GIVEN** an event in Acme's city starts in 10 days and Acme's access level is `L0`
-- **WHEN** the rule is read
-- **THEN** it does not apply (`team-not-public`); with access level `L1` or none, it applies
-
-### Requirement: A team that lists an upcoming event (F3)
-
-A team SHALL count as listing an upcoming event when the Events section of its profile has one (a current team member going to a visible event that has not ended, with `showOnProfile` true), or when the team itself is associated with such an event (`PLEventAssociation`, for example as host).
-
-#### Scenario: The team lists an upcoming event
-
-- **GIVEN** an event in Acme's city starts in 10 days, and a current Acme member is going to another event that has not ended, shown on their profile
-- **WHEN** the F3 rule is read
-- **THEN** it does not apply (`lists-events`)
-
-#### Scenario: The team hosts an event
-
-- **GIVEN** Acme hosts a visible event that has not ended, and no member is marked as going
-- **WHEN** the F3 rule is read
-- **THEN** it does not apply (`lists-events`)
-
-### Requirement: Which events can match (F3)
-
-A matching event SHALL be approved and not deleted, start after now and within the next 30 days (`F3_EVENT_WINDOW_DAYS`), belong to a gathering (without one nobody can be marked as going), and match the team by city or by focus area. There SHALL be no attendance threshold. An event with format `VIRTUAL` SHALL NOT match by city.
-
-#### Scenario: More than 30 days out
-
-- **GIVEN** the only event in Acme's city starts in 31 days
-- **WHEN** the F3 rule is read
-- **THEN** it does not apply (`no-matching-events`)
-
-### Requirement: City match (F3)
-
-The city of one of the team's locations (`location`, `locations`) SHALL be the city of the gathering, of the event's place, or of the venue address. The city of a label is its text up to the first comma; a venue address can give more than one, each comma-separated part without its words that contain a digit. Names SHALL be compared without letter case, accents and repeated spaces, and after a small alias map ("New York City" and "NYC" are New York, "Bengaluru" is Bangalore, "Lisboa" is Lisbon, "DC" is Washington).
-
-#### Scenario: City only in the venue address
-
-- **GIVEN** Acme's location is "San Francisco, United States" and an event of the gathering "USA" at "415 Mission St, San Francisco, CA 94105, USA" starts in 4 days
-- **WHEN** the F3 rule is read
-- **THEN** it applies to Acme, with that event, and not to a team whose location is "USA"
-
-#### Scenario: Another name of the city
-
-- **GIVEN** Acme's location is "New York City, NY, United States" and an event of the gathering "new york" starts in 10 days
-- **WHEN** the F3 rule is read
-- **THEN** it applies to Acme, with that event
-
-### Requirement: Names that are not a city, and two countries (F3)
-
-Not a city: "Others", a country name, also a short, old or common one ("USA", "Turkey", "England"), and a US state. A city-state such as Singapore SHALL stay a city. "New York" and "Washington" SHALL be the city, except as the last part of an address before the country when an earlier part without a number can be the city ("Rochester, New York 14604").
-
-When both sides name a country and the countries differ, the city SHALL NOT match. The country is the last part of the label that names one, else the one stored with the gathering or the place. A US state means the United States. A side that names no country SHALL match any.
-
-#### Scenario: Same city name in another country
-
-- **GIVEN** Acme's location is "Cambridge, MA" and an event of the gathering "Cambridge, United Kingdom" starts in 10 days
-- **WHEN** the F3 rule is read
-- **THEN** it does not apply to Acme; a team in "London, Canada" still matches a gathering "London" with no country
-
-#### Scenario: State in the venue address
-
-- **GIVEN** Acme's location is "New York, United States" and an event of the gathering "USA" at "10 Main St, Rochester, New York 14604, USA" starts in 10 days
-- **WHEN** the F3 rule is read
-- **THEN** it does not apply to Acme
-
-### Requirement: Focus area match (F3)
-
-One of the event's tags SHALL equal, without letter case, the title of one of the team's focus areas or of its top-level area. The events portal's codes SHALL be read as `FA1` Digital Human Rights, `FA2` Economies & Governance, `FA3` AI & Robotics and `FA4` Neurotech.
-
-#### Scenario: Focus area match
-
-- **GIVEN** Acme has the focus area "Robotics" under "AI & Robotics", no location, and an event tagged `FA3` starts in 10 days
-- **WHEN** the F3 rule is read
-- **THEN** it applies to Acme, with that event
-
-### Requirement: Place and dates of a matching event (F3)
-
-A matching event SHALL carry the place to name: the city the team shares with the event, in the team's spelling; for a focus area match, the gathering, or the city of the event's place when the gathering is not a city; none for an online event or an event with no known place. Its dates SHALL be in the event's own time zone, else its gathering's, else UTC.
-
-#### Scenario: Dates in one month
-
-- **GIVEN** an event in Lisbon on Dec 9 to 11 that matches Acme, whose location is "Lisbon"
-- **WHEN** its place and dates are read
-- **THEN** they are "Lisbon" and "Dec 9–11"
-
-### Requirement: Set up Office Hours rule (F4)
-
-The rule (LAB-3596) SHALL apply to a member, not a team, who passes these checks, in this order: exists and is not deleted (else `unknown-member`); is not `Rejected` or `REJECTED` (else `rejected`); is a current lead of a live team by the F1 rule (else `not-team-lead`); has null or blank `officeHours` (else `has-office-hours`); has 2 (`F4_MIN_VIEWERS`) or more different viewers (else `too-few-viewers`); can set up Office Hours (else `no-office-hours-access`).
-
-#### Scenario: Team lead with 2 viewers
-
-- **GIVEN** a team lead with no Office Hours whose profile 2 different signed-in members viewed in the last 30 days
-- **WHEN** the rule is read
-- **THEN** it applies to them
-
-#### Scenario: Has Office Hours
-
-- **GIVEN** a team lead with an Office Hours link and 5 viewers
-- **WHEN** the rule is read
-- **THEN** it does not apply (`has-office-hours`)
-
-#### Scenario: Not a team lead
-
-- **GIVEN** a member with no Office Hours and 5 viewers who leads no team, whose lead role has ended, or whose only team is `INACTIVE`
-- **WHEN** the rule is read
-- **THEN** it does not apply (`not-team-lead`)
-
-### Requirement: Who counts as a viewer (F4)
-
-The viewers SHALL be the signed-in viewers M1 uses (`member-viewers` MV-1: `MemberProfileViewDay` rows of the last 30 UTC days, without the member's own views and without deleted or rejected viewers). Visitors who were not signed in SHALL NOT count.
-
-#### Scenario: One viewer
-
-- **GIVEN** a team lead with no Office Hours whose profile 1 signed-in member viewed on two days, and 5 visitors who were not signed in
-- **WHEN** the F4 rule is read
-- **THEN** it does not apply (`too-few-viewers`)
-
-### Requirement: Who can set up Office Hours (F4)
-
-A member SHALL count as able to set up Office Hours when they hold the effective `oh.supply.write` permission (access-control-v2: policies and direct grants) or are a directory admin. A failed lookup SHALL be logged and count as no.
-
-#### Scenario: Cannot set up Office Hours
-
-- **GIVEN** a team lead with no Office Hours and 2 viewers, without `oh.supply.write`, who is not a directory admin
-- **WHEN** the F4 rule is read
-- **THEN** it does not apply (`no-office-hours-access`)
-
-#### Scenario: Directory admin without the permission
-
-- **GIVEN** a directory admin who leads a team, has no Office Hours and 2 viewers, and does not hold `oh.supply.write`
-- **WHEN** the F4 rule is read
-- **THEN** it applies to them
-
-### Requirement: Update your team, recipients
+### Requirement: Update your team, who gets it
 
 The "update your team" email (LAB-3606) SHALL go, through `ActivationEmailService.send` with kind `team-update`, the team's uid, `profilePrompt: false` and `notSeenSince: null`, to the approved current leads of a live team that is not hidden and that `TEAM_UPDATE_MIN_SIGNED_IN_VIEWERS` (2) or more different signed-in members viewed in F1's window. The viewers SHALL be F1's (`TeamViewersService.viewerRows`, the last `TEAM_VIEWERS_WINDOW_DAYS`, 60 days): the team's own members, directory admins and deleted or rejected members do not count. Visitors who were not signed in SHALL NOT count toward the 2, and F1's minimum (`meetsF1Minimum`) SHALL NOT apply. A team below it SHALL get no email for any lead and the status `too-few-viewers`, checked after `hidden-team` and before the leads.
 
 A team hidden from the public (`isTeamHiddenFromPublic`, access level `L0`) SHALL get no email at all, whatever it could show, and the status `hidden-team`: its page answers signed-out visitors with a 404. The leads SHALL be F1's (current lead role; not deleted, not rejected) whose member approval is `APPROVED` or `VERIFIED`, as for M1 (`M1_APPROVED_STATES`, LAB-3565). A lead who is `PENDING` or has no approval row SHALL be reported as `not-approved`.
 
-Every email SHALL have the views block. The rows SHALL be, in this order: `focus-areas` when the team has no focus area; `office-hours` when the F4 rule applies to this lead, so two leads of one team can get different rows; `deal` when the F2 rule applies to the team; `events` when the F3 rule applies to the team. A team with no row SHALL still get the email.
+Every email SHALL have the views block and the card with the rows. The rows SHALL be, in this order (LAB-3640): `focus-areas` when the team has no focus area; `deal` when the F2 rule applies to the team, with its product check (`ADD_DEAL_REQUIRES_PRODUCT`; whether this email drops it is open); `events` and `post-news` in every email. The rows SHALL depend only on the team, so every lead of a team gets the same rows. There SHALL be no Office Hours row.
 
-A lead SHALL get at most one email per run: about the team with the most rows, the views block counted as one; then the team with the most viewers, visitors who were not signed in counted up to `F1_MAX_VISITORS_TOWARD_MIN` as in F1's ranking; then by team name. The same lead SHALL get it, about any team, only when none went out to them on today's UTC date or the 13 UTC dates before it (`TEAM_UPDATE_REPEAT_DAYS`, 14). The window is per lead so that two teams cannot take turns every week and keep M1 and J3 behind the 7-day gap. After a skip no other team SHALL be tried. A real send SHALL BCC `LABOS_EMAIL` as F1 does.
+A lead SHALL get at most one email per run: about the team with the most rows that apply (`focus-areas` and `deal`; the views block, `events` and `post-news` are in every email); then the team with the most viewers, visitors who were not signed in counted up to `F1_MAX_VISITORS_TOWARD_MIN` as in F1's ranking; then by team name. The same lead SHALL get it, about any team, only when none went out to them on today's UTC date or the 13 UTC dates before it (`TEAM_UPDATE_REPEAT_DAYS`, 14). The window is per lead so that two teams cannot take turns every week and keep M1 and J3 behind the 7-day gap. After a skip no other team SHALL be tried. A real send SHALL BCC `LABOS_EMAIL` as F1 does.
 
-#### Scenario: Viewers and three things to do
+#### Scenario: Viewers and every row
 
-- **GIVEN** a team with 5 viewers, 3 of them signed in, a project, no deal, no upcoming event, no focus area, and a matching event in 10 days
+- **GIVEN** a team with 5 viewers, 3 of them signed in, a project, no deal and no focus area
 - **WHEN** the run renders
-- **THEN** each lead's email has the views block and the rows `focus-areas`, `deal` and `events`
+- **THEN** each lead's email has the views block and the rows `focus-areas`, `deal`, `events` and `post-news`, in that order
 
-#### Scenario: Two signed-in viewers and nothing to do
+#### Scenario: Two signed-in viewers and no rule that applies
 
-- **GIVEN** a team with exactly 2 signed-in viewers, no visitors and no row
+- **GIVEN** a team with exactly 2 signed-in viewers, no visitors, a focus area and no project
 - **WHEN** the run starts
-- **THEN** each lead gets the email with the views block only
+- **THEN** each lead gets the email with the views block and the rows `events` and `post-news`
+
+#### Scenario: A team without a product
+
+- **GIVEN** a team with enough signed-in viewers, no deal and no project that is not deleted
+- **WHEN** the run renders
+- **THEN** the email has no `deal` row
 
 #### Scenario: Three signed-in viewers
 
@@ -575,25 +437,25 @@ A lead SHALL get at most one email per run: about the team with the most rows, t
 
 #### Scenario: One signed-in viewer and many visitors
 
-- **GIVEN** a team with 1 signed-in viewer, 50 visitors who were not signed in, and every row
+- **GIVEN** a team with 1 signed-in viewer, 50 visitors who were not signed in, a project, no deal and no focus area
 - **WHEN** the run starts or renders
 - **THEN** its status is `too-few-viewers`, no lead gets an email and no lead is listed
 
-#### Scenario: Office Hours depends on the lead
+#### Scenario: No Office Hours row
 
 - **GIVEN** two leads of one team, and only one has no Office Hours, 2 signed-in profile viewers and `oh.supply.write`
 - **WHEN** the run renders
-- **THEN** only that lead's email has the `office-hours` row
+- **THEN** both emails have the same rows, and neither has an Office Hours row
 
 #### Scenario: A lead of two teams
 
-- **GIVEN** a lead of two teams with enough signed-in viewers, one with 9 viewers and no rows, the other with 3 rows
+- **GIVEN** a lead of two teams with enough signed-in viewers, one with 9 viewers and no rule that applies, the other with 2 viewers and the `focus-areas` and `deal` rows
 - **WHEN** the run starts
-- **THEN** the lead gets one email, about the team with 3 rows
+- **THEN** the lead gets one email, about the team with the `focus-areas` and `deal` rows
 
 #### Scenario: A lead of two teams, one under the viewer rule
 
-- **GIVEN** a lead of two teams, one with 2 signed-in viewers and no rows, the other with 1 signed-in viewer, 50 visitors and 3 rows
+- **GIVEN** a lead of two teams, one with 2 signed-in viewers and no rule that applies, the other with 1 signed-in viewer, 50 visitors and the `focus-areas` and `deal` rows
 - **WHEN** the run starts
 - **THEN** the lead gets one email, about the first team, and the other one is `too-few-viewers`
 
@@ -627,11 +489,11 @@ A lead SHALL get at most one email per run: about the team with the most rows, t
 - **WHEN** the run starts
 - **THEN** that lead is reported as `not-approved` and gets no email, and the approved leads still get theirs
 
-### Requirement: Update your team, content
+### Requirement: Update your team, the email
 
-The subject SHALL be F1's: "{N} people viewed {Team} in the last 2 weeks", and the preheader F1's. The body SHALL have, in order: "Hi {first name}," ("Hi there," without a name); "{N} people viewed {Team}’s profile in the last 2 weeks. Make sure what they see is up to date."; F1's viewers card "{N} viewers in the last 2 weeks" with the role mix; the card with the rows, only when there is one, titled "Reach more of the network: add what’s missing to {Team}’s profile"; both card titles in Inter 16/24 medium (500), as F1's card; the button "Keep your team profile up to date" to the team page; the button "See who viewed {Team}" to the viewers page, unless `TEAM_VIEWERS_PAGE_ENABLED` is `false`; then the shared activation footer. N SHALL be F1's count: signed-in viewers and visitors who were not signed in. In every "{Team}’s" a name ending in "s" SHALL take only the apostrophe ("Protocol Labs’").
+The subject SHALL be F1's: "{N} people viewed {Team} in the last 2 weeks", and the preheader F1's. "The last 2 weeks" SHALL be F1's fixed `TEAM_VIEWERS_WINDOW_PHRASE` in the subject, the intro and the viewers card: the email SHALL NOT name the 60-day window (`TEAM_VIEWERS_WINDOW_DAYS`) that the viewers are counted in. The body SHALL have, in order: "Hi {first name}," ("Hi there," without a name); "{N} people viewed {Team}’s profile in the last 2 weeks. Make sure what they see is up to date."; F1's viewers card "{N} viewers in the last 2 weeks" with the role mix; the card with the rows, which every email has, titled "Reach more of the network: add what’s missing to {Team}’s profile"; both card titles in Inter 16/24 medium (500), as F1's card; the button "Keep your team profile up to date" to the team page; the button "See who viewed {Team}" to the viewers page, unless `TEAM_VIEWERS_PAGE_ENABLED` is `false`; then the shared activation footer. N SHALL be F1's count: signed-in viewers and visitors who were not signed in. In every "{Team}’s" a name ending in "s" SHALL take only the apostrophe ("Protocol Labs’").
 
-Each row SHALL start with its icon, 20px square in the link colour (#1B4DFF), 2px below the top of the title's 24px line and 12px before the text, from `{WEB_UI}/images/email/email-icon-<name>@3x.png` (a 60x60 PNG; email clients draw no SVG): `target` for focus areas, `clock` for Office Hours, `tag` for the deal and `calendar-blank` for events (Phosphor, regular). Then a semibold 15/24 title that is the row's link, and one line of detail: "Add focus areas", with "Show what your team works on.", to the team profile; "Set up Office Hours", with "{N} members viewed your profile this month.", to the lead's own profile; "Add a deal for network teams", with "Increase your product’s reach with a deal, like 10% off.", to the Deals page; "Add events you’re going to", with "{Event} is in {City} on {dates}." for the team's first matching event (F3's order, place and dates), to the Events section of the team profile (`#events`). Every link of the body SHALL carry `utm_source=activation_email&utm_medium=email&utm_campaign=team_update`. The email SHALL name no viewer.
+Each row SHALL start with its icon, drawn 20px square, 2px below the top of the title's 24px line and 12px before the text, from `{WEB_UI}/images/email/<file>` (`TEAM_UPDATE_ICONS` holds the whole file name; email clients draw no SVG): `email-icon-target@3x.png` for focus areas, `email-icon-tag@3x.png` for the deal and `email-icon-calendar-blank@3x.png` for events (Phosphor regular in the link colour #1B4DFF, 60x60 PNGs), and the digest's megaphone `email-icon-megaphone@2x.png` (80x80, already on production) for post news. Then a semibold 15/24 title that is the row's link, and one line of detail: "Add focus areas", with "Show what your team works on.", to the team profile; "Add a deal for network teams", with "Increase your product’s reach with a deal, like 10% off.", to the Deals page; "Add your team’s events", with "Add an event your team hosts, speaks at or joins.", to the Events section of the team profile (`#events`); "Post news", with "Want to share something? Post it on the news feed. It can be part of the next LabOS digest that goes to all subscribers.", to the team page with `?post=news`, which opens the team's Post news form, as F1's link does. Every link of the body SHALL carry `utm_source=activation_email&utm_medium=email&utm_campaign=team_update`, after any other query and before any hash. The email SHALL name no viewer.
 
 #### Scenario: The viewers page is off
 
@@ -639,35 +501,35 @@ Each row SHALL start with its icon, 20px square in the link colour (#1B4DFF), 2p
 - **WHEN** the email is rendered
 - **THEN** it has no "See who viewed {Team}"
 
-#### Scenario: An online event
-
-- **GIVEN** the team's first matching event has no place
-- **WHEN** the email is rendered
-- **THEN** the row says "{Event} is on {dates}."
-
 #### Scenario: The title of the to-do card
 
 - **GIVEN** the teams "Acme" and "Protocol Labs", each with a row
 - **WHEN** their emails are rendered
 - **THEN** the card titles are "Reach more of the network: add what’s missing to Acme’s profile" and "… to Protocol Labs’ profile"
 
-#### Scenario: No row
+#### Scenario: No rule that applies
 
-- **GIVEN** the team "Acme" with 2 signed-in viewers and no row
+- **GIVEN** the team "Acme" with 2 signed-in viewers, a focus area and no deal row
 - **WHEN** its email is rendered
-- **THEN** the subject is "2 people viewed Acme in the last 2 weeks", and the email has the viewers card and the buttons and no to-do card
+- **THEN** the subject is "2 people viewed Acme in the last 2 weeks", and the email has the viewers card, the rows card with only "Add your team’s events" and "Post news", and the buttons
+
+#### Scenario: Post news link
+
+- **GIVEN** the team with uid `t1`
+- **WHEN** its email is rendered
+- **THEN** "Post news" links to `{WEB_UI}/teams/t1?post=news&utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
 
 #### Scenario: Row icons
 
-- **GIVEN** a lead with all four rows
+- **GIVEN** a team with all four rows
 - **WHEN** the email is rendered
-- **THEN** the rows start with the target, clock, tag and calendar icons, in that order, each 20x20 with an empty alt text
+- **THEN** the rows start with the target, tag, calendar and megaphone icons, in that order, each 20x20 with an empty alt text, and no row has a clock icon
 
 ### Requirement: Update your team, schedule and on-demand run
 
 The email SHALL run from a cron (`ACTIVATION_TEAM_UPDATE_CRON`, default Monday 09:00 `America/New_York`, F1's slot) only when `ACTIVATION_TEAM_UPDATE_ENABLED` is `true` in any letter case, for every live team or only for those in `ACTIVATION_TEAM_UPDATE_TEAM_UIDS` (comma list) when it is set. The run SHALL log, for each lead it tries, the team, its viewer count, the rows and the result, also in a dry run.
 
-`POST v1/service/activation-emails/team-update/run` (service auth) SHALL run it for 1 to 20 given teams, ignoring `ACTIVATION_TEAM_UPDATE_ENABLED` and `ACTIVATION_TEAM_UPDATE_TEAM_UIDS` and keeping every rule. It SHALL report each team's status (`unknown-team`, `hidden-team`, `too-few-viewers`, `no-leads` or `ran`, the first that applies), viewer count, signed-in viewer count and whether the team has enough signed-in viewers (`viewsBlock`), and each lead's rows and result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each approved lead of a team with enough signed-in viewers, with a real stop token for that lead, also inside a repeat window and for each of a lead's teams. A bad body, one without teams, or one with an unknown key SHALL get 400.
+`POST v1/service/activation-emails/team-update/run` (service auth) SHALL run it for 1 to 20 given teams, ignoring `ACTIVATION_TEAM_UPDATE_ENABLED` and `ACTIVATION_TEAM_UPDATE_TEAM_UIDS` and keeping every rule. It SHALL report each team's status (`unknown-team`, `hidden-team`, `too-few-viewers`, `no-leads` or `ran`, the first that applies), viewer count, signed-in viewer count and whether the team has enough signed-in viewers (`viewsBlock`), and each lead's rows (the same for every lead of a team, LAB-3640) and result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each approved lead of a team with enough signed-in viewers, with a real stop token for that lead, also inside a repeat window and for each of a lead's teams. A bad body, one without teams, or one with an unknown key SHALL get 400.
 
 A sent email SHALL be tracked with `viewerCount` and `rows`.
 

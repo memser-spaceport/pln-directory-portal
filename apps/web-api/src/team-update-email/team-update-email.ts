@@ -13,14 +13,14 @@ import {
   row,
   spacer,
 } from '../job-match/emails/email-layout';
-import { memberProfileUrl, webUiBase } from '../job-openings/job-openings-url';
+import { webUiBase } from '../job-openings/job-openings-url';
 import { card } from '../team-viewers/team-viewers-email';
 import { TEAM_VIEWERS_WINDOW_PHRASE } from '../team-viewers/team-viewers.constants';
 import { TEAM_UPDATE_UTM_CAMPAIGN } from './team-update-email.constants';
 
 /**
- * The "update your team" email (LAB-3606): F1's header and viewers card, then the to-do rows drawn as F4's step
- * card (Figma 13367:2130 and 13460:2675; the combined email has no frame of its own). Only the email's own rows:
+ * The "update your team" email (LAB-3606, LAB-3640): F1's header and viewers card, then the card with the rows
+ * (Figma 13367:2130 and 13460:2675; the combined email has no frame of its own). Only the email's own rows:
  * `ActivationEmailService.send` wraps them in the shell with the shared activation footer. It names no viewer.
  */
 
@@ -32,15 +32,12 @@ export type TeamUpdateViews = {
   roleMixLabel: string;
 };
 
-/** The things this lead can do, each with what its row says. A missing key leaves the row out. */
-export type TeamUpdateTodos = {
-  deal?: true;
-  /** The team's first matching event. `dates` as "Dec 9–11". */
-  events?: { name: string; place: string | null; dates: string };
-  /** Different signed-in members who viewed the lead's own profile. */
-  'office-hours'?: { viewerCount: number };
-  'focus-areas'?: true;
-};
+/** The rows in every email, whatever the team (LAB-3640). */
+const STATIC_ROWS = ['events', 'post-news'] as const;
+type StaticRow = typeof STATIC_ROWS[number];
+
+/** The rows that show only when their rule applies to the team. A missing key leaves the row out. */
+export type TeamUpdateTodos = { [Row in Exclude<TeamUpdateRow, StaticRow>]?: true };
 
 export type TeamUpdateEmailArgs = {
   team: { uid: string; name: string };
@@ -53,7 +50,7 @@ export type TeamUpdateEmailArgs = {
 
 export type TeamUpdateEmailContent = { subject: string; preheader: string; html: string; text: string };
 
-/** Every string of the email that Anuj and Polina still review (LAB-3561, open questions) is here. */
+/** Every string of the email (LAB-3561, LAB-3640), in one place. Polina approved the events and post news copy. */
 const COPY = {
   /** F1's subject, so a lead sees the same line as before. */
   subject: (viewerCount: number, team: string) =>
@@ -63,10 +60,12 @@ const COPY = {
   viewersTitle: (viewerCount: number) => `${viewerCount} viewers in ${TEAM_VIEWERS_WINDOW_PHRASE}`,
   todosTitle: (team: string) => `Reach more of the network: add what’s missing to ${possessive(team)} profile`,
   deal: { title: 'Add a deal for network teams', detail: 'Increase your product’s reach with a deal, like 10% off.' },
-  eventsTitle: 'Add events you’re going to',
-  officeHoursTitle: 'Set up Office Hours',
-  officeHoursDetail: (viewerCount: number) =>
-    `${viewerCount} ${viewerCount === 1 ? 'member' : 'members'} viewed your profile this month.`,
+  events: { title: 'Add your team’s events', detail: 'Add an event your team hosts, speaks at or joins.' },
+  postNews: {
+    title: 'Post news',
+    detail:
+      'Want to share something? Post it on the news feed. It can be part of the next LabOS digest that goes to all subscribers.',
+  },
   focusAreas: { title: 'Add focus areas', detail: 'Show what your team works on.' },
   editProfile: 'Keep your team profile up to date',
   viewers: (team: string) => `See who viewed ${team}`,
@@ -80,81 +79,71 @@ function possessive(name: string): string {
 const UTM = `${ACTIVATION_EMAIL_UTM}&${TEAM_UPDATE_UTM_CAMPAIGN}`;
 
 /**
- * The links. `events` opens the Events section of the team profile, where a lead has "Add event" (the query goes before
- * the hash). `officeHours` is the lead's own profile: the frontend has no link that opens the Office Hours form, and none
- * that opens the deal form.
+ * Where the "Post news" row goes: the team page with `?post=news`, which opens the team's Post news form (F1's
+ * `postNews`, LAB-3534 R6), then the email's UTM; the query goes before any hash (LAB-3640, approved by Polina).
  */
-export function teamUpdateLinks(teamUid: string, memberUid: string) {
+function postNewsUrl(teamPage: string): string {
+  return `${teamPage}?post=news&${UTM}`;
+}
+
+/**
+ * The links. `events` opens the Events section of the team profile, where a lead has "Add event" (the query goes before
+ * the hash). The frontend has no link that opens the deal form.
+ */
+export function teamUpdateLinks(teamUid: string) {
   const team = `${webUiBase()}/teams/${encodeURIComponent(teamUid)}`;
   return {
     team: `${team}?${UTM}`,
     viewers: `${team}/viewers?${UTM}`,
     events: `${team}?${UTM}#events`,
     deals: `${webUiBase()}/deals?${UTM}`,
-    officeHours: `${memberProfileUrl(memberUid)}?${UTM}`,
+    postNews: postNewsUrl(team),
   };
 }
 
-/** The rows the email shows, in its order. */
+function isStaticRow(row: TeamUpdateRow): row is StaticRow {
+  return (STATIC_ROWS as readonly TeamUpdateRow[]).includes(row);
+}
+
+/** The rows the email shows, in its order: `events` and `post-news` always, the others when their rule applies. */
 export function teamUpdateRows(todos: TeamUpdateTodos): TeamUpdateRow[] {
-  return TEAM_UPDATE_ROWS.filter((key) => todos[key] !== undefined);
+  return TEAM_UPDATE_ROWS.filter((row) => isStaticRow(row) || todos[row] === true);
 }
 
 /**
- * The row icons (Figma "F1 · Who viewed your team · checklist with icons"): Phosphor regular icons in the link colour,
- * as 60x60 PNGs drawn at 20x20 (email clients render no SVG), in the frontend's `public/images/email/`. Office Hours has
- * no icon in Figma yet; `Clock` is a stand-in.
+ * The row icons (Figma "F1 · Who viewed your team · checklist with icons"), file names in the frontend's
+ * `public/images/email/`, drawn at 20x20 (email clients render no SVG): Phosphor regular icons in the link colour as
+ * 60x60 PNGs. Post news uses the digest's megaphone (80x80, already on production), approved by Polina (LAB-3640).
  */
 export const TEAM_UPDATE_ICONS: Record<TeamUpdateRow, string> = {
-  'focus-areas': 'target',
-  'office-hours': 'clock',
-  deal: 'tag',
-  events: 'calendar-blank',
+  'focus-areas': 'email-icon-target@3x.png',
+  deal: 'email-icon-tag@3x.png',
+  events: 'email-icon-calendar-blank@3x.png',
+  'post-news': 'email-icon-megaphone@2x.png',
 };
 
 export function teamUpdateIconUrl(row: TeamUpdateRow): string {
-  return `${webUiBase()}/images/email/email-icon-${TEAM_UPDATE_ICONS[row]}@3x.png`;
+  return `${webUiBase()}/images/email/${TEAM_UPDATE_ICONS[row]}`;
 }
 
-/** `unbroken`: the part of `detail` that stays on one line on a phone. */
-type Step = { row: TeamUpdateRow; title: string; detail: string; unbroken?: string; href: string };
+type Step = { row: TeamUpdateRow; title: string; detail: string; href: string };
 
 function steps(args: TeamUpdateEmailArgs): Step[] {
-  const links = teamUpdateLinks(args.team.uid, args.lead.uid);
-  return teamUpdateRows(args.todos).flatMap((row) => rowStep(row, args, links).map((step) => ({ ...step, row })));
+  const links = teamUpdateLinks(args.team.uid);
+  return teamUpdateRows(args.todos).map((row) => ({ ...rowStep(row, links), row }));
 }
 
-function rowStep(
-  key: TeamUpdateRow,
-  args: TeamUpdateEmailArgs,
-  links: ReturnType<typeof teamUpdateLinks>
-): Omit<Step, 'row'>[] {
-  const { events, 'office-hours': officeHours } = args.todos;
+function rowStep(key: TeamUpdateRow, links: ReturnType<typeof teamUpdateLinks>): Omit<Step, 'row'> {
   switch (key) {
-    case 'deal':
-      return [{ ...COPY.deal, href: links.deals }];
-    case 'events':
-      return events
-        ? [{ title: COPY.eventsTitle, detail: eventLine(events), unbroken: `${events.dates}.`, href: links.events }]
-        : [];
-    case 'office-hours':
-      return officeHours
-        ? [
-            {
-              title: COPY.officeHoursTitle,
-              detail: COPY.officeHoursDetail(officeHours.viewerCount),
-              href: links.officeHours,
-            },
-          ]
-        : [];
     case 'focus-areas':
-      return [{ ...COPY.focusAreas, href: links.team }];
+      return { ...COPY.focusAreas, href: links.team };
+    case 'deal':
+      return { ...COPY.deal, href: links.deals };
+    case 'events':
+      return { ...COPY.events, href: links.events };
+    case 'post-news':
+      return { ...COPY.postNews, href: links.postNews };
   }
-}
-
-/** "FIL Dev Summit is in Lisbon on Dec 9–11." (F3's line); without a place "FIL Dev Summit is on Dec 9–11." */
-function eventLine(event: { name: string; place: string | null; dates: string }): string {
-  return `${oneLine(event.name)} is ${event.place ? `in ${oneLine(event.place)} ` : ''}on ${event.dates}.`;
 }
 
 /** F1's preheader. */
@@ -173,7 +162,7 @@ export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailConte
   const todos = steps(args);
   const team = oneLine(args.team.name);
   const name = firstName(args.lead.name) || 'there';
-  const links = teamUpdateLinks(args.team.uid, args.lead.uid);
+  const links = teamUpdateLinks(args.team.uid);
   const viewersButton = args.viewersPageEnabled;
 
   const subject = COPY.subject(views.viewerCount, team);
@@ -192,10 +181,10 @@ export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailConte
       `${font({ size: 15, line: 24, color: COLORS.text })} text-align: center;`
     ),
     spacer(24),
-    [
-      card(COPY.viewersTitle(views.viewerCount), views.roleMixLabel),
-      ...(todos.length ? [todoCard(todosTitle, todos)] : []),
-    ].join(`\n${spacer(12)}\n`),
+    // Every email has rows: `events` and `post-news` are in all of them (LAB-3640).
+    [card(COPY.viewersTitle(views.viewerCount), views.roleMixLabel), todoCard(todosTitle, todos)].join(
+      `\n${spacer(12)}\n`
+    ),
     spacer(24),
     viewersButton
       ? buttonStack(
@@ -216,21 +205,15 @@ export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailConte
     '',
     COPY.viewersTitle(views.viewerCount),
     views.roleMixLabel,
-    ...(todos.length
-      ? ['', `${todosTitle}:`, ...todos.flatMap((todo) => [`- ${todo.title}. ${todo.detail}`, `  ${todo.href}`])]
-      : []),
+    '',
+    `${todosTitle}:`,
+    ...todos.flatMap((todo) => [`- ${todo.title}. ${todo.detail}`, `  ${todo.href}`]),
     '',
     `${COPY.editProfile}: ${links.team}`,
     ...(viewersButton ? [`${COPY.viewers(team)}: ${links.viewers}`] : []),
   ].join('\n');
 
   return { subject, preheader: preheaderOf(views), html, text };
-}
-
-function rawDetail({ detail, unbroken }: Step): string {
-  if (!unbroken || !detail.endsWith(unbroken)) return escapeHtml(detail);
-  const start = detail.slice(0, -unbroken.length);
-  return `${escapeHtml(start)}<span style="white-space: nowrap;">${escapeHtml(unbroken)}</span>`;
 }
 
 /**
@@ -256,7 +239,7 @@ function todoCard(title: string, todos: Step[]): string {
               line: 22,
               color: COLORS.meta,
               tracking: -0.2,
-            })}">${rawDetail(todo)}</p>
+            })}">${escapeHtml(todo.detail)}</p>
           </td>
         </tr>`
   );
