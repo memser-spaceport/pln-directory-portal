@@ -71,9 +71,11 @@ const authConfig = (authToken: string) => ({ headers: { authorization: `Bearer $
 async function fetchClosureCandidates(
   authToken: string,
   state: ClosureCandidateState,
-  source: ClosureCandidateSource | null
+  source: ClosureCandidateSource | null,
+  page: number,
+  pageSize: number
 ) {
-  const params = new URLSearchParams({ state, pageSize: '100' });
+  const params = new URLSearchParams({ state, page: String(page), pageSize: String(pageSize) });
   if (source) params.set('source', source);
   const { data } = await api.get<ClosureCandidatesResponse>(
     `/v1/admin/team-closure-candidates?${params.toString()}`,
@@ -85,13 +87,16 @@ async function fetchClosureCandidates(
 export function useTeamClosureCandidates(
   authToken: string | undefined | null,
   state: ClosureCandidateState,
-  source: ClosureCandidateSource | null = null
+  source: ClosureCandidateSource | null,
+  page: number,
+  pageSize: number
 ) {
   return useQuery({
-    queryKey: [TeamsQueryKeys.CLOSURE_CANDIDATES, state, source],
+    queryKey: [TeamsQueryKeys.CLOSURE_CANDIDATES, state, source, page, pageSize],
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    queryFn: () => fetchClosureCandidates(authToken!, state, source),
+    queryFn: () => fetchClosureCandidates(authToken!, state, source, page, pageSize),
     enabled: !!authToken,
+    keepPreviousData: true,
   });
 }
 

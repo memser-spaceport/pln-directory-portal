@@ -20,6 +20,7 @@ import {
   useTeamClosureStats,
 } from '../../hooks/teams/useTeamClosureCandidates';
 import { EvidenceList } from '../../components/team-closure/EvidenceList';
+import { LIST_PAGE_SIZE, ListPagination } from '../../components/team-closure/ListPagination';
 import { ScorecardsTab } from '../../components/team-closure/ScorecardsTab';
 import s from './closure-review.module.scss';
 
@@ -103,11 +104,17 @@ const ClosureReviewPage: React.FC = () => {
   const [authToken] = useCookie('plnadmin');
   const [tab, setTab] = useState<Tab>('OPEN');
   const [source, setSource] = useState<ClosureCandidateSource | ''>('');
+  const [page, setPage] = useState(1);
   const [dismissing, setDismissing] = useState<ClosureCandidate | null>(null);
   const [note, setNote] = useState('');
 
   const state: ClosureCandidateState = tab === 'SCORECARDS' ? 'OPEN' : tab;
-  const { data, isLoading: listLoading, isError } = useTeamClosureCandidates(authToken, state, source || null);
+  const {
+    data,
+    isLoading: listLoading,
+    isError,
+    isPreviousData,
+  } = useTeamClosureCandidates(authToken, state, source || null, page, LIST_PAGE_SIZE);
   const { data: stats } = useTeamClosureStats(authToken);
   const confirmMutation = useConfirmTeamClosure();
   const dismissMutation = useDismissTeamClosure();
@@ -120,6 +127,12 @@ const ClosureReviewPage: React.FC = () => {
   useEffect(() => {
     if (isError) toast.error('Failed to load closure candidates. Please try again.');
   }, [isError]);
+
+  // Reviewing the last candidate of the last page leaves that page empty: go to the new last page.
+  const lastPage = data ? Math.max(1, Math.ceil(data.total / LIST_PAGE_SIZE)) : null;
+  useEffect(() => {
+    if (lastPage !== null && !isPreviousData && page > lastPage) setPage(lastPage);
+  }, [lastPage, isPreviousData, page]);
 
   if (!isLoading && user && !isDirectoryAdmin) return null;
 
@@ -194,7 +207,10 @@ const ClosureReviewPage: React.FC = () => {
               <select
                 className={s.select}
                 value={source}
-                onChange={(e) => setSource(e.target.value as ClosureCandidateSource | '')}
+                onChange={(e) => {
+                  setSource(e.target.value as ClosureCandidateSource | '');
+                  setPage(1);
+                }}
                 aria-label="Source"
               >
                 {SOURCE_OPTIONS.map((option) => (
@@ -209,7 +225,10 @@ const ClosureReviewPage: React.FC = () => {
                 <button
                   key={option.value}
                   className={option.value === tab ? s.tabActive : s.tab}
-                  onClick={() => setTab(option.value)}
+                  onClick={() => {
+                    setTab(option.value);
+                    setPage(1);
+                  }}
                 >
                   {option.label}
                 </button>
@@ -220,7 +239,7 @@ const ClosureReviewPage: React.FC = () => {
 
         {tab === 'SCORECARDS' ? (
           <ScorecardsTab authToken={authToken} />
-        ) : listLoading ? (
+        ) : listLoading || isPreviousData ? (
           <div className={s.empty}>Loading…</div>
         ) : items.length === 0 ? (
           <div className={s.empty}>No {state.toLowerCase()} candidates.</div>
@@ -302,6 +321,9 @@ const ClosureReviewPage: React.FC = () => {
               ))}
             </tbody>
           </table>
+        )}
+        {tab !== 'SCORECARDS' && data && (
+          <ListPagination key={`${tab}|${source}`} page={page} total={data.total} onPageChange={setPage} />
         )}
       </div>
 

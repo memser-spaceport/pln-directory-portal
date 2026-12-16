@@ -122,7 +122,7 @@ The system SHALL let a directory admin list scorecards with the team (uid, name,
 
 ### Requirement: Admins see scorecards in back-office
 
-The back-office closure review page SHALL have a Scorecards tab that lists teams with their score as a percentage, the signals, the AI summary and evidence links, and the last check time.
+The back-office closure review page SHALL have a Scorecards tab that lists teams with their score as a percentage, the signals, the AI summary and evidence links, and the last check time. The list SHALL show 20 teams per page with page controls, and a change of search, minimum score or sort SHALL return to the first page.
 
 #### Scenario: An admin opens the Scorecards tab
 
