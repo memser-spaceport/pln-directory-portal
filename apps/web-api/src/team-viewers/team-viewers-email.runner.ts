@@ -279,8 +279,8 @@ export class TeamViewersEmailRunner {
   /**
    * The current leads of these teams (LAB-3534 R1): a lead role with no end date or one in the future, a member who is
    * not deleted, not `Rejected` (access level) and not REJECTED (approval). The caller passes only live teams. With
-   * `notSeenSince`, only leads not seen since then (no activity row or an older `lastSeenAt`). F3 picks its leads here
-   * too (LAB-3599).
+   * `notSeenSince`, only leads not seen since then (no activity row or an older `lastSeenAt`). "Update your team" picks
+   * its leads here too (LAB-3606, LAB-3640).
    */
   async leads(teamUids: string[], now: Date, notSeenSince: Date | null): Promise<Lead[]> {
     if (!teamUids.length) return [];
