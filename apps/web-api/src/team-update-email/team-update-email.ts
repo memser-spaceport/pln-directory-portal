@@ -50,7 +50,7 @@ export type TeamUpdateEmailArgs = {
 
 export type TeamUpdateEmailContent = { subject: string; preheader: string; html: string; text: string };
 
-/** Every string of the email that Anuj and Polina still review (LAB-3561, LAB-3640) is here. */
+/** Every string of the email (LAB-3561, LAB-3640), in one place. Polina approved the events and post news copy. */
 const COPY = {
   /** F1's subject, so a lead sees the same line as before. */
   subject: (viewerCount: number, team: string) =>
@@ -60,9 +60,7 @@ const COPY = {
   viewersTitle: (viewerCount: number) => `${viewerCount} viewers in ${TEAM_VIEWERS_WINDOW_PHRASE}`,
   todosTitle: (team: string) => `Reach more of the network: add what’s missing to ${possessive(team)} profile`,
   deal: { title: 'Add a deal for network teams', detail: 'Increase your product’s reach with a deal, like 10% off.' },
-  // placeholder, pending Polina (LAB-3640)
   events: { title: 'Add your team’s events', detail: 'Add an event your team hosts, speaks at or joins.' },
-  // placeholder, pending Polina (LAB-3640)
   postNews: {
     title: 'Post news',
     detail:
@@ -82,8 +80,7 @@ const UTM = `${ACTIVATION_EMAIL_UTM}&${TEAM_UPDATE_UTM_CAMPAIGN}`;
 
 /**
  * Where the "Post news" row goes: the team page with `?post=news`, which opens the team's Post news form (F1's
- * `postNews`, LAB-3534 R6), then the email's UTM; the query goes before any hash. The forum (`/forum`) is the
- * alternative, pending Anuj/Polina (LAB-3640).
+ * `postNews`, LAB-3534 R6), then the email's UTM; the query goes before any hash (LAB-3640, approved by Polina).
  */
 function postNewsUrl(teamPage: string): string {
   return `${teamPage}?post=news&${UTM}`;
@@ -116,7 +113,7 @@ export function teamUpdateRows(todos: TeamUpdateTodos): TeamUpdateRow[] {
 /**
  * The row icons (Figma "F1 · Who viewed your team · checklist with icons"), file names in the frontend's
  * `public/images/email/`, drawn at 20x20 (email clients render no SVG): Phosphor regular icons in the link colour as
- * 60x60 PNGs. Post news has no icon in Figma yet: the digest's megaphone (80x80, already on production) is a stand-in.
+ * 60x60 PNGs. Post news uses the digest's megaphone (80x80, already on production), approved by Polina (LAB-3640).
  */
 export const TEAM_UPDATE_ICONS: Record<TeamUpdateRow, string> = {
   'focus-areas': 'email-icon-target@3x.png',
