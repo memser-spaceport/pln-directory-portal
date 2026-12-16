@@ -347,8 +347,8 @@ export class AiAppsAccessService {
     if (!app || app.status === 'DELETED') {
       throw new NotFoundException(`AI App not found: ${uid}`);
     }
-    if (!(await this.aiAppsService.isCreatorOrDirectoryAdmin(requesterUid, app))) {
-      throw new ForbiddenException(`Only the app creator or a directory admin can manage ${setting}`);
+    if (!(await this.aiAppsService.canManageApp(requesterUid, app))) {
+      throw new ForbiddenException(`Only the app creator, an app admin, or a directory admin can manage ${setting}`);
     }
     return app;
   }

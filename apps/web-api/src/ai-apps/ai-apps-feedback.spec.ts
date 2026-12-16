@@ -210,7 +210,7 @@ describe('AiAppsService feedback', () => {
       prisma.member.findUnique.mockResolvedValue({ memberRoles: [] });
       await expect(service.listAccessibleFeedback('creator-1')).resolves.toEqual([]);
       expect(prisma.aiApp.findMany).toHaveBeenCalledWith({
-        where: { memberUid: 'creator-1', status: { not: 'DELETED' } },
+        where: { status: { not: 'DELETED' }, OR: [{ memberUid: 'creator-1' }] },
         select: { uid: true, name: true },
       });
       expect(prisma.aiAppFeedback.findMany).not.toHaveBeenCalled();
@@ -224,7 +224,7 @@ describe('AiAppsService feedback', () => {
 
       const result = await service.listAccessibleFeedback('creator-1');
       expect(prisma.aiApp.findMany).toHaveBeenCalledWith({
-        where: { memberUid: 'creator-1', status: { not: 'DELETED' } },
+        where: { status: { not: 'DELETED' }, OR: [{ memberUid: 'creator-1' }] },
         select: { uid: true, name: true },
       });
       expect(prisma.aiAppFeedback.findMany).toHaveBeenCalledWith({

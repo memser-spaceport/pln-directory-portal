@@ -4353,6 +4353,20 @@ model AiAppAuthGate {
 /// Whitelist of a PRIVATE app: members (besides the owner and directory
 /// admins) who may find and open it. Kept while the app is OPEN so switching
 /// back restores it.
+/// A member who can manage one app (access, audience, deploy) without owning it
+/// and without a directory-admin role. Delete and teardown stay with the owner.
+model AiAppAdmin {
+  /// AiApp.uid (no FK relation, matching the other AI App tables).
+  appUid     String
+  memberUid  String
+  /// The owner or directory admin who granted it.
+  addedByUid String
+  createdAt  DateTime @default(now())
+
+  @@id([appUid, memberUid])
+  @@index([memberUid])
+}
+
 /// Individual members an AI App is published to (LAB-3236), next to the
 /// policy and permission audience on `AiApp`. Directory admins only.
 model AiAppAudienceMember {
