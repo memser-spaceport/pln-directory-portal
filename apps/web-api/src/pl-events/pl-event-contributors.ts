@@ -252,9 +252,16 @@ export function cardRole(member: ContributorMemberRow): {
   return { role: first.role?.trim() || null, team: { uid: first.team.uid, name: first.team.name } };
 }
 
-/** A team whose profile a signed-out visitor can open: not deleted (`INACTIVE`) and not `L0`. */
-export function isOpenTeam(team: { accessLevel: string | null; status: string | null }): boolean {
-  return team.status !== 'INACTIVE' && team.accessLevel !== 'L0';
+/**
+ * The events app's placeholder team (name "--"). Its profile opens, but it is no real team, so it is never a team card
+ * and never the team on a person card. The frontend hid it on the old contributors page with the same uid
+ * (`EVENTS_TEAM_UID` in pln-directory-portal-v2 `utils/constants.ts`); change both together.
+ */
+export const EVENTS_PLACEHOLDER_TEAM_UID = 'cleeky1re000202tx3kex3knn';
+
+/** A team the page may show: one a signed-out visitor can open (not `INACTIVE`, not `L0`), and not the placeholder. */
+export function isOpenTeam(team: { uid: string; accessLevel: string | null; status: string | null }): boolean {
+  return team.uid !== EVENTS_PLACEHOLDER_TEAM_UID && team.status !== 'INACTIVE' && team.accessLevel !== 'L0';
 }
 
 function byEventsThenName<T extends { events: number; name: string; uid: string }>(a: T, b: T): number {

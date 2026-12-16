@@ -44,7 +44,7 @@ A guest row SHALL count when it has `isHost`, `isSpeaker` or `isSponsor` and its
 
 ### Requirement: Who is listed
 
-`people` SHALL hold the members of counted rows whose public profile is reachable (`directoryVisibleMemberWhere`: approved, or holding `member.profile.visible` and not rejected) and who are not deleted. `teams` SHALL hold the rows' teams (`teamUid`) that a signed-out visitor can open: status not `INACTIVE`, access level not `L0`; a hidden member's rows still count for the team. Items SHALL hold no contact data.
+`people` SHALL hold the members of counted rows whose public profile is reachable (`directoryVisibleMemberWhere`: approved, or holding `member.profile.visible` and not rejected) and who are not deleted. `teams` SHALL hold the rows' teams (`teamUid`) that a signed-out visitor can open: status not `INACTIVE`, access level not `L0`, and not the events placeholder team; a hidden member's rows still count for the team. Items SHALL hold no contact data.
 
 #### Scenario: Hidden members and teams
 
@@ -132,7 +132,7 @@ Each event SHALL have one of `Europe`, `North America`, `Asia-Pacific`, `Latin A
 
 ### Requirement: The card fields and the order
 
-A person SHALL have `uid`, `name`, `image`, `city` (member location city), and `role` and `team` from their main team, else their oldest role, among teams that open. A team SHALL have `uid`, `name`, `logo` and `city` (its HQ before the first comma). Both lists SHALL be sorted by `events`, most first, then by name.
+A person SHALL have `uid`, `name`, `image`, `city` (member location city), and `role` and `team` from their main team, else their oldest role, among teams that open, never the events placeholder team. A team SHALL have `uid`, `name`, `logo` and `city` (its HQ before the first comma). Both lists SHALL be sorted by `events`, most first, then by name.
 
 #### Scenario: The main team cannot be opened
 

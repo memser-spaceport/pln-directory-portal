@@ -14,6 +14,7 @@ import {
   contributorGuestWhere,
   ContributorTeamRow,
   contributorWindowStart,
+  EVENTS_PLACEHOLDER_TEAM_UID,
 } from './pl-event-contributors';
 import { VISIBLE_PL_EVENT_WHERE } from './pl-event-visibility';
 
@@ -61,9 +62,14 @@ export class PLEventContributorsService {
       },
     })) as ContributorMemberRow[];
 
-    // Teams whose profile a signed-out visitor can open (the crawl index rule): not deleted and not L0.
+    // Teams whose profile a signed-out visitor can open (the crawl index rule): not deleted and not L0. Never the
+    // events placeholder team; the person on its rows still counts.
     const teams = (await this.prisma.team.findMany({
-      where: { uid: { in: teamUids }, status: { not: TeamStatus.INACTIVE }, AND: [PUBLICLY_VISIBLE_TEAM_WHERE] },
+      where: {
+        uid: { in: teamUids.filter((uid) => uid !== EVENTS_PLACEHOLDER_TEAM_UID) },
+        status: { not: TeamStatus.INACTIVE },
+        AND: [PUBLICLY_VISIBLE_TEAM_WHERE],
+      },
       select: { uid: true, name: true, logo: { select: { url: true } }, location: true },
     })) as ContributorTeamRow[];
 

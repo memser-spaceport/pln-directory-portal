@@ -188,6 +188,29 @@ describe('which events, people and teams count', () => {
   });
 });
 
+describe('the events placeholder team', () => {
+  it('is never a team card nor the team on a person card; the person still counts', async () => {
+    const placeholder = { uid: 'cleeky1re000202tx3kex3knn', name: '--', accessLevel: 'L1', status: 'ACTIVE' };
+    const response = await run({
+      pLEvent: [event('e1', '2026-06-01T10:00:00.000Z')],
+      member: [member('m1'), member('m2')],
+      team: [placeholder, { uid: 't-real', name: 'Real', accessLevel: 'L1', status: 'ACTIVE' }],
+      teamMemberRole: [
+        { id: 1, memberUid: 'm1', teamUid: placeholder.uid, role: 'Organizer', mainTeam: true },
+        { id: 2, memberUid: 'm1', teamUid: 't-real', role: 'Founder', mainTeam: false },
+        { id: 3, memberUid: 'm2', teamUid: placeholder.uid, role: 'Organizer', mainTeam: true },
+      ],
+      pLEventGuest: [
+        guest('r1', 'm1', 'e1', { isHost: true }, { teamUid: placeholder.uid }),
+        guest('r2', 'm2', 'e1', { isSpeaker: true }, { teamUid: 't-real' }),
+      ],
+    });
+    expect(response.teams.map((t) => t.uid)).toEqual(['t-real']);
+    expect(person(response, 'm1')).toMatchObject({ hosted: 1, events: 1, role: 'Founder', team: { uid: 't-real' } });
+    expect(person(response, 'm2')).toMatchObject({ spoke: 1, role: null, team: null });
+  });
+});
+
 describe('counts', () => {
   it('counts distinct events per role: two rows on one event count once', async () => {
     const response = await run({
