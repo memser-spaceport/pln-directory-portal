@@ -6,12 +6,7 @@ import {
   UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import {
-  JobOpeningManagedBy,
-  JobOpeningStatus,
-  JobOpeningSubmissionStatus,
-  Prisma,
-} from '@prisma/client';
+import { JobOpeningManagedBy, JobOpeningStatus, JobOpeningSubmissionStatus, Prisma } from '@prisma/client';
 import {
   CreateJobSubmission,
   JobSubmissionFields,
@@ -133,6 +128,20 @@ export class JobOpeningSubmissionsService {
     rows.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime() || a.item.uid.localeCompare(b.item.uid));
     const start = (page - 1) * limit;
     return { page, limit, total: rows.length, items: rows.slice(start, start + limit).map((row) => row.item) };
+  }
+
+  /**
+   * LAB-3615: the create checks without a write, for the LabOS agent card. The same refusals as `create`; returns the
+   * team's name.
+   */
+  async checkCanSubmit(email: string | undefined, teamUid: string): Promise<{ uid: string; name: string }> {
+    const actor = await this.requireActor(email);
+    this.assertCanSubmit(actor, teamUid);
+    const team = await this.prisma.team.findUnique({ where: { uid: teamUid }, select: { uid: true, name: true } });
+    if (!team) {
+      throw new NotFoundException('Team not found');
+    }
+    return team;
   }
 
   async create(email: string | undefined, body: CreateJobSubmission): Promise<JobSubmissionListItem> {
