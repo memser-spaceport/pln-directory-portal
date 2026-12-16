@@ -24,7 +24,10 @@ import { TeamNewsUpvotesService } from '../team-news/team-news-upvotes.service';
 import { TeamPitchEngagementService } from '../team-pitches/team-pitch-engagement.service';
 import { TeamPitchesService } from '../team-pitches/team-pitches.service';
 import { McpActorContext, McpToolDef } from './mcp-tools';
+import type { ImagesService } from '../images/images.service';
 import { submitEventTool } from './mcp-event-submit-tool';
+import { submitJobTool } from './mcp-job-submit-tool';
+import type { JobOpeningSubmissionsService } from '../job-openings/job-opening-submissions.service';
 import { assertOwnEmail } from './mcp-profile-coverage-tools';
 import { refuseUnknown, requiredUid } from './mcp-write-tools';
 
@@ -50,6 +53,8 @@ export function actionCoverageTools(deps: {
   applications: JobOpeningsApplicationService;
   interests: JobOpeningsInterestService;
   referrals: JobOpeningsReferralService;
+  submissions: JobOpeningSubmissionsService;
+  images: ImagesService;
   jobMatch: JobMatchService;
   hiring: TeamHiringService;
   upvotes: TeamNewsUpvotesService;
@@ -68,7 +73,8 @@ export function actionCoverageTools(deps: {
 }): McpToolDef[] {
   const d = deps;
   return [
-    submitEventTool({ events: d.events, eventWrite: d.eventWrite }),
+    submitEventTool({ events: d.events, eventWrite: d.eventWrite, prisma: d.prisma, images: d.images }),
+    submitJobTool({ submissions: d.submissions }),
     {
       name: 'update_my_event_rsvp',
       description:
