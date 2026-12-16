@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { TeamStatus } from '@prisma/client';
 import type { ResponsePLEventContributors } from 'libs/contracts/src/schema/pl-event-contributors';
+import { directoryVisibleMemberWhere } from '../members/member-visibility';
 import { PrismaService } from '../shared/prisma.service';
 import { PUBLICLY_VISIBLE_TEAM_WHERE } from '../teams/team-public-visibility';
 import {
@@ -14,7 +15,6 @@ import {
   ContributorTeamRow,
   contributorWindowStart,
 } from './pl-event-contributors';
-import { LISTED_GUEST_MEMBER_WHERE } from './pl-event-detail';
 import { VISIBLE_PL_EVENT_WHERE } from './pl-event-visibility';
 
 /**
@@ -41,9 +41,10 @@ export class PLEventContributorsService {
     const memberUids = [...new Set(guests.map((guest) => guest.memberUid))];
     const teamUids = [...new Set(guests.map((guest) => guest.teamUid).filter((uid): uid is string => !!uid))];
 
-    // The guest lists' rule (every member except rejected ones), and not deleted members.
+    // Every card links to /members/<uid>: members whose public profile is reachable, and not deleted. A hidden
+    // member's rows still count for their team.
     const members = (await this.prisma.member.findMany({
-      where: { uid: { in: memberUids }, deletedAt: null, ...LISTED_GUEST_MEMBER_WHERE },
+      where: { uid: { in: memberUids }, deletedAt: null, AND: [directoryVisibleMemberWhere()] },
       select: {
         uid: true,
         name: true,

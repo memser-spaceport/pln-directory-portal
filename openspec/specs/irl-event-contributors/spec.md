@@ -39,13 +39,25 @@ A guest row SHALL count when it has `isHost`, `isSpeaker` or `isSponsor` and its
 
 ### Requirement: Who is listed
 
-`people` SHALL hold the members of counted rows that are not deleted and not rejected (the attendee lists' rule). `teams` SHALL hold the rows' teams (`teamUid`) that a signed-out visitor can open: status not `INACTIVE` and access level not `L0`. Items SHALL hold no email, Telegram, Office Hours or other contact data.
+`people` SHALL hold the members of counted rows whose public profile is reachable (`directoryVisibleMemberWhere`: approved, or holding `member.profile.visible` and not rejected) and who are not deleted. `teams` SHALL hold the rows' teams (`teamUid`) that a signed-out visitor can open: status not `INACTIVE`, access level not `L0`; a hidden member's rows still count for the team. Items SHALL hold no contact data.
 
 #### Scenario: Hidden members and teams
 
 - **GIVEN** counted rows of a rejected member, a deleted member, an `L0` team and an `INACTIVE` team
 - **WHEN** the list is read
 - **THEN** none of them is listed
+
+#### Scenario: Pending members
+
+- **GIVEN** counted rows of an approved member, a pending member, and a pending member with `member.profile.visible`
+- **WHEN** the list is read
+- **THEN** `people` lists the approved member and the pending member with `member.profile.visible`
+
+#### Scenario: A hidden member's team
+
+- **GIVEN** a speaker row with a team, of a pending member without `member.profile.visible`
+- **WHEN** the list is read
+- **THEN** the member is not in `people` and the team has `spoke` 1
 
 ### Requirement: Counts are distinct contributions
 

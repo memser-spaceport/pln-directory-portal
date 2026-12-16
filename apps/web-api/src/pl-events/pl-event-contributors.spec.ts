@@ -44,7 +44,13 @@ const guest = (
   ...extra,
 });
 
-const member = (uid: string, extra: Record<string, unknown> = {}) => ({ uid, name: `Member ${uid}`, ...extra });
+// Approved unless a spec says otherwise: the list shows members whose profile is reachable.
+const member = (uid: string, extra: Record<string, unknown> = {}) => ({
+  uid,
+  name: `Member ${uid}`,
+  memberApproval: { state: 'APPROVED' },
+  ...extra,
+});
 
 const GATHERINGS = [
   { uid: 'g-lisbon', location: 'Lisbon, Portugal', country: null },
@@ -108,30 +114,50 @@ describe('which events, people and teams count', () => {
     expect(response.people.map((p) => p.uid)).toEqual(['m-ok']);
   });
 
-  it('leaves out rejected and deleted members, and rows with no mark', async () => {
+  it('lists only members whose profile is reachable, not deleted, with a mark', async () => {
+    const visible = [{ permission: { code: 'member.profile.visible' } }];
     const response = await run({
       pLEvent: [event('e1', '2026-06-01T10:00:00.000Z')],
       member: [
-        member('m-ok'),
-        member('m-pending'),
-        member('m-rejected'),
+        member('m-approved'),
+        member('m-pending', { memberApproval: { state: 'PENDING' } }),
+        member('m-no-approval', { memberApproval: null }),
+        member('m-pending-visible', { memberApproval: { state: 'PENDING' }, memberPermissionsV2: visible }),
+        member('m-policy-visible', {
+          memberApproval: null,
+          policyAssignmentsV2: [{ policy: { policyPermissions: visible } }],
+        }),
+        member('m-rejected', { memberApproval: { state: 'REJECTED' } }),
+        member('m-rejected-visible', { memberApproval: { state: 'REJECTED' }, memberPermissionsV2: visible }),
         member('m-deleted', { deletedAt: at('2026-07-01T00:00:00.000Z') }),
         member('m-going'),
       ],
-      memberApproval: [
-        { memberUid: 'm-pending', state: 'PENDING' },
-        { memberUid: 'm-rejected', state: 'REJECTED' },
-      ],
+      team: [{ uid: 't1', name: 'Team', accessLevel: 'L1', status: 'ACTIVE' }],
       pLEventGuest: [
-        guest('r1', 'm-ok', 'e1', { isHost: true }),
+        guest('r1', 'm-approved', 'e1', { isHost: true }),
         guest('r2', 'm-pending', 'e1', { isHost: true }),
-        guest('r3', 'm-rejected', 'e1', { isHost: true }),
-        guest('r4', 'm-deleted', 'e1', { isHost: true }),
-        guest('r5', 'm-going', 'e1', {}),
+        guest('r3', 'm-no-approval', 'e1', { isHost: true }),
+        guest('r4', 'm-pending-visible', 'e1', { isHost: true }),
+        guest('r5', 'm-policy-visible', 'e1', { isHost: true }),
+        guest('r6', 'm-rejected', 'e1', { isHost: true }),
+        guest('r7', 'm-rejected-visible', 'e1', { isHost: true }),
+        guest('r8', 'm-deleted', 'e1', { isHost: true }),
+        guest('r9', 'm-going', 'e1', {}),
       ],
     });
-    // The guest lists' rule: every member except rejected ones (a pending member is listed).
-    expect(response.people.map((p) => p.uid)).toEqual(['m-ok', 'm-pending']);
+    // directoryVisibleMemberWhere: approved, or member.profile.visible (direct or through a policy) and not rejected.
+    expect(response.people.map((p) => p.uid).sort()).toEqual(['m-approved', 'm-pending-visible', 'm-policy-visible']);
+  });
+
+  it("still counts a hidden member's rows for their team", async () => {
+    const response = await run({
+      pLEvent: [event('e1', '2026-06-01T10:00:00.000Z')],
+      member: [member('m-pending', { memberApproval: { state: 'PENDING' } })],
+      team: [{ uid: 't1', name: 'Team', accessLevel: 'L1', status: 'ACTIVE' }],
+      pLEventGuest: [guest('r1', 'm-pending', 'e1', { isSpeaker: true }, { teamUid: 't1' })],
+    });
+    expect(response.people).toEqual([]);
+    expect(team(response, 't1')).toMatchObject({ spoke: 1, events: 1 });
   });
 
   it('lists the teams of the rows, without L0 and deleted teams', async () => {

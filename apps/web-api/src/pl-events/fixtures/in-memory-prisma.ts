@@ -66,7 +66,12 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     image: { model: 'image', local: 'imageUid', foreign: 'uid' },
     location: { model: 'location', local: 'locationUid', foreign: 'uid' },
     memberApproval: { model: 'memberApproval', local: 'uid', foreign: 'memberUid' },
+    // Given inline on the member row (`[{ permission: { code } }]`, `[{ policy: { policyPermissions: [...] } }]`).
+    memberPermissionsV2: { model: 'memberPermissionV2', local: 'uid', foreign: 'memberUid', many: true },
+    policyAssignmentsV2: { model: 'policyAssignmentV2', local: 'uid', foreign: 'memberUid', many: true },
   },
+  policyAssignmentV2: { policy: { model: 'policy', local: 'policyUid', foreign: 'uid' } },
+  policy: { policyPermissions: { model: 'policyPermission', local: 'uid', foreign: 'policyUid', many: true } },
   teamMemberRole: {
     member: { model: 'member', local: 'memberUid', foreign: 'uid' },
     team: { model: 'team', local: 'teamUid', foreign: 'uid' },
