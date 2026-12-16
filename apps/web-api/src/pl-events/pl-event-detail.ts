@@ -5,6 +5,15 @@ import { HostMatches, matchOf } from './pl-event-host-match';
 import { readEventContacts } from './pl-event-write';
 
 /**
+ * The `associations` an editor and a curator read: the sent links only. A link derived from the host or co-host name
+ * (`fromHostName`, LAB-3638) is left out, so a client that sends the list back does not turn it into a sent link.
+ */
+export const SENT_ASSOCIATIONS_SELECT = {
+  where: { fromHostName: false },
+  select: { role: true, memberUid: true, teamUid: true },
+};
+
+/**
  * `GET /v1/irl/events/:uid` (LAB-3213): pure helpers that turn the rows `PLEventsService.getPLEventDetail` loads into
  * the response. Kept out of the service so they can be tested without Prisma.
  */

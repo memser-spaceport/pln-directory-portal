@@ -13,22 +13,22 @@ Every new test must fail without its code change. After each group, break the ch
 
 ## 2. Schema and migration (LAB-3638)
 
-- [ ] 2.1 In `apps/web-api/prisma/schema.prisma` add the `PLEventGuestOptOut` model (design D7) with back-relations `PLEvent.guestOptOuts` and `Member.eventGuestOptOuts`, and `PLEventAssociation.fromHostName Boolean @default(false)`. Do not run `prisma format` on the file. Run `prisma generate`. Verify: `npx prisma validate` passes and tsc passes.
-- [ ] 2.2 Generate `apps/web-api/prisma/migrations/<timestamp>_pl_event_host_links/migration.sql` with `npx prisma migrate diff --from-schema-datamodel <HEAD copy of schema.prisma> --to-schema-datamodel apps/web-api/prisma/schema.prisma --script`. Verify: the SQL has only `CREATE TABLE "PLEventGuestOptOut"`, its unique and member indexes, two `ON DELETE CASCADE` foreign keys and `ALTER TABLE "PLEventAssociation" ADD COLUMN "fromHostName" BOOLEAN NOT NULL DEFAULT false`, with no `DROP` and no other table. Apply it to a scratch PGlite database next to an existing `PLEventAssociation` row, and check that the row reads `fromHostName = false`.
-- [ ] 2.3 Extend the in-memory fixture with the `pLEventGuestOptOut` table and delegate (`createMany` honouring `skipDuplicates` on `eventUid` + `memberUid`, `deleteMany`, `findMany`). Verify with a fixture spec: a duplicate pair is stored once.
-- [ ] 2.4 Update `docs/DATABASE_SCHEMA.md` (new table, new column) and the `apps/web-api/src/pl-events` line in `AGENTS.md` (host match on read, derived host links, "not going" record). Verify: the doc names match `schema.prisma`.
+- [x] 2.1 In `apps/web-api/prisma/schema.prisma` add the `PLEventGuestOptOut` model (design D7) with back-relations `PLEvent.guestOptOuts` and `Member.eventGuestOptOuts`, and `PLEventAssociation.fromHostName Boolean @default(false)`. Do not run `prisma format` on the file. Run `prisma generate`. Verify: `npx prisma validate` passes and tsc passes.
+- [x] 2.2 Generate `apps/web-api/prisma/migrations/<timestamp>_pl_event_host_links/migration.sql` with `npx prisma migrate diff --from-schema-datamodel <HEAD copy of schema.prisma> --to-schema-datamodel apps/web-api/prisma/schema.prisma --script`. Verify: the SQL has only `CREATE TABLE "PLEventGuestOptOut"`, its unique and member indexes, two `ON DELETE CASCADE` foreign keys and `ALTER TABLE "PLEventAssociation" ADD COLUMN "fromHostName" BOOLEAN NOT NULL DEFAULT false`, with no `DROP` and no other table. Apply it to a scratch PGlite database next to an existing `PLEventAssociation` row, and check that the row reads `fromHostName = false`.
+- [x] 2.3 Extend the in-memory fixture with the `pLEventGuestOptOut` table and delegate (`createMany` honouring `skipDuplicates` on `eventUid` + `memberUid`, `deleteMany`, `findMany`). Verify with a fixture spec: a duplicate pair is stored once.
+- [x] 2.4 Update `docs/DATABASE_SCHEMA.md` (new table, new column) and the `apps/web-api/src/pl-events` line in `AGENTS.md` (host match on read, derived host links, "not going" record). Verify: the doc names match `schema.prisma`.
 
 ## 3. Host links on write (LAB-3638)
 
-- [ ] 3.1 Limit `replaceAssociations` to sent links (`deleteMany` where `fromHostName: false`). Verify in `pl-event-write.service.spec.ts`: an edit that sends `associations` replaces the sent links and keeps a derived `HOST` link and its guest row.
-- [ ] 3.2 Add `syncHostLinks(saved, tx)` to `PLEventWriteService` and call it in `createEvent` and `updateEvent` before `syncNamedGuests` (design D5). Verify in `pl-event-write.service.spec.ts`:
+- [x] 3.1 Limit `replaceAssociations` to sent links (`deleteMany` where `fromHostName: false`). Verify in `pl-event-write.service.spec.ts`: an edit that sends `associations` replaces the sent links and keeps a derived `HOST` link and its guest row.
+- [x] 3.2 Add `syncHostLinks(saved, tx)` to `PLEventWriteService` and call it in `createEvent` and `updateEvent` before `syncNamedGuests` (design D5). Verify in `pl-event-write.service.spec.ts`:
   - host " jane DOE " links Jane as `HOST`; a co-host links as `CO_HOST`;
   - a team host, a member and team tie, two members and an unknown name link nobody;
   - changing the host from Jane to John moves the link and the guest row;
   - a sent `SPEAKER` plus a derived `HOST` gives both links; a sent `HOST` to Jane plus host "Jane Doe" gives one link;
   - an edit without `associations` keeps both kinds, and the guest row keeps its `createdAt`;
   - the member form, MCP and partner-key actors all derive.
-- [ ] 3.3 Verify going on approval in `pl-event-write.service.spec.ts` (design D5 step 3):
+- [x] 3.3 Verify going on approval in `pl-event-write.service.spec.ts` (design D5 step 3):
   - a pending event with member host Jane, approved through `decide`, gives Jane one guest row with `isHost: true`, and the submitter has no row;
   - a team host gives no row to the team's members or lead;
   - a virtual event gives no row;
@@ -36,10 +36,10 @@ Every new test must fail without its code change. After each group, break the ch
 
 ## 4. "Not going" stays (R14)
 
-- [ ] 4.1 In `syncNamedGuests` read the event's `PLEventGuestOptOut` rows for the named members in one query, and skip a member with a record and no guest row. Verify in `pl-event-write.service.spec.ts`: a named host with a record gets no row on approval, edit or re-approval; a named member with a record who still has a row keeps it and gets their flags.
-- [ ] 4.2 In `PLEventGuestsService.deletePLEventGuests` write the records inside its transaction: the event pairs, and for a full-gathering delete the member's deleted event rows (add `memberUid` to the pre-read select). Do this for the member and for a directory admin acting for them. Verify in `pl-event-attendance.spec.ts` ("Not going"): records are written for `events: [A]` (A only) and for `events: []` (every event row at that gathering, not the location-only row), and an admin removal writes a record for the removed member.
-- [ ] 4.3 In `modifyPLEventGuestByLocation` write records for the window events the member had and dropped, and clear them for the selected ones, in its transaction. In `createPLEventGuestByLocation` with `events`, clear them for those events. Verify in `pl-event-attendance.spec.ts`: dropping B from the plans form records B; selecting B again clears it; `POST .../guests` with `events: [B]` clears it.
-- [ ] 4.4 Add an end-to-end in-memory spec, with the write service and the guest service on one fixture:
+- [x] 4.1 In `syncNamedGuests` read the event's `PLEventGuestOptOut` rows for the named members in one query, and skip a member with a record and no guest row. Verify in `pl-event-write.service.spec.ts`: a named host with a record gets no row on approval, edit or re-approval; a named member with a record who still has a row keeps it and gets their flags.
+- [x] 4.2 In `PLEventGuestsService.deletePLEventGuests` write the records inside its transaction: the event pairs, and for a full-gathering delete the member's deleted event rows (add `memberUid` to the pre-read select). Do this for the member and for a directory admin acting for them. Verify in `pl-event-attendance.spec.ts` ("Not going"): records are written for `events: [A]` (A only) and for `events: []` (every event row at that gathering, not the location-only row), and an admin removal writes a record for the removed member.
+- [x] 4.3 In `modifyPLEventGuestByLocation` write records for the window events the member had and dropped, and clear them for the selected ones, in its transaction. In `createPLEventGuestByLocation` with `events`, clear them for those events. Verify in `pl-event-attendance.spec.ts`: dropping B from the plans form records B; selecting B again clears it; `POST .../guests` with `events: [B]` clears it.
+- [x] 4.4 Add an end-to-end in-memory spec, with the write service and the guest service on one fixture:
   - approve an event with member host Jane; Jane is going with the host flag;
   - Jane posts not going; the submitter edits; an admin rejects and approves again; Jane is still not going;
   - Jane posts going; the submitter edits; Jane is going with `isHost: true`.
@@ -47,8 +47,8 @@ Every new test must fail without its code change. After each group, break the ch
 
 ## 5. Specs and checks
 
-- [ ] 5.1 Run the touched specs (`pl-event-host-match`, `pl-event-list`, `pl-event-detail`, `pl-event-write.service`, `pl-event-attendance`, the contract and fixture specs) and tsc 5.6 on `apps/web-api/tsconfig.build.json`. Compare the tsc error count with a clean `origin/lab-3616` baseline, and report baseline errors apart from new ones. Verify: no new errors and every touched spec is green.
-- [ ] 5.2 Run `npx -y @fission-ai/openspec@latest validate lab-3616-event-hosts --strict` and `npx prettier --check` on the change's `.md` files. Verify: both pass.
+- [x] 5.1 Run the touched specs (`pl-event-host-match`, `pl-event-list`, `pl-event-detail`, `pl-event-write.service`, `pl-event-attendance`, the contract and fixture specs) and tsc 5.6 on `apps/web-api/tsconfig.build.json`. Compare the tsc error count with a clean `origin/lab-3616` baseline, and report baseline errors apart from new ones. Verify: no new errors and every touched spec is green.
+- [x] 5.2 Run `npx -y @fission-ai/openspec@latest validate lab-3616-event-hosts --strict` and `npx prettier --check` on the change's `.md` files. Verify: both pass.
 
 ## Workflow follow-up
 

@@ -79,6 +79,19 @@ describe('InMemoryPrisma: equals with mode insensitive is ILIKE', () => {
     expect(await uids('ACME\\\\')).toEqual(['t3']);
   });
 
+  it('runs startsWith and contains with mode insensitive as ILIKE too, as Prisma 4.4 binds them', async () => {
+    const where = (op: 'startsWith' | 'contains', text: string) => ({
+      name: { [op]: text, mode: 'insensitive' as const },
+    });
+    const found = async (op: 'startsWith' | 'contains', text: string) =>
+      (await client.team.findMany({ where: where(op, text) })).map((row: any) => row.uid);
+    expect(await found('startsWith', 'protocol_')).toEqual(['t1', 't2']);
+    expect(await found('startsWith', 'protocol\\_')).toEqual(['t1']);
+    expect(await found('contains', '_')).toEqual(['t1', 't2', 't3']);
+    expect(await found('contains', '\\_')).toEqual(['t1']);
+    expect(await found('startsWith', 'ACME')).toEqual(['t3']);
+  });
+
   it('throws on a pattern that ends in a backslash, as Postgres does', async () => {
     await expect(uids('Acme\\')).rejects.toThrow('LIKE pattern must not end with escape character');
   });
@@ -87,5 +100,38 @@ describe('InMemoryPrisma: equals with mode insensitive is ILIKE', () => {
     expect(
       (await client.team.findMany({ where: { name: { equals: 'Protocol_Labs' } } })).map((r: any) => r.uid)
     ).toEqual(['t1']);
+  });
+});
+
+/** LAB-3638: the "not going" table and the association default. */
+describe('InMemoryPrisma: pLEventGuestOptOut and fromHostName', () => {
+  it('createMany with skipDuplicates stores a duplicate (event, member) pair once', async () => {
+    const db = new InMemoryPrisma({ pLEventGuestOptOut: [{ uid: 'o1', eventUid: 'e1', memberUid: 'm1' }] });
+    const client = db.client();
+    const result = await client.pLEventGuestOptOut.createMany({
+      data: [
+        { eventUid: 'e1', memberUid: 'm1' },
+        { eventUid: 'e1', memberUid: 'm2' },
+        { eventUid: 'e2', memberUid: 'm1' },
+      ],
+      skipDuplicates: true,
+    });
+    expect(result).toEqual({ count: 2 });
+    expect(db.all('pLEventGuestOptOut').map((row) => `${row.eventUid}:${row.memberUid}`)).toEqual([
+      'e1:m1',
+      'e1:m2',
+      'e2:m1',
+    ]);
+    await client.pLEventGuestOptOut.deleteMany({ where: { memberUid: 'm1', eventUid: { in: ['e1'] } } });
+    expect(db.all('pLEventGuestOptOut')).toHaveLength(2);
+  });
+
+  it('a pLEventAssociation row reads fromHostName false unless it says otherwise', async () => {
+    const db = new InMemoryPrisma({ pLEventAssociation: [{ uid: 'a1' }, { uid: 'a2', fromHostName: true }] });
+    await db.client().pLEventAssociation.create({ data: { uid: 'a3' } });
+    expect(db.findMany('pLEventAssociation', { where: { fromHostName: false } }).map((row) => row.uid)).toEqual([
+      'a1',
+      'a3',
+    ]);
   });
 });

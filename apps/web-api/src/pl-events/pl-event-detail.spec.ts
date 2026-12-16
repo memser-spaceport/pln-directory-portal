@@ -142,6 +142,15 @@ describe('PLEventsService.getPLEventDetail (LAB-3213)', () => {
     expect(prisma.pLEvent.findFirst.mock.calls[0][0].where).toEqual({ uid: 'gone', isDeleted: false });
   });
 
+  it('reads only the sent links as the editor associations, not the ones derived from host names (LAB-3638)', async () => {
+    const { service, prisma } = makeService(null);
+    await expect(service.getPLEventDetail('gone', null)).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.pLEvent.findFirst.mock.calls[0][0].select.eventAssociations).toEqual({
+      where: { fromHostName: false },
+      select: { role: true, memberUid: true, teamUid: true },
+    });
+  });
+
   it('a signed-in viewer who is going: viewerGoing, their roles and visibility, all resources', async () => {
     const { service } = makeService(eventRow(), {
       hosts: ['m-1'],

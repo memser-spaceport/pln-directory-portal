@@ -20,6 +20,12 @@
  *
  * `equals` with `mode: 'insensitive'` on a string is Postgres `ILIKE`, as Prisma 4.4 sends it: `%` and `_` are
  * wildcards, `\` escapes the next character, and a pattern that ends in `\` throws like the database does.
+ * `startsWith` and `contains` with `mode: 'insensitive'` are `ILIKE '<value>%'` and `ILIKE '%<value>%'`, also with the
+ * value unescaped (checked against Prisma 4.4's own SQL and binds).
+ *
+ * LAB-3638: the `pLEventGuestOptOut` table ("not going" records); `createMany` with `skipDuplicates` skips a row whose
+ * unique key (`eventUid` + `memberUid`) is already stored, as the database does. `pLEventAssociation` rows get the
+ * column default `fromHostName: false`. `updateMany` updates every row the `where` matches.
  */
 
 type Row = Record<string, any>;
@@ -47,6 +53,7 @@ export type InMemoryTables = {
   policyPermission?: Row[];
   permission?: Row[];
   memberPermissionV2?: Row[];
+  pLEventGuestOptOut?: Row[];
 };
 
 const RELATIONS: Record<string, Record<string, Relation>> = {
@@ -107,6 +114,17 @@ const OPERATORS = [
 
 const EVENT_DEFAULTS = { status: 'APPROVED', isDeleted: false };
 
+/** Column defaults a spec row or a `create` may leave out. */
+const MODEL_DEFAULTS: Record<string, Row> = {
+  pLEvent: EVENT_DEFAULTS,
+  pLEventAssociation: { fromHostName: false },
+};
+
+/** The compound unique keys `createMany({ skipDuplicates: true })` checks. */
+const UNIQUE_KEYS: Record<string, string[]> = {
+  pLEventGuestOptOut: ['eventUid', 'memberUid'],
+};
+
 function isPlainObject(value: unknown): value is Row {
   return !!value && typeof value === 'object' && !(value instanceof Date) && !Array.isArray(value);
 }
@@ -152,7 +170,13 @@ export class InMemoryPrisma {
   private tables: InMemoryTables;
 
   constructor(tables: InMemoryTables) {
-    this.tables = { ...tables, pLEvent: tables.pLEvent?.map((row) => ({ ...EVENT_DEFAULTS, ...row })) };
+    const withDefaults = Object.fromEntries(
+      Object.entries(tables).map(([model, rows]) => [
+        model,
+        MODEL_DEFAULTS[model] ? rows?.map((row) => ({ ...MODEL_DEFAULTS[model], ...row })) : rows,
+      ])
+    );
+    this.tables = withDefaults as InMemoryTables;
   }
 
   private rows(model: string): Row[] {
@@ -189,8 +213,14 @@ export class InMemoryPrisma {
           }
           return same(fold(value), fold(arg));
         case 'contains':
+          if (filter.mode === 'insensitive' && typeof value === 'string' && typeof arg === 'string') {
+            return ilike(value, `%${arg}%`);
+          }
           return typeof value === 'string' && (fold(value) as string).includes(fold(arg) as string);
         case 'startsWith':
+          if (filter.mode === 'insensitive' && typeof value === 'string' && typeof arg === 'string') {
+            return ilike(value, `${arg}%`);
+          }
           return typeof value === 'string' && (fold(value) as string).startsWith(fold(arg) as string);
         case 'has':
           return Array.isArray(value) && value.includes(arg);
@@ -330,7 +360,7 @@ export class InMemoryPrisma {
       uid: `${model}-${this.sequence}`,
       createdAt: now,
       updatedAt: now,
-      ...(model === 'pLEvent' ? EVENT_DEFAULTS : {}),
+      ...(MODEL_DEFAULTS[model] ?? {}),
       ...(model === 'pLEventLocation' || model === 'pLEventLocationAssociation' ? { isDeleted: false } : {}),
       ...args.data,
     };
@@ -343,6 +373,28 @@ export class InMemoryPrisma {
     if (!row) throw new Error(`InMemoryPrisma: no ${model} to update for ${JSON.stringify(args.where)}`);
     Object.assign(row, args.data, { updatedAt: new Date() });
     return this.project(model, row, args.select) as Row;
+  }
+
+  /** `createMany`; with `skipDuplicates` a row whose unique key is already stored is left out, as in the database. */
+  createMany(model: string, args: Row): { count: number } {
+    const key = UNIQUE_KEYS[model];
+    let count = 0;
+    for (const data of args.data as Row[]) {
+      const duplicate =
+        args.skipDuplicates &&
+        key &&
+        this.table(model).some((row) => key.every((field) => same(row[field], data[field])));
+      if (duplicate) continue;
+      this.create(model, { data });
+      count += 1;
+    }
+    return { count };
+  }
+
+  updateMany(model: string, args: Row): { count: number } {
+    const rows = this.table(model).filter((row) => this.matches(model, row, args.where));
+    rows.forEach((row) => Object.assign(row, args.data, { updatedAt: new Date() }));
+    return { count: rows.length };
   }
 
   deleteMany(model: string, args: Row = {}): { count: number } {
@@ -362,10 +414,9 @@ export class InMemoryPrisma {
   delegate(model: string) {
     return {
       create: async (args: Row) => this.create(model, args),
-      createMany: async (args: Row) => ({
-        count: (args.data as Row[]).map((data) => this.create(model, { data })).length,
-      }),
+      createMany: async (args: Row) => this.createMany(model, args),
       update: async (args: Row) => this.update(model, args),
+      updateMany: async (args: Row) => this.updateMany(model, args),
       deleteMany: async (args?: Row) => this.deleteMany(model, args),
       findMany: async (args?: Row) => {
         this.findManyCount[model] = (this.findManyCount[model] ?? 0) + 1;
@@ -398,6 +449,7 @@ export class InMemoryPrisma {
       pLEvent: this.delegate('pLEvent'),
       pLEventGuest: this.delegate('pLEventGuest'),
       pLEventAssociation: this.delegate('pLEventAssociation'),
+      pLEventGuestOptOut: this.delegate('pLEventGuestOptOut'),
       teamMemberRole: this.delegate('teamMemberRole'),
       demoDay: this.delegate('demoDay'),
       activationEmailSend: this.delegate('activationEmailSend'),

@@ -27,6 +27,7 @@ import {
 } from './upcoming-events-query';
 import {
   GUEST_PERSON_SELECT,
+  SENT_ASSOCIATIONS_SELECT,
   eventReadAccess,
   facesFindArgs,
   hidesEventAttendance,
@@ -327,7 +328,7 @@ export class PLEventsService {
         updatedAt: true,
         logoUid: true,
         bannerUid: true,
-        eventAssociations: { select: { role: true, memberUid: true, teamUid: true } },
+        eventAssociations: SENT_ASSOCIATIONS_SELECT,
         name: true,
         slugURL: true,
         type: true,
