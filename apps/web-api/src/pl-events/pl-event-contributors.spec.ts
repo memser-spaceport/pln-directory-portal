@@ -77,6 +77,14 @@ describe('the window (LAB-3645)', () => {
     expect(contributorWindowStart(NOW).toISOString()).toBe('2025-12-16T12:00:00.000Z');
   });
 
+  it('starts on the same calendar day a year back, clamped to the end of the month', () => {
+    const start = (iso: string) => contributorWindowStart(at(iso)).toISOString();
+    expect(start('2028-02-29T10:30:15.250Z')).toBe('2027-02-28T10:30:15.250Z');
+    expect(start('2028-03-01T00:00:00.000Z')).toBe('2027-03-01T00:00:00.000Z');
+    expect(start('2028-03-31T23:59:59.999Z')).toBe('2027-03-31T23:59:59.999Z');
+    expect(start('2027-02-28T08:00:00.000Z')).toBe('2026-02-28T08:00:00.000Z');
+  });
+
   it('counts an event a day inside the window and an upcoming one, not one 12 months and a day ago', async () => {
     const response = await run({
       pLEvent: [
@@ -273,6 +281,45 @@ describe('gathering rows (eventUid null)', () => {
       ],
     });
     expect(response.people.map((p) => p.uid)).toEqual(['m2']);
+  });
+
+  it('a row on the catch-all "Others" gathering counts, but brings none of its events', async () => {
+    const response = await run({
+      pLEventLocation: [...GATHERINGS, { uid: 'g-others', location: ' OTHERS ', country: 'United States' }],
+      pLEvent: [
+        ...EVENTS,
+        event('oth-1', '2026-04-01T10:00:00.000Z', {
+          locationUid: 'g-others',
+          tags: ['FA4'],
+          venueAddress: 'Kyiv, Ukraine',
+        }),
+        event('oth-2', '2026-08-01T10:00:00.000Z', { locationUid: 'g-others', tags: ['FA2'] }),
+      ],
+      member: [member('m-only'), member('m-mixed')],
+      team: [{ uid: 't1', name: 'Team', accessLevel: 'L1', status: 'ACTIVE' }],
+      pLEventGuest: [
+        guest('r1', 'm-only', null, { isSponsor: true }, { locationUid: 'g-others', teamUid: 't1' }),
+        guest('r2', 'm-mixed', null, { isHost: true }, { locationUid: 'g-others' }),
+        // An event row on an event of the catch-all still brings that event.
+        guest('r3', 'm-mixed', 'oth-1', { isSpeaker: true }, { locationUid: 'g-others' }),
+      ],
+    });
+    expect(person(response, 'm-only')).toMatchObject({
+      sponsored: 1,
+      events: 1,
+      focusAreas: [],
+      regions: [],
+      lastEvent: null,
+    });
+    expect(team(response, 't1')).toMatchObject({ sponsored: 1, events: 1, focusAreas: [], lastEvent: null });
+    expect(person(response, 'm-mixed')).toMatchObject({
+      hosted: 1,
+      spoke: 1,
+      events: 1,
+      focusAreas: ['FA4'],
+      regions: ['Europe'],
+      lastEvent: { uid: 'oth-1', city: 'OTHERS' },
+    });
   });
 
   it('counts for the team of the row too', async () => {

@@ -59,6 +59,12 @@ describe('the region table (LAB-3645)', () => {
     ['CO 80216)', null],
     ['CA', null],
     ['Others', null],
+    ['Macau', 'MO'],
+    ['Macao', 'MO'],
+    ['Viet Nam', 'VN'],
+    ['Bali', 'ID'],
+    ['Atlanta', 'US'],
+    ['Georgia', 'GE'],
     ['', null],
     [null, null],
   ])('reads %p as %p', (name, code) => {
@@ -101,6 +107,28 @@ describe('eventRegion', () => {
         location: { location: 'Buenos Aires, Argentina', country: null },
       })
     ).toBe('Latin America');
+  });
+
+  it('reads Georgia as the US state after a US place, else as the country', () => {
+    expect(eventRegion({ format: 'IN_PERSON', venueAddress: '200 Peachtree St, Atlanta, Georgia' })).toBe(
+      'North America'
+    );
+    expect(eventRegion({ format: 'IN_PERSON', venueAddress: 'Atlanta, GA 30303' })).toBe('North America');
+    expect(eventRegion({ format: 'IN_PERSON', venueAddress: 'Rustaveli Ave, Tbilisi, Georgia' })).toBe('Europe');
+  });
+
+  it('reads Bali, Macau and Viet Nam', () => {
+    expect(
+      eventRegion({
+        format: 'IN_PERSON',
+        venueAddress: 'Kabupaten Badung, Bali',
+        location: { location: 'Others', country: null },
+      })
+    ).toBe('Asia-Pacific');
+    expect(eventRegion({ format: 'IN_PERSON', venueAddress: 'Cotai, Macau' })).toBe('Asia-Pacific');
+    expect(eventRegion({ format: 'IN_PERSON', venueAddress: 'District 1, Ho Chi Minh City, Viet Nam' })).toBe(
+      'Asia-Pacific'
+    );
   });
 
   it('has no region when no place is known', () => {

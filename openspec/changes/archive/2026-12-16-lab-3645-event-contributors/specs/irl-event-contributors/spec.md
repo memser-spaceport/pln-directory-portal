@@ -2,12 +2,17 @@
 
 ### Requirement: The contributors list is public and complete
 
-The system SHALL serve `GET /v1/irl/contributors` without authentication and without caching. A signed-in viewer SHALL get the same response. It SHALL return `{ windowStart, people, teams }`, where `windowStart` is now minus 12 months (ISO 8601), with every contributor in one response and no paging.
+The system SHALL serve `GET /v1/irl/contributors` without authentication and without caching. A signed-in viewer SHALL get the same response. It SHALL return `{ windowStart, people, teams }`, where `windowStart` is the same instant on the same calendar day a year back, clamped to the month's last day (ISO 8601), with every contributor in one response and no paging.
 
 #### Scenario: A signed-out visitor opens the page
 
 - **WHEN** `GET /v1/irl/contributors` is called without a user token
 - **THEN** the response is 200 with `windowStart`, `people` and `teams`
+
+#### Scenario: A leap day
+
+- **WHEN** the list is read on 2028-02-29
+- **THEN** `windowStart` is on 2027-02-28
 
 ### Requirement: A contributor has a role mark on an event of the window
 
@@ -83,13 +88,19 @@ For each contributor, `hosted`, `spoke` and `sponsored` SHALL be the number of d
 
 ### Requirement: Focus areas, regions and the last event come from the counted events
 
-The events of a contributor SHALL be the events of their counted event units plus the window events of each gathering unit that counts for a role. `focusAreas` SHALL be the codes `FA1` to `FA4` found in those events' tags (case and spaces ignored), sorted, without repeats. `lastEvent` SHALL be the one with the latest start that is not after now, else the earliest coming one.
+The events of a contributor SHALL be the events of their counted event units plus the window events of each gathering unit that counts for a role, except the catch-all gathering `Others` (name trimmed, any case). `focusAreas` SHALL be the codes `FA1` to `FA4` found in those events' tags (case and spaces ignored), sorted, without repeats. `lastEvent` SHALL be the one with the latest start that is not after now, else the earliest coming one.
 
 #### Scenario: Focus codes in mixed case
 
 - **GIVEN** an event tagged `fa4 `, `Fa1` and `AI`
 - **WHEN** its contributor is listed
 - **THEN** `focusAreas` is `["FA1", "FA4"]`
+
+#### Scenario: A row on the catch-all gathering
+
+- **GIVEN** a member whose only row is a gathering-level sponsor row on the `Others` gathering, which has events in the window
+- **WHEN** the list is read
+- **THEN** the member has `sponsored` 1 and `events` 1, no focus areas, no regions and no `lastEvent`
 
 #### Scenario: Only coming events
 

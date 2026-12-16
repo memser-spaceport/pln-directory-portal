@@ -8,6 +8,7 @@ import {
   ResponsePLEventContributors,
 } from 'libs/contracts/src/schema/pl-event-contributors';
 import { EVENT_FOCUS_AREA_NAMES } from '../team-events-email/team-events-email.constants';
+import { isNoPlace } from '../team-events-email/team-events-email.places';
 import { cityOf } from './pl-event-detail';
 import { assembleEventDetails } from './pl-event-details.mapper';
 import { eventRegion } from './pl-event-regions';
@@ -22,15 +23,28 @@ import { eventRegion } from './pl-event-regions';
  * - a gathering unit counts for a role only when the contributor has no event row with that role at an event of that
  *   gathering;
  * - it adds to `events` only when the contributor has no event row at that gathering at all;
- * - it brings its gathering's events (focus areas, regions, last event) only when it counts for a role.
+ * - it brings its gathering's events (focus areas, regions, last event) only when it counts for a role, and never
+ *   from the events app's catch-all gathering "Others" (`isNoPlace`), whose events are spread over every continent.
  * "An event of that gathering" means an event in the window: the rows on other events are not read.
  */
 
 /** The window: events that start 12 months before `now` or later (coming up included). */
 export function contributorWindowStart(now: Date): Date {
-  const start = new Date(now.getTime());
-  start.setUTCFullYear(start.getUTCFullYear() - 1);
-  return start;
+  // The same calendar day a year back, clamped to the month's last day: 2028-02-29 → 2027-02-28, not 2027-03-01.
+  const year = now.getUTCFullYear() - 1;
+  const month = now.getUTCMonth();
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return new Date(
+    Date.UTC(
+      year,
+      month,
+      Math.min(now.getUTCDate(), lastDay),
+      now.getUTCHours(),
+      now.getUTCMinutes(),
+      now.getUTCSeconds(),
+      now.getUTCMilliseconds()
+    )
+  );
 }
 
 export const CONTRIBUTOR_EVENT_SELECT = {
@@ -204,7 +218,9 @@ export function contributionOf(
       }
     }
     if (atGathering.length === 0) counts.events += 1;
-    if (counted) shown.push(...(eventsByGathering.get(gatheringUid) ?? []));
+    const gatheringEvents = eventsByGathering.get(gatheringUid) ?? [];
+    const catchAll = isNoPlace(gatheringEvents[0]?.row.location?.location ?? '');
+    if (counted && !catchAll) shown.push(...gatheringEvents);
   }
   if (counts.events === 0) return null;
 

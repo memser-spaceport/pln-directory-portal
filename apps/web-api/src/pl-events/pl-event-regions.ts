@@ -98,7 +98,7 @@ const US_STATES = [
   'district of columbia',
   'washington dc',
   'washington d.c.',
-  // Georgia is left out: the name is also a country.
+  // Georgia is left out: the name is also a country. `eventRegion` reads it as the state after a US place.
 ];
 
 const CANADIAN_PROVINCES = [
@@ -139,6 +139,9 @@ const ALIASES: ReadonlyMap<string, string> = new Map([
   ['russia', 'RU'],
   ['turkey', 'TR'],
   ['czech republic', 'CZ'],
+  ['macau', 'MO'],
+  ['viet nam', 'VN'],
+  ['bali', 'ID'],
   ...US_STATES.map((name): [string, string] => [name, 'US']),
   ...CANADIAN_PROVINCES.map((name): [string, string] => [name, 'CA']),
   // Gathering cities (PLEventLocation names on dev and prod, 2026-12-16).
@@ -162,6 +165,7 @@ const ALIASES: ReadonlyMap<string, string> = new Map([
     'las vegas',
     'philadelphia',
     'seattle',
+    'atlanta',
   ].map((name): [string, string] => [name, 'US']),
   ...['toronto', 'vancouver', 'montreal'].map((name): [string, string] => [name, 'CA']),
   ...[
@@ -243,7 +247,11 @@ export function eventRegion(event: EventPlace): PLEventContributorRegion | null 
     event.location?.country ?? '',
     ...partsFromEnd(event.location?.location),
   ];
-  for (const candidate of candidates) {
+  for (const [index, candidate] of candidates.entries()) {
+    // "Atlanta, Georgia": Georgia is a country and a US state; after a US place it is the state.
+    if (countryCodeOf(candidate) === 'GE' && countryCodeOf(candidates[index + 1]) === 'US') {
+      return regionOfPlace('United States');
+    }
     const region = regionOfPlace(candidate);
     if (region) return region;
   }
