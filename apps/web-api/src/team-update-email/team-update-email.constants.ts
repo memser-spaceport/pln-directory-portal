@@ -1,6 +1,6 @@
 /**
  * The "update your team" email (LAB-3606, parent LAB-3561): one activation email to team leads with who viewed the team
- * (F1) and the things the lead can do now (the F2, F3 and F4 rules and the focus areas).
+ * (F1) and the rows (LAB-3640): focus areas and the F2 deal rule when they apply, events and post news always.
  */
 
 /** Every link of the email carries this, on top of the shared activation parameters. */

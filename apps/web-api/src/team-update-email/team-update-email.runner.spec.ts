@@ -3,10 +3,7 @@ import { TeamUpdateEmailRunResponseSchema } from 'libs/contracts/src/schema/team
 import { verifyActivationEmailStopToken } from '../activation-emails/activation-email-token.util';
 import { ActivationEmailService } from '../activation-emails/activation-email.service';
 import { AddDealEmailRunner } from '../add-deal-email/add-deal-email.runner';
-import { OfficeHoursEmailRunner } from '../office-hours-email/office-hours-email.runner';
 import { InMemoryPrisma } from '../pl-events/fixtures/in-memory-prisma';
-import { TeamEventsEmailRunner } from '../team-events-email/team-events-email.runner';
-import { TeamEventsEmailService } from '../team-events-email/team-events-email.service';
 import { TeamViewersEmailRunner } from '../team-viewers/team-viewers-email.runner';
 import { meetsF1Minimum } from '../team-viewers/team-viewers.logic';
 import { TeamViewersService } from '../team-viewers/team-viewers.service';
@@ -14,8 +11,8 @@ import { TeamUpdateEmailRunner } from './team-update-email.runner';
 
 /**
  * The "update your team" run end to end over the in-memory Prisma, which evaluates the real `where` arguments: the real
- * F2, F3 and F4 rules, F1's real lead rule and summary, and the real `ActivationEmailService`. Only the raw SQL view
- * reads, the permission lookup, SES and PostHog are fakes.
+ * F2 rule, F1's real lead rule and summary, and the real `ActivationEmailService`. Only the raw SQL view reads, SES and
+ * PostHog are fakes.
  */
 
 const NOW = new Date('2026-12-14T14:00:00Z');
@@ -24,23 +21,20 @@ const inDays = (days: number) => new Date(NOW.getTime() + days * DAY);
 
 type Row = Record<string, unknown>;
 
-/** A team with every to-do row: a product and no deal, Lisbon (where the event is), no focus area. */
+/** A team with every row whose rule can apply: a product and no deal, no focus area. */
 const team = (uid: string, over: Row = {}): Row => ({
   uid,
   name: uid,
   shortDescription: null,
   status: 'ACTIVE',
   accessLevel: 'L1',
-  location: 'Lisbon',
-  locations: ['Lisbon'],
   teamFocusAreas: [],
   maintainingProjects: [{ uid: `p-${uid}`, isDeleted: false }],
   ...over,
 });
 const FOCUS = [{ id: 1, focusArea: { title: 'Storage' }, ancestorArea: { title: 'Storage' } }];
-/** Nothing to do for this team. */
-const done = (uid: string, over: Row = {}) =>
-  team(uid, { location: null, locations: [], teamFocusAreas: FOCUS, maintainingProjects: [], ...over });
+/** No rule applies to this team: only the events and post news rows, which every email has. */
+const done = (uid: string, over: Row = {}) => team(uid, { teamFocusAreas: FOCUS, maintainingProjects: [], ...over });
 const member = (uid: string, over: Row = {}): Row => ({
   uid,
   name: `${uid[0].toUpperCase()}${uid.slice(1)} Person`,
@@ -65,20 +59,6 @@ const role = (teamUid: string, memberUid: string, over: Row = {}): Row => ({
   endDate: null,
   ...over,
 });
-const event = (uid: string, over: Row = {}): Row => ({
-  uid,
-  name: 'FIL Dev Summit',
-  startDate: inDays(10),
-  endDate: inDays(12),
-  timezone: 'UTC',
-  format: 'IN_PERSON',
-  tags: [],
-  venueAddress: null,
-  locationUid: 'loc',
-  location: { location: 'Lisbon, Portugal', timezone: null },
-  pLEventLocationAssociation: null,
-  ...over,
-});
 const sentRow = (memberUid: string, teamUid: string, sentAt: Date, kind = 'team-update'): Row => ({
   uid: `s-${memberUid}-${teamUid}`,
   memberUid,
@@ -94,15 +74,10 @@ function setup(
     teams?: Row[];
     members?: Row[];
     roles?: Row[];
-    events?: Row[];
     deals?: Row[];
     sends?: Row[];
     /** By team uid. Default: 2 signed-in viewers for every team, the least that gets an email. */
     views?: Record<string, Views>;
-    /** Different signed-in viewers of a member's own profile. */
-    profileViews?: Record<string, number>;
-    /** Members with `oh.supply.write`. Default: everyone. */
-    canSetUpOfficeHours?: string[];
   } = {}
 ) {
   const viewers = Array.from({ length: 9 }, (_, i) => member(`viewer${i}`, { teamMemberRoles: [] }));
@@ -111,7 +86,6 @@ function setup(
     team: teams,
     member: [...(tables.members ?? [member('maria')]), ...viewers],
     teamMemberRole: tables.roles ?? [role('acme', 'maria')],
-    pLEvent: tables.events ?? [event('e1')],
     deal: tables.deals ?? [],
     activationEmailSend: tables.sends ?? [],
   });
@@ -143,31 +117,12 @@ function setup(
         outside ? [{ teamUid, count: outside, lastViewedAt: NOW }] : []
       )
     );
-  const memberViewers = {
-    viewerRows: jest.fn(async (uids: string[] | null) =>
-      Object.entries(tables.profileViews ?? {})
-        .filter(([uid]) => !uids || uids.includes(uid))
-        .flatMap(([profileUid, count]) =>
-          Array.from({ length: count }, (_, i) => ({
-            profileUid,
-            memberUid: `viewer${i}`,
-            views: 7,
-            lastViewedAt: NOW,
-          }))
-        )
-    ),
-  };
-  const accessControl = {
-    hasPermission: jest.fn(async (uid: string) => ({ allowed: (tables.canSetUpOfficeHours ?? [uid]).includes(uid) })),
-  };
   const f1 = new TeamViewersEmailRunner(prisma as never, teamViewers, send, aws as never);
   const runner = new TeamUpdateEmailRunner(
     prisma as never,
     teamViewers,
     f1,
     new AddDealEmailRunner(prisma as never),
-    new TeamEventsEmailRunner(new TeamEventsEmailService(prisma as never)),
-    new OfficeHoursEmailRunner(prisma as never, memberViewers as never, accessControl as never),
     send,
     aws as never
   );
@@ -185,7 +140,7 @@ const recipients = (result: Result) =>
     ])
   );
 
-describe('TeamUpdateEmailRunner (LAB-3606)', () => {
+describe('TeamUpdateEmailRunner (LAB-3606, LAB-3640)', () => {
   const env = { ...process.env };
   let logged: string[];
   beforeEach(() => {
@@ -211,7 +166,7 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
   };
 
   describe('what the email shows', () => {
-    it('AC1: 5 viewers (3 signed in), no deal, no event, no focus area: every lead gets the views block and 3 rows', async () => {
+    it('AC1: 5 viewers (3 signed in), no deal, no focus area: every lead gets the views block and all 4 rows', async () => {
       const { runner, aws, sends } = setup({ ...TWO_LEADS, views: { acme: { signedIn: 3, outside: 2 } } });
       const result = await runner.run({ teamUids: ['acme'], renderOnly: true }, NOW);
       expect(TeamUpdateEmailRunResponseSchema.parse(result)).toEqual(result);
@@ -227,15 +182,19 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
         }),
       ]);
       expect(recipients(result)).toEqual({
-        acme: ['maria rendered [focus-areas, deal, events]', 'bo rendered [focus-areas, deal, events]'],
+        acme: [
+          'maria rendered [focus-areas, deal, events, post-news]',
+          'bo rendered [focus-areas, deal, events, post-news]',
+        ],
       });
       for (const { email } of result.teams[0].recipients) {
         expect(email?.subject).toBe('5 people viewed acme in the last 2 weeks');
         expect(email?.text).toContain('5 viewers in the last 2 weeks\n3 other · 2 outside the network');
         expect(email?.text).toContain('Add a deal for network teams');
-        expect(email?.text).toContain('FIL Dev Summit is in Lisbon on Dec 24–26.');
         expect(email?.text).toContain('Add focus areas');
-        expect(email?.text).not.toContain('Set up Office Hours');
+        expect(email?.text).toContain('Add your team’s events');
+        expect(email?.text).toContain('Post news');
+        expect(email?.text).not.toContain('Office Hours');
       }
       // Nothing is sent or recorded, and each lead has their own working stop link.
       expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
@@ -317,83 +276,87 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
 
     it.each([
       ['deal', { maintainingProjects: [{ uid: 'p', isDeleted: false }] }],
-      ['events', { location: 'Lisbon' }],
       ['focus-areas', { teamFocusAreas: [] }],
     ])('each row follows its own rule: %s', async (key, over) => {
       const { runner, mails } = setup({ teams: [done('acme', over)] });
-      expect(recipients(await runner.run({}, NOW))).toEqual({ acme: [`maria sent [${key}]`] });
+      expect(recipients(await runner.run({}, NOW))).toEqual({ acme: [`maria sent [${key}, events, post-news]`] });
       expect(mails()).toEqual(['maria@example.com: 2 people viewed acme in the last 2 weeks']);
     });
 
-    it('leaves out a row whose rule fails: a listed deal, no event in 30 days, a focus area', async () => {
+    it('leaves out a row whose rule fails: a listed deal, a focus area', async () => {
       const deal = setup({ deals: [{ uid: 'd', vendorTeamUid: 'acme', status: 'ACTIVE' }] });
-      expect(recipients(await deal.runner.run({}, NOW))).toEqual({ acme: ['maria sent [focus-areas, events]'] });
-      const far = setup({ events: [event('e1', { startDate: inDays(31), endDate: inDays(32) })] });
-      expect(recipients(await far.runner.run({}, NOW))).toEqual({ acme: ['maria sent [focus-areas, deal]'] });
-      const focus = setup({ teams: [team('acme', { teamFocusAreas: FOCUS })] });
-      expect(recipients(await focus.runner.run({}, NOW))).toEqual({ acme: ['maria sent [deal, events]'] });
-    });
-
-    it('names the team’s first matching event', async () => {
-      const { runner } = setup({
-        events: [event('late', { name: 'Late', startDate: inDays(20), endDate: inDays(20) }), event('e1')],
+      expect(recipients(await deal.runner.run({}, NOW))).toEqual({
+        acme: ['maria sent [focus-areas, events, post-news]'],
       });
-      const result = await runner.run({ teamUids: ['acme'], renderOnly: true }, NOW);
-      expect(result.teams[0].recipients[0].email?.text).toContain('FIL Dev Summit is in Lisbon on Dec 24–26.');
-      expect(result.teams[0].recipients[0].email?.text).not.toContain('Late');
+      const focus = setup({ teams: [team('acme', { teamFocusAreas: FOCUS })] });
+      expect(recipients(await focus.runner.run({}, NOW))).toEqual({ acme: ['maria sent [deal, events, post-news]'] });
     });
 
-    it('AC3: only the lead without Office Hours, with 2+ profile viewers and the permission, has that row', async () => {
-      const uids = ['maria', 'has', 'one', 'denied'];
+    it('keeps F2’s product condition for the deal row: a team without a product gets no deal row', async () => {
+      const { runner } = setup({ teams: [team('acme', { maintainingProjects: [] })] });
+      expect(recipients(await runner.run({}, NOW))).toEqual({ acme: ['maria sent [focus-areas, events, post-news]'] });
+    });
+
+    it('AC3: no lead gets an Office Hours row, also one who has none, many profile viewers and the permission', async () => {
+      const uids = ['maria', 'has'];
       const { runner } = setup({
         members: uids.map((uid) => member(uid, { officeHours: uid === 'has' ? 'https://cal.com/x' : null })),
         roles: uids.map((uid) => role('acme', uid)),
-        profileViews: { maria: 2, has: 5, one: 1, denied: 5 },
-        canSetUpOfficeHours: ['maria', 'has', 'one'],
       });
       for (const options of [{ teamUids: ['acme'], renderOnly: true }, {}]) {
         const result = await runner.run(options, NOW);
         expect(result.teams[0].recipients.map(({ memberUid, rows }) => [memberUid, rows])).toEqual([
-          ['maria', ['focus-areas', 'office-hours', 'deal', 'events']],
-          ['has', ['focus-areas', 'deal', 'events']],
-          ['one', ['focus-areas', 'deal', 'events']],
-          ['denied', ['focus-areas', 'deal', 'events']],
+          ['maria', ['focus-areas', 'deal', 'events', 'post-news']],
+          ['has', ['focus-areas', 'deal', 'events', 'post-news']],
         ]);
-        if (options.renderOnly) {
-          const text = result.teams[0].recipients[0].email?.text;
-          expect(text).toContain('Set up Office Hours. 2 members viewed your profile this month.');
-          expect(text).toContain('https://ui.example.com/members/maria?');
+        for (const { email } of options.renderOnly ? result.teams[0].recipients : []) {
+          expect(email?.text).not.toMatch(/Office Hours|\/members\//);
+          expect(email?.html).not.toMatch(/Office Hours|\/members\/|clock/);
         }
       }
+    });
+
+    it('links Post news to the team’s Post news form with the UTM, with the megaphone icon', async () => {
+      const result = await setup().runner.run({ teamUids: ['acme'], renderOnly: true }, NOW);
+      const email = result.teams[0].recipients[0].email;
+      const href =
+        'https://ui.example.com/teams/acme?post=news&utm_source=activation_email&utm_medium=email&utm_campaign=team_update';
+      expect(email?.text).toContain(
+        `Post it on the news feed. It can be part of the next LabOS digest that goes to all subscribers.\n  ${href}\n`
+      );
+      expect(email?.html).toContain(`<a href="${href.replace(/&/g, '&amp;')}"`);
+      expect(email?.html).toContain(
+        '<img src="https://ui.example.com/images/email/email-icon-megaphone@2x.png" width="20" height="20"'
+      );
     });
   });
 
   describe('who gets it', () => {
-    it('AC4: a team with enough viewers and no row still gets the email, with the views block only', async () => {
+    it('AC4: a team with enough viewers and no rule that applies gets the views block, events and post news', async () => {
       const { runner, mails } = setup({ teams: [done('acme')], ...TWO_LEADS, views: { acme: { signedIn: 2 } } });
       const result = await runner.run({}, NOW);
       expect(statuses(result)).toEqual({ acme: 'ran' });
-      expect(recipients(result)).toEqual({ acme: ['maria sent []', 'bo sent []'] });
+      expect(recipients(result)).toEqual({ acme: ['maria sent [events, post-news]', 'bo sent [events, post-news]'] });
       expect(mails()).toEqual([
         'maria@example.com: 2 people viewed acme in the last 2 weeks',
         'bo@example.com: 2 people viewed acme in the last 2 weeks',
       ]);
       const rendered = await runner.run({ teamUids: ['acme'], renderOnly: true }, NOW);
       const text = rendered.teams[0].recipients[0].email?.text;
-      expect(text).toContain('2 viewers in the last 2 weeks\n2 other\n\nKeep your team profile up to date: ');
-      expect(text).not.toContain('Ways to keep');
+      expect(text).toContain(
+        '2 viewers in the last 2 weeks\n2 other\n\nReach more of the network: add what’s missing to acme’s profile:\n- Add your team’s events.'
+      );
     });
 
-    it('the Office Hours row is per lead: two leads of a team can get different emails', async () => {
+    it('every lead of a team gets the same rows, whatever their own Office Hours', async () => {
       const { runner } = setup({
         teams: [done('acme')],
         members: [member('maria', { officeHours: null }), member('bo')],
         roles: TWO_LEADS.roles,
-        profileViews: { maria: 3 },
       });
       const result = await runner.run({}, NOW);
       expect(statuses(result)).toEqual({ acme: 'ran' });
-      expect(recipients(result)).toEqual({ acme: ['maria sent [office-hours]', 'bo sent []'] });
+      expect(recipients(result)).toEqual({ acme: ['maria sent [events, post-news]', 'bo sent [events, post-news]'] });
     });
 
     it('takes F1’s leads of live teams only', async () => {
@@ -463,8 +426,8 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
         acme: [
           'pending not-approved []',
           'none not-approved []',
-          'maria sent [focus-areas, deal, events]',
-          'verified sent [focus-areas, deal, events]',
+          'maria sent [focus-areas, deal, events, post-news]',
+          'verified sent [focus-areas, deal, events, post-news]',
         ],
         beta: ['pending not-approved []'],
       });
@@ -487,7 +450,7 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
   describe('one email per lead', () => {
     const lead = (...teams: string[]) => ({ roles: teams.map((uid) => role(uid, 'maria')) });
 
-    it('AC5: about the team with more rows, not the one with more viewers or the first name', async () => {
+    it('AC5: about the team with more rows that apply, not the one with more viewers or the first name', async () => {
       const { runner, mails } = setup({
         teams: [done('acme'), team('beta')],
         ...lead('acme', 'beta'),
@@ -496,8 +459,8 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
       const result = await runner.run({}, NOW);
       expect(mails()).toEqual(['maria@example.com: 2 people viewed beta in the last 2 weeks']);
       expect(recipients(result)).toEqual({
-        acme: ['maria not-sent:other-team []'],
-        beta: ['maria sent [focus-areas, deal, events]'],
+        acme: ['maria not-sent:other-team [events, post-news]'],
+        beta: ['maria sent [focus-areas, deal, events, post-news]'],
       });
     });
 
@@ -510,7 +473,7 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
       const result = await runner.run({}, NOW);
       expect(mails()).toEqual(['maria@example.com: 2 people viewed acme in the last 2 weeks']);
       expect(statuses(result)).toEqual({ acme: 'ran', beta: 'too-few-viewers' });
-      expect(recipients(result)).toEqual({ acme: ['maria sent []'], beta: [] });
+      expect(recipients(result)).toEqual({ acme: ['maria sent [events, post-news]'], beta: [] });
     });
 
     it('then the most viewers, with signed-out visitors counted up to F1’s cap, then the team name', async () => {
@@ -534,8 +497,8 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
         sends: [sentRow('maria', 'acme', inDays(-10))],
       });
       expect(recipients(await runner.run({}, NOW))).toEqual({
-        acme: ['maria not-sent:other-team [focus-areas]'],
-        beta: ['maria skipped:cap [focus-areas, deal, events]'],
+        acme: ['maria not-sent:other-team [focus-areas, events, post-news]'],
+        beta: ['maria skipped:cap [focus-areas, deal, events, post-news]'],
       });
       expect(mails()).toEqual([]);
       expect(sends()).toHaveLength(1);
@@ -600,8 +563,8 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
         sends: [sentRow('maria', 'zeta', inDays(-3), 'new-roles')],
       });
       expect(recipients(await runner.run({}, NOW))).toEqual({
-        acme: ['maria skipped:cap [focus-areas, deal, events]'],
-        beta: ['maria not-sent:other-team [focus-areas, deal, events]'],
+        acme: ['maria skipped:cap [focus-areas, deal, events, post-news]'],
+        beta: ['maria not-sent:other-team [focus-areas, deal, events, post-news]'],
       });
       expect(mails()).toEqual([]);
     });
@@ -632,7 +595,7 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
           kind: 'team-update',
           teamUid: 'acme',
           viewerCount: 5,
-          rows: ['focus-areas', 'deal', 'events'],
+          rows: ['focus-areas', 'deal', 'events', 'post-news'],
         },
       });
     });
@@ -642,11 +605,11 @@ describe('TeamUpdateEmailRunner (LAB-3606)', () => {
       const { runner, aws, sends } = setup();
       const result = await runner.run({}, NOW);
       expect(result.mode).toBe('dry-run');
-      expect(recipients(result)).toEqual({ acme: ['maria dry-run [focus-areas, deal, events]'] });
+      expect(recipients(result)).toEqual({ acme: ['maria dry-run [focus-areas, deal, events, post-news]'] });
       expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
       expect(sends()).toEqual([]);
       expect(logged).toContain(
-        'team-update lead maria about team acme: dry-run, viewers: 2, rows: focus-areas, deal, events'
+        'team-update lead maria about team acme: dry-run, viewers: 2, rows: focus-areas, deal, events, post-news'
       );
     });
 
