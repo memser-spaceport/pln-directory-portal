@@ -2,8 +2,8 @@ import { z } from 'zod';
 
 /**
  * `GET /v1/irl/contributors` (LAB-3645): every person and every team with a host, speaker or sponsor mark on an event
- * that starts in the last 12 months (past and coming up), for the Event contributors page. The page filters on the
- * client, so the response holds the full lists.
+ * of any date (past and coming up), for the Event contributors page. The page filters on the client, so the response
+ * holds the full lists.
  *
  * A leaf module on purpose: it imports only `zod`.
  */
@@ -72,8 +72,8 @@ export const PLEventContributorTeamSchema = z.object({
 });
 
 export const ResponsePLEventContributorsSchema = z.object({
-  /** ISO date-time: 12 months before the request. Events that start before it do not count. */
-  windowStart: z.string(),
+  /** The date from which events count. `null`: all time (the only value the API sends). */
+  windowStart: z.string().nullable(),
   /** Sorted by `events` (most first), then name. */
   people: z.array(PLEventContributorPersonSchema),
   /** Sorted by `events` (most first), then name. */

@@ -2,33 +2,28 @@
 
 ## Purpose
 
-The people and teams that hosted, spoke at or sponsored an IRL event in the last 12 months, with their counts, focus areas, regions and last event, for the Event contributors page (`GET /v1/irl/contributors`, LAB-3645). The older `GET /v1/irl/events/contributors` and `GET /v1/irl/guests` are not part of it.
+The people and teams that hosted, spoke at or sponsored an IRL event at any time, with their counts, focus areas, regions and last event, for the Event contributors page (`GET /v1/irl/contributors`, LAB-3645). The older `GET /v1/irl/events/contributors` and `GET /v1/irl/guests` are not part of it.
 
 ## Requirements
 
 ### Requirement: The contributors list is public and complete
 
-The system SHALL serve `GET /v1/irl/contributors` without authentication and without caching. A signed-in viewer SHALL get the same response. It SHALL return `{ windowStart, people, teams }`, where `windowStart` is the same instant on the same calendar day a year back, clamped to the month's last day (ISO 8601), with every contributor in one response and no paging.
+The system SHALL serve `GET /v1/irl/contributors` without authentication and without caching. A signed-in viewer SHALL get the same response. It SHALL return `{ windowStart, people, teams }`, where `windowStart` is `null` (all time: there is no date window), with every contributor in one response and no paging.
 
 #### Scenario: A signed-out visitor opens the page
 
 - **WHEN** `GET /v1/irl/contributors` is called without a user token
 - **THEN** the response is 200 with `windowStart`, `people` and `teams`
 
-#### Scenario: A leap day
+### Requirement: A contributor has a role mark on a visible event
 
-- **WHEN** the list is read on 2028-02-29
-- **THEN** `windowStart` is on 2027-02-28
+A guest row SHALL count when it has `isHost`, `isSpeaker` or `isSponsor` and its event is approved and not deleted, whatever its date (past and coming events). A gathering-level row (`eventUid` null) SHALL count when its gathering has such an event. A row with no mark SHALL NOT count.
 
-### Requirement: A contributor has a role mark on an event of the window
+#### Scenario: An old event
 
-A guest row SHALL count when it has `isHost`, `isSpeaker` or `isSponsor` and its event is approved, not deleted and starts on or after `windowStart` (coming events included). A gathering-level row (`eventUid` null) SHALL count when its gathering has such an event. A row with no mark SHALL NOT count.
-
-#### Scenario: The window edge
-
-- **GIVEN** host rows on events that start 12 months and a day ago, 12 months less a day ago, and next month
+- **GIVEN** host rows on events that started 5 years ago and start next month
 - **WHEN** the list is read
-- **THEN** only the last two events count
+- **THEN** both events count
 
 #### Scenario: A deleted or unapproved event
 
@@ -36,9 +31,9 @@ A guest row SHALL count when it has `isHost`, `isSpeaker` or `isSponsor` and its
 - **WHEN** the list is read
 - **THEN** neither row counts
 
-#### Scenario: A gathering with no event in the window
+#### Scenario: A gathering with no visible event
 
-- **GIVEN** a gathering-level host row at a gathering whose events all started before the window
+- **GIVEN** a gathering-level host row at a gathering whose events are all deleted or waiting for approval
 - **WHEN** the list is read
 - **THEN** the row does not count
 
@@ -66,7 +61,7 @@ A guest row SHALL count when it has `isHost`, `isSpeaker` or `isSponsor` and its
 
 ### Requirement: Counts are distinct contributions
 
-For each contributor, `hosted`, `spoke` and `sponsored` SHALL be the number of distinct units with that mark and `events` the number of distinct units with any mark. A unit is an event (event-level rows) or a gathering (gathering-level rows). A gathering unit SHALL count for a role only when the contributor has no event-level row with that role at an event of that gathering in the window, and SHALL add to `events` only when they have no event-level row there at all.
+For each contributor, `hosted`, `spoke` and `sponsored` SHALL be the number of distinct units with that mark and `events` the number of distinct units with any mark. A unit is an event (event-level rows) or a gathering (gathering-level rows). A gathering unit SHALL count for a role only when the contributor has no event-level row with that role at a visible event of that gathering, and SHALL add to `events` only when they have no event-level row there at all.
 
 #### Scenario: Two rows on one event
 
@@ -76,7 +71,7 @@ For each contributor, `hosted`, `spoke` and `sponsored` SHALL be the number of d
 
 #### Scenario: A gathering row alone
 
-- **GIVEN** a member whose only row is a gathering-level host row at a gathering with events in the window
+- **GIVEN** a member whose only row is a gathering-level host row at a gathering with visible events
 - **WHEN** the list is read
 - **THEN** the member has `hosted` 1 and `events` 1
 
@@ -94,7 +89,7 @@ For each contributor, `hosted`, `spoke` and `sponsored` SHALL be the number of d
 
 ### Requirement: Focus areas, regions and the last event come from the counted events
 
-The events of a contributor SHALL be the events of their counted event units plus the window events of each gathering unit that counts for a role, except the catch-all gathering `Others` (name trimmed, any case). `focusAreas` SHALL be the codes `FA1` to `FA4` found in those events' tags (case and spaces ignored), sorted, without repeats. `lastEvent` SHALL be the one with the latest start that is not after now, else the earliest coming one.
+The events of a contributor SHALL be the events of their counted event units plus the visible events of each gathering unit that counts for a role, except the catch-all gathering `Others` (name trimmed, any case). `focusAreas` SHALL be the codes `FA1` to `FA4` found in those events' tags (case and spaces ignored), sorted, without repeats. `lastEvent` SHALL be the one with the latest start that is not after now, else the earliest coming one.
 
 #### Scenario: Focus codes in mixed case
 
@@ -104,7 +99,7 @@ The events of a contributor SHALL be the events of their counted event units plu
 
 #### Scenario: A row on the catch-all gathering
 
-- **GIVEN** a member whose only row is a gathering-level sponsor row on the `Others` gathering, which has events in the window
+- **GIVEN** a member whose only row is a gathering-level sponsor row on the `Others` gathering, which has visible events
 - **WHEN** the list is read
 - **THEN** the member has `sponsored` 1 and `events` 1, no focus areas, no regions and no `lastEvent`
 
