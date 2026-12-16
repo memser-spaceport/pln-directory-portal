@@ -13,13 +13,12 @@ import {
   ContributorMemberRow,
   contributorGuestWhere,
   ContributorTeamRow,
-  contributorWindowStart,
   EVENTS_PLACEHOLDER_TEAM_UID,
 } from './pl-event-contributors';
 import { VISIBLE_PL_EVENT_WHERE } from './pl-event-visibility';
 
 /**
- * `GET /v1/irl/contributors` (LAB-3645): four queries, whatever the number of contributors. The events of the window
+ * `GET /v1/irl/contributors` (LAB-3645): four queries, whatever the number of contributors. All visible events
  * first, then the guest rows with a mark on them (or on their gatherings), then the members and the teams the page
  * may show.
  */
@@ -29,7 +28,7 @@ export class PLEventContributorsService {
 
   async list(now: Date = new Date()): Promise<ResponsePLEventContributors> {
     const events = (await this.prisma.pLEvent.findMany({
-      where: { ...VISIBLE_PL_EVENT_WHERE, startDate: { gte: contributorWindowStart(now) } },
+      where: VISIBLE_PL_EVENT_WHERE,
       select: CONTRIBUTOR_EVENT_SELECT,
     })) as ContributorEventRow[];
     const eventUids = events.map((event) => event.uid);

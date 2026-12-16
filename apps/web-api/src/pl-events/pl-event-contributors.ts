@@ -18,34 +18,16 @@ import { eventRegion } from './pl-event-regions';
  * response. Kept out of the service so they can be tested without Prisma.
  *
  * A contribution is a host, speaker or sponsor mark on a guest row. A row on an event (`eventUid`) is an event unit.
- * A row on a whole gathering (`eventUid` null) is a gathering unit, dated by the gathering's events: it counts while
- * the gathering has an event in the window. One contribution is never counted twice:
+ * A row on a whole gathering (`eventUid` null) is a gathering unit, dated by the gathering's events: it counts when
+ * the gathering has a visible event. All visible events count, whatever their date. One contribution is never counted
+ * twice:
  * - a gathering unit counts for a role only when the contributor has no event row with that role at an event of that
  *   gathering;
  * - it adds to `events` only when the contributor has no event row at that gathering at all;
  * - it brings its gathering's events (focus areas, regions, last event) only when it counts for a role, and never
  *   from the events app's catch-all gathering "Others" (`isNoPlace`), whose events are spread over every continent.
- * "An event of that gathering" means an event in the window: the rows on other events are not read.
+ * "An event of that gathering" means a visible event: the rows on other events are not read.
  */
-
-/** The window: events that start 12 months before `now` or later (coming up included). */
-export function contributorWindowStart(now: Date): Date {
-  // The same calendar day a year back, clamped to the month's last day: 2028-02-29 → 2027-02-28, not 2027-03-01.
-  const year = now.getUTCFullYear() - 1;
-  const month = now.getUTCMonth();
-  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-  return new Date(
-    Date.UTC(
-      year,
-      month,
-      Math.min(now.getUTCDate(), lastDay),
-      now.getUTCHours(),
-      now.getUTCMinutes(),
-      now.getUTCSeconds(),
-      now.getUTCMilliseconds()
-    )
-  );
-}
 
 export const CONTRIBUTOR_EVENT_SELECT = {
   uid: true,
@@ -93,7 +75,7 @@ export type ContributorGuestRow = {
   isSponsor: boolean;
 };
 
-/** Guest rows with a mark, on an event in the window or on a gathering that has one. */
+/** Guest rows with a mark, on a visible event or on a gathering that has one. */
 export function contributorGuestWhere(eventUids: string[], gatheringUids: string[]): Prisma.PLEventGuestWhereInput {
   return {
     OR: [{ isHost: true }, { isSpeaker: true }, { isSponsor: true }],
@@ -182,7 +164,7 @@ function toLastEvent(event: ContributorEventRow | null): PLEventContributorLastE
   };
 }
 
-/** One contributor's counts and facets from their guest rows. Rows outside the window are skipped. */
+/** One contributor's counts and facets from their guest rows. Rows on events that are not visible are skipped. */
 export function contributionOf(
   rows: ContributorGuestRow[],
   facts: ReadonlyMap<string, EventFacts>,
@@ -269,7 +251,7 @@ function byEventsThenName<T extends { events: number; name: string; uid: string 
 }
 
 export type ContributorRows = {
-  /** The visible events in the window. The service's query applies the window; this module does not again. */
+  /** All visible events. The service's query applies the visibility rule; this module does not again. */
   events: ContributorEventRow[];
   guests: ContributorGuestRow[];
   /** Only the members the list may show. */
@@ -324,7 +306,7 @@ export function buildContributors(rows: ContributorRows, now: Date): ResponsePLE
   }
 
   return {
-    windowStart: contributorWindowStart(now).toISOString(),
+    windowStart: null,
     people: people.sort(byEventsThenName),
     teams: teams.sort(byEventsThenName),
   };

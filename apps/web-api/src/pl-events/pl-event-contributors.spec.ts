@@ -1,6 +1,6 @@
 import { ResponsePLEventContributorsSchema } from 'libs/contracts/src/schema/pl-event-contributors';
 import { InMemoryPrisma, InMemoryTables } from './fixtures/in-memory-prisma';
-import { contributorWindowStart, eventFocusAreas, pickLastEvent } from './pl-event-contributors';
+import { eventFocusAreas, pickLastEvent } from './pl-event-contributors';
 import { PLEventContributorsService } from './pl-event-contributors.service';
 
 /**
@@ -8,7 +8,6 @@ import { PLEventContributorsService } from './pl-event-contributors.service';
  * filter that goes missing in a query fails here.
  */
 const NOW = new Date('2026-12-16T12:00:00.000Z');
-const DAY = 24 * 60 * 60 * 1000;
 const at = (iso: string) => new Date(iso);
 
 const event = (uid: string, startDate: string, extra: Record<string, unknown> = {}) => ({
@@ -56,6 +55,7 @@ const GATHERINGS = [
   { uid: 'g-lisbon', location: 'Lisbon, Portugal', country: null },
   { uid: 'g-denver', location: 'Denver', country: null },
   { uid: 'g-old', location: 'Tokyo', country: 'Japan' },
+  { uid: 'g-hidden', location: 'Berlin', country: 'Germany' },
 ];
 
 async function run(tables: InMemoryTables) {
@@ -72,35 +72,32 @@ async function run(tables: InMemoryTables) {
 const person = (response: Awaited<ReturnType<typeof run>>, uid: string) => response.people.find((p) => p.uid === uid);
 const team = (response: Awaited<ReturnType<typeof run>>, uid: string) => response.teams.find((t) => t.uid === uid);
 
-describe('the window (LAB-3645)', () => {
-  it('starts 12 months before now', () => {
-    expect(contributorWindowStart(NOW).toISOString()).toBe('2025-12-16T12:00:00.000Z');
-  });
-
-  it('starts on the same calendar day a year back, clamped to the end of the month', () => {
-    const start = (iso: string) => contributorWindowStart(at(iso)).toISOString();
-    expect(start('2028-02-29T10:30:15.250Z')).toBe('2027-02-28T10:30:15.250Z');
-    expect(start('2028-03-01T00:00:00.000Z')).toBe('2027-03-01T00:00:00.000Z');
-    expect(start('2028-03-31T23:59:59.999Z')).toBe('2027-03-31T23:59:59.999Z');
-    expect(start('2027-02-28T08:00:00.000Z')).toBe('2026-02-28T08:00:00.000Z');
-  });
-
-  it('counts an event a day inside the window and an upcoming one, not one 12 months and a day ago', async () => {
+describe('all time (LAB-3645)', () => {
+  it('counts an event from 5 years ago and an upcoming one, not a deleted or unapproved old one', async () => {
     const response = await run({
       pLEvent: [
-        event('e-out', new Date(contributorWindowStart(NOW).getTime() - DAY).toISOString()),
-        event('e-in', new Date(contributorWindowStart(NOW).getTime() + DAY).toISOString()),
+        event('e-old', '2021-12-01T10:00:00.000Z', { tags: ['FA1'] }),
         event('e-up', '2027-02-01T10:00:00.000Z'),
+        event('e-deleted', '2021-12-01T10:00:00.000Z', { isDeleted: true }),
+        event('e-pending', '2021-12-01T10:00:00.000Z', { status: 'PENDING' }),
       ],
-      member: [member('m-out'), member('m-in'), member('m-up')],
+      member: [member('m-old'), member('m-up'), member('m-deleted'), member('m-pending')],
       pLEventGuest: [
-        guest('r1', 'm-out', 'e-out', { isHost: true }),
-        guest('r2', 'm-in', 'e-in', { isHost: true }),
-        guest('r3', 'm-up', 'e-up', { isSpeaker: true }),
+        guest('r1', 'm-old', 'e-old', { isHost: true }),
+        guest('r2', 'm-up', 'e-up', { isSpeaker: true }),
+        guest('r3', 'm-deleted', 'e-deleted', { isHost: true }),
+        guest('r4', 'm-pending', 'e-pending', { isHost: true }),
       ],
     });
-    expect(response.windowStart).toBe('2025-12-16T12:00:00.000Z');
-    expect(response.people.map((p) => p.uid).sort()).toEqual(['m-in', 'm-up']);
+    expect(response.windowStart).toBeNull();
+    expect(response.people.map((p) => p.uid).sort()).toEqual(['m-old', 'm-up']);
+    expect(person(response, 'm-old')).toMatchObject({
+      hosted: 1,
+      events: 1,
+      focusAreas: ['FA1'],
+      regions: ['Europe'],
+      lastEvent: { uid: 'e-old' },
+    });
   });
 });
 
@@ -233,11 +230,12 @@ describe('gathering rows (eventUid null)', () => {
     event('lis-1', '2026-05-01T10:00:00.000Z', { tags: ['FA1'], venueAddress: 'Rua X, Lisbon, Portugal' }),
     event('lis-2', '2026-05-03T10:00:00.000Z', { tags: ['fa3'] }),
     event('den-1', '2026-03-01T10:00:00.000Z', { locationUid: 'g-denver', tags: ['FA2'] }),
-    // The Tokyo gathering only has an event before the window.
-    event('tok-old', '2025-06-01T10:00:00.000Z', { locationUid: 'g-old' }),
+    // The Tokyo gathering only has an old event, the Berlin one only a deleted event.
+    event('tok-old', '2021-06-01T10:00:00.000Z', { locationUid: 'g-old' }),
+    event('ber-deleted', '2026-06-01T10:00:00.000Z', { locationUid: 'g-hidden', isDeleted: true }),
   ];
 
-  it('a gathering row alone counts once, with its in-window events', async () => {
+  it('a gathering row alone counts once, with its visible events', async () => {
     const response = await run({
       pLEvent: EVENTS,
       member: [member('m1')],
@@ -294,16 +292,17 @@ describe('gathering rows (eventUid null)', () => {
     expect(person(response, 'm1')).toMatchObject({ hosted: 2, events: 2, focusAreas: ['FA1', 'FA2', 'FA3'] });
   });
 
-  it('a gathering with no event in the window stays out', async () => {
+  it('a gathering counts with an old event only, not with a deleted one only', async () => {
     const response = await run({
       pLEvent: EVENTS,
-      member: [member('m1'), member('m2')],
+      member: [member('m-old'), member('m-hidden')],
       pLEventGuest: [
-        guest('r1', 'm1', null, { isSpeaker: true }, { locationUid: 'g-old' }),
-        guest('r2', 'm2', null, { isSpeaker: true }, { locationUid: 'g-denver' }),
+        guest('r1', 'm-old', null, { isSpeaker: true }, { locationUid: 'g-old' }),
+        guest('r2', 'm-hidden', null, { isSpeaker: true }, { locationUid: 'g-hidden' }),
       ],
     });
-    expect(response.people.map((p) => p.uid)).toEqual(['m2']);
+    expect(response.people.map((p) => p.uid)).toEqual(['m-old']);
+    expect(person(response, 'm-old')).toMatchObject({ spoke: 1, events: 1, lastEvent: { uid: 'tok-old' } });
   });
 
   it('a row on the catch-all "Others" gathering counts, but brings none of its events', async () => {

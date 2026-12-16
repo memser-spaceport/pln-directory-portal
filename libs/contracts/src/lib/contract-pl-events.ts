@@ -183,7 +183,7 @@ export const apiEvents = contract.router({
     responses: {
       200: ResponsePLEventContributorsSchema,
     },
-    summary: 'People and teams with a host, speaker or sponsor mark on an event of the last 12 months (LAB-3645)',
+    summary: 'People and teams with a host, speaker or sponsor mark on an event of any date (LAB-3645)',
   },
   getAllAggregatedData: {
     method: 'GET',
