@@ -8,7 +8,7 @@
 
 ### Requirement: `isRecent` lists only members who joined recently
 
-`GET /v1/members-search` SHALL accept `isRecent`. When it is the query string `true` or the boolean `true`, the results SHALL contain only members whose `createdAt` is within the last `RECENT_RECORD_DURATION_IN_DAYS` days (30 when unset), the same window `GET /v1/members?isRecent=true` uses. Any other value, or no value, SHALL NOT change the results. The window SHALL narrow the other filters and the base directory visibility, never replace them, and `total` and `hasMore` SHALL count only the narrowed results.
+`GET /v1/members-search` SHALL accept `isRecent`. When it is the query string `true` or the boolean `true`, the results SHALL contain only members whose `createdAt` is within the last `RECENT_RECORD_DURATION_IN_DAYS` days (30 when unset), the same window `GET /v1/members?isRecent=true` uses, and SHALL leave out Job Aspirants (members with the `job_aspirant` policy), approved or not. The New this month set behind the stats and `memberCollection=recent` (`memberSetWhere('recent')`) uses the same rule. Any other value, or no value, SHALL NOT change the results. The window SHALL narrow the other filters and the base directory visibility, never replace them, and `total` and `hasMore` SHALL count only the narrowed results.
 
 #### Scenario: Joined this month
 
@@ -33,6 +33,12 @@
 - **GIVEN** `RECENT_RECORD_DURATION_IN_DAYS=7` and a listed member created 10 days ago
 - **WHEN** `GET /v1/members-search?isRecent=true` is called
 - **THEN** that member is not listed
+
+#### Scenario: A Job Aspirant who joined recently
+
+- **GIVEN** an approved member with the `job_aspirant` policy, created 3 days ago
+- **WHEN** `GET /v1/members-search?isRecent=true` is called
+- **THEN** that member is not in the results, and not in the New this month count
 
 ### Requirement: `collection` selects a member group
 

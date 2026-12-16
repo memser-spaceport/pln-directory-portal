@@ -27,3 +27,18 @@ export const UpdateAiAppAudienceSchema = z.object({
 });
 
 export class UpdateAiAppAudienceDto extends createZodDto(UpdateAiAppAudienceSchema) {}
+
+/** Body of `PUT /v1/ai-apps/:uid/audience`. The three lists only; path, icon, More, and top navigation stay as stored. */
+export const UpdateAiAppAudienceListsSchema = z.object({
+  policyCodes: z.array(code).max(AI_APPS_MAX_AUDIENCE_POLICIES),
+  permissionCodes: z.array(code).max(AI_APPS_MAX_AUDIENCE_PERMISSIONS),
+  memberUids: z.array(code).max(AI_APPS_MAX_AUDIENCE_MEMBERS),
+});
+
+export class UpdateAiAppAudienceListsDto extends createZodDto(UpdateAiAppAudienceListsSchema) {}
+
+export const AiAppAudienceMembersQuerySchema = z.object({
+  search: z.string().trim().min(1).max(100),
+});
+
+export class AiAppAudienceMembersQueryDto extends createZodDto(AiAppAudienceMembersQuerySchema) {}

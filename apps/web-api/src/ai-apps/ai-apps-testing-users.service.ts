@@ -264,8 +264,8 @@ export class AiAppsTestingUsersService {
     if (!app || app.status === 'DELETED') {
       throw new NotFoundException(`AI App not found: ${appUid}`);
     }
-    if (!(await this.aiAppsService.isCreatorOrDirectoryAdmin(requesterUid, app))) {
-      throw new ForbiddenException('Only the app creator or a directory admin can manage testing users');
+    if (!(await this.aiAppsService.canManageApp(requesterUid, app))) {
+      throw new ForbiddenException('Only the app creator, an app admin, or a directory admin can manage testing users');
     }
     return app;
   }

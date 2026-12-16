@@ -469,6 +469,25 @@ describe('managing the audience', () => {
     });
   });
 
+  it('saves the three audience lists and leaves path and icon unchanged', async () => {
+    const { audienceService, prisma } = buildServices(buildPrisma([PLA_APP]));
+    await audienceService.updateAudience('admin-1', 'pla-portal', {
+      policyCodes: ['founder_plc_crypto'],
+      permissionCodes: ['plaa.member'],
+      memberUids: [PICKED],
+    });
+    expect(prisma.aiApp.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          path: 'pla',
+          iconUrl: 'https://cdn.example.test/pla.png',
+          showInMore: false,
+          hideTopNav: true,
+        }),
+      })
+    );
+  });
+
   it('saves permissions, members and the LabOS settings together', async () => {
     const { audienceService, prisma } = buildServices();
     const saved = await audienceService.updateAudience('admin-1', 'internal-tool', {

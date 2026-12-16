@@ -18,8 +18,11 @@ export const TeamUpdateEmailRunRequestSchema = z
   .strict();
 export type TeamUpdateEmailRunRequest = z.infer<typeof TeamUpdateEmailRunRequestSchema>;
 
-/** The email's to-do rows, in the order it shows them (Polina's review). */
-export const TEAM_UPDATE_ROWS = ['focus-areas', 'office-hours', 'deal', 'events'] as const;
+/**
+ * The email's rows, in the order it shows them (LAB-3640): `focus-areas` and `deal` only when their rule applies,
+ * `events` and `post-news` in every email. There is no Office Hours row.
+ */
+export const TEAM_UPDATE_ROWS = ['focus-areas', 'deal', 'events', 'post-news'] as const;
 export type TeamUpdateRow = typeof TEAM_UPDATE_ROWS[number];
 
 /**
@@ -70,7 +73,7 @@ export const TeamUpdateEmailRunResponseSchema = z.object({
           status: z.enum(TEAM_UPDATE_RUN_RECIPIENT_STATUSES),
           /** The send-rule skip reason (`cap`, `opted-out`, ...), `other-team` or `error`. */
           reason: z.string().optional(),
-          /** The rows of this lead's email. */
+          /** The rows of this lead's email: the same for every lead of the team. */
           rows: z.array(z.enum(TEAM_UPDATE_ROWS)),
           /** Only with `renderOnly`. */
           email: z

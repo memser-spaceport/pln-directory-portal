@@ -18,6 +18,7 @@ import {
   UseGuards,
   UseInterceptors,
   UsePipes,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -38,6 +39,7 @@ import { AI_APPS_PERMISSIONS } from '../access-control-v2/access-control-v2.cons
 import { AiAppsService } from './ai-apps.service';
 import { AgentFeedbackDeniedInterceptor } from './agent-feedback-denied.interceptor';
 import { AiAppsAccessService } from './ai-apps-access.service';
+import { AiAppsAudienceService } from './ai-apps-audience.service';
 import { AiAppsConnectService } from './ai-apps-connect.service';
 import { AiAppsSessionService, isAiAppSessionToken, isTestingSessionToken } from './ai-apps-session.service';
 import { AiAppsStarterKitService } from './ai-apps-starter-kit.service';
@@ -65,9 +67,11 @@ import { TrackEventDto } from './dto/track-event.dto';
 import {
   AiAppAccessCandidatesQueryDto,
   AiAppAccessCheckQueryDto,
+  AddAiAppAdminDto,
   UpdateAiAppAccessDto,
   UpdateAiAppPublicPathsDto,
 } from './dto/ai-app-access.dto';
+import { AiAppAudienceMembersQueryDto, UpdateAiAppAudienceListsDto } from './dto/ai-app-audience.dto';
 import {
   AI_APP_SESSION_HEADER,
   AI_APPS_LOG_DEPLOYMENT_ID_PATTERN,
@@ -111,7 +115,8 @@ export class AiAppsController {
     private readonly rbacService: RbacService,
     private readonly accessService: AiAppsAccessService,
     private readonly sessionService: AiAppsSessionService,
-    private readonly authGateService: AiAppsAuthGateService
+    private readonly authGateService: AiAppsAuthGateService,
+    @Optional() private readonly audienceService?: AiAppsAudienceService
   ) {}
 
   /**
@@ -775,6 +780,82 @@ export class AiAppsController {
   async updatePublicPaths(@Param('uid') uid: string, @Body() body: UpdateAiAppPublicPathsDto, @Req() req: any) {
     const memberUid = await this.resolveMemberUid(req);
     return this.accessService.updatePublicPaths(memberUid, uid, body);
+  }
+
+  /** App admins of one app. Owner or directory admin only. */
+  @NoCache()
+  @Get(':uid/admins')
+  @UseGuards(UserTokenCheckGuard, RbacGuard)
+  @RequirePermissions(READ)
+  async listAdmins(@Param('uid') uid: string, @Req() req: any) {
+    const memberUid = await this.resolveMemberUid(req);
+    return this.aiAppsService.listAdmins(memberUid, uid);
+  }
+
+  @NoCache()
+  @Post(':uid/admins')
+  @UseGuards(UserTokenCheckGuard, RbacGuard)
+  @RequirePermissions(READ)
+  @UsePipes(ZodValidationPipe)
+  async addAdmin(@Param('uid') uid: string, @Body() body: AddAiAppAdminDto, @Req() req: any) {
+    const memberUid = await this.resolveMemberUid(req);
+    return this.aiAppsService.addAdmin(memberUid, uid, body.memberUid);
+  }
+
+  @NoCache()
+  @Delete(':uid/admins/:memberUid')
+  @UseGuards(UserTokenCheckGuard, RbacGuard)
+  @RequirePermissions(READ)
+  async removeAdmin(@Param('uid') uid: string, @Param('memberUid') adminUid: string, @Req() req: any) {
+    const memberUid = await this.resolveMemberUid(req);
+    return this.aiAppsService.removeAdmin(memberUid, uid, adminUid);
+  }
+
+  /** Production audience lists (policies, permissions, named members). App admin, owner, or directory admin. */
+  @NoCache()
+  @Get(':uid/audience/options')
+  @UseGuards(UserTokenCheckGuard, RbacGuard)
+  @RequirePermissions(READ)
+  async audienceOptions(@Param('uid') uid: string, @Req() req: any) {
+    const memberUid = await this.resolveMemberUid(req);
+    await this.aiAppsService.requireManageableApp(memberUid, uid);
+    return this.audienceService!.audienceOptions();
+  }
+
+  @NoCache()
+  @Get(':uid/audience/members')
+  @UseGuards(UserTokenCheckGuard, RbacGuard)
+  @RequirePermissions(READ)
+  @UsePipes(ZodValidationPipe)
+  async searchAudienceMembers(
+    @Param('uid') uid: string,
+    @Query() query: AiAppAudienceMembersQueryDto,
+    @Req() req: any
+  ) {
+    const memberUid = await this.resolveMemberUid(req);
+    await this.aiAppsService.requireManageableApp(memberUid, uid);
+    return this.audienceService!.searchApprovedMembers(query.search);
+  }
+
+  @NoCache()
+  @Get(':uid/audience')
+  @UseGuards(UserTokenCheckGuard, RbacGuard)
+  @RequirePermissions(READ)
+  async getAudience(@Param('uid') uid: string, @Req() req: any) {
+    const memberUid = await this.resolveMemberUid(req);
+    const app = await this.aiAppsService.requireManageableApp(memberUid, uid);
+    return this.audienceService!.getAudience(app.appId);
+  }
+
+  @NoCache()
+  @Put(':uid/audience')
+  @UseGuards(UserTokenCheckGuard, RbacGuard)
+  @RequirePermissions(READ)
+  @UsePipes(ZodValidationPipe)
+  async updateAudience(@Param('uid') uid: string, @Body() body: UpdateAiAppAudienceListsDto, @Req() req: any) {
+    const memberUid = await this.resolveMemberUid(req);
+    const app = await this.aiAppsService.requireManageableApp(memberUid, uid);
+    return this.audienceService!.updateAudience(memberUid, app.appId, body);
   }
 
   /** Member name search for the whitelist picker. Creator or directory admin only. */

@@ -36,6 +36,26 @@ describe('POST v1/service/activation-emails/team-update/run (LAB-3606)', () => {
     expect(TeamUpdateEmailRunResponseSchema.parse(response)).toEqual(response);
   });
 
+  it('reports the rows focus-areas, deal, events and post-news; office-hours is no longer a row (LAB-3640)', () => {
+    const report = (rows: string[]) => ({
+      mode: 'render',
+      teams: [
+        {
+          teamUid: 't1',
+          teamName: 'Acme',
+          status: 'ran',
+          viewerCount: 2,
+          signedInViewerCount: 2,
+          viewsBlock: true,
+          recipients: [{ memberUid: 'm1', status: 'rendered', rows }],
+        },
+      ],
+    });
+    const parses = (rows: string[]) => TeamUpdateEmailRunResponseSchema.safeParse(report(rows)).success;
+    expect(parses(['focus-areas', 'deal', 'events', 'post-news'])).toBe(true);
+    expect(parses(['office-hours', 'events', 'post-news'])).toBe(false);
+  });
+
   it('sends by default, and is 400 without teams', async () => {
     await controller.run({ teamUids: ['acme'] });
     expect(runner.run).toHaveBeenCalledWith({ teamUids: ['acme'], renderOnly: false });

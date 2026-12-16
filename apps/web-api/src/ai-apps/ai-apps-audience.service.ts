@@ -9,7 +9,7 @@ import {
 import { AiApp, Prisma } from '@prisma/client';
 import { AccessControlV2Service } from '../access-control-v2/services/access-control-v2.service';
 import { PrismaService } from '../shared/prisma.service';
-import { buildAppUrl } from './ai-apps.constants';
+import { AI_APPS_ACCESS_CANDIDATES_LIMIT, buildAppUrl } from './ai-apps.constants';
 
 /** A member an app is published to by name, as Back Office lists them. */
 export interface AiAppAudienceMemberView {
@@ -190,6 +190,50 @@ export class AiAppsAudienceService {
 
   async getAudience(appId: string): Promise<AiAppAudienceSettings> {
     return this.toSettings(await this.findApp(appId));
+  }
+
+  /** Policies (code and name, hidden excluded) and permissions (code and description) for the LabOS picker. */
+  async audienceOptions(): Promise<{
+    policies: Array<{ code: string; name: string }>;
+    permissions: Array<{ code: string; description: string | null }>;
+  }> {
+    const [policies, permissions] = await Promise.all([
+      this.prisma.policy.findMany({
+        where: { hidden: false },
+        select: { code: true, name: true },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.permission.findMany({
+        select: { code: true, description: true },
+        orderBy: { code: 'asc' },
+      }),
+    ]);
+    return { policies, permissions };
+  }
+
+  /** Approved members for the named-audience picker. AI Apps access is not required. */
+  async searchApprovedMembers(search: string) {
+    const members = await this.prisma.member.findMany({
+      where: {
+        name: { contains: search, mode: 'insensitive' },
+        deletedAt: null,
+        memberApproval: { state: 'APPROVED' },
+      },
+      select: {
+        uid: true,
+        name: true,
+        email: true,
+        image: { select: { url: true } },
+      },
+      orderBy: { name: 'asc' },
+      take: AI_APPS_ACCESS_CANDIDATES_LIMIT,
+    });
+    return members.map((member) => ({
+      uid: member.uid,
+      name: member.name,
+      email: member.email ?? null,
+      image: member.image?.url ?? null,
+    }));
   }
 
   /**
