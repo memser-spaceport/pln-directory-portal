@@ -101,6 +101,9 @@ function buildService(
     isCreatorOrDirectoryAdmin: jest.fn(
       async (requesterUid: string, app: { memberUid: string }) => app.memberUid === requesterUid || !!opts.admin
     ),
+    canManageApp: jest.fn(
+      async (requesterUid: string, app: { memberUid: string }) => app.memberUid === requesterUid || !!opts.admin
+    ),
   };
   const sessionService = {
     revokeAllForMember: jest.fn().mockResolvedValue(0),

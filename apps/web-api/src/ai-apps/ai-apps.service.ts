@@ -1021,7 +1021,9 @@ export class AiAppsService {
    * own, and private apps they are whitelisted on; directory admins see all),
    * newest first, with owner info.
    */
-  async listApps(requesterUid?: string): Promise<Array<ApiAiApp<AiApp>>> {
+  async listApps(
+    requesterUid?: string
+  ): Promise<Array<ApiAiApp<AiApp> & { canManage?: boolean; canDelete?: boolean }>> {
     // One admin lookup for the requester, then a per-row creator compare —
     // never a per-row query.
     const isAdmin = !!requesterUid && (await this.isRequesterDirectoryAdmin(requesterUid));
@@ -1035,26 +1037,31 @@ export class AiAppsService {
     const withMembers = await this.withMember(settled);
     const wau = await this.weeklyActiveUsersByApp(settled.map((app) => app.uid));
     const targets = await this.loadTargetRows(settled.map((app) => app.uid));
-    const previewVisible = await this.previewVisibleUids(requesterUid, settled, isAdmin);
-    return withMembers.map((app, index) => ({
-      ...this.toApiApp(
-        app,
-        isAdmin || (!!requesterUid && settled[index].memberUid === requesterUid),
-        wau.get(settled[index].uid) ?? 0,
-        targets.get(settled[index].uid) ?? []
-      ),
-      canViewPreview: previewVisible.has(settled[index].uid),
-    }));
+    const managed = requesterUid ? await this.managedAppUids(requesterUid) : new Set<string>();
+    const previewVisible = await this.previewVisibleUids(requesterUid, settled, isAdmin, managed);
+    return withMembers.map((app, index) => {
+      const isOwner = !!requesterUid && settled[index].memberUid === requesterUid;
+      const canManage = isAdmin || isOwner || managed.has(settled[index].uid);
+      const canDelete = isAdmin || isOwner;
+      return {
+        ...this.toApiApp(app, canManage, wau.get(settled[index].uid) ?? 0, targets.get(settled[index].uid) ?? []),
+        ...(requesterUid ? { canManage, canDelete } : {}),
+        canViewPreview: previewVisible.has(settled[index].uid),
+      };
+    });
   }
 
   /**
    * Single app detail. When the requester is known, the response carries
-   * `canManage` (creator or directory admin) — computed server-side so the UI
+   * `canManage` and `canDelete` — computed server-side so the UI
    * never has to compare member uids from a possibly stale login cookie.
    * 403 for a private app the requester may not view (an unresolved requester
    * only sees OPEN apps).
    */
-  async getApp(uid: string, requesterUid?: string): Promise<ApiAiApp<AiApp> & { canManage?: boolean }> {
+  async getApp(
+    uid: string,
+    requesterUid?: string
+  ): Promise<ApiAiApp<AiApp> & { canManage?: boolean; canDelete?: boolean }> {
     // The admin-set readable path (LAB-3236) names the app as well as its uid, so a shared `/apps/<path>` link
     // resolves for PL Infra members too.
     let app =
@@ -1074,8 +1081,9 @@ export class AiAppsService {
     if (!requesterUid) {
       return { ...this.toApiApp(result, false, weeklyActiveUsers, targets), canViewPreview };
     }
-    const canManage = await this.isCreatorOrDirectoryAdmin(requesterUid, app);
-    return { ...this.toApiApp(result, canManage, weeklyActiveUsers, targets), canManage, canViewPreview };
+    const canManage = await this.canManageApp(requesterUid, app);
+    const canDelete = await this.isCreatorOrDirectoryAdmin(requesterUid, app);
+    return { ...this.toApiApp(result, canManage, weeklyActiveUsers, targets), canManage, canDelete, canViewPreview };
   }
 
   /** Updates dashboard metadata only; this never invokes the sandbox runner or starts a deploy. */
@@ -1103,7 +1111,11 @@ export class AiAppsService {
       throw new NotFoundException(`AI App not found: ${uid}`);
     }
     if (ownerOnly && app.memberUid !== requesterUid) {
-      throw new ForbiddenException('The agent may edit only apps owned by its connected member');
+      await this.assertConnectedCanManage(
+        requesterUid,
+        app,
+        'The agent may edit only apps owned by its connected member'
+      );
     }
     if (!ownerOnly) {
       await this.assertCanEditMetadata(requesterUid, app);
@@ -1127,10 +1139,10 @@ export class AiAppsService {
     return this.toApiApp((await this.withMember([updated]))[0], true);
   }
 
-  /** Dashboard metadata/PRD edits: the app's creator or a directory admin (the LabOS edit UI is gated on canManage). */
-  private async assertCanEditMetadata(requesterUid: string, app: Pick<AiApp, 'memberUid'>): Promise<void> {
-    if (!(await this.isCreatorOrDirectoryAdmin(requesterUid, app))) {
-      throw new ForbiddenException('Only the app creator or a directory admin can edit this app');
+  /** Dashboard metadata/PRD edits: the app's creator, an app admin, or a directory admin. */
+  private async assertCanEditMetadata(requesterUid: string, app: Pick<AiApp, 'uid' | 'memberUid'>): Promise<void> {
+    if (!(await this.canManageApp(requesterUid, app))) {
+      throw new ForbiddenException('Only the app creator, an app admin, or a directory admin can edit this app');
     }
   }
 
@@ -1276,9 +1288,11 @@ export class AiAppsService {
     if (!app || app.status === 'DELETED') {
       throw new NotFoundException(`AI App not found: ${uid}`);
     }
-    if (app.memberUid !== requesterUid) {
-      throw new ForbiddenException('The agent may read logs only for apps owned by its connected member');
-    }
+    await this.assertConnectedCanManage(
+      requesterUid,
+      app,
+      'The agent may read logs only for apps owned by its connected member'
+    );
     this.assertKeyCanAccessApp(scope, app.uid);
     const environment = this.resolveTargetEnvironment(query.environment, scope);
     return this.fetchRunnerLogs(app, phase, { ...query, environment });
@@ -1302,9 +1316,11 @@ export class AiAppsService {
     if (!app || app.status === 'DELETED') {
       throw new NotFoundException(`AI App not found: ${uid}`);
     }
-    if (app.memberUid !== requesterUid) {
-      throw new ForbiddenException('The agent may read deployments only for apps owned by its connected member');
-    }
+    await this.assertConnectedCanManage(
+      requesterUid,
+      app,
+      'The agent may read deployments only for apps owned by its connected member'
+    );
     this.assertKeyCanAccessApp(scope, app.uid);
     const environment = this.resolveTargetEnvironment(requestedEnvironment ?? scope?.environment, scope);
 
@@ -1431,8 +1447,8 @@ export class AiAppsService {
     if (!app || app.status === 'DELETED') {
       throw new NotFoundException(`AI App not found: ${uid}`);
     }
-    if (!(await this.isCreatorOrDirectoryAdmin(requesterUid, app))) {
-      throw new ForbiddenException('Only the app creator or a directory admin can view logs');
+    if (!(await this.canManageApp(requesterUid, app))) {
+      throw new ForbiddenException('Only the app creator, an app admin, or a directory admin can view logs');
     }
     return this.fetchRunnerLogs(app, phase, query);
   }
@@ -1461,8 +1477,8 @@ export class AiAppsService {
     if (!app || app.status === 'DELETED') {
       throw new NotFoundException(`AI App not found: ${uid}`);
     }
-    if (!(await this.isCreatorOrDirectoryAdmin(requesterUid, app))) {
-      throw new ForbiddenException('Only the app creator or a directory admin can view logs');
+    if (!(await this.canManageApp(requesterUid, app))) {
+      throw new ForbiddenException('Only the app creator, an app admin, or a directory admin can view logs');
     }
 
     const limit = Math.min(Math.max(query.limit ?? AI_APPS_LOGS_DESC_DEFAULT_LIMIT, 1), AI_APPS_LOGS_DESC_MAX_LIMIT);
@@ -1995,8 +2011,8 @@ export class AiAppsService {
     if (!app) {
       throw new NotFoundException(`AI App not found: ${appUid}`);
     }
-    if (!(await this.isCreatorOrDirectoryAdmin(requesterUid, app))) {
-      throw new ForbiddenException('Only the app creator or a directory admin can view feedback');
+    if (!(await this.canManageApp(requesterUid, app))) {
+      throw new ForbiddenException('Only the app creator, an app admin, or a directory admin can view feedback');
     }
     return this.queryFeedback(app.uid);
   }
@@ -2181,7 +2197,10 @@ export class AiAppsService {
   /** Missing, deleted and not-yours all read the same, so the MCP never confirms that another member's app exists. */
   private async findMcpFeedbackApp(memberUid: string, appUid: string): Promise<AiApp> {
     const app = await this.prisma.aiApp.findUnique({ where: { uid: appUid } });
-    if (!app || app.status === 'DELETED' || app.memberUid !== memberUid) {
+    if (!app || app.status === 'DELETED') {
+      throw new NotFoundException(`AI App not found among your apps: ${appUid}`);
+    }
+    if (app.memberUid !== memberUid && !(await this.isAppAdmin(memberUid, app.uid))) {
       throw new NotFoundException(`AI App not found among your apps: ${appUid}`);
     }
     return app;
@@ -2196,9 +2215,11 @@ export class AiAppsService {
     if (!app || app.status === 'DELETED') {
       throw new NotFoundException(`AI App not found: ${uid}`);
     }
-    if (app.memberUid !== requesterUid) {
-      throw new ForbiddenException('The agent may access feedback only for apps owned by its connected member');
-    }
+    await this.assertConnectedCanManage(
+      requesterUid,
+      app,
+      'The agent may access feedback only for apps owned by its connected member'
+    );
     this.assertKeyCanAccessApp(scope, app.uid);
     return app;
   }
@@ -2268,7 +2289,7 @@ export class AiAppsService {
     if (!app || app.status === 'DELETED') {
       throw new NotFoundException(`AI App not found: ${appUid}`);
     }
-    const seesAll = await this.isCreatorOrDirectoryAdmin(requesterUid, app);
+    const seesAll = await this.canManageApp(requesterUid, app);
     if (!seesAll) {
       await this.assertCanViewApp(requesterUid, app);
     }
@@ -2367,8 +2388,14 @@ export class AiAppsService {
     requesterUid: string
   ): Promise<Array<WithMember<AiAppFeedback> & { appName: string; pinCount: number; commentCount: number }>> {
     const isAdmin = await this.isRequesterDirectoryAdmin(requesterUid);
+    const managed = isAdmin ? [] : [...(await this.managedAppUids(requesterUid))];
     const apps = await this.prisma.aiApp.findMany({
-      where: isAdmin ? { status: { not: 'DELETED' } } : { memberUid: requesterUid, status: { not: 'DELETED' } },
+      where: isAdmin
+        ? { status: { not: 'DELETED' } }
+        : {
+            status: { not: 'DELETED' },
+            OR: [{ memberUid: requesterUid }, ...(managed.length ? [{ uid: { in: managed } }] : [])],
+          },
       select: { uid: true, name: true },
     });
     if (apps.length === 0) {
@@ -2435,8 +2462,8 @@ export class AiAppsService {
     if (!app) {
       throw new NotFoundException(`AI App not found: ${appUid}`);
     }
-    if (!(await this.isCreatorOrDirectoryAdmin(requesterUid, app))) {
-      throw new ForbiddenException('Only the app creator or a directory admin can update feedback status');
+    if (!(await this.canManageApp(requesterUid, app))) {
+      throw new ForbiddenException('Only the app creator, an app admin, or a directory admin can update feedback status');
     }
     return (await this.applyFeedbackStatus(app.uid, feedbackUid, status)).updated;
   }
@@ -2650,7 +2677,7 @@ export class AiAppsService {
     if (item.kind === 'COMMENT') {
       return this.canViewApp(memberUid, app);
     }
-    return item.memberUid === memberUid || this.isCreatorOrDirectoryAdmin(memberUid, app);
+    return item.memberUid === memberUid || this.canManageApp(memberUid, app);
   }
 
   private async notifyFeedbackConversation(
@@ -2688,6 +2715,71 @@ export class AiAppsService {
   }
 
   /**
+   * Owner, directory admin, or an app admin of this app. Delete and teardown
+   * stay on `isCreatorOrDirectoryAdmin`.
+   */
+  async canManageApp(requesterUid: string, app: Pick<AiApp, 'uid' | 'memberUid'>): Promise<boolean> {
+    if (await this.isCreatorOrDirectoryAdmin(requesterUid, app)) {
+      return true;
+    }
+    return this.isAppAdmin(requesterUid, app.uid);
+  }
+
+  /** App uids this member may manage without owning them. Empty when the table is absent (specs). */
+  async managedAppUids(memberUid: string): Promise<Set<string>> {
+    const table = this.adminTable();
+    if (!table) {
+      return new Set();
+    }
+    const rows = await table.findMany({ where: { memberUid }, select: { appUid: true } });
+    return new Set(rows.map((row: { appUid: string }) => row.appUid));
+  }
+
+  private adminTable(): {
+    findMany: (args: any) => Promise<any[]>;
+    findUnique: (args: any) => Promise<any | null>;
+    create: (args: any) => Promise<any>;
+    delete: (args: any) => Promise<any>;
+  } | null {
+    const table = (this.prisma as any).aiAppAdmin;
+    return table?.findMany ? table : null;
+  }
+
+  private async isAppAdmin(memberUid: string, appUid: string): Promise<boolean> {
+    const table = this.adminTable();
+    if (!table?.findUnique) {
+      return false;
+    }
+    const row = await table.findUnique({
+      where: { appUid_memberUid: { appUid, memberUid } },
+      select: { memberUid: true },
+    });
+    return !!row;
+  }
+
+  /** Non-deleted app with this appId that the member administers but does not own. */
+  private async administeredAppByAppId(memberUid: string, appId: string): Promise<AiApp | null> {
+    const uids = await this.managedAppUids(memberUid);
+    if (!uids.size) {
+      return null;
+    }
+    return this.prisma.aiApp.findFirst({
+      where: { uid: { in: [...uids] }, appId, memberUid: { not: memberUid }, status: { not: 'DELETED' } },
+    });
+  }
+
+  private async assertConnectedCanManage(
+    requesterUid: string,
+    app: Pick<AiApp, 'uid' | 'memberUid'>,
+    message: string
+  ): Promise<void> {
+    if (app.memberUid === requesterUid || (await this.isAppAdmin(requesterUid, app.uid))) {
+      return;
+    }
+    throw new ForbiddenException(message);
+  }
+
+  /**
    * Whether the requester may find and open the app: it is OPEN, or they own
    * it, are a directory admin, or are on its whitelist. The PL Infra
    * permission itself is checked by the caller (RbacGuard on dashboard routes,
@@ -2703,7 +2795,7 @@ export class AiAppsService {
     if (!requesterUid) {
       return false;
     }
-    if (await this.isCreatorOrDirectoryAdmin(requesterUid, app)) {
+    if (await this.canManageApp(requesterUid, app)) {
       return true;
     }
     const allowed = await this.prisma.aiAppAllowedMember.findUnique({
@@ -2725,11 +2817,17 @@ export class AiAppsService {
   private async previewVisibleUids(
     requesterUid: string | undefined,
     apps: Array<Pick<AiApp, 'uid' | 'memberUid' | 'previewAccess'>>,
-    isAdmin: boolean
+    isAdmin: boolean,
+    managed: Set<string> = new Set()
   ): Promise<Set<string>> {
     const visible = new Set<string>();
     for (const app of apps) {
-      if (isAdmin || (!!requesterUid && app.memberUid === requesterUid) || app.previewAccess === 'OPEN') {
+      if (
+        isAdmin ||
+        (!!requesterUid && app.memberUid === requesterUid) ||
+        app.previewAccess === 'OPEN' ||
+        managed.has(app.uid)
+      ) {
         visible.add(app.uid);
       }
     }
@@ -2756,7 +2854,7 @@ export class AiAppsService {
     if (!requesterUid) {
       return false;
     }
-    if (await this.isCreatorOrDirectoryAdmin(requesterUid, app)) {
+    if (await this.canManageApp(requesterUid, app)) {
       return true;
     }
     const table = this.prisma.aiAppAllowedMember;
@@ -2791,16 +2889,16 @@ export class AiAppsService {
     if (!requesterUid) {
       return { access: 'OPEN' };
     }
-    const allowed = await this.prisma.aiAppAllowedMember.findMany({
-      where: { memberUid: requesterUid, environment: 'prod' },
-      select: { appUid: true },
-    });
+    const [allowed, managed] = await Promise.all([
+      this.prisma.aiAppAllowedMember.findMany({
+        where: { memberUid: requesterUid, environment: 'prod' },
+        select: { appUid: true },
+      }),
+      this.managedAppUids(requesterUid),
+    ]);
+    const listed = [...new Set([...allowed.map((row) => row.appUid), ...managed])];
     return {
-      OR: [
-        { access: 'OPEN' },
-        { memberUid: requesterUid },
-        ...(allowed.length ? [{ uid: { in: allowed.map((row) => row.appUid) } }] : []),
-      ],
+      OR: [{ access: 'OPEN' }, { memberUid: requesterUid }, ...(listed.length ? [{ uid: { in: listed } }] : [])],
     };
   }
 
@@ -2956,6 +3054,12 @@ export class AiAppsService {
     if (!AI_APPS_S3_BUCKET) {
       throw new InternalServerErrorException('AI_APPS_S3_BUCKET is not configured');
     }
+    if (!scope) {
+      const administered = await this.administeredAppByAppId(memberUid, dto.appId);
+      if (administered) {
+        return this.deploy(administered.memberUid, dto, file, agentClient, scope);
+      }
+    }
 
     const publicPaths = this.publicPathsForUpload(dto.publicPaths);
     await this.assertAppIdNotReserved(memberUid, dto.appId);
@@ -3080,6 +3184,12 @@ export class AiAppsService {
     }
     if (!AI_APPS_S3_BUCKET) {
       throw new InternalServerErrorException('AI_APPS_S3_BUCKET is not configured');
+    }
+    if (!scope) {
+      const administered = await this.administeredAppByAppId(memberUid, dto.appId);
+      if (administered) {
+        return this.registerDraft(administered.memberUid, dto, file, agentClient, scope);
+      }
     }
 
     const publicPaths = this.publicPathsForUpload(dto.publicPaths);
@@ -3385,8 +3495,8 @@ export class AiAppsService {
     if (!app) {
       throw new NotFoundException(`AI App not found: ${uid}`);
     }
-    if (!(await this.isCreatorOrDirectoryAdmin(requesterUid, app))) {
-      throw new ForbiddenException('Only the app creator or a directory admin can deploy this app');
+    if (!(await this.canManageApp(requesterUid, app))) {
+      throw new ForbiddenException('Only the app creator, an app admin, or a directory admin can deploy this app');
     }
     if (app.status === 'DELETED' || app.status === 'DELETING') {
       throw new BadRequestException('This app has been deleted');
@@ -4514,8 +4624,8 @@ export class AiAppsService {
   async createDeployKey(memberUid: string, uid: string, environment: AiAppTargetEnvironment) {
     const app = await this.prisma.aiApp.findUnique({ where: { uid } });
     if (!app || app.status === 'DELETED') throw new NotFoundException(`AI App not found: ${uid}`);
-    if (!(await this.isCreatorOrDirectoryAdmin(memberUid, app))) {
-      throw new ForbiddenException('Only the app creator or a directory admin can create a deployment key');
+    if (!(await this.canManageApp(memberUid, app))) {
+      throw new ForbiddenException('Only the app creator, an app admin, or a directory admin can create a deployment key');
     }
     const table = this.deployKeyTable();
     if (!table) throw new InternalServerErrorException('Deployment keys are not available');
@@ -4541,8 +4651,8 @@ export class AiAppsService {
   async listDeployKeys(memberUid: string, uid: string) {
     const app = await this.prisma.aiApp.findUnique({ where: { uid } });
     if (!app || app.status === 'DELETED') throw new NotFoundException(`AI App not found: ${uid}`);
-    if (!(await this.isCreatorOrDirectoryAdmin(memberUid, app))) {
-      throw new ForbiddenException('Only the app creator or a directory admin can list deployment keys');
+    if (!(await this.canManageApp(memberUid, app))) {
+      throw new ForbiddenException('Only the app creator, an app admin, or a directory admin can list deployment keys');
     }
     const rows =
       (await this.deployKeyTable()?.findMany({
@@ -4563,8 +4673,8 @@ export class AiAppsService {
   async revokeDeployKey(memberUid: string, uid: string, keyUid: string) {
     const app = await this.prisma.aiApp.findUnique({ where: { uid } });
     if (!app || app.status === 'DELETED') throw new NotFoundException(`AI App not found: ${uid}`);
-    if (!(await this.isCreatorOrDirectoryAdmin(memberUid, app))) {
-      throw new ForbiddenException('Only the app creator or a directory admin can revoke a deployment key');
+    if (!(await this.canManageApp(memberUid, app))) {
+      throw new ForbiddenException('Only the app creator, an app admin, or a directory admin can revoke a deployment key');
     }
     const table = this.deployKeyTable();
     const key = table ? await table.findUnique({ where: { uid: keyUid } }) : null;
@@ -4681,6 +4791,106 @@ export class AiAppsService {
       await this.recordEvent('DELETE_FAILED', memberUid, { ...eventContext, message: message.slice(0, 2000) });
       throw new BadGatewayException('Failed to delete app on the sandbox runner');
     }
+  }
+
+  /**
+   * The non-deleted app when the requester may manage it. 404 when missing,
+   * 403 when they are only on the private list.
+   */
+  async requireManageableApp(requesterUid: string, uid: string): Promise<AiApp> {
+    const app = await this.prisma.aiApp.findUnique({ where: { uid } });
+    if (!app || app.status === 'DELETED') {
+      throw new NotFoundException(`AI App not found: ${uid}`);
+    }
+    if (!(await this.canManageApp(requesterUid, app))) {
+      throw new ForbiddenException('Only the app creator, an app admin, or a directory admin can manage this app');
+    }
+    return app;
+  }
+
+  /** Owner or directory admin. An app admin cannot grant another admin. */
+  private async requireOwnerOrDirectoryAdmin(requesterUid: string, app: AiApp): Promise<void> {
+    if (!(await this.isCreatorOrDirectoryAdmin(requesterUid, app))) {
+      throw new ForbiddenException('Only the app creator or a directory admin can manage app admins');
+    }
+  }
+
+  async listAdmins(requesterUid: string, uid: string) {
+    const app = await this.prisma.aiApp.findUnique({ where: { uid } });
+    if (!app || app.status === 'DELETED') {
+      throw new NotFoundException(`AI App not found: ${uid}`);
+    }
+    await this.requireOwnerOrDirectoryAdmin(requesterUid, app);
+    const table = this.adminTable();
+    const rows = table ? await table.findMany({ where: { appUid: app.uid }, orderBy: { createdAt: 'asc' } }) : [];
+    return { admins: await this.adminViews(rows) };
+  }
+
+  async addAdmin(requesterUid: string, uid: string, memberUid: string) {
+    const app = await this.prisma.aiApp.findUnique({ where: { uid } });
+    if (!app || app.status === 'DELETED') {
+      throw new NotFoundException(`AI App not found: ${uid}`);
+    }
+    await this.requireOwnerOrDirectoryAdmin(requesterUid, app);
+    if (memberUid === app.memberUid) {
+      throw new BadRequestException('The app owner is already an admin');
+    }
+    const member = await this.prisma.member.findUnique({
+      where: { uid: memberUid },
+      select: { uid: true, deletedAt: true },
+    });
+    if (!member || member.deletedAt) {
+      throw new BadRequestException('Member not found');
+    }
+    const table = this.adminTable();
+    if (!table) {
+      throw new InternalServerErrorException('App admins are not available');
+    }
+    const existing = await table.findUnique({ where: { appUid_memberUid: { appUid: app.uid, memberUid } } });
+    if (existing) {
+      throw new ConflictException('That member is already an app admin');
+    }
+    await table.create({ data: { appUid: app.uid, memberUid, addedByUid: requesterUid } });
+    return this.listAdmins(requesterUid, uid);
+  }
+
+  async removeAdmin(requesterUid: string, uid: string, memberUid: string) {
+    const app = await this.prisma.aiApp.findUnique({ where: { uid } });
+    if (!app || app.status === 'DELETED') {
+      throw new NotFoundException(`AI App not found: ${uid}`);
+    }
+    await this.requireOwnerOrDirectoryAdmin(requesterUid, app);
+    const table = this.adminTable();
+    const existing = table
+      ? await table.findUnique({ where: { appUid_memberUid: { appUid: app.uid, memberUid } } })
+      : null;
+    if (!existing) {
+      throw new NotFoundException('App admin not found');
+    }
+    await table!.delete({ where: { appUid_memberUid: { appUid: app.uid, memberUid } } });
+    return this.listAdmins(requesterUid, uid);
+  }
+
+  private async adminViews(rows: Array<{ memberUid: string; addedByUid: string; createdAt: Date }>) {
+    if (!rows.length) {
+      return [];
+    }
+    const members = await this.prisma.member.findMany({
+      where: { uid: { in: rows.map((row) => row.memberUid) } },
+      select: { uid: true, name: true, email: true, image: { select: { url: true } } },
+    });
+    const byUid = new Map(members.map((member) => [member.uid, member]));
+    return rows.map((row) => {
+      const member = byUid.get(row.memberUid);
+      return {
+        memberUid: row.memberUid,
+        name: member?.name ?? '',
+        email: member?.email ?? null,
+        image: member?.image?.url ?? null,
+        addedByUid: row.addedByUid,
+        createdAt: row.createdAt,
+      };
+    });
   }
 
   /** Marks the row `DELETED` (keeping it for the audit trail) and records the success event. */
