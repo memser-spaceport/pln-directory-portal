@@ -3,7 +3,11 @@ import { Prisma, TeamClosureCandidateSource, TeamClosureCandidateState, TeamStat
 import pLimit from 'p-limit';
 import { PrismaService } from '../shared/prisma.service';
 import { ActivityRouteOutcome, TeamClosureReviewService } from '../team-closure-review/team-closure-review.service';
-import { activityAiMaxPerRun, activityRescoreDays } from '../team-closure-review/team-closure-config';
+import {
+  activityAiMaxPerRun,
+  activityRescoreDays,
+  activityThresholds,
+} from '../team-closure-review/team-closure-config';
 import { ActivityEvidenceItem, websiteOutcomeClass } from '../team-closure-review/team-activity-routing';
 import { ALIVE_SIGNAL_SCORE, findAliveSignals } from './alive-signals';
 import { TeamActivityAiService } from './team-activity-ai.service';
@@ -289,7 +293,10 @@ export class TeamActivityScorecardService {
     return stats;
   }
 
-  /** Scorecards of active teams. Sorted by score, not-scored rows come last. */
+  /**
+   * Scorecards of active teams. Sorted by score, not-scored rows come last. `autoConfirmThreshold` is the
+   * score a team must exceed, with strong evidence, to be closed automatically.
+   */
   async list(query: ScorecardListQuery) {
     const teamWhere: Prisma.TeamWhereInput = {
       status: TeamStatus.ACTIVE,
@@ -297,6 +304,7 @@ export class TeamActivityScorecardService {
     };
     const skip = (query.page - 1) * query.pageSize;
     const take = query.pageSize;
+    const autoConfirmThreshold = activityThresholds().autoConfirm;
 
     if (query.sort === 'checkedAt' || query.minScore !== undefined) {
       const where: Prisma.TeamActivityScorecardWhereInput = {
@@ -311,7 +319,13 @@ export class TeamActivityScorecardService {
         this.prisma.teamActivityScorecard.findMany({ where, select: SCORECARD_SELECT, orderBy, skip, take }),
         this.prisma.teamActivityScorecard.count({ where }),
       ]);
-      return { items: rows.map(toScorecardResponse), total, page: query.page, pageSize: query.pageSize };
+      return {
+        items: rows.map(toScorecardResponse),
+        total,
+        page: query.page,
+        pageSize: query.pageSize,
+        autoConfirmThreshold,
+      };
     }
 
     // Postgres sorts NULL first on DESC; page through scored rows, then not-scored rows.
@@ -350,6 +364,7 @@ export class TeamActivityScorecardService {
       total: scoredTotal + unscoredTotal,
       page: query.page,
       pageSize: query.pageSize,
+      autoConfirmThreshold,
     };
   }
 

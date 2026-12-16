@@ -11,6 +11,7 @@ import { WEB_UI_BASE_URL } from '../../utils/constants';
 import {
   AffinitySignal,
   ClosureCandidate,
+  ClosureCandidateFilters,
   ClosureCandidateSource,
   ClosureCandidateState,
   useConfirmTeamClosure,
@@ -104,6 +105,9 @@ const ClosureReviewPage: React.FC = () => {
   const [authToken] = useCookie('plnadmin');
   const [tab, setTab] = useState<Tab>('OPEN');
   const [source, setSource] = useState<ClosureCandidateSource | ''>('');
+  const [search, setSearch] = useState('');
+  const [q, setQ] = useState('');
+  const [sort, setSort] = useState<ClosureCandidateFilters['sort']>('detectedAt');
   const [page, setPage] = useState(1);
   const [dismissing, setDismissing] = useState<ClosureCandidate | null>(null);
   const [note, setNote] = useState('');
@@ -114,7 +118,7 @@ const ClosureReviewPage: React.FC = () => {
     isLoading: listLoading,
     isError,
     isPreviousData,
-  } = useTeamClosureCandidates(authToken, state, source || null, page, LIST_PAGE_SIZE);
+  } = useTeamClosureCandidates(authToken, { state, source: source || null, q, sort, page, pageSize: LIST_PAGE_SIZE });
   const { data: stats } = useTeamClosureStats(authToken);
   const confirmMutation = useConfirmTeamClosure();
   const dismissMutation = useDismissTeamClosure();
@@ -127,6 +131,15 @@ const ClosureReviewPage: React.FC = () => {
   useEffect(() => {
     if (isError) toast.error('Failed to load closure candidates. Please try again.');
   }, [isError]);
+
+  useEffect(() => {
+    if (search === q) return;
+    const timer = setTimeout(() => {
+      setQ(search);
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search, q]);
 
   // Reviewing the last candidate of the last page leaves that page empty: go to the new last page.
   const lastPage = data ? Math.max(1, Math.ceil(data.total / LIST_PAGE_SIZE)) : null;
@@ -237,12 +250,42 @@ const ClosureReviewPage: React.FC = () => {
           </div>
         </div>
 
+        {tab !== 'SCORECARDS' && (
+          <div className={s.filters}>
+            <input
+              className={s.input}
+              placeholder="Search team name"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <select
+              className={s.select}
+              value={sort}
+              onChange={(e) => {
+                setSort(e.target.value as ClosureCandidateFilters['sort']);
+                setPage(1);
+              }}
+              aria-label="Sort"
+            >
+              <option value="detectedAt">Newest first</option>
+              <option value="score">Highest score first</option>
+            </select>
+            {data && !isPreviousData && (
+              <span className={s.muted}>{data.total === 1 ? '1 team' : `${data.total} teams`}</span>
+            )}
+          </div>
+        )}
+
         {tab === 'SCORECARDS' ? (
           <ScorecardsTab authToken={authToken} />
         ) : listLoading || isPreviousData ? (
           <div className={s.empty}>Loading…</div>
         ) : items.length === 0 ? (
-          <div className={s.empty}>No {state.toLowerCase()} candidates.</div>
+          <div className={s.empty}>
+            {q.trim()
+              ? `No ${state.toLowerCase()} candidates match “${q.trim()}”.`
+              : `No ${state.toLowerCase()} candidates.`}
+          </div>
         ) : (
           <table className={s.table}>
             <thead>
@@ -323,7 +366,7 @@ const ClosureReviewPage: React.FC = () => {
           </table>
         )}
         {tab !== 'SCORECARDS' && data && (
-          <ListPagination key={`${tab}|${source}`} page={page} total={data.total} onPageChange={setPage} />
+          <ListPagination key={`${tab}|${source}|${q}|${sort}`} page={page} total={data.total} onPageChange={setPage} />
         )}
       </div>
 

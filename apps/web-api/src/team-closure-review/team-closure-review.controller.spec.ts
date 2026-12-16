@@ -59,9 +59,10 @@ describe('TeamClosureReviewController', () => {
       pipe.transform(value, { type: 'body', metatype: DismissClosureCandidateBodyDto } as any);
 
     it('defaults the list to open candidates, page 1, 20 per page', () => {
-      expect(query({})).toEqual({ state: 'OPEN', page: 1, pageSize: 20 });
+      expect(query({})).toEqual({ state: 'OPEN', sort: 'detectedAt', page: 1, pageSize: 20 });
       expect(query({ state: 'DISMISSED', page: '2', pageSize: '50' })).toEqual({
         state: 'DISMISSED',
+        sort: 'detectedAt',
         page: 2,
         pageSize: 50,
       });
@@ -71,9 +72,15 @@ describe('TeamClosureReviewController', () => {
       expect(query({ state: 'REACTIVATED', source: 'ACTIVITY_SCORECARD' })).toEqual({
         state: 'REACTIVATED',
         source: 'ACTIVITY_SCORECARD',
+        sort: 'detectedAt',
         page: 1,
         pageSize: 20,
       });
+    });
+
+    it('accepts a team name search and a sort, and rejects an unknown sort with 422', () => {
+      expect(query({ q: ' mosaia ', sort: 'score' })).toMatchObject({ q: 'mosaia', sort: 'score' });
+      expect(() => query({ sort: 'name' })).toThrow(UnprocessableEntityException);
     });
 
     it('rejects a bad source with 422', () => {

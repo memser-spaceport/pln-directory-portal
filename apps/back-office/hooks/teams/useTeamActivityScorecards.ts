@@ -33,7 +33,14 @@ export type ScorecardFilters = {
   pageSize: number;
 };
 
-type ScorecardsResponse = { items: TeamActivityScorecard[]; total: number; page: number; pageSize: number };
+type ScorecardsResponse = {
+  items: TeamActivityScorecard[];
+  total: number;
+  page: number;
+  pageSize: number;
+  /** A team that scores above this, with strong evidence, is closed automatically. */
+  autoConfirmThreshold: number;
+};
 
 const authConfig = (authToken: string) => ({ headers: { authorization: `Bearer ${authToken}` } });
 

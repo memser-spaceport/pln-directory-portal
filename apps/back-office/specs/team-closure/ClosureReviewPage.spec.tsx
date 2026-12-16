@@ -33,9 +33,11 @@ const serve = (lists: { open: string[]; confirmed?: string[]; scorecards?: strin
         stage: 'AI',
         consecutiveWebsiteFailures: 0,
       }));
-      return { data: { items, total: all.length, page, pageSize } };
+      return { data: { items, total: all.length, page, pageSize, autoConfirmThreshold: 90 } };
     }
-    const all = url.searchParams.get('state') === 'CONFIRMED' ? lists.confirmed ?? [] : lists.open;
+    const all = (url.searchParams.get('state') === 'CONFIRMED' ? lists.confirmed ?? [] : lists.open).filter((name) =>
+      name.includes(url.searchParams.get('q') ?? '')
+    );
     const items = slice(all).map((name) => ({
       uid: name,
       state: url.searchParams.get('state'),
@@ -102,6 +104,30 @@ describe('ClosureReviewPage pagination', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm closure' }));
     expect(await screen.findByText('Team 20')).toBeTruthy();
     expect(screen.queryByText('Team 21')).toBeNull();
+  });
+
+  it('searches by team name and sorts by score from the first page', async () => {
+    serve({ open: [...names('Team', 40), 'Mosaia'] });
+    renderPage();
+    await screen.findByText('Team 1');
+    fireEvent.click(screen.getByRole('button', { name: /Next/ }));
+    await screen.findByText('Team 21');
+    fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'score' } });
+    expect(await screen.findByText('Team 1')).toBeTruthy();
+    expect(mockGet.mock.calls.some(([path]) => path.includes('sort=score') && path.includes('page=1'))).toBe(true);
+
+    fireEvent.change(screen.getByPlaceholderText('Search team name'), { target: { value: 'Mosa' } });
+    expect(await screen.findByText('Mosaia')).toBeTruthy();
+    expect(screen.queryByText('Team 1')).toBeNull();
+    expect(screen.getByText('1 team')).toBeTruthy();
+  });
+
+  it('shows the configured automatic closure threshold in the score filter', async () => {
+    serve({ open: [], scorecards: ['Alpha'] });
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Scorecards' }));
+    const option = (await screen.findByRole('option', { name: 'Above 90%' })) as HTMLOptionElement;
+    expect(option.value).toBe('91');
   });
 
   it('hides the controls for a single page', async () => {
