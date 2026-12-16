@@ -7,8 +7,8 @@ import {
   PLEventContributorTeam,
   ResponsePLEventContributors,
 } from 'libs/contracts/src/schema/pl-event-contributors';
-import { EVENT_FOCUS_AREA_NAMES } from '../team-events-email/team-events-email.constants';
-import { isNoPlace } from '../team-events-email/team-events-email.places';
+import { EVENT_FOCUS_AREA_NAMES } from './pl-event-focus-areas';
+import { isNoPlace } from './pl-event-places';
 import { cityOf } from './pl-event-detail';
 import { assembleEventDetails } from './pl-event-details.mapper';
 import { eventRegion } from './pl-event-regions';

@@ -1,6 +1,6 @@
 import * as countries from 'i18n-iso-countries';
 import type { PLEventContributorRegion } from 'libs/contracts/src/schema/pl-event-contributors';
-import { isNoPlace } from '../team-events-email/team-events-email.places';
+import { isNoPlace } from './pl-event-places';
 
 /**
  * The region of an IRL event for the Event contributors page (LAB-3645): the continent of the event's country, as
