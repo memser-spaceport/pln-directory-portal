@@ -5,7 +5,7 @@
 
 export const DEFAULT_AUTO_CONFIRM_THRESHOLD = 95;
 export const DEFAULT_REVIEW_THRESHOLD = 50;
-export const DEFAULT_AI_MAX_PER_RUN = 50;
+export const DEFAULT_AI_MAX_PER_RUN = 500;
 export const DEFAULT_RESCORE_DAYS = 30;
 export const DEFAULT_DISMISS_COOLDOWN_DAYS = 90;
 export const MAX_AI_PER_RUN = 500;

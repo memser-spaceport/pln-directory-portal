@@ -206,6 +206,63 @@ describe('TeamActivityScorecardService.run', () => {
     expect(updateFor(prisma, 'quiet')).not.toHaveProperty('score');
   });
 
+  it('orders AI calls: new suspicion, never scored, suspicious rescore, other rescore', async () => {
+    const old = new Date(Date.now() - 40 * DAY);
+    const recent = new Date(Date.now() - DAY);
+    mockProbe.mockImplementation(async (url: string) => (url.includes('parked') ? probe('PARKED') : probe('OK')));
+
+    const scoredWithCap = async (cap: number) => {
+      process.env.TEAM_ACTIVITY_AI_MAX_PER_RUN = String(cap);
+      const fresh = setup([
+        team('rescore', { aiScoredAt: old }),
+        team('parked-rescore', { aiScoredAt: old, website: { outcome: 'PARKED', aiClass: 'parked' } }),
+        team('new-b', null),
+        team('new-a', null),
+        team('parked-changed', { aiScoredAt: recent, website: { outcome: 'OK', aiClass: 'ok' } }),
+        team('parked-new', null),
+      ]);
+      fresh.ai.score.mockResolvedValue(null);
+      await fresh.service.run();
+      return fresh.ai.score.mock.calls.map(([input]: any[]) => input.name.replace('Team ', '')).sort();
+    };
+
+    expect(await scoredWithCap(2)).toEqual(['parked-changed', 'parked-new']);
+    expect(await scoredWithCap(3)).toEqual(['new-a', 'parked-changed', 'parked-new']);
+    expect(await scoredWithCap(4)).toEqual(['new-a', 'new-b', 'parked-changed', 'parked-new']);
+    expect(await scoredWithCap(5)).toEqual(['new-a', 'new-b', 'parked-changed', 'parked-new', 'parked-rescore']);
+  });
+
+  it('does not let suspicious rescores block never-scored teams', async () => {
+    process.env.TEAM_ACTIVITY_AI_MAX_PER_RUN = '50';
+    const ids = Array.from({ length: 50 }, (_, i) => i);
+    const { service, ai } = setup([
+      ...ids.map((i) =>
+        team(`parked${i}`, { aiScoredAt: new Date(Date.now() - 31 * DAY), website: { aiClass: 'parked' } })
+      ),
+      ...ids.map((i) => team(`quiet${i}`, null)),
+    ]);
+    mockProbe.mockImplementation(async (url: string) => (url.includes('parked') ? probe('PARKED') : probe('OK')));
+    ai.score.mockResolvedValue(null);
+
+    const result = await service.run();
+
+    expect(result).toMatchObject({ aiEligible: 100, aiCalls: 50, overCap: 50 });
+    expect(ai.score.mock.calls.every(([input]: any[]) => input.name.startsWith('Team quiet'))).toBe(true);
+  });
+
+  it('makes 500 AI calls when no limit is set', async () => {
+    const { service, ai } = setup(Array.from({ length: 600 }, (_, i) => team(`t${i}`, null)));
+    ai.score.mockResolvedValue(null);
+    expect(await service.run()).toMatchObject({ aiCalls: 500, overCap: 100 });
+  });
+
+  it('claims every team of a 2,125-team directory', async () => {
+    const { service, tx } = setup(Array.from({ length: 2125 }, (_, i) => team(`t${i}`, null)));
+    process.env.TEAM_ACTIVITY_AI_MAX_PER_RUN = '0';
+    expect(await service.run()).toMatchObject({ claimed: 2125 });
+    expect(tx.teamActivityScorecard.updateMany.mock.calls[0][0].where.teamUid.in).toHaveLength(2125);
+  });
+
   it('keeps the old score and aiScoredAt when the AI call fails', async () => {
     const { service, prisma, ai, closureReview } = setup([team('t1', { score: 30 })]);
     ai.score.mockResolvedValue(null);
