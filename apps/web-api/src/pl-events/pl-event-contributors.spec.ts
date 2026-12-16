@@ -1,0 +1,424 @@
+import { ResponsePLEventContributorsSchema } from 'libs/contracts/src/schema/pl-event-contributors';
+import { InMemoryPrisma, InMemoryTables } from './fixtures/in-memory-prisma';
+import { contributorWindowStart, eventFocusAreas, pickLastEvent } from './pl-event-contributors';
+import { PLEventContributorsService } from './pl-event-contributors.service';
+
+/**
+ * `GET /v1/irl/contributors` (LAB-3645). The service runs on `InMemoryPrisma`, which evaluates the real `where`, so a
+ * filter that goes missing in a query fails here.
+ */
+const NOW = new Date('2026-12-16T12:00:00.000Z');
+const DAY = 24 * 60 * 60 * 1000;
+const at = (iso: string) => new Date(iso);
+
+const event = (uid: string, startDate: string, extra: Record<string, unknown> = {}) => ({
+  uid,
+  name: `Event ${uid}`,
+  slugURL: `slug-${uid}`,
+  startDate: at(startDate),
+  endDate: at(startDate),
+  format: 'IN_PERSON',
+  tags: [],
+  additionalInfo: null,
+  venueAddress: null,
+  locationUid: 'g-lisbon',
+  ...extra,
+});
+
+const guest = (
+  uid: string,
+  memberUid: string,
+  eventUid: string | null,
+  roles: Record<string, boolean>,
+  extra = {}
+) => ({
+  uid,
+  memberUid,
+  teamUid: null,
+  eventUid,
+  locationUid: 'g-lisbon',
+  isHost: false,
+  isSpeaker: false,
+  isSponsor: false,
+  ...roles,
+  ...extra,
+});
+
+const member = (uid: string, extra: Record<string, unknown> = {}) => ({ uid, name: `Member ${uid}`, ...extra });
+
+const GATHERINGS = [
+  { uid: 'g-lisbon', location: 'Lisbon, Portugal', country: null },
+  { uid: 'g-denver', location: 'Denver', country: null },
+  { uid: 'g-old', location: 'Tokyo', country: 'Japan' },
+];
+
+async function run(tables: InMemoryTables) {
+  const prisma = new InMemoryPrisma({ pLEventLocation: GATHERINGS, ...tables }).client();
+  const service = new PLEventContributorsService(prisma as any);
+  const response = await service.list(NOW);
+  // The response always matches the contract, with nothing more (no contact data).
+  expect(ResponsePLEventContributorsSchema.strict().safeParse({ ...response, people: [], teams: [] }).success).toBe(
+    true
+  );
+  return response;
+}
+
+const person = (response: Awaited<ReturnType<typeof run>>, uid: string) => response.people.find((p) => p.uid === uid);
+const team = (response: Awaited<ReturnType<typeof run>>, uid: string) => response.teams.find((t) => t.uid === uid);
+
+describe('the window (LAB-3645)', () => {
+  it('starts 12 months before now', () => {
+    expect(contributorWindowStart(NOW).toISOString()).toBe('2025-12-16T12:00:00.000Z');
+  });
+
+  it('counts an event a day inside the window and an upcoming one, not one 12 months and a day ago', async () => {
+    const response = await run({
+      pLEvent: [
+        event('e-out', new Date(contributorWindowStart(NOW).getTime() - DAY).toISOString()),
+        event('e-in', new Date(contributorWindowStart(NOW).getTime() + DAY).toISOString()),
+        event('e-up', '2027-02-01T10:00:00.000Z'),
+      ],
+      member: [member('m-out'), member('m-in'), member('m-up')],
+      pLEventGuest: [
+        guest('r1', 'm-out', 'e-out', { isHost: true }),
+        guest('r2', 'm-in', 'e-in', { isHost: true }),
+        guest('r3', 'm-up', 'e-up', { isSpeaker: true }),
+      ],
+    });
+    expect(response.windowStart).toBe('2025-12-16T12:00:00.000Z');
+    expect(response.people.map((p) => p.uid).sort()).toEqual(['m-in', 'm-up']);
+  });
+});
+
+describe('which events, people and teams count', () => {
+  it('leaves out deleted and unapproved events', async () => {
+    const response = await run({
+      pLEvent: [
+        event('e-ok', '2026-06-01T10:00:00.000Z'),
+        event('e-deleted', '2026-06-01T10:00:00.000Z', { isDeleted: true }),
+        event('e-pending', '2026-06-01T10:00:00.000Z', { status: 'PENDING' }),
+      ],
+      member: [member('m-ok'), member('m-deleted-event'), member('m-pending-event')],
+      pLEventGuest: [
+        guest('r1', 'm-ok', 'e-ok', { isHost: true }),
+        guest('r2', 'm-deleted-event', 'e-deleted', { isHost: true }),
+        guest('r3', 'm-pending-event', 'e-pending', { isSponsor: true }),
+      ],
+    });
+    expect(response.people.map((p) => p.uid)).toEqual(['m-ok']);
+  });
+
+  it('leaves out rejected and deleted members, and rows with no mark', async () => {
+    const response = await run({
+      pLEvent: [event('e1', '2026-06-01T10:00:00.000Z')],
+      member: [
+        member('m-ok'),
+        member('m-pending'),
+        member('m-rejected'),
+        member('m-deleted', { deletedAt: at('2026-07-01T00:00:00.000Z') }),
+        member('m-going'),
+      ],
+      memberApproval: [
+        { memberUid: 'm-pending', state: 'PENDING' },
+        { memberUid: 'm-rejected', state: 'REJECTED' },
+      ],
+      pLEventGuest: [
+        guest('r1', 'm-ok', 'e1', { isHost: true }),
+        guest('r2', 'm-pending', 'e1', { isHost: true }),
+        guest('r3', 'm-rejected', 'e1', { isHost: true }),
+        guest('r4', 'm-deleted', 'e1', { isHost: true }),
+        guest('r5', 'm-going', 'e1', {}),
+      ],
+    });
+    // The guest lists' rule: every member except rejected ones (a pending member is listed).
+    expect(response.people.map((p) => p.uid)).toEqual(['m-ok', 'm-pending']);
+  });
+
+  it('lists the teams of the rows, without L0 and deleted teams', async () => {
+    const response = await run({
+      pLEvent: [event('e1', '2026-06-01T10:00:00.000Z')],
+      member: [member('m1')],
+      team: [
+        { uid: 't-open', name: 'Open', accessLevel: 'L1', status: 'ACTIVE', location: 'Lisbon, Portugal' },
+        { uid: 't-null', name: 'No level', accessLevel: null, status: 'ACTIVE', location: 'Remote' },
+        { uid: 't-l0', name: 'Hidden', accessLevel: 'L0', status: 'ACTIVE' },
+        { uid: 't-inactive', name: 'Deleted', accessLevel: 'L1', status: 'INACTIVE' },
+      ],
+      pLEventGuest: ['t-open', 't-null', 't-l0', 't-inactive'].map((teamUid, i) =>
+        guest(`r${i}`, 'm1', 'e1', { isSponsor: true }, { teamUid })
+      ),
+    });
+    expect(response.teams.map((t) => t.uid)).toEqual(['t-null', 't-open']);
+    expect(team(response, 't-open')).toMatchObject({ city: 'Lisbon', sponsored: 1, events: 1 });
+    expect(team(response, 't-null')?.city).toBe('Remote');
+  });
+});
+
+describe('counts', () => {
+  it('counts distinct events per role: two rows on one event count once', async () => {
+    const response = await run({
+      pLEvent: [event('e1', '2026-06-01T10:00:00.000Z'), event('e2', '2026-07-01T10:00:00.000Z')],
+      member: [member('m1')],
+      team: [{ uid: 't1', name: 'Team', accessLevel: 'L1', status: 'ACTIVE' }],
+      pLEventGuest: [
+        guest('r1', 'm1', 'e1', { isHost: true, isSpeaker: true }, { teamUid: 't1' }),
+        guest('r2', 'm1', 'e1', { isHost: true }, { teamUid: 't1' }),
+        guest('r3', 'm1', 'e2', { isSponsor: true }),
+      ],
+    });
+    expect(person(response, 'm1')).toMatchObject({ hosted: 1, spoke: 1, sponsored: 1, events: 2 });
+    expect(team(response, 't1')).toMatchObject({ hosted: 1, spoke: 1, sponsored: 0, events: 1 });
+  });
+});
+
+describe('gathering rows (eventUid null)', () => {
+  const EVENTS = [
+    event('lis-1', '2026-05-01T10:00:00.000Z', { tags: ['FA1'], venueAddress: 'Rua X, Lisbon, Portugal' }),
+    event('lis-2', '2026-05-03T10:00:00.000Z', { tags: ['fa3'] }),
+    event('den-1', '2026-03-01T10:00:00.000Z', { locationUid: 'g-denver', tags: ['FA2'] }),
+    // The Tokyo gathering only has an event before the window.
+    event('tok-old', '2025-06-01T10:00:00.000Z', { locationUid: 'g-old' }),
+  ];
+
+  it('a gathering row alone counts once, with its in-window events', async () => {
+    const response = await run({
+      pLEvent: EVENTS,
+      member: [member('m1')],
+      pLEventGuest: [guest('r1', 'm1', null, { isHost: true })],
+    });
+    expect(person(response, 'm1')).toMatchObject({
+      hosted: 1,
+      spoke: 0,
+      sponsored: 0,
+      events: 1,
+      focusAreas: ['FA1', 'FA3'],
+      regions: ['Europe'],
+      lastEvent: { uid: 'lis-2' },
+    });
+  });
+
+  it('a gathering row adds nothing when an event row there has the same role', async () => {
+    const response = await run({
+      pLEvent: EVENTS,
+      member: [member('m1')],
+      pLEventGuest: [guest('r1', 'm1', null, { isHost: true }), guest('r2', 'm1', 'lis-1', { isHost: true })],
+    });
+    expect(person(response, 'm1')).toMatchObject({
+      hosted: 1,
+      spoke: 0,
+      events: 1,
+      // Only lis-1: the gathering unit counted for no role, so it brings no events.
+      focusAreas: ['FA1'],
+      lastEvent: { uid: 'lis-1' },
+    });
+  });
+
+  it('a gathering row counts its other role, but not as another event', async () => {
+    const response = await run({
+      pLEvent: EVENTS,
+      member: [member('m1')],
+      pLEventGuest: [guest('r1', 'm1', null, { isHost: true }), guest('r2', 'm1', 'lis-1', { isSpeaker: true })],
+    });
+    expect(person(response, 'm1')).toMatchObject({
+      hosted: 1,
+      spoke: 1,
+      events: 1,
+      focusAreas: ['FA1', 'FA3'],
+      lastEvent: { uid: 'lis-2' },
+    });
+  });
+
+  it('an event row at another gathering does not hide the gathering row', async () => {
+    const response = await run({
+      pLEvent: EVENTS,
+      member: [member('m1')],
+      pLEventGuest: [guest('r1', 'm1', null, { isHost: true }), guest('r2', 'm1', 'den-1', { isHost: true })],
+    });
+    expect(person(response, 'm1')).toMatchObject({ hosted: 2, events: 2, focusAreas: ['FA1', 'FA2', 'FA3'] });
+  });
+
+  it('a gathering with no event in the window stays out', async () => {
+    const response = await run({
+      pLEvent: EVENTS,
+      member: [member('m1'), member('m2')],
+      pLEventGuest: [
+        guest('r1', 'm1', null, { isSpeaker: true }, { locationUid: 'g-old' }),
+        guest('r2', 'm2', null, { isSpeaker: true }, { locationUid: 'g-denver' }),
+      ],
+    });
+    expect(response.people.map((p) => p.uid)).toEqual(['m2']);
+  });
+
+  it('counts for the team of the row too', async () => {
+    const response = await run({
+      pLEvent: EVENTS,
+      member: [member('m1')],
+      team: [{ uid: 't1', name: 'Team', accessLevel: 'L1', status: 'ACTIVE' }],
+      pLEventGuest: [guest('r1', 'm1', null, { isSponsor: true }, { teamUid: 't1' })],
+    });
+    expect(team(response, 't1')).toMatchObject({ sponsored: 1, events: 1, lastEvent: { uid: 'lis-2' } });
+  });
+});
+
+describe('focus areas, regions and the last event', () => {
+  it('reads focus codes from the tags in any case, ignores other tags, and reads the synced tags', () => {
+    expect(eventFocusAreas({ tags: [' fa4 ', 'Fa1', 'AI', 'FA5', 'FA1'], additionalInfo: null })).toEqual([
+      'FA1',
+      'FA4',
+    ]);
+    expect(
+      eventFocusAreas({
+        tags: [],
+        additionalInfo: { details: { tags: [{ name: 'FA2', color: '#000' }, { name: 'Crypto' }] } },
+      })
+    ).toEqual(['FA2']);
+  });
+
+  it('gives the regions of the events, none for online or unknown places, without repeats', async () => {
+    const response = await run({
+      pLEvent: [
+        event('e-lis', '2026-02-01T10:00:00.000Z', { tags: ['FA2'] }),
+        event('e-pt', '2026-03-01T10:00:00.000Z', { venueAddress: 'Porto, Portugal', tags: ['fa2', 'FA1'] }),
+        event('e-den', '2026-04-01T10:00:00.000Z', { locationUid: 'g-denver' }),
+        event('e-online', '2026-05-01T10:00:00.000Z', { format: 'VIRTUAL', locationUid: null }),
+        event('e-unknown', '2026-06-01T10:00:00.000Z', { locationUid: null, venueAddress: 'Remote via Google Meets' }),
+      ],
+      member: [member('m-all'), member('m-online')],
+      pLEventGuest: [
+        ...['e-lis', 'e-pt', 'e-den', 'e-online', 'e-unknown'].map((eventUid, i) =>
+          guest(`r${i}`, 'm-all', eventUid, { isSpeaker: true })
+        ),
+        guest('r9', 'm-online', 'e-online', { isHost: true }, { locationUid: 'g-denver' }),
+      ],
+    });
+    expect(person(response, 'm-all')).toMatchObject({
+      spoke: 5,
+      events: 5,
+      focusAreas: ['FA1', 'FA2'],
+      regions: ['Europe', 'North America'],
+    });
+    expect(person(response, 'm-online')).toMatchObject({
+      regions: [],
+      focusAreas: [],
+      lastEvent: { uid: 'e-online', city: null, online: true },
+    });
+  });
+
+  it('the last event is the latest that started, else the earliest coming up', async () => {
+    const response = await run({
+      pLEvent: [
+        event('past-1', '2026-01-10T10:00:00.000Z'),
+        event('past-2', '2026-11-10T10:00:00.000Z'),
+        event('up-1', '2027-01-10T10:00:00.000Z'),
+        event('up-2', '2027-03-10T10:00:00.000Z', { locationUid: 'g-denver' }),
+      ],
+      member: [member('m-mixed'), member('m-upcoming')],
+      pLEventGuest: [
+        guest('r1', 'm-mixed', 'past-1', { isHost: true }),
+        guest('r2', 'm-mixed', 'past-2', { isHost: true }),
+        guest('r3', 'm-mixed', 'up-1', { isHost: true }),
+        guest('r4', 'm-upcoming', 'up-2', { isHost: true }),
+        guest('r5', 'm-upcoming', 'up-1', { isHost: true }),
+      ],
+    });
+    expect(person(response, 'm-mixed')?.lastEvent).toEqual({
+      uid: 'past-2',
+      name: 'Event past-2',
+      slugURL: 'slug-past-2',
+      startDate: '2026-11-10T10:00:00.000Z',
+      city: 'Lisbon',
+      online: false,
+    });
+    expect(person(response, 'm-upcoming')?.lastEvent?.uid).toBe('up-1');
+  });
+
+  it('pickLastEvent takes an event that starts exactly now as started', () => {
+    const rows = [
+      event('before', '2026-12-01T00:00:00.000Z'),
+      event('now', NOW.toISOString()),
+      event('later', '2027-01-01T00:00:00.000Z'),
+    ] as any[];
+    expect(pickLastEvent(rows, NOW)?.uid).toBe('now');
+    expect(pickLastEvent([], NOW)).toBeNull();
+  });
+});
+
+describe('the cards and the order', () => {
+  it('sorts by events, most first, then by name', async () => {
+    const response = await run({
+      pLEvent: [event('e1', '2026-06-01T10:00:00.000Z'), event('e2', '2026-07-01T10:00:00.000Z')],
+      member: [
+        // The uids sort the other way round from the names.
+        member('m-a', { name: 'Bea' }),
+        member('m-b', { name: 'Ann' }),
+        member('m-z', { name: 'Zed' }),
+      ],
+      pLEventGuest: [
+        guest('r1', 'm-z', 'e1', { isHost: true }),
+        guest('r2', 'm-z', 'e2', { isHost: true }),
+        guest('r3', 'm-a', 'e1', { isHost: true }),
+        guest('r4', 'm-b', 'e2', { isSpeaker: true }),
+      ],
+    });
+    expect(response.people.map((p) => p.name)).toEqual(['Zed', 'Ann', 'Bea']);
+  });
+
+  it('shows the main team and its role, skipping teams that do not open, and no contact data', async () => {
+    const response = await run({
+      pLEvent: [event('e1', '2026-06-01T10:00:00.000Z')],
+      member: [
+        member('m1', {
+          name: 'Mia',
+          email: 'mia@example.com',
+          telegramHandler: 'mia',
+          officeHours: 'https://cal',
+          imageUid: 'img-1',
+          locationUid: 'loc-1',
+        }),
+        member('m2', { name: 'Noa' }),
+      ],
+      image: [{ uid: 'img-1', url: 'https://img/m1.png' }],
+      location: [{ uid: 'loc-1', city: 'Lisbon', country: 'Portugal' }],
+      team: [
+        { uid: 't-main-l0', name: 'Hidden main', accessLevel: 'L0', status: 'ACTIVE' },
+        { uid: 't-old', name: 'First', accessLevel: 'L1', status: 'ACTIVE' },
+        { uid: 't-new', name: 'Second', accessLevel: 'L1', status: 'ACTIVE' },
+      ],
+      teamMemberRole: [
+        { id: 3, memberUid: 'm1', teamUid: 't-new', role: 'CTO', mainTeam: false },
+        { id: 1, memberUid: 'm1', teamUid: 't-main-l0', role: 'CEO', mainTeam: true },
+        { id: 2, memberUid: 'm1', teamUid: 't-old', role: ' Engineer ', mainTeam: false },
+        { id: 4, memberUid: 'm2', teamUid: 't-old', role: 'Mentor', mainTeam: false },
+        { id: 5, memberUid: 'm2', teamUid: 't-new', role: 'Advisor', mainTeam: true },
+      ],
+      pLEventGuest: [guest('r1', 'm1', 'e1', { isHost: true }), guest('r2', 'm2', 'e1', { isHost: true })],
+    });
+    expect(person(response, 'm1')).toEqual({
+      uid: 'm1',
+      name: 'Mia',
+      image: 'https://img/m1.png',
+      role: 'Engineer',
+      team: { uid: 't-old', name: 'First' },
+      city: 'Lisbon',
+      hosted: 1,
+      spoke: 0,
+      sponsored: 0,
+      events: 1,
+      focusAreas: [],
+      regions: ['Europe'],
+      lastEvent: {
+        uid: 'e1',
+        name: 'Event e1',
+        slugURL: 'slug-e1',
+        startDate: '2026-06-01T10:00:00.000Z',
+        city: 'Lisbon',
+        online: false,
+      },
+    });
+    expect(person(response, 'm2')).toMatchObject({ role: 'Advisor', team: { uid: 't-new' }, image: null, city: null });
+    expect(ResponsePLEventContributorsSchema.strict().safeParse(response).success).toBe(true);
+    expect(
+      response.people.every((p) => ResponsePLEventContributorsSchema.shape.people.element.strict().safeParse(p).success)
+    ).toBe(true);
+  });
+});
