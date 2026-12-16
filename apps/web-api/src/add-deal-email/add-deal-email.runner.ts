@@ -5,6 +5,7 @@ import { PrismaService } from '../shared/prisma.service';
 import { LIVE_TEAM_WHERE } from '../team-viewers/team-lead-where';
 import { isTeamHiddenFromPublic } from '../teams/team-public-visibility';
 import {
+  ADD_DEAL_REQUIRES_PRODUCT,
   AUTHOR_SUBMISSION_WHERE,
   LISTED_DEAL_WHERE,
   LIVE_PROJECT_WHERE,
@@ -42,11 +43,13 @@ type VendorNames = { listed: Set<string>; submitted: Set<string> };
 export class AddDealEmailRunner {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** The given live teams, or every live team with a product, by uid in name order. */
+  /** The given live teams, or every live team with a product (`ADD_DEAL_REQUIRES_PRODUCT`), by uid in name order. */
   async teams(teamUids: string[] | null): Promise<Map<string, AddDealTeam>> {
     const scope: Prisma.TeamWhereInput = teamUids
       ? { uid: { in: teamUids } }
-      : { maintainingProjects: { some: LIVE_PROJECT_WHERE } };
+      : ADD_DEAL_REQUIRES_PRODUCT
+      ? { maintainingProjects: { some: LIVE_PROJECT_WHERE } }
+      : {};
     const rows = await this.prisma.team.findMany({
       where: { ...LIVE_TEAM_WHERE, ...scope },
       select: {
@@ -94,7 +97,7 @@ function failedCheck(team: TeamRow, names: VendorNames): AddDealRunTeamStatus | 
   const name = vendorNameKey(team.name);
   const submissions = team.dealSubmissionsAsAuthor.map((submission) => submission.status);
   if (isTeamHiddenFromPublic(team.accessLevel)) return 'not-network-team';
-  if (!team.maintainingProjects.length) return 'no-product';
+  if (ADD_DEAL_REQUIRES_PRODUCT && !team.maintainingProjects.length) return 'no-product';
   if (team.vendorDeals.length || names.listed.has(name) || submissions.includes('APPROVED')) return 'deal-listed';
   if (submissions.includes('OPEN') || team.dealSubmissionsAsVendor.length || names.submitted.has(name)) {
     return 'deal-submitted';
