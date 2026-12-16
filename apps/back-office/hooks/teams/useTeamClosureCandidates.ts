@@ -68,15 +68,24 @@ type ClosureCandidatesResponse = { items: ClosureCandidate[]; total: number; pag
 
 const authConfig = (authToken: string) => ({ headers: { authorization: `Bearer ${authToken}` } });
 
-async function fetchClosureCandidates(
-  authToken: string,
-  state: ClosureCandidateState,
-  source: ClosureCandidateSource | null,
-  page: number,
-  pageSize: number
-) {
-  const params = new URLSearchParams({ state, page: String(page), pageSize: String(pageSize) });
-  if (source) params.set('source', source);
+export type ClosureCandidateFilters = {
+  state: ClosureCandidateState;
+  source: ClosureCandidateSource | null;
+  q: string;
+  sort: 'detectedAt' | 'score';
+  page: number;
+  pageSize: number;
+};
+
+async function fetchClosureCandidates(authToken: string, filters: ClosureCandidateFilters) {
+  const params = new URLSearchParams({
+    state: filters.state,
+    sort: filters.sort,
+    page: String(filters.page),
+    pageSize: String(filters.pageSize),
+  });
+  if (filters.source) params.set('source', filters.source);
+  if (filters.q.trim()) params.set('q', filters.q.trim());
   const { data } = await api.get<ClosureCandidatesResponse>(
     `/v1/admin/team-closure-candidates?${params.toString()}`,
     authConfig(authToken)
@@ -84,17 +93,11 @@ async function fetchClosureCandidates(
   return data;
 }
 
-export function useTeamClosureCandidates(
-  authToken: string | undefined | null,
-  state: ClosureCandidateState,
-  source: ClosureCandidateSource | null,
-  page: number,
-  pageSize: number
-) {
+export function useTeamClosureCandidates(authToken: string | undefined | null, filters: ClosureCandidateFilters) {
   return useQuery({
-    queryKey: [TeamsQueryKeys.CLOSURE_CANDIDATES, state, source, page, pageSize],
+    queryKey: [TeamsQueryKeys.CLOSURE_CANDIDATES, filters],
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    queryFn: () => fetchClosureCandidates(authToken!, state, source, page, pageSize),
+    queryFn: () => fetchClosureCandidates(authToken!, filters),
     enabled: !!authToken,
     keepPreviousData: true,
   });

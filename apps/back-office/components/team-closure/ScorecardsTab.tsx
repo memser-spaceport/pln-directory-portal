@@ -11,6 +11,9 @@ import { EvidenceList } from './EvidenceList';
 import { LIST_PAGE_SIZE, ListPagination } from './ListPagination';
 import s from '../../pages/teams/closure-review.module.scss';
 
+/** Used until the list has loaded; the API sends the configured value. */
+const DEFAULT_AUTO_CONFIRM_THRESHOLD = 95;
+
 const ALIVE_LABELS: Record<string, string> = {
   news: 'Recent news',
   job: 'Job opening seen live',
@@ -22,9 +25,9 @@ const ALIVE_LABELS: Record<string, string> = {
 const formatDateTime = (value: string | null) => (value ? new Date(value).toLocaleString() : '—');
 const formatDate = (value: string | null) => (value ? new Date(value).toLocaleDateString() : '—');
 
-const scoreClass = (score: number | null) => {
+const scoreClass = (score: number | null, autoConfirmThreshold: number) => {
   if (score === null) return s.scoreNone;
-  if (score > 95) return s.scoreHigh;
+  if (score > autoConfirmThreshold) return s.scoreHigh;
   if (score >= 50) return s.scoreMid;
   return s.scoreLow;
 };
@@ -87,6 +90,7 @@ export const ScorecardsTab: React.FC<{ authToken: string | null }> = ({ authToke
   };
 
   const items = data?.items ?? [];
+  const autoConfirmThreshold = data?.autoConfirmThreshold ?? DEFAULT_AUTO_CONFIRM_THRESHOLD;
 
   return (
     <div>
@@ -112,7 +116,7 @@ export const ScorecardsTab: React.FC<{ authToken: string | null }> = ({ authToke
           <option value="">Any score</option>
           <option value="50">50% and up</option>
           <option value="80">80% and up</option>
-          <option value="96">Above 95%</option>
+          <option value={autoConfirmThreshold + 1}>Above {autoConfirmThreshold}%</option>
         </select>
         <select
           className={s.select}
@@ -166,7 +170,9 @@ export const ScorecardsTab: React.FC<{ authToken: string | null }> = ({ authToke
                   </div>
                 </td>
                 <td>
-                  <span className={scoreClass(row.score)}>{row.score === null ? 'Not scored' : `${row.score}%`}</span>
+                  <span className={scoreClass(row.score, autoConfirmThreshold)}>
+                    {row.score === null ? 'Not scored' : `${row.score}%`}
+                  </span>
                 </td>
                 <td>
                   <SignalCell row={row} />

@@ -8,6 +8,8 @@ const intParam = (schema: z.ZodNumber, fallback: number) =>
 export const ListClosureCandidatesQuerySchema = z.object({
   state: z.nativeEnum(TeamClosureCandidateState).optional().default(TeamClosureCandidateState.OPEN),
   source: z.nativeEnum(TeamClosureCandidateSource).optional(),
+  q: z.string().trim().max(200).optional(),
+  sort: z.enum(['detectedAt', 'score']).optional().default('detectedAt'),
   page: intParam(z.number().min(1), 1),
   pageSize: intParam(z.number().min(1).max(100), 20),
 });

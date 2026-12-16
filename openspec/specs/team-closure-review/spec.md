@@ -87,7 +87,7 @@ The system SHALL run the closure review on a configurable schedule, weekly by de
 
 ### Requirement: Admins list closure candidates
 
-The system SHALL let a directory admin list closure candidates. Each candidate has its team (uid, name, logo, status), evidence, source, score (when it came from the scorecard) and whether it was auto-confirmed. The list SHALL be filterable by state (open by default, confirmed, dismissed, reactivated) and by source, and paginated. A caller who is not a directory admin SHALL be refused.
+The system SHALL let a directory admin list closure candidates. Each candidate has its team (uid, name, logo, status), evidence, source, score (when it came from the scorecard) and whether it was auto-confirmed. The list SHALL be filterable by state (open by default, confirmed, dismissed, reactivated) and by source, searchable by part of the team name, sortable by detection time (newest first, the default) or by score (highest first, candidates without a score last), and paginated. A caller who is not a directory admin SHALL be refused.
 
 #### Scenario: An admin lists open candidates
 
@@ -148,7 +148,7 @@ The system SHALL, when a directory admin dismisses an open candidate, leave the 
 
 ### Requirement: Admins review candidates in back-office
 
-The back-office SHALL show a closure review page. It lists candidates with their team, source, score and evidence, filtered by state and source, newest first and 20 per page. Page controls SHALL reach every candidate. A directory admin can confirm a closure, dismiss a candidate with an optional note, or reactivate a confirmed team. A confirmed or dismissed candidate SHALL leave the open list. An auto-confirmed candidate SHALL be marked as automatic.
+The back-office SHALL show a closure review page. It lists candidates with their team, source, score and evidence, filtered by state and source, newest first and 20 per page, with a team name search and a sort by highest score. Page controls SHALL reach every candidate. A directory admin can confirm a closure, dismiss a candidate with an optional note, or reactivate a confirmed team. A confirmed or dismissed candidate SHALL leave the open list. An auto-confirmed candidate SHALL be marked as automatic.
 
 #### Scenario: An admin confirms from back-office
 
