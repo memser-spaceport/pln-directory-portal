@@ -216,6 +216,29 @@ describe('PLEventsService.listPLEvents', () => {
     expect(uids(await list(tables, { city: 'Lis' }))).toEqual([]);
   });
 
+  it('a city filter with LIKE characters matches only that city and does not fail (PR #3940 review)', async () => {
+    const tables = {
+      pLEventLocation: [
+        ...LOCATIONS,
+        { uid: 'loc-a_c', location: 'A_c, Portugal', country: 'Portugal', flag: null, timezone: 'UTC' },
+        { uid: 'loc-abc', location: 'Abc, Portugal', country: 'Portugal', flag: null, timezone: 'UTC' },
+        { uid: 'loc-back', location: 'Back\\', country: null, flag: null, timezone: 'UTC' },
+      ],
+      pLEvent: [
+        event('a_c', { locationUid: 'loc-a_c' }),
+        event('abc', { locationUid: 'loc-abc' }),
+        event('back', { locationUid: 'loc-back' }),
+        event('lisbon', { locationUid: 'loc-lisbon' }),
+      ],
+    };
+    // `startsWith` branch ("A_c, Portugal") and `equals` branch ("Back\").
+    expect(uids(await list(tables, { city: 'a_c' }))).toEqual(['a_c']);
+    expect(uids(await list(tables, { city: 'a_c, portugal' }))).toEqual(['a_c']);
+    expect(uids(await list(tables, { city: 'back\\' }))).toEqual(['back']);
+    expect(uids(await list(tables, { city: 'Nowhere\\' }))).toEqual([]);
+    expect(uids(await list(tables, { city: '%' }))).toEqual([]);
+  });
+
   it('filters by access, tag, host and featured', async () => {
     const tables = {
       pLEvent: [
@@ -230,6 +253,23 @@ describe('PLEventsService.listPLEvents', () => {
     expect(uids(await list(tables, { featured: 'true' }))).toEqual(['open']);
     expect(uids(await list(tables, { featured: 'false' }))).toEqual(['paid', 'invite']);
     expect(uids(await list(tables, { tag: 'AI', accessOption: 'PAID' }))).toEqual([]);
+  });
+
+  it('a host filter with LIKE characters matches only that host name and does not fail (PR #3940 review)', async () => {
+    const tables = {
+      pLEvent: [
+        event('acme', { hostName: 'Acme Labs\\' }),
+        event('percent', { hostName: '100%' }),
+        event('underscore', { hostName: 'Protocol_Labs' }),
+        event('x', { hostName: 'ProtocolXLabs' }),
+        event('none', { hostName: null }),
+      ],
+    };
+    expect(uids(await list(tables, { host: 'acme labs\\' }))).toEqual(['acme']);
+    expect(uids(await list(tables, { host: 'Nobody\\' }))).toEqual([]);
+    expect(uids(await list(tables, { host: '%' }))).toEqual([]);
+    expect(uids(await list(tables, { host: '100%' }))).toEqual(['percent']);
+    expect(uids(await list(tables, { host: 'protocol_labs' }))).toEqual(['underscore']);
   });
 
   it('searches the event name and the host name, ignoring case', async () => {
@@ -429,6 +469,83 @@ describe('PLEventsService.listPLEvents', () => {
 
     expect(result.items).toHaveLength(30);
     expect(guestFindMany).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('PLEventsService.listPLEvents: host matches (LAB-3637)', () => {
+  const DIRECTORY: InMemoryTables = {
+    image: [
+      { uid: 'img-pl', url: 'https://img/pl-logo.png' },
+      { uid: 'img-jane', url: 'https://img/jane.jpg' },
+    ],
+    team: [{ uid: 't-pl', name: 'Protocol Labs', logoUid: 'img-pl', status: 'ACTIVE', accessLevel: 'L1' }],
+    member: [
+      {
+        uid: 'm-jane',
+        name: 'Jane Doe',
+        imageUid: 'img-jane',
+        deletedAt: null,
+        memberApproval: { state: 'APPROVED' },
+      },
+    ],
+  };
+  const hosted = (uid: string, hostName: string | null, coHosts: string[] = []) =>
+    event(uid, {
+      hostName,
+      additionalInfo: coHosts.length ? { details: { coHosts: coHosts.map((name) => ({ name, logo: null })) } } : null,
+    });
+
+  function over(tables: InMemoryTables) {
+    const db = new InMemoryPrisma({ pLEventLocation: LOCATIONS, ...DIRECTORY, ...tables });
+    const service = new PLEventsService(
+      db.client() as any,
+      ...(Array(8).fill({}) as [any, any, any, any, any, any, any, any])
+    );
+    return { db, service };
+  }
+
+  it('sets host.match and coHosts[].match, and keeps the host name, logo and co-host names', async () => {
+    const { service } = over({
+      pLEvent: [hosted('e1', 'Protocol Labs', ['jane doe', 'Nobody Here']), hosted('e2', null)],
+    });
+    const result = await service.listPLEvents(parseEventListQuery({}), null);
+    expect(ResponsePLEventListSchema.safeParse(result).success).toBe(true);
+    const byUid = new Map(result.items.map((item) => [item.uid, item]));
+
+    expect(byUid.get('e1')?.host).toEqual({
+      name: 'Protocol Labs',
+      logo: null,
+      match: { kind: 'team', uid: 't-pl', image: 'https://img/pl-logo.png' },
+    });
+    expect(byUid.get('e1')?.coHosts).toEqual([
+      { name: 'jane doe', match: { kind: 'member', uid: 'm-jane', image: 'https://img/jane.jpg' } },
+      { name: 'Nobody Here', match: null },
+    ]);
+    expect(byUid.get('e2')?.host).toBeNull();
+    expect(byUid.get('e2')?.coHosts).toEqual([]);
+  });
+
+  it('a page of 50 events makes one members query and one teams query', async () => {
+    const { db, service } = over({
+      pLEvent: Array.from({ length: 50 }, (_, i) =>
+        hosted(`p${i}`, i % 2 ? 'Protocol Labs' : `Host ${i}`, ['Jane Doe'])
+      ),
+    });
+    const result = await service.listPLEvents(parseEventListQuery({ limit: '50' }), null);
+
+    expect(result.items).toHaveLength(50);
+    expect(result.items.filter((item) => item.host?.match?.uid === 't-pl')).toHaveLength(25);
+    expect(db.findManyCalls('member')).toBe(1);
+    expect(db.findManyCalls('team')).toBe(1);
+  });
+
+  it('a page with no host names makes no host query', async () => {
+    const { db, service } = over({ pLEvent: [hosted('e1', null), hosted('e2', '  ')] });
+    const result = await service.listPLEvents(parseEventListQuery({}), null);
+
+    expect(result.items.map((item) => item.host)).toEqual([null, null]);
+    expect(db.findManyCalls('member')).toBe(0);
+    expect(db.findManyCalls('team')).toBe(0);
   });
 });
 

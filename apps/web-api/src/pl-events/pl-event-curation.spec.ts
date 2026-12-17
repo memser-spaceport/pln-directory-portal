@@ -296,6 +296,44 @@ describe('decisions', () => {
   });
 });
 
+describe('the associations a curator reads (LAB-3638, review of #3941)', () => {
+  it('lists only the sent links, so a read sent back keeps the host link derived and its guest row', async () => {
+    const approved = { deletedAt: null, memberApproval: { state: 'APPROVED' } };
+    const { curation, db } = setup({
+      member: [
+        { uid: 'm-plain', name: 'Pat Plain', email: 'pat@example.org', ...approved },
+        { uid: 'm-jane', name: 'Jane Doe', ...approved },
+        { uid: 'm-john', name: 'John Roe', ...approved },
+      ],
+    });
+    const links = (uid: string) =>
+      db
+        .all('pLEventAssociation')
+        .filter((row) => row.eventUid === uid)
+        .map((row) => `${row.role}:${row.memberUid}:${row.fromHostName ? 'derived' : 'sent'}`)
+        .sort();
+    const janeRow = (uid: string) =>
+      db.all('pLEventGuest').find((row) => row.eventUid === uid && row.memberUid === 'm-jane') ?? null;
+    const pushed = { ...EVENT, hostName: 'Jane Doe', associations: [{ role: 'SPEAKER', memberUid: 'm-plain' }] };
+
+    const { uid } = await curation.upsert(TEAM, 'ext-host', pushed);
+    expect(links(uid)).toEqual(['HOST:m-jane:derived', 'SPEAKER:m-plain:sent']);
+    const read = await curation.item(uid, TEAM);
+    expect(read.associations).toEqual([{ role: 'SPEAKER', memberUid: 'm-plain', teamUid: null }]);
+
+    // The partner sends its read back: nothing changes, Jane's row keeps its uid and createdAt.
+    const before = janeRow(uid);
+    await curation.upsert(TEAM, 'ext-host', { ...pushed, associations: read.associations });
+    expect(links(uid)).toEqual(['HOST:m-jane:derived', 'SPEAKER:m-plain:sent']);
+    expect(janeRow(uid)).toMatchObject({ uid: before?.uid, createdAt: before?.createdAt });
+
+    // A later host rename unlinks Jane.
+    await curation.upsert(TEAM, 'ext-host', { ...pushed, hostName: 'John Roe', associations: read.associations });
+    expect(links(uid)).toEqual(['HOST:m-john:derived', 'SPEAKER:m-plain:sent']);
+    expect(janeRow(uid)).toBeNull();
+  });
+});
+
 describe('publishing by external id', () => {
   it('creates on the first push and updates on the second, with one event and the same uid', async () => {
     const { curation, db, listed } = setup();
