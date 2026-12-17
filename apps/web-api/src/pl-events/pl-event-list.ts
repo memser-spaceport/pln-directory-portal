@@ -8,7 +8,7 @@ import {
 import { isDateOnly, isDateTime } from 'libs/contracts/src/schema/pl-event-body';
 import { cityOf, eventVenue, GUEST_PERSON_SELECT, hidesEventAttendance, listedGuestsWhereIn } from './pl-event-detail';
 import { assembleEventDetails } from './pl-event-details.mapper';
-import { HostMatches, likeLiteral, matchOf } from './pl-event-host-match';
+import { eventHostRefs, HostMatches, likeLiteral, matchOf } from './pl-event-host-match';
 import { VISIBLE_PL_EVENT_WHERE } from './pl-event-visibility';
 
 /**
@@ -190,6 +190,8 @@ export const EVENT_LIST_SELECT = {
   websiteURL: true,
   locationUid: true,
   additionalInfo: true,
+  // LAB-3655: read for the saved host links only; `toEventListItem` never returns it.
+  privateDetails: true,
   logo: { select: { url: true } },
   banner: { select: { url: true } },
   location: { select: { uid: true, location: true, country: true, flag: true, timezone: true } },
@@ -216,6 +218,7 @@ export type EventListRow = {
   websiteURL: string | null;
   locationUid: string | null;
   additionalInfo?: unknown;
+  privateDetails?: unknown;
   logo: { url: string } | null;
   banner: { url: string } | null;
   location: {
@@ -280,7 +283,10 @@ function countryOf(location: string | null | undefined): string | null {
   return country || null;
 }
 
-/** `hostMatches`: the page's `HostMatcher.resolve` result (LAB-3637). Without it every `match` is null. */
+/**
+ * `hostMatches`: the page's `HostMatcher.resolve` result of every event's `eventHostRefs` (LAB-3637; LAB-3655: saved
+ * links first). Without it every `match` is null. The list returns no `link`.
+ */
 export function toEventListItem(
   event: EventListRow,
   attendance: EventAttendance | undefined,
@@ -289,6 +295,7 @@ export function toEventListItem(
 ): ResponsePLEventListItem {
   const hidden = listHidesAttendance(event);
   const details = assembleEventDetails(event.additionalInfo, event);
+  const refs = eventHostRefs(details, event.privateDetails);
 
   return {
     uid: event.uid,
@@ -305,8 +312,11 @@ export function toEventListItem(
     isFeatured: event.isFeatured === true,
     logo: event.logo?.url ?? null,
     banner: event.banner?.url ?? null,
-    host: details.host ? { ...details.host, match: matchOf(hostMatches, details.host.name) } : null,
-    coHosts: details.coHosts.map((coHost) => ({ name: coHost.name, match: matchOf(hostMatches, coHost.name) })),
+    host: details.host ? { ...details.host, match: matchOf(hostMatches, refs.host) } : null,
+    coHosts: details.coHosts.map((coHost, index) => ({
+      name: coHost.name,
+      match: matchOf(hostMatches, refs.coHosts[index]),
+    })),
     gathering: event.location
       ? {
           uid: event.location.uid,

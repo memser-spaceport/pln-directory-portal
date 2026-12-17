@@ -548,7 +548,7 @@ describe('the old form fields (design D12)', () => {
     const editor = eventEditorFields(row as any);
     expect(row.meetingUrl).toBeNull();
     expect(editor.address.locationUrl).toBe('https://maps.example.org/new');
-    expect(editor.coHosts).toEqual([{ name: 'Ann', email: null }]);
+    expect(editor.coHosts).toEqual([{ name: 'Ann', email: null, link: null }]);
     expect(editor.hostEmail).toBe('host@pl.xyz');
     expect(row.registrationUrl).toBe('https://lu.ma/abc');
   });
@@ -1123,5 +1123,358 @@ describe('host links from names (LAB-3638)', () => {
       const { uid } = await service.createEvent(body({ hostName: 'Jane Doe' }), FORUM_MEMBER);
       expect(guests(uid).map((row) => row.memberUid)).toEqual(['m-jane']);
     });
+  });
+});
+
+describe('saved host links (LAB-3655)', () => {
+  const APPROVED = { memberApproval: { state: 'APPROVED' } };
+  const person = (uid: string, name: string, extra: Record<string, unknown> = {}) => ({
+    uid,
+    name,
+    deletedAt: null,
+    ...APPROVED,
+    ...extra,
+  });
+  const org = (uid: string, name: string, extra: Record<string, unknown> = {}) => ({
+    uid,
+    name,
+    status: 'ACTIVE',
+    accessLevel: 'L1',
+    ...extra,
+  });
+  const DIRECTORY: InMemoryTables = {
+    member: [
+      ...(BASE_TABLES.member ?? []),
+      person('m-jane', 'Jane Doe'),
+      person('m-twin-1', 'Alex Twin'),
+      person('m-twin-2', 'Alex Twin'),
+      person('m-fc', 'Filecoin'),
+      person('m-hidden', 'Hidden Person', { memberApproval: { state: 'REJECTED' } }),
+      person('m-gone', 'Gone Person', { deletedAt: new Date('2026-01-01') }),
+      person('m-maiden', 'Jane Maiden'),
+    ],
+    team: [
+      ...(BASE_TABLES.team ?? []),
+      org('t-pl', 'Protocol Labs'),
+      org('t-fc', 'Filecoin'),
+      org('t-l0', 'Stealth Co', { accessLevel: 'L0' }),
+      org('t-dead', 'Dead Co', { status: 'INACTIVE' }),
+    ],
+  };
+  const TWIN_1 = { kind: 'member' as const, uid: 'm-twin-1' };
+  const TWIN_2 = { kind: 'member' as const, uid: 'm-twin-2' };
+
+  const linkSetup = () => {
+    const ctx = setup(JSON.parse(JSON.stringify(DIRECTORY)));
+    const links = (eventUid: string) =>
+      ctx.db
+        .all('pLEventAssociation')
+        .filter((row) => row.eventUid === eventUid)
+        .map((row) => `${row.role}:${row.memberUid ?? row.teamUid}`)
+        .sort();
+    const going = (eventUid: string) =>
+      ctx
+        .guests(eventUid)
+        .map((row) => `${row.memberUid}:${row.isHost ? 'host' : '-'}`)
+        .sort();
+    const saved = (eventUid: string) => {
+      const stored = ctx.event(eventUid).privateDetails as Record<string, any>;
+      return {
+        host: stored.hostLink ?? null,
+        coHosts: (stored.coHosts ?? []).map((row: Record<string, any>) => [row.name, row.link ?? null]),
+      };
+    };
+    const member = (uid: string) => ctx.db.all('member').find((row) => row.uid === uid) as Record<string, any>;
+    return { ...ctx, links, going, saved, member };
+  };
+
+  describe('a pick is saved', () => {
+    it('a picked namesake host is saved with its uid, linked as HOST and going; the other namesake is not', async () => {
+      const { service, saved, links, going } = linkSetup();
+      const { uid, status } = await service.createEvent(
+        body({ hostName: 'Alex Twin', hostLink: TWIN_1 }),
+        FORUM_MEMBER
+      );
+      expect(status).toBe('APPROVED');
+      expect(saved(uid).host).toEqual({ kind: 'member', uid: 'm-twin-1', name: 'Alex Twin' });
+      // The name alone matches nobody (two members have it); the link does.
+      expect(links(uid)).toEqual(['HOST:m-twin-1']);
+      expect(going(uid)).toEqual(['m-twin-1:host']);
+    });
+
+    it('a picked co-host is saved on its row and linked as CO_HOST', async () => {
+      const { service, saved, links } = linkSetup();
+      const { uid } = await service.createEvent(
+        body({ coHosts: [{ name: 'Alex Twin', link: TWIN_2 }, { name: 'Jane Doe' }] }),
+        FORUM_MEMBER
+      );
+      expect(saved(uid).coHosts).toEqual([
+        ['Alex Twin', TWIN_2],
+        ['Jane Doe', null],
+      ]);
+      expect(links(uid)).toEqual(['CO_HOST:m-jane', 'CO_HOST:m-twin-2']);
+    });
+
+    it('the name is compared trimmed and ignoring case', async () => {
+      const { service, saved } = linkSetup();
+      const { uid } = await service.createEvent(body({ hostName: '  alex TWIN ', hostLink: TWIN_1 }), FORUM_MEMBER);
+      expect(saved(uid).host).toEqual({ kind: 'member', uid: 'm-twin-1', name: 'alex TWIN' });
+    });
+
+    it('a picked team is saved and links no member, also when a member has the same name', async () => {
+      const { service, saved, links, going } = linkSetup();
+      const { uid } = await service.createEvent(
+        body({ hostName: 'Filecoin', hostLink: { kind: 'team', uid: 't-fc' } }),
+        FORUM_MEMBER
+      );
+      expect(saved(uid).host).toEqual({ kind: 'team', uid: 't-fc', name: 'Filecoin' });
+      expect(links(uid)).toEqual([]);
+      expect(going(uid)).toEqual([]);
+    });
+  });
+
+  describe('a sent link is dropped, and the name is saved alone', () => {
+    it('a link whose directory name is not the sent name (someone else on any name)', async () => {
+      const { service, saved, links } = linkSetup();
+      const { uid } = await service.createEvent(
+        body({
+          hostName: 'Protocol Labs',
+          hostLink: { kind: 'member', uid: 'm-jane' },
+          coHosts: [{ name: 'Big Donor', link: { kind: 'team', uid: 't-pl' } }],
+        }),
+        FORUM_MEMBER
+      );
+      expect(saved(uid)).toEqual({ host: null, coHosts: [['Big Donor', null]] });
+      // The name rule still applies: "Protocol Labs" is a team, so no member link.
+      expect(links(uid)).toEqual([]);
+    });
+
+    it('a link to a hidden, deleted, L0, inactive or unknown member or team; no 400', async () => {
+      const { service, saved } = linkSetup();
+      const cases: Array<[string, { kind: 'member' | 'team'; uid: string }]> = [
+        ['Hidden Person', { kind: 'member', uid: 'm-hidden' }],
+        ['Gone Person', { kind: 'member', uid: 'm-gone' }],
+        ['Stealth Co', { kind: 'team', uid: 't-l0' }],
+        ['Dead Co', { kind: 'team', uid: 't-dead' }],
+        ['Nobody', { kind: 'member', uid: 'm-nobody' }],
+        // The right uid with the wrong kind.
+        ['Jane Doe', { kind: 'team', uid: 'm-jane' }],
+      ];
+      for (const [hostName, hostLink] of cases) {
+        const { uid } = await service.createEvent(body({ hostName, hostLink }), FORUM_MEMBER);
+        expect({ hostName, link: saved(uid).host }).toEqual({ hostName, link: null });
+      }
+    });
+  });
+
+  describe('edits keep or clear the link', () => {
+    it('a PATCH with no hostLink keeps it while the host name stays (case and spaces aside), and clears it when the name changes', async () => {
+      const { service, saved, links, going, event } = linkSetup();
+      const { uid } = await service.createEvent(body({ hostName: 'Alex Twin', hostLink: TWIN_1 }), FORUM_MEMBER);
+
+      await service.updateEvent(event(uid) as any, { description: 'New text' }, FORUM_MEMBER);
+      expect(saved(uid).host).toEqual({ kind: 'member', uid: 'm-twin-1', name: 'Alex Twin' });
+      await service.updateEvent(event(uid) as any, { hostName: ' ALEX twin ' }, FORUM_MEMBER);
+      expect(saved(uid).host).toEqual({ kind: 'member', uid: 'm-twin-1', name: 'ALEX twin' });
+      expect(links(uid)).toEqual(['HOST:m-twin-1']);
+
+      await service.updateEvent(event(uid) as any, { hostName: 'Jane Doe' }, FORUM_MEMBER);
+      expect(saved(uid).host).toBeNull();
+      // Jane comes from the name rule; Alex's link and going row are gone.
+      expect(links(uid)).toEqual(['HOST:m-jane']);
+      expect(going(uid)).toEqual(['m-jane:host']);
+    });
+
+    it('hostLink null clears it', async () => {
+      const { service, saved, links, event } = linkSetup();
+      const { uid } = await service.createEvent(body({ hostName: 'Alex Twin', hostLink: TWIN_1 }), FORUM_MEMBER);
+      await service.updateEvent(event(uid) as any, { hostLink: null }, FORUM_MEMBER);
+      expect(saved(uid).host).toBeNull();
+      expect(links(uid)).toEqual([]);
+    });
+
+    it('a co-host row sent with no link keeps the link of the stored row with the same name, wherever it moved', async () => {
+      const { service, saved, event } = linkSetup();
+      const { uid } = await service.createEvent(
+        body({ coHosts: [{ name: 'Alex Twin', link: TWIN_2 }, { name: 'Jane Doe' }] }),
+        FORUM_MEMBER
+      );
+      await service.updateEvent(
+        event(uid) as any,
+        { coHosts: [{ name: 'Jane Doe' }, { name: 'alex twin' }, { name: 'Alex Twinning' }] },
+        FORUM_MEMBER
+      );
+      expect(saved(uid).coHosts).toEqual([
+        ['Jane Doe', null],
+        ['alex twin', TWIN_2],
+        ['Alex Twinning', null],
+      ]);
+    });
+
+    it('a co-host row with link null loses it, and a renamed row loses it', async () => {
+      const { service, saved, event } = linkSetup();
+      const { uid } = await service.createEvent(
+        body({
+          coHosts: [
+            { name: 'Alex Twin', link: TWIN_2 },
+            { name: 'Alex Twin', link: TWIN_1 },
+          ],
+        }),
+        FORUM_MEMBER
+      );
+      await service.updateEvent(
+        event(uid) as any,
+        { coHosts: [{ name: 'Alex Twin', link: null }, { name: 'Alex T.' }] },
+        FORUM_MEMBER
+      );
+      expect(saved(uid).coHosts).toEqual([
+        ['Alex Twin', null],
+        ['Alex T.', null],
+      ]);
+    });
+
+    it('a removed namesake row never hands its link to the row that stays (no pairing by place)', async () => {
+      const { service, saved, event, member, links } = linkSetup();
+      const { uid } = await service.createEvent(
+        body({
+          coHosts: [
+            { name: 'Alex Twin', link: TWIN_2 },
+            { name: 'Alex Twin', link: TWIN_1 },
+          ],
+        }),
+        FORUM_MEMBER
+      );
+      member('m-twin-1').deletedAt = new Date('2026-06-01');
+      // The form removes the first row; the row left is the hidden member's, which has no link to send back.
+      await service.updateEvent(event(uid) as any, { coHosts: [{ name: 'Alex Twin' }] }, FORUM_MEMBER);
+      expect(saved(uid).coHosts).toEqual([['Alex Twin', null]]);
+      // With no link the name rule applies, and only one "Alex Twin" is visible now.
+      expect(links(uid)).toEqual(['CO_HOST:m-twin-2']);
+    });
+
+    it('rows sent with no link whose name is on two stored rows get none; a unique name keeps its link', async () => {
+      const { service, saved, event } = linkSetup();
+      const { uid } = await service.createEvent(
+        body({
+          coHosts: [
+            { name: 'Alex Twin', link: TWIN_2 },
+            { name: 'alex twin ', link: TWIN_1 },
+            { name: 'Jane Doe', link: { kind: 'member', uid: 'm-jane' } },
+          ],
+        }),
+        FORUM_MEMBER
+      );
+      await service.updateEvent(
+        event(uid) as any,
+        { coHosts: [{ name: 'Alex Twin' }, { name: 'Alex Twin' }, { name: 'Jane Doe' }] },
+        ADMIN
+      );
+      expect(saved(uid).coHosts).toEqual([
+        ['Alex Twin', null],
+        ['Alex Twin', null],
+        ['Jane Doe', { kind: 'member', uid: 'm-jane' }],
+      ]);
+    });
+
+    it('a sent link stored on another row of that name is still accepted after the member is renamed', async () => {
+      const { service, saved, event, member } = linkSetup();
+      const MAIDEN = { kind: 'member' as const, uid: 'm-maiden' };
+      const { uid } = await service.createEvent(
+        body({
+          coHosts: [
+            { name: 'Jane Maiden', link: null },
+            { name: 'Jane Maiden', link: MAIDEN },
+          ],
+        }),
+        FORUM_MEMBER
+      );
+      member('m-maiden').name = 'Jane Married';
+      await service.updateEvent(event(uid) as any, { coHosts: [{ name: 'Jane Maiden', link: MAIDEN }] }, FORUM_MEMBER);
+      expect(saved(uid).coHosts).toEqual([['Jane Maiden', MAIDEN]]);
+    });
+
+    it('a member renamed since the pick keeps the link when the form sends it back with the old name', async () => {
+      const { service, saved, event, member, links } = linkSetup();
+      const MAIDEN = { kind: 'member' as const, uid: 'm-maiden' };
+      const { uid } = await service.createEvent(body({ hostName: 'Jane Maiden', hostLink: MAIDEN }), FORUM_MEMBER);
+      member('m-maiden').name = 'Jane Married';
+
+      await service.updateEvent(event(uid) as any, { hostName: 'Jane Maiden', hostLink: MAIDEN }, FORUM_MEMBER);
+      expect(saved(uid).host).toEqual({ ...MAIDEN, name: 'Jane Maiden' });
+      expect(links(uid)).toEqual(['HOST:m-maiden']);
+
+      // Another event cannot take the old name with that link: the pair is not stored there.
+      const other = await service.createEvent(body({ hostName: 'Jane Maiden', hostLink: MAIDEN }), FORUM_MEMBER);
+      expect(saved(other.uid).host).toBeNull();
+    });
+
+    it('an admin edit and a partner edit that do not send links keep them', async () => {
+      const { service, saved, event } = linkSetup();
+      const { uid } = await service.createEvent(
+        body({ hostName: 'Alex Twin', hostLink: TWIN_1, coHosts: [{ name: 'Alex Twin', link: TWIN_2 }] }),
+        FORUM_MEMBER
+      );
+      // As the back office and a partner sync send it: the whole form with no links.
+      const resent = body({ hostName: 'Alex Twin', coHosts: [{ name: 'Alex Twin', email: 'a@pl.xyz' }] });
+      await service.updateEvent(event(uid) as any, resent, ADMIN);
+      await service.updateEvent(event(uid) as any, resent, PARTNER);
+      expect(saved(uid)).toEqual({
+        host: { ...TWIN_1, name: 'Alex Twin' },
+        coHosts: [['Alex Twin', TWIN_2]],
+      });
+    });
+
+    it('a partner may send a link; the same checks apply', async () => {
+      const { service, saved } = linkSetup();
+      const ok = await service.createEvent(body({ hostName: 'Alex Twin', hostLink: TWIN_2 }), PARTNER);
+      const spoof = await service.createEvent(body({ hostName: 'Someone', hostLink: TWIN_2 }), PARTNER);
+      expect(saved(ok.uid).host).toEqual({ ...TWIN_2, name: 'Alex Twin' });
+      expect(saved(spoof.uid).host).toBeNull();
+    });
+  });
+
+  describe('a linked member who is hidden later', () => {
+    it('links nobody on the next save, not even a visible namesake (no fallback to the name)', async () => {
+      const { service, links, going, event, member, db } = linkSetup();
+      const { uid } = await service.createEvent(
+        body({ hostName: 'Jane Doe', hostLink: { kind: 'member', uid: 'm-jane' } }),
+        FORUM_MEMBER
+      );
+      expect(links(uid)).toEqual(['HOST:m-jane']);
+
+      member('m-jane').deletedAt = new Date('2026-06-01');
+      db.all('member').push(person('m-jane-2', 'Jane Doe'));
+      await service.updateEvent(event(uid) as any, { description: 'Edited' }, FORUM_MEMBER);
+      expect(links(uid)).toEqual([]);
+      expect(going(uid)).toEqual([]);
+    });
+
+    it('the form sending the same link back does not keep it while the member is hidden', async () => {
+      const { service, saved, event, member } = linkSetup();
+      const JANE = { kind: 'member' as const, uid: 'm-jane' };
+      const { uid } = await service.createEvent(body({ hostName: 'Jane Doe', hostLink: JANE }), FORUM_MEMBER);
+      member('m-jane').deletedAt = new Date('2026-06-01');
+      await service.updateEvent(event(uid) as any, { hostName: 'Jane Doe', hostLink: JANE }, FORUM_MEMBER);
+      expect(saved(uid).host).toBeNull();
+    });
+  });
+
+  it('the sent links are looked up with one query per kind, only the visible ones', async () => {
+    const { service, db } = linkSetup();
+    const before = { member: db.findManyCalls('member'), team: db.findManyCalls('team') };
+    await service.createEvent(
+      body({
+        hostName: 'Filecoin',
+        hostLink: { kind: 'team', uid: 't-fc' },
+        coHosts: [
+          { name: 'Alex Twin', link: TWIN_1 },
+          { name: 'Alex Twin', link: TWIN_2 },
+        ],
+      }),
+      FORUM_MEMBER
+    );
+    // The link lookup (1 + 1) and the host match of syncHostLinks (1 + 1).
+    expect(db.findManyCalls('member') - before.member).toBe(2);
+    expect(db.findManyCalls('team') - before.team).toBe(2);
   });
 });

@@ -192,8 +192,8 @@ describe('MCP submit_event (LAB-3325)', () => {
     expect(images.upload).toHaveBeenCalledWith(expect.objectContaining({ mimetype: 'image/png' }));
     expect(event.logoUid).toBe('img-1');
     expect(event.privateDetails.coHosts).toEqual([
-      { name: 'Ana', email: 'ana@example.com' },
-      { name: 'Filecoin Foundation', email: null },
+      { name: 'Ana', email: 'ana@example.com', link: null },
+      { name: 'Filecoin Foundation', email: null, link: null },
     ]);
     expect(JSON.stringify(event)).toContain('Doors open');
     expect(JSON.stringify(event)).toContain('https://lu.ma/builders');

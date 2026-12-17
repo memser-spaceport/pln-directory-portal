@@ -258,18 +258,18 @@ describe('agenda parsing (model mocked)', () => {
 describe('lookup routes: sign-in required', () => {
   const routes = PLEventFormHelpersController.prototype;
 
-  it('every route needs a user token, and there are three of them', () => {
+  it('every route needs a user token, and there are four of them', () => {
     expect(Reflect.getMetadata('__guards__', PLEventFormHelpersController)).toEqual([UserTokenValidation]);
     const handlers = Object.getOwnPropertyNames(routes).filter(
       (name) => !['constructor', 'assertEnabled'].includes(name)
     );
-    expect(handlers.sort()).toEqual(['parseAgenda', 'resolvePlace', 'searchPlaces']);
+    expect(handlers.sort()).toEqual(['parseAgenda', 'resolvePlace', 'searchHosts', 'searchPlaces']);
   });
 
   it('the controller refuses an empty query, a body with no text, and everything while the flag is off', async () => {
     const flag = process.env.EVENTS_LOCAL_SUBMIT_ENABLED;
     const locations = { searchVenues: jest.fn(async () => []), resolvePlace: jest.fn() };
-    const controller = new PLEventFormHelpersController(locations as any, helpers());
+    const controller = new PLEventFormHelpersController(locations as any, helpers(), {} as any);
     try {
       process.env.EVENTS_LOCAL_SUBMIT_ENABLED = 'true';
       await expect(controller.searchPlaces({ query: ' ' })).rejects.toBeInstanceOf(BadRequestException);
@@ -285,5 +285,75 @@ describe('lookup routes: sign-in required', () => {
     } finally {
       process.env.EVENTS_LOCAL_SUBMIT_ENABLED = flag;
     }
+  });
+});
+
+describe('host suggestions route (LAB-3655)', () => {
+  const ITEMS = { items: [{ kind: 'member', uid: 'm-1', name: 'Ann Lee', image: null, team: null }] };
+
+  function controller() {
+    const hosts = { suggest: jest.fn(async () => ITEMS) };
+    return { hosts, controller: new PLEventFormHelpersController({} as any, helpers(), hosts as any) };
+  }
+
+  async function withFlag<T>(value: string, run: () => Promise<T>): Promise<T> {
+    const flag = process.env.EVENTS_LOCAL_SUBMIT_ENABLED;
+    process.env.EVENTS_LOCAL_SUBMIT_ENABLED = value;
+    try {
+      return await run();
+    } finally {
+      process.env.EVENTS_LOCAL_SUBMIT_ENABLED = flag;
+    }
+  }
+
+  it('looks up the trimmed query', () =>
+    withFlag('true', async () => {
+      const { hosts, controller: routes } = controller();
+      await expect(routes.searchHosts({ query: '  Ann L ' })).resolves.toEqual(ITEMS);
+      expect(hosts.suggest).toHaveBeenCalledWith('Ann L');
+    }));
+
+  it('a blank, missing or repeated query is 400 "query is required"', () =>
+    withFlag('true', async () => {
+      const { hosts, controller: routes } = controller();
+      for (const query of [{}, { query: '' }, { query: '   ' }, { query: ['an', 'na'] }]) {
+        await expect(routes.searchHosts(query)).rejects.toThrow(new BadRequestException('query is required'));
+      }
+      expect(hosts.suggest).not.toHaveBeenCalled();
+    }));
+
+  it('under 2 characters after trimming: no suggestions and no lookup', () =>
+    withFlag('true', async () => {
+      const { hosts, controller: routes } = controller();
+      // One emoji is one character, though two UTF-16 units.
+      for (const query of ['a', ' a ', '\u{1F600}']) {
+        await expect(routes.searchHosts({ query })).resolves.toEqual({ items: [] });
+      }
+      expect(hosts.suggest).not.toHaveBeenCalled();
+      await routes.searchHosts({ query: 'an' });
+      expect(hosts.suggest).toHaveBeenCalledWith('an');
+    }));
+
+  it('over 100 characters is 400; 100 is looked up', () =>
+    withFlag('true', async () => {
+      const { hosts, controller: routes } = controller();
+      await expect(routes.searchHosts({ query: 'a'.repeat(101) })).rejects.toThrow(
+        new BadRequestException('query must be at most 100 characters')
+      );
+      expect(hosts.suggest).not.toHaveBeenCalled();
+      await routes.searchHosts({ query: ` ${'a'.repeat(100)} ` });
+      expect(hosts.suggest).toHaveBeenCalledWith('a'.repeat(100));
+    }));
+
+  it('404 while the submit flag is off, before any check', () =>
+    withFlag('false', async () => {
+      const { hosts, controller: routes } = controller();
+      await expect(routes.searchHosts({ query: 'Ann' })).rejects.toBeInstanceOf(NotFoundException);
+      await expect(routes.searchHosts({})).rejects.toBeInstanceOf(NotFoundException);
+      expect(hosts.suggest).not.toHaveBeenCalled();
+    }));
+
+  it('is not cached', () => {
+    expect(Reflect.getMetadata('ignoreCaching', PLEventFormHelpersController.prototype.searchHosts)).toBe(true);
   });
 });

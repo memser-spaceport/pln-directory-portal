@@ -1,7 +1,7 @@
 import type { ResponsePLEventDetail } from 'libs/contracts/src/schema/pl-event-attendance';
 import { isNullIsland } from './pl-event-columns.mapper';
 import { assembleEventDetails } from './pl-event-details.mapper';
-import { HostMatches, matchOf } from './pl-event-host-match';
+import { eventHostRefs, HostMatches, linkOf, matchOf } from './pl-event-host-match';
 import { readEventContacts } from './pl-event-write';
 
 /**
@@ -135,7 +135,10 @@ export type PLEventDetailParts = {
   isUserLoggedIn: boolean;
   /** The viewer submitted the event or is a directory admin: they also get the status and the edit form's fields. */
   isEditor?: boolean;
-  /** LAB-3637: the event's `HostMatcher.resolve` result. Without it every `match` is null. */
+  /**
+   * LAB-3637: the event's `HostMatcher.resolve` result, of `eventHostRefs` (LAB-3655: saved links included). Without
+   * it every `match` and every `link` is null.
+   */
   hostMatches?: HostMatches;
 };
 
@@ -177,6 +180,7 @@ export function toPLEventDetail(event: PLEventDetailRow, parts: PLEventDetailPar
   if (parts.viewerRow?.isSponsor) roles.push('Sponsor');
 
   const details = assembleEventDetails(event.additionalInfo, event);
+  const refs = eventHostRefs(details, event.privateDetails);
 
   return {
     uid: event.uid,
@@ -215,31 +219,44 @@ export function toPLEventDetail(event: PLEventDetailRow, parts: PLEventDetailPar
     venue: eventVenue(event),
     registrationUrl: event.registrationUrl ?? null,
     meetingUrl: event.meetingUrl ?? null,
-    // Empty details for an event that has none, never missing fields. Hosts and co-hosts carry their match (LAB-3637).
+    // Empty details for an event that has none, never missing fields. Hosts and co-hosts carry their match (LAB-3637)
+    // and their saved link while it is visible (LAB-3655).
     details: {
       ...details,
-      host: details.host ? { ...details.host, match: matchOf(parts.hostMatches, details.host.name) } : null,
-      coHosts: details.coHosts.map((coHost) => ({ ...coHost, match: matchOf(parts.hostMatches, coHost.name) })),
+      host: details.host
+        ? { ...details.host, match: matchOf(parts.hostMatches, refs.host), link: linkOf(parts.hostMatches, refs.host) }
+        : null,
+      coHosts: details.coHosts.map((coHost, index) => ({
+        ...coHost,
+        match: matchOf(parts.hostMatches, refs.coHosts[index]),
+        link: linkOf(parts.hostMatches, refs.coHosts[index]),
+      })),
     },
     hosts: parts.hosts.map(toPerson).filter((p): p is NonNullable<typeof p> => !!p),
     goingCount: parts.goingCount,
     faces: parts.faces.map(toPerson).filter((p): p is NonNullable<typeof p> => !!p),
     viewerGoing: !!parts.viewerRow,
     viewer: parts.viewerRow ? { showOnProfile: parts.viewerRow.showOnProfile, roles } : null,
-    ...(parts.isEditor ? eventEditorFields(event) : {}),
+    ...(parts.isEditor ? eventEditorFields(event, parts.hostMatches) : {}),
   };
 }
 
 /**
  * What only the submitter and a directory admin read: the status, and every field the edit form fills, the private
- * contact data (host and co-host emails) included.
+ * contact data (host and co-host emails) included. LAB-3655: `hostLink` and each co-host's `link` are the saved links
+ * while that member or team is visible (`hostMatches`), else null; the form sends them back as they are.
  */
-export function eventEditorFields(event: PLEventDetailRow) {
+export function eventEditorFields(event: PLEventDetailRow, hostMatches?: HostMatches) {
   const details = assembleEventDetails(event.additionalInfo, event);
   const contacts = readEventContacts(event.privateDetails);
+  const refs = eventHostRefs(details, event.privateDetails);
   const coHosts = contacts.coHosts.length
-    ? contacts.coHosts
-    : details.coHosts.map((coHost) => ({ name: coHost.name, email: null }));
+    ? contacts.coHosts.map((coHost) => ({
+        name: coHost.name,
+        email: coHost.email,
+        link: linkOf(hostMatches, { name: coHost.name, link: coHost.link }),
+      }))
+    : details.coHosts.map((coHost) => ({ name: coHost.name, email: null, link: null }));
 
   return {
     status: (event.status ?? 'APPROVED') as 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED',
@@ -251,6 +268,7 @@ export function eventEditorFields(event: PLEventDetailRow) {
     accessOption: details.accessOption,
     tags: details.tags.map((tag) => tag.name),
     hostName: details.host?.name ?? null,
+    hostLink: linkOf(hostMatches, refs.host),
     hostEmail: contacts.hostEmail,
     coHosts,
     contactInfos: details.contactInfos ?? null,

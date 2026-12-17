@@ -60,8 +60,15 @@ const STORED_DETAILS = {
 /** Design D1, detail `details`. */
 const READ_DETAILS = {
   ...STORED_DETAILS,
-  host: { name: 'Protocol Labs', logo: null, match: TEAM_MATCH },
-  coHosts: [{ name: 'Jane Doe', logo: null, match: { kind: 'member', uid: 'cmmem7', image: null } }],
+  host: { name: 'Protocol Labs', logo: null, match: TEAM_MATCH, link: null },
+  coHosts: [
+    {
+      name: 'Jane Doe',
+      logo: null,
+      match: { kind: 'member', uid: 'cmmem7', image: null },
+      link: { kind: 'member', uid: 'cmmem7' },
+    },
+  ],
 };
 
 const DETAIL = {
