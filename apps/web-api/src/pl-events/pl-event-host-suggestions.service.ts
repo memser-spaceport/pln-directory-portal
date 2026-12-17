@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import type { PLEventHostSuggestion, ResponsePLEventHostSuggestions } from 'libs/contracts/src/schema/pl-event-body';
 import { PrismaService } from '../shared/prisma.service';
+import { EVENTS_PLACEHOLDER_TEAM_UID } from './pl-event-contributors';
 import { HostMatchDb, likeLiteral, VISIBLE_TEAM_WHERE, visibleMemberWhere } from './pl-event-host-match';
 
 /**
@@ -23,6 +24,11 @@ export const HOST_QUERY_MAX_LENGTH = 100;
  * name order, which may differ from the A to Z order in code (collation) at the edge.
  */
 const FETCH_PER_GROUP = 12;
+
+/** The teams a suggestion may show, as itself or as a main team: the visible ones, without the placeholder "--". */
+const SUGGESTABLE_TEAM_WHERE: Prisma.TeamWhereInput = {
+  AND: [VISIBLE_TEAM_WHERE, { uid: { not: EVENTS_PLACEHOLDER_TEAM_UID } }],
+};
 
 /** The length of a query in characters (code points), not UTF-16 units. */
 export function hostQueryLength(text: string): number {
@@ -78,7 +84,7 @@ async function mainTeamNames(db: HostSuggestionsDb, memberUids: string[]): Promi
       memberUid: { in: memberUids },
       mainTeam: true,
       OR: [{ endDate: null }, { endDate: { gte: new Date() } }],
-      team: VISIBLE_TEAM_WHERE,
+      team: SUGGESTABLE_TEAM_WHERE,
     },
     select: { memberUid: true, team: { select: { name: true } } },
   })) as MainRoleRow[];
@@ -88,8 +94,9 @@ async function mainTeamNames(db: HostSuggestionsDb, memberUids: string[]): Promi
 /**
  * Up to 8 suggestions for a trimmed query of 2 to 100 characters (the controller checks the length).
  *
- * Population: the members and teams `HostMatcher` matches (visible members, live public teams). Match: the name
- * contains the query, ignoring case; the query goes through `likeLiteral`, so `%`, `_` and `\` match only themselves.
+ * Population: the members and teams `HostMatcher` matches (visible members, live public teams), without the events
+ * app's placeholder team. Match: the name contains the query, ignoring case; the query goes through `likeLiteral`,
+ * so `%`, `_` and `\` match only themselves.
  * Order: names that start with the query, then names where a word starts with it, then the rest; alphabetical, ignoring
  * case, inside each group; members and teams mixed.
  *
@@ -115,7 +122,7 @@ export async function suggestHosts(db: HostSuggestionsDb, query: string): Promis
     readNameRows<TeamNameRow>(
       (name) =>
         db.team.findMany({
-          where: { AND: [VISIBLE_TEAM_WHERE, { name }] },
+          where: { AND: [SUGGESTABLE_TEAM_WHERE, { name }] },
           select: { uid: true, name: true, logo: { select: { url: true } } },
           orderBy: { name: 'asc' },
           take: FETCH_PER_GROUP,

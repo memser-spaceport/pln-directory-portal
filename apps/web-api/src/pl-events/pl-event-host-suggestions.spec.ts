@@ -1,6 +1,7 @@
 jest.mock('../shared/prisma.service', () => ({ PrismaService: class {} }));
 
 import { InMemoryPrisma, InMemoryTables } from './fixtures/in-memory-prisma';
+import { EVENTS_PLACEHOLDER_TEAM_UID } from './pl-event-contributors';
 import { HostMatcher, HostRef, matchOf } from './pl-event-host-match';
 import { suggestHosts } from './pl-event-host-suggestions.service';
 
@@ -151,6 +152,24 @@ describe('host suggestions: who can be suggested', () => {
       ],
     };
     expect((await suggest(tables, 'ann')).names).toEqual(['Ann Zed', 'Ann Zulu Team']);
+  });
+});
+
+describe("host suggestions: the events app's placeholder team", () => {
+  const TABLES: InMemoryTables = {
+    member: [member('m-1', 'Zac -- Cohen')],
+    team: [team(EVENTS_PLACEHOLDER_TEAM_UID, '--'), team('t-1', 'Dash -- Co')],
+    teamMemberRole: [{ id: 1, memberUid: 'm-1', teamUid: EVENTS_PLACEHOLDER_TEAM_UID, mainTeam: true }],
+  };
+
+  it('a member whose main team it is gets no team', async () => {
+    const { items } = await suggest(TABLES, 'zac');
+    expect(items.map((item) => [item.uid, item.team])).toEqual([['m-1', null]]);
+  });
+
+  it('is never suggested itself; other teams with its text are', async () => {
+    const { items } = await suggest(TABLES, '--');
+    expect(items.map((item) => item.uid)).toEqual(['t-1', 'm-1']);
   });
 });
 

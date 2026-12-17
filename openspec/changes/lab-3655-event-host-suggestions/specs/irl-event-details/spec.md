@@ -42,7 +42,7 @@ The query SHALL be trimmed. A missing or blank query SHALL be answered 400 "quer
 
 ### Requirement: Host suggestions are the members and teams a host name can match
 
-Suggestions SHALL come from the members and teams the host match reads: members not deleted whose public profile is reachable, and teams whose status is not `INACTIVE` and whose access level is not `L0`. A suggestion's `team` SHALL be the name of the member's main team only when that team is one of these teams and the member's role in it is current: no end date, or an end date that has not passed.
+Suggestions SHALL come from the members and teams the host match reads: members not deleted whose public profile is reachable, and teams whose status is not `INACTIVE` and whose access level is not `L0`. A suggestion's `team` SHALL be the name of the member's main team only when that team is one of these teams and the member's role in it is current: no end date, or an end date that has not passed. The events app's placeholder team (name "--") SHALL NOT be suggested and SHALL NOT be a suggestion's `team`.
 
 #### Scenario: Hidden members and teams
 
