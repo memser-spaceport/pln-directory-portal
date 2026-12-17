@@ -387,4 +387,18 @@ describe('TeamActivityScorecardService.list', () => {
       score: { gte: 50 },
     });
   });
+
+  it('returns the configured automatic closure threshold', async () => {
+    const { service } = setup([]);
+    const previous = process.env.TEAM_ACTIVITY_AUTO_CONFIRM_THRESHOLD;
+    process.env.TEAM_ACTIVITY_AUTO_CONFIRM_THRESHOLD = '90';
+    try {
+      const byScore = await service.list({ sort: 'score', page: 1, pageSize: 20 });
+      const byCheck = await service.list({ sort: 'checkedAt', page: 1, pageSize: 20 });
+      expect([byScore.autoConfirmThreshold, byCheck.autoConfirmThreshold]).toEqual([90, 90]);
+    } finally {
+      if (previous === undefined) delete process.env.TEAM_ACTIVITY_AUTO_CONFIRM_THRESHOLD;
+      else process.env.TEAM_ACTIVITY_AUTO_CONFIRM_THRESHOLD = previous;
+    }
+  });
 });
