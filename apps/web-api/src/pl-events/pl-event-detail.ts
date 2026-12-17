@@ -1,7 +1,17 @@
 import type { ResponsePLEventDetail } from 'libs/contracts/src/schema/pl-event-attendance';
 import { isNullIsland } from './pl-event-columns.mapper';
 import { assembleEventDetails } from './pl-event-details.mapper';
+import { HostMatches, matchOf } from './pl-event-host-match';
 import { readEventContacts } from './pl-event-write';
+
+/**
+ * The `associations` an editor and a curator read: the sent links only. A link derived from the host or co-host name
+ * (`fromHostName`, LAB-3638) is left out, so a client that sends the list back does not turn it into a sent link.
+ */
+export const SENT_ASSOCIATIONS_SELECT = {
+  where: { fromHostName: false },
+  select: { role: true, memberUid: true, teamUid: true },
+};
 
 /**
  * `GET /v1/irl/events/:uid` (LAB-3213): pure helpers that turn the rows `PLEventsService.getPLEventDetail` loads into
@@ -125,6 +135,8 @@ export type PLEventDetailParts = {
   isUserLoggedIn: boolean;
   /** The viewer submitted the event or is a directory admin: they also get the status and the edit form's fields. */
   isEditor?: boolean;
+  /** LAB-3637: the event's `HostMatcher.resolve` result. Without it every `match` is null. */
+  hostMatches?: HostMatches;
 };
 
 function toPerson(row: PersonRow) {
@@ -203,8 +215,12 @@ export function toPLEventDetail(event: PLEventDetailRow, parts: PLEventDetailPar
     venue: eventVenue(event),
     registrationUrl: event.registrationUrl ?? null,
     meetingUrl: event.meetingUrl ?? null,
-    // Empty details for an event that has none, never missing fields.
-    details,
+    // Empty details for an event that has none, never missing fields. Hosts and co-hosts carry their match (LAB-3637).
+    details: {
+      ...details,
+      host: details.host ? { ...details.host, match: matchOf(parts.hostMatches, details.host.name) } : null,
+      coHosts: details.coHosts.map((coHost) => ({ ...coHost, match: matchOf(parts.hostMatches, coHost.name) })),
+    },
     hosts: parts.hosts.map(toPerson).filter((p): p is NonNullable<typeof p> => !!p),
     goingCount: parts.goingCount,
     faces: parts.faces.map(toPerson).filter((p): p is NonNullable<typeof p> => !!p),

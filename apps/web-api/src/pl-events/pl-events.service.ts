@@ -27,6 +27,7 @@ import {
 } from './upcoming-events-query';
 import {
   GUEST_PERSON_SELECT,
+  SENT_ASSOCIATIONS_SELECT,
   eventReadAccess,
   facesFindArgs,
   hidesEventAttendance,
@@ -35,6 +36,7 @@ import {
   toPLEventDetail,
 } from './pl-event-detail';
 import type { ResponsePLEventDetail } from 'libs/contracts/src/schema/pl-event-attendance';
+import { ONLINE_GATHERING_NAME } from './pl-event-online-gathering';
 import { VISIBLE_PL_EVENT_WHERE, withoutPrivateEventFields } from './pl-event-visibility';
 import {
   attendanceByEvent,
@@ -46,6 +48,8 @@ import {
   toEventListItem,
 } from './pl-event-list';
 import { ResponsePLEventList } from 'libs/contracts/src/schema/pl-event-list';
+import { assembleEventDetails } from './pl-event-details.mapper';
+import { HostMatcher, hostNamesOf } from './pl-event-host-match';
 
 
 @Injectable()
@@ -325,7 +329,7 @@ export class PLEventsService {
         updatedAt: true,
         logoUid: true,
         bannerUid: true,
-        eventAssociations: { select: { role: true, memberUid: true, teamUid: true } },
+        eventAssociations: SENT_ASSOCIATIONS_SELECT,
         name: true,
         slugURL: true,
         type: true,
@@ -358,7 +362,13 @@ export class PLEventsService {
             timezone: true,
             resources: true,
             events: {
-              where: { ...VISIBLE_PL_EVENT_WHERE },
+              where: {
+                ...VISIBLE_PL_EVENT_WHERE,
+                // One Online gathering holds every event with no city. Those are not one city's siblings.
+                location: {
+                  is: { NOT: { location: { equals: ONLINE_GATHERING_NAME, mode: 'insensitive' } } },
+                },
+              },
               select: { uid: true, name: true, type: true, startDate: true, endDate: true },
               orderBy: { startDate: 'asc' },
             },
@@ -374,7 +384,7 @@ export class PLEventsService {
     const isUserLoggedIn = !!viewer;
     const hideAttendance = hidesEventAttendance(event, isUserLoggedIn);
 
-    const [hostRows, goingGroups, faceRows, viewerRow, locationEvents] = await Promise.all([
+    const [hostRows, goingGroups, faceRows, viewerRow, locationEvents, hostMatches] = await Promise.all([
       this.prisma.pLEventGuest.findMany({
         where: { ...listedGuestWhere(uid), isHost: true },
         distinct: ['memberUid'],
@@ -393,6 +403,8 @@ export class PLEventsService {
         : Promise.resolve(null),
       // The same invite-only rule as the attendee list: hidden from signed-out viewers, and for members unless they go.
       this.eventGuestsService.filterEventsByAttendanceAndAdminStatus(undefined, event.location?.events ?? [], viewer),
+      // LAB-3637: the directory member or team each host and co-host name is; the same for every viewer.
+      HostMatcher.resolve(this.prisma, hostNamesOf(assembleEventDetails(event.additionalInfo, event))),
     ]);
 
     return toPLEventDetail(event as any, {
@@ -403,6 +415,7 @@ export class PLEventsService {
       viewerRow,
       isUserLoggedIn,
       isEditor: access.isEditor,
+      hostMatches,
     });
   }
 
@@ -474,7 +487,8 @@ export class PLEventsService {
   /**
    * The events list (`GET /v1/irl/events`): approved events, earliest first, with search, filters and paging. Three
    * queries for a page whatever its size: the events with their count, one guest query for every card's going count
-   * and faces, and (for a signed-in viewer) the events of the page they go to.
+   * and faces, and (for a signed-in viewer) the events of the page they go to. LAB-3637 adds one members query and one
+   * teams query for the host matches of the whole page (none when no event of the page has a host name).
    */
   async listPLEvents(options: EventListOptions, viewer: { uid: string } | null): Promise<ResponsePLEventList> {
     const where = eventListWhere(options, new Date(), viewer?.uid ?? null);
@@ -493,7 +507,7 @@ export class PLEventsService {
 
     const eventUids = events.map((event) => event.uid);
     const counted = events.filter((event) => !listHidesAttendance(event)).map((event) => event.uid);
-    const [guestRows, viewerRows] = await Promise.all([
+    const [guestRows, viewerRows, hostMatches] = await Promise.all([
       counted.length ? this.prisma.pLEventGuest.findMany(eventListGuestsFindArgs(counted)) : Promise.resolve([]),
       viewer && eventUids.length
         ? this.prisma.pLEventGuest.findMany({
@@ -502,6 +516,11 @@ export class PLEventsService {
             select: { eventUid: true },
           })
         : Promise.resolve([]),
+      // LAB-3637: one members query and one teams query for every host and co-host name of the page.
+      HostMatcher.resolve(
+        this.prisma,
+        events.flatMap((event) => hostNamesOf(assembleEventDetails(event.additionalInfo, event)))
+      ),
     ]);
     const attendance = attendanceByEvent(guestRows);
     const going = new Set(viewerRows.map((row) => row.eventUid));
@@ -510,7 +529,9 @@ export class PLEventsService {
       page: options.page,
       limit: options.limit,
       total,
-      items: events.map((event) => toEventListItem(event, attendance.get(event.uid), going.has(event.uid))),
+      items: events.map((event) =>
+        toEventListItem(event, attendance.get(event.uid), going.has(event.uid), hostMatches)
+      ),
     };
   }
 

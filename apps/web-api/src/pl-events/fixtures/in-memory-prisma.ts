@@ -13,6 +13,19 @@
  * Deleting a `pLEventAssociation` removes the guest rows that point at it, as the database cascade does.
  *
  * `pLEvent` rows get the column defaults (`status: 'APPROVED'`, `isDeleted: false`) when a spec leaves them out.
+ *
+ * LAB-3637: the member relations `directoryVisibleMemberWhere()` reads (`memberApproval`, `policyAssignmentsV2` down to
+ * `permission`, `memberPermissionsV2`), `member.image` and `team.logo` can come from their tables, and
+ * `findManyCalls(model)` counts the `findMany` calls per model, so a spec can pin how many queries a read makes.
+ *
+ * `equals` with `mode: 'insensitive'` on a string is Postgres `ILIKE`, as Prisma 4.4 sends it: `%` and `_` are
+ * wildcards, `\` escapes the next character, and a pattern that ends in `\` throws like the database does.
+ * `startsWith` and `contains` with `mode: 'insensitive'` are `ILIKE '<value>%'` and `ILIKE '%<value>%'`, also with the
+ * value unescaped (checked against Prisma 4.4's own SQL and binds).
+ *
+ * LAB-3638: the `pLEventGuestOptOut` table ("not going" records); `createMany` with `skipDuplicates` skips a row whose
+ * unique key (`eventUid` + `memberUid`) is already stored, as the database does. `pLEventAssociation` rows get the
+ * column default `fromHostName: false`. `updateMany` updates every row the `where` matches.
  */
 
 type Row = Record<string, any>;
@@ -36,6 +49,12 @@ export type InMemoryTables = {
   activationEmailSend?: Row[];
   location?: Row[];
   memberApproval?: Row[];
+  policyAssignment?: Row[];
+  policy?: Row[];
+  policyPermission?: Row[];
+  permission?: Row[];
+  memberPermissionV2?: Row[];
+  pLEventGuestOptOut?: Row[];
 };
 
 const RELATIONS: Record<string, Record<string, Relation>> = {
@@ -55,23 +74,26 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     submitter: { model: 'member', local: 'submitterUid', foreign: 'uid' },
   },
   team: {
-    logo: { model: 'image', local: 'logoUid', foreign: 'uid' },
     maintainingProjects: { model: 'project', local: 'uid', foreign: 'maintainingTeamUid', many: true },
     vendorDeals: { model: 'deal', local: 'uid', foreign: 'vendorTeamUid', many: true },
     dealSubmissionsAsAuthor: { model: 'dealSubmission', local: 'uid', foreign: 'authorTeamUid', many: true },
     dealSubmissionsAsVendor: { model: 'dealSubmission', local: 'uid', foreign: 'vendorTeamUid', many: true },
+    logo: { model: 'image', local: 'logoUid', foreign: 'uid' },
   },
   member: {
     teamMemberRoles: { model: 'teamMemberRole', local: 'uid', foreign: 'memberUid', many: true },
     image: { model: 'image', local: 'imageUid', foreign: 'uid' },
     location: { model: 'location', local: 'locationUid', foreign: 'uid' },
     memberApproval: { model: 'memberApproval', local: 'uid', foreign: 'memberUid' },
-    // Given inline on the member row (`[{ permission: { code } }]`, `[{ policy: { policyPermissions: [...] } }]`).
+    // From their tables, or given inline on the member row (`[{ permission: { code } }]`,
+    // `[{ policy: { policyPermissions: [...] } }]`); an inline value wins.
+    policyAssignmentsV2: { model: 'policyAssignment', local: 'uid', foreign: 'memberUid', many: true },
     memberPermissionsV2: { model: 'memberPermissionV2', local: 'uid', foreign: 'memberUid', many: true },
-    policyAssignmentsV2: { model: 'policyAssignmentV2', local: 'uid', foreign: 'memberUid', many: true },
   },
-  policyAssignmentV2: { policy: { model: 'policy', local: 'policyUid', foreign: 'uid' } },
+  policyAssignment: { policy: { model: 'policy', local: 'policyUid', foreign: 'uid' } },
   policy: { policyPermissions: { model: 'policyPermission', local: 'uid', foreign: 'policyUid', many: true } },
+  policyPermission: { permission: { model: 'permission', local: 'permissionUid', foreign: 'uid' } },
+  memberPermissionV2: { permission: { model: 'permission', local: 'permissionUid', foreign: 'uid' } },
   teamMemberRole: {
     member: { model: 'member', local: 'memberUid', foreign: 'uid' },
     team: { model: 'team', local: 'teamUid', foreign: 'uid' },
@@ -97,6 +119,17 @@ const OPERATORS = [
 
 const EVENT_DEFAULTS = { status: 'APPROVED', isDeleted: false };
 
+/** Column defaults a spec row or a `create` may leave out. */
+const MODEL_DEFAULTS: Record<string, Row> = {
+  pLEvent: EVENT_DEFAULTS,
+  pLEventAssociation: { fromHostName: false },
+};
+
+/** The compound unique keys `createMany({ skipDuplicates: true })` checks. */
+const UNIQUE_KEYS: Record<string, string[]> = {
+  pLEventGuestOptOut: ['eventUid', 'memberUid'],
+};
+
 function isPlainObject(value: unknown): value is Row {
   return !!value && typeof value === 'object' && !(value instanceof Date) && !Array.isArray(value);
 }
@@ -115,11 +148,40 @@ function compare(a: unknown, b: unknown): number {
   return x < y ? -1 : x > y ? 1 : 0;
 }
 
+/** Postgres `value ILIKE pattern` with the default escape `\\` (LAB-3637 review). */
+function ilike(value: string, pattern: string): boolean {
+  let source = '';
+  for (let i = 0; i < pattern.length; i++) {
+    const char = pattern[i];
+    if (char === '\\') {
+      if (i + 1 >= pattern.length) throw new Error('LIKE pattern must not end with escape character');
+      source += escapeRegExp(pattern[++i]);
+    } else if (char === '%') {
+      source += '[\\s\\S]*';
+    } else if (char === '_') {
+      source += '[\\s\\S]';
+    } else {
+      source += escapeRegExp(char);
+    }
+  }
+  return new RegExp(`^${source}$`, 'i').test(value);
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 export class InMemoryPrisma {
   private tables: InMemoryTables;
 
   constructor(tables: InMemoryTables) {
-    this.tables = { ...tables, pLEvent: tables.pLEvent?.map((row) => ({ ...EVENT_DEFAULTS, ...row })) };
+    const withDefaults = Object.fromEntries(
+      Object.entries(tables).map(([model, rows]) => [
+        model,
+        MODEL_DEFAULTS[model] ? rows?.map((row) => ({ ...MODEL_DEFAULTS[model], ...row })) : rows,
+      ])
+    );
+    this.tables = withDefaults as InMemoryTables;
   }
 
   private rows(model: string): Row[] {
@@ -151,10 +213,19 @@ export class InMemoryPrisma {
         case 'mode':
           return true;
         case 'equals':
+          if (filter.mode === 'insensitive' && typeof value === 'string' && typeof arg === 'string') {
+            return ilike(value, arg);
+          }
           return same(fold(value), fold(arg));
         case 'contains':
+          if (filter.mode === 'insensitive' && typeof value === 'string' && typeof arg === 'string') {
+            return ilike(value, `%${arg}%`);
+          }
           return typeof value === 'string' && (fold(value) as string).includes(fold(arg) as string);
         case 'startsWith':
+          if (filter.mode === 'insensitive' && typeof value === 'string' && typeof arg === 'string') {
+            return ilike(value, `${arg}%`);
+          }
           return typeof value === 'string' && (fold(value) as string).startsWith(fold(arg) as string);
         case 'has':
           return Array.isArray(value) && value.includes(arg);
@@ -269,6 +340,13 @@ export class InMemoryPrisma {
 
   private sequence = 0;
 
+  private findManyCount: Record<string, number> = {};
+
+  /** How many times the service called `findMany` on this model. */
+  findManyCalls(model: string): number {
+    return this.findManyCount[model] ?? 0;
+  }
+
   /** The current rows of a table, for assertions. */
   all(model: string): Row[] {
     return this.table(model);
@@ -287,7 +365,7 @@ export class InMemoryPrisma {
       uid: `${model}-${this.sequence}`,
       createdAt: now,
       updatedAt: now,
-      ...(model === 'pLEvent' ? EVENT_DEFAULTS : {}),
+      ...(MODEL_DEFAULTS[model] ?? {}),
       ...(model === 'pLEventLocation' || model === 'pLEventLocationAssociation' ? { isDeleted: false } : {}),
       ...args.data,
     };
@@ -300,6 +378,28 @@ export class InMemoryPrisma {
     if (!row) throw new Error(`InMemoryPrisma: no ${model} to update for ${JSON.stringify(args.where)}`);
     Object.assign(row, args.data, { updatedAt: new Date() });
     return this.project(model, row, args.select) as Row;
+  }
+
+  /** `createMany`; with `skipDuplicates` a row whose unique key is already stored is left out, as in the database. */
+  createMany(model: string, args: Row): { count: number } {
+    const key = UNIQUE_KEYS[model];
+    let count = 0;
+    for (const data of args.data as Row[]) {
+      const duplicate =
+        args.skipDuplicates &&
+        key &&
+        this.table(model).some((row) => key.every((field) => same(row[field], data[field])));
+      if (duplicate) continue;
+      this.create(model, { data });
+      count += 1;
+    }
+    return { count };
+  }
+
+  updateMany(model: string, args: Row): { count: number } {
+    const rows = this.table(model).filter((row) => this.matches(model, row, args.where));
+    rows.forEach((row) => Object.assign(row, args.data, { updatedAt: new Date() }));
+    return { count: rows.length };
   }
 
   deleteMany(model: string, args: Row = {}): { count: number } {
@@ -319,12 +419,14 @@ export class InMemoryPrisma {
   delegate(model: string) {
     return {
       create: async (args: Row) => this.create(model, args),
-      createMany: async (args: Row) => ({
-        count: (args.data as Row[]).map((data) => this.create(model, { data })).length,
-      }),
+      createMany: async (args: Row) => this.createMany(model, args),
       update: async (args: Row) => this.update(model, args),
+      updateMany: async (args: Row) => this.updateMany(model, args),
       deleteMany: async (args?: Row) => this.deleteMany(model, args),
-      findMany: async (args?: Row) => this.findMany(model, args),
+      findMany: async (args?: Row) => {
+        this.findManyCount[model] = (this.findManyCount[model] ?? 0) + 1;
+        return this.findMany(model, args);
+      },
       findUnique: async (args: Row) => this.findMany(model, { ...args, take: 1 })[0] ?? null,
       findFirst: async (args: Row) => this.findMany(model, { ...args, take: 1 })[0] ?? null,
       groupBy: async (args: Row) => this.groupBy(model, args),
@@ -352,6 +454,7 @@ export class InMemoryPrisma {
       pLEvent: this.delegate('pLEvent'),
       pLEventGuest: this.delegate('pLEventGuest'),
       pLEventAssociation: this.delegate('pLEventAssociation'),
+      pLEventGuestOptOut: this.delegate('pLEventGuestOptOut'),
       teamMemberRole: this.delegate('teamMemberRole'),
       demoDay: this.delegate('demoDay'),
       activationEmailSend: this.delegate('activationEmailSend'),

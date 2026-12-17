@@ -16,6 +16,7 @@ import { isEmpty } from 'lodash';
 import { PLEventGuestsService } from './pl-event-guests.service';
 import { CacheService } from '../utils/cache/cache.service';
 import { isIRLNotificationsEnabled } from '../utils/constants';
+import { ONLINE_GATHERING_NAME } from './pl-event-online-gathering';
 import { VISIBLE_PL_EVENT_WHERE, visiblePLEventSql, withoutPrivateEventFields } from './pl-event-visibility';
 
 /** The IRL Gatherings order: by priority (gatherings without one last), then by name. */
@@ -112,6 +113,8 @@ export class PLEventLocationsService {
         ...queryOptions.where,
         isDeleted: false,
         events: { some: { ...VISIBLE_PL_EVENT_WHERE } },
+        // The shared attendance gathering is not a city. It stays off the gatherings list.
+        NOT: { location: { equals: ONLINE_GATHERING_NAME, mode: 'insensitive' } },
       };
       const orderBy = queryOptions.orderBy ?? DEFAULT_LOCATION_ORDER;
       if (queryOptions.select) {

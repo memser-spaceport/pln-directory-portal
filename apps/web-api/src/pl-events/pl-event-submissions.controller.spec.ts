@@ -224,10 +224,11 @@ describe('event submission routes', () => {
       expect(db.all('pLEvent')).toHaveLength(0);
     });
 
-    it('an in-person event with no address is accepted with no gathering', async () => {
+    it('an in-person event with no address uses the shared Online gathering', async () => {
       const res = await submit('forum@pl.xyz', { address: undefined });
       expect(res.status).toBe(201);
-      expect(stored(res.body.uid).locationUid).toBeNull();
+      const online = db.all('pLEventLocation').find((row) => row.location === 'Online');
+      expect(stored(res.body.uid).locationUid).toBe(online?.uid);
     });
 
     it('stores a map link on submit and on edit; no link reads null', async () => {
@@ -422,11 +423,12 @@ describe('event submission routes', () => {
         .set(as('forum@pl.xyz'))
         .send({ ...VALID, ...FULL_EMPTY })
         .expect(200);
+      const online = db.all('pLEventLocation').find((row) => row.location === 'Online');
       expect(stored(created.body.uid)).toMatchObject({
         registrationUrl: null,
         description: null,
         venueAddress: null,
-        locationUid: null,
+        locationUid: online?.uid,
         resources: [],
         status: 'APPROVED',
       });
@@ -521,8 +523,9 @@ describe('event submission routes', () => {
         coHosts: [{ name: 'Ann', email: 'ann@example.org' }],
       });
       const res = await http().get(`/v1/irl/events/${body.uid}`).set(as('other@pl.xyz')).expect(200);
-      expect(res.body.details.host).toEqual({ name: 'Protocol Labs', logo: null });
-      expect(res.body.details.coHosts).toEqual([{ name: 'Ann', logo: null }]);
+      // LAB-3637: no member or team in this spec has these names, so neither matches.
+      expect(res.body.details.host).toEqual({ name: 'Protocol Labs', logo: null, match: null });
+      expect(res.body.details.coHosts).toEqual([{ name: 'Ann', logo: null, match: null }]);
       expect(res.body).not.toHaveProperty('status');
       expect(JSON.stringify(res.body)).not.toContain('@');
     });

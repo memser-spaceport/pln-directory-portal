@@ -35,6 +35,7 @@ describe('PLEventLocationsService.getPLEventLocations (LAB-3363)', () => {
     expect(where.isDeleted).toBe(false);
     // Only approved, not deleted events count: a gathering with only pending, rejected or deleted events stays off.
     expect(where.events).toEqual({ some: { status: 'APPROVED', isDeleted: false } });
+    expect(where.NOT).toEqual({ location: { equals: 'Online', mode: 'insensitive' } });
   });
 
   it('orders by priority, then by name, unless the caller asks for an order', async () => {
@@ -57,6 +58,7 @@ describe('PLEventLocationsService.getPLEventLocations (LAB-3363)', () => {
       country: 'Portugal',
       isDeleted: false,
       events: { some: { status: 'APPROVED', isDeleted: false } },
+      NOT: { location: { equals: 'Online', mode: 'insensitive' } },
     });
     expect(args.orderBy).toEqual(DEFAULT_LOCATION_ORDER);
   });
