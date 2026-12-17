@@ -1,0 +1,283 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { JobOpeningStatus, Prisma } from '@prisma/client';
+import {
+  CandidatePoolAccessResponse,
+  CandidatePoolItem,
+  CandidatePoolLeadTeam,
+  CandidatePoolResponse,
+} from 'libs/contracts/src/schema/candidate-pool';
+import { portfolioTeamRoleWhere } from '../intro-requests/intro-requester-where';
+import { HIDDEN_JOB_OPENING_STATUSES } from '../job-openings/job-openings-query.service';
+import { toWireJobSearchStatus } from '../members/job-search-status';
+import { MembersService } from '../members/members.service';
+import { PrismaService } from '../shared/prisma.service';
+import { AwsService } from '../utils/aws/aws.service';
+import { defaultMemberServicesFrom } from '../utils/email/member-services-from';
+import { renderPoolReachOutEmail } from './candidate-pool-reach-out-email';
+import {
+  buildSearchText,
+  completenessScore,
+  dedupeSkillTitles,
+  eligibleAspirantWhere,
+  formatPoolLocation,
+  sortPoolItems,
+  stripToText,
+  yearsOfWork,
+} from './candidate-pool.logic';
+
+const POOL_FORBIDDEN = 'You cannot open the candidate pool';
+
+type Viewer = {
+  uid: string;
+  email: string | null;
+  name: string | null;
+  role: string | null;
+  isDirectoryAdmin: boolean;
+};
+
+type AspirantRow = {
+  uid: string;
+  name: string;
+  bio: string | null;
+  aboutYou: string | null;
+  role: string | null;
+  currentCompany: string | null;
+  createdAt: Date;
+  jobSearchStatus: Parameters<typeof toWireJobSearchStatus>[0];
+  linkedinHandler: string | null;
+  githubHandler: string | null;
+  customSkills: string[];
+  image: { url: string } | null;
+  location: { city: string | null; country: string } | null;
+  skills: Array<{ title: string }>;
+  experiences: Array<{ title: string; company: string; description: string | null; startDate: Date }>;
+  cvImport: { uploadedAt: Date | null; originalFilename: string; payload: Prisma.JsonValue } | null;
+};
+
+@Injectable()
+export class CandidatePoolService {
+  private readonly logger = new Logger(CandidatePoolService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly membersService: MembersService,
+    private readonly awsService: AwsService
+  ) {}
+
+  async access(userEmail: string | undefined): Promise<CandidatePoolAccessResponse> {
+    const viewer = await this.findViewer(userEmail);
+    if (!viewer) return { canAccess: false, leadTeams: [] };
+    const leadTeams = await this.leadTeams(viewer.uid);
+    return { canAccess: viewer.isDirectoryAdmin || leadTeams.length > 0, leadTeams };
+  }
+
+  async list(userEmail: string | undefined): Promise<CandidatePoolResponse> {
+    const viewer = await this.requireViewer(userEmail);
+    const leadTeams = await this.leadTeams(viewer.uid);
+    if (!viewer.isDirectoryAdmin && leadTeams.length === 0) {
+      throw new ForbiddenException(POOL_FORBIDDEN);
+    }
+    const rows = await this.prisma.member.findMany({
+      where: eligibleAspirantWhere(),
+      select: aspirantSelect,
+    });
+    const candidates = sortPoolItems(rows.map((row) => toItem(row as AspirantRow)));
+    return { candidates, leadTeams };
+  }
+
+  async reachOut(userEmail: string | undefined, memberUid: string, message: string): Promise<{ sent: true }> {
+    const viewer = await this.requireViewer(userEmail);
+    const leadTeams = await this.leadTeams(viewer.uid);
+    if (!viewer.isDirectoryAdmin && leadTeams.length === 0) {
+      throw new ForbiddenException(POOL_FORBIDDEN);
+    }
+    const candidate = await this.prisma.member.findFirst({
+      where: { uid: memberUid, ...eligibleAspirantWhere() },
+      select: { uid: true, email: true, name: true },
+    });
+    if (!candidate) {
+      throw new NotFoundException('This candidate is not in the pool');
+    }
+    if (!candidate.email) {
+      throw new BadRequestException('This candidate has no email address');
+    }
+
+    const email = renderPoolReachOutEmail({
+      candidateName: candidate.name,
+      senderName: viewer.name ?? '',
+      senderRole: viewer.role,
+      senderTeam: leadTeams[0]?.name ?? null,
+      senderEmail: viewer.email ?? '',
+      senderUid: viewer.uid,
+      message,
+    });
+    const from = defaultMemberServicesFrom();
+    const replyTo = viewer.email ?? undefined;
+    if (!this.awsService.isEmailServiceEnabled()) {
+      this.logger.log(
+        `candidate pool reach-out preview (email disabled) to ${candidate.uid} subject "${email.subject}"`
+      );
+      return { sent: true };
+    }
+    try {
+      await this.awsService.sendHtmlEmail({
+        from,
+        to: [candidate.email],
+        subject: email.subject,
+        html: email.html,
+        text: email.text,
+        replyTo,
+      });
+    } catch (error) {
+      this.logger.error(
+        `candidate pool reach-out to ${candidate.uid} failed: ${error instanceof Error ? error.message : String(error)}`
+      );
+      throw new InternalServerErrorException('The message could not be sent');
+    }
+    return { sent: true };
+  }
+
+  /**
+   * A current PL Portfolio lead may open a pool Job Aspirant's CV.
+   * Directory admins are already allowed by the CV service before this runs.
+   */
+  async canViewAspirantCv(viewerUid: string, memberUid: string): Promise<boolean> {
+    const leadTeams = await this.leadTeams(viewerUid);
+    if (leadTeams.length === 0) return false;
+    const aspirant = await this.prisma.member.findFirst({
+      where: { uid: memberUid, ...eligibleAspirantWhere() },
+      select: { uid: true },
+    });
+    return Boolean(aspirant);
+  }
+
+  private async requireViewer(userEmail: string | undefined): Promise<Viewer> {
+    const viewer = await this.findViewer(userEmail);
+    if (!viewer) throw new ForbiddenException(POOL_FORBIDDEN);
+    return viewer;
+  }
+
+  private async findViewer(userEmail: string | undefined): Promise<Viewer | null> {
+    if (!userEmail) return null;
+    const member = await this.membersService.findMemberByEmail(userEmail);
+    if (!member) return null;
+    return {
+      uid: member.uid,
+      email: member.email ?? null,
+      name: member.name ?? null,
+      role: member.role ?? null,
+      isDirectoryAdmin: member.isDirectoryAdmin === true,
+    };
+  }
+
+  private async leadTeams(memberUid: string): Promise<CandidatePoolLeadTeam[]> {
+    const roles = await this.prisma.teamMemberRole.findMany({
+      where: { memberUid, teamLead: true, ...portfolioTeamRoleWhere(new Date()) },
+      select: { team: { select: { uid: true, name: true } } },
+    });
+    const teams = new Map<string, string>();
+    for (const role of roles) {
+      if (role.team) teams.set(role.team.uid, role.team.name);
+    }
+    if (teams.size === 0) return [];
+    const openings = await this.prisma.jobOpening.findMany({
+      where: {
+        teamUid: { in: [...teams.keys()] },
+        inactiveAt: null,
+        publishedAt: { not: null },
+        status: { notIn: HIDDEN_JOB_OPENING_STATUSES as JobOpeningStatus[] },
+      },
+      select: { uid: true, roleTitle: true, teamUid: true },
+      orderBy: { publishedAt: 'desc' },
+    });
+    return [...teams.entries()].map(([uid, name]) => ({
+      uid,
+      name,
+      openRoles: openings
+        .filter((opening) => opening.teamUid === uid)
+        .map((opening) => ({ uid: opening.uid, title: opening.roleTitle })),
+    }));
+  }
+}
+
+const aspirantSelect: Prisma.MemberSelect = {
+  uid: true,
+  name: true,
+  bio: true,
+  aboutYou: true,
+  role: true,
+  currentCompany: true,
+  createdAt: true,
+  jobSearchStatus: true,
+  linkedinHandler: true,
+  githubHandler: true,
+  customSkills: true,
+  image: { select: { url: true } },
+  location: { select: { city: true, country: true } },
+  skills: { select: { title: true } },
+  experiences: { select: { title: true, company: true, description: true, startDate: true } },
+  cvImport: { select: { uploadedAt: true, originalFilename: true, payload: true } },
+};
+
+function toItem(row: AspirantRow): CandidatePoolItem {
+  const skills = dedupeSkillTitles([...row.skills.map((skill) => skill.title), ...row.customSkills]);
+  const hasCv = Boolean(row.cvImport?.uploadedAt);
+  const place = formatPoolLocation(row.location);
+  const wireStatus = toWireJobSearchStatus(row.jobSearchStatus);
+  const status = wireStatus === 'not-looking' ? null : wireStatus;
+  return {
+    uid: row.uid,
+    name: row.name,
+    imageUrl: row.image?.url ?? null,
+    title: row.role?.trim() || null,
+    company: row.currentCompany?.trim() || null,
+    location: place.location,
+    country: place.country,
+    jobSearchStatus: status,
+    skills,
+    years: yearsOfWork(row.experiences),
+    joinedAt: row.createdAt.toISOString(),
+    hasCv,
+    cvFileName: hasCv ? row.cvImport?.originalFilename ?? null : null,
+    completenessScore: completenessScore({
+      bio: row.bio,
+      skillCount: skills.length,
+      experienceCount: row.experiences.length,
+      hasCv,
+      linkedinHandler: row.linkedinHandler,
+      githubHandler: row.githubHandler,
+      hasLocation: Boolean(place.location),
+      title: row.role,
+    }),
+    searchText: buildSearchText([
+      row.bio,
+      row.aboutYou,
+      row.role,
+      row.currentCompany,
+      ...skills,
+      ...row.experiences.flatMap((entry) => [entry.title, entry.company, stripToText(entry.description)]),
+      ...cvBits(row.cvImport?.payload),
+    ]),
+  };
+}
+
+function cvBits(payload: Prisma.JsonValue | null | undefined): string[] {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
+  const record = payload as Record<string, unknown>;
+  const skills = Array.isArray(record.skills) ? record.skills.filter((skill): skill is string => typeof skill === 'string') : [];
+  const experiences = Array.isArray(record.experiences) ? record.experiences : [];
+  const fromJobs = experiences.flatMap((entry) => {
+    if (!entry || typeof entry !== 'object') return [];
+    const job = entry as Record<string, unknown>;
+    return [job.title, job.company, job.description].filter((value): value is string => typeof value === 'string');
+  });
+  const role = typeof record.role === 'string' ? record.role : '';
+  return [role, ...skills, ...fromJobs];
+}
