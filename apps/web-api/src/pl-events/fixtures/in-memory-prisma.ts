@@ -26,6 +26,11 @@
  * LAB-3638: the `pLEventGuestOptOut` table ("not going" records); `createMany` with `skipDuplicates` skips a row whose
  * unique key (`eventUid` + `memberUid`) is already stored, as the database does. `pLEventAssociation` rows get the
  * column default `fromHostName: false`. `updateMany` updates every row the `where` matches.
+ *
+ * LAB-3664: the `pLEventCalendar` and `follow` tables; a compound unique key in a `where`
+ * (`memberUid_entityType_entityUid`) matches its fields; `upsert`; `update` and `updateMany` skip `undefined` values,
+ * as Prisma does. `create` (and `createMany` without `skipDuplicates`) of a row whose unique key is already stored
+ * throws a P2002 error, as the database does.
  */
 
 type Row = Record<string, any>;
@@ -55,6 +60,8 @@ export type InMemoryTables = {
   permission?: Row[];
   memberPermissionV2?: Row[];
   pLEventGuestOptOut?: Row[];
+  pLEventCalendar?: Row[];
+  follow?: Row[];
 };
 
 const RELATIONS: Record<string, Record<string, Relation>> = {
@@ -99,6 +106,13 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     team: { model: 'team', local: 'teamUid', foreign: 'uid' },
   },
   demoDay: { participants: { model: 'demoDayParticipant', local: 'uid', foreign: 'demoDayUid', many: true } },
+  pLEventCalendar: { owner: { model: 'member', local: 'ownerUid', foreign: 'uid' } },
+  follow: { member: { model: 'member', local: 'memberUid', foreign: 'uid' } },
+};
+
+/** Compound unique keys a `where` may name, with their fields. */
+const COMPOUND_KEYS: Record<string, Record<string, string[]>> = {
+  follow: { memberUid_entityType_entityUid: ['memberUid', 'entityType', 'entityUid'] },
 };
 
 const OPERATORS = [
@@ -128,7 +142,11 @@ const MODEL_DEFAULTS: Record<string, Row> = {
 /** The compound unique keys `createMany({ skipDuplicates: true })` checks. */
 const UNIQUE_KEYS: Record<string, string[]> = {
   pLEventGuestOptOut: ['eventUid', 'memberUid'],
+  follow: ['memberUid', 'entityType', 'entityUid'],
 };
+
+/** Prisma leaves a field alone when its value is `undefined`. */
+const defined = (data: Row): Row => Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined));
 
 function isPlainObject(value: unknown): value is Row {
   return !!value && typeof value === 'object' && !(value instanceof Date) && !Array.isArray(value);
@@ -259,6 +277,8 @@ export class InMemoryPrisma {
       if (key === 'OR') return (filter as Row[]).some((part) => this.matches(model, row, part));
       if (key === 'AND') return [filter].flat().every((part: Row) => this.matches(model, row, part));
       if (key === 'NOT') return ![filter].flat().some((part: Row) => this.matches(model, row, part));
+      const compound = COMPOUND_KEYS[model]?.[key];
+      if (compound) return compound.every((field) => same(row[field], (filter as Row)[field]));
       const value = this.related(model, row, key);
       if (Array.isArray(value) && isPlainObject(filter) && RELATIONS[model]?.[key]?.many) {
         const child = this.modelOf(model, key);
@@ -369,6 +389,10 @@ export class InMemoryPrisma {
       ...(model === 'pLEventLocation' || model === 'pLEventLocationAssociation' ? { isDeleted: false } : {}),
       ...args.data,
     };
+    const key = UNIQUE_KEYS[model];
+    if (key && this.table(model).some((other) => key.every((field) => same(other[field], row[field])))) {
+      throw Object.assign(new Error(`Unique constraint failed on the fields: (${key.join(', ')})`), { code: 'P2002' });
+    }
     this.table(model).push(row);
     return this.project(model, row, args.select) as Row;
   }
@@ -376,8 +400,16 @@ export class InMemoryPrisma {
   update(model: string, args: Row): Row {
     const row = this.table(model).find((item) => this.matches(model, item, args.where));
     if (!row) throw new Error(`InMemoryPrisma: no ${model} to update for ${JSON.stringify(args.where)}`);
-    Object.assign(row, args.data, { updatedAt: new Date() });
+    Object.assign(row, defined(args.data), { updatedAt: new Date() });
     return this.project(model, row, args.select) as Row;
+  }
+
+  /** `upsert`: updates the row the `where` finds, else creates `create`. */
+  upsert(model: string, args: Row): Row {
+    const found = this.table(model).some((item) => this.matches(model, item, args.where));
+    return found
+      ? this.update(model, { where: args.where, data: args.update, select: args.select })
+      : this.create(model, { data: args.create, select: args.select });
   }
 
   /** `createMany`; with `skipDuplicates` a row whose unique key is already stored is left out, as in the database. */
@@ -398,7 +430,7 @@ export class InMemoryPrisma {
 
   updateMany(model: string, args: Row): { count: number } {
     const rows = this.table(model).filter((row) => this.matches(model, row, args.where));
-    rows.forEach((row) => Object.assign(row, args.data, { updatedAt: new Date() }));
+    rows.forEach((row) => Object.assign(row, defined(args.data), { updatedAt: new Date() }));
     return { count: rows.length };
   }
 
@@ -421,6 +453,7 @@ export class InMemoryPrisma {
       create: async (args: Row) => this.create(model, args),
       createMany: async (args: Row) => this.createMany(model, args),
       update: async (args: Row) => this.update(model, args),
+      upsert: async (args: Row) => this.upsert(model, args),
       updateMany: async (args: Row) => this.updateMany(model, args),
       deleteMany: async (args?: Row) => this.deleteMany(model, args),
       findMany: async (args?: Row) => {
@@ -460,6 +493,8 @@ export class InMemoryPrisma {
       activationEmailSend: this.delegate('activationEmailSend'),
       deal: this.delegate('deal'),
       dealSubmission: this.delegate('dealSubmission'),
+      pLEventCalendar: this.delegate('pLEventCalendar'),
+      follow: this.delegate('follow'),
     };
   }
 }

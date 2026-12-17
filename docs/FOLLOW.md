@@ -1,10 +1,12 @@
 # Follow (Teams)
 
-> Status: **Shipped — teams only.** The storage model and contracts are designed to extend to other followable entities (members) without a schema change.
+> Status: **Shipped — teams; focus areas, cities and event calendars since LAB-3664.** The storage model and contracts are designed to extend to other followable entities (members) without a schema change.
 
 Lets a member **follow** and **unfollow** teams, see the **teams they follow**, and (for a team's own members and directory admins) see **who follows a team**. Following also personalizes the rest of the directory: the teams list and the team-news feed expose an `isFollowed` flag, followed-team news is surfaced first, and the `TEAM_NEWS` push notification names the teams a member actually follows.
 
-The follow relationship lives in a single **polymorphic `Follow` table** (`memberUid` → `entityType` + `entityUid`). Today only `entityType = TEAM` rows exist; member-follows-member is added later by writing `entityType = MEMBER` rows — no migration to the table shape required.
+The follow relationship lives in a single **polymorphic `Follow` table** (`memberUid` → `entityType` + `entityUid`). Team follows are `entityType = TEAM` rows; the event calendar follows (LAB-3664) are `FOCUS_AREA`, `CITY` and `EVENT_CALENDAR` rows (see [Event calendar follows](#event-calendar-follows-lab-3664)). Member-follows-member is added later by writing `entityType = MEMBER` rows — no migration to the table shape required.
+
+**Every read of the table must filter by `entityType`.** A city or focus area follow must never count as a team follow; `apps/web-api/src/follows/follow-entity-types.spec.ts` pins this for every team read.
 
 ## Data model
 
@@ -12,6 +14,9 @@ The follow relationship lives in a single **polymorphic `Follow` table** (`membe
 enum FollowEntityType {
   TEAM
   MEMBER
+  FOCUS_AREA
+  CITY
+  EVENT_CALENDAR
 }
 
 model Follow {
@@ -276,3 +281,19 @@ The model and surface were built so that "follow a member" is additive:
 3. Reuse the existing service methods by parameterizing them on `FollowEntityType` (the team methods are thin wrappers over the same queries).
 
 The `(entityType, entityUid)` and `(memberUid, entityType)` indexes already cover both read directions for any entity type.
+
+## Event calendar follows (LAB-3664)
+
+Members follow focus areas, cities and other members' shared custom calendars through
+`POST /v1/irl/calendar-follows` and `DELETE /v1/irl/calendar-follows?type=&value=`. The rows sit in the same `Follow`
+table:
+
+| `entityType`     | `entityUid`                                                                                                                             |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `FOCUS_AREA`     | `FA1`..`FA4`                                                                                                                            |
+| `CITY`           | The city as All Events shows it (the gathering's city, trimmed). One row per city ignoring case; first spelling; at most 100 per member |
+| `EVENT_CALENDAR` | `PLEventCalendar.uid` of another member's `MEMBERS` or `LINK` calendar                                                                  |
+
+Deleting a calendar deletes its `EVENT_CALENDAR` rows in the same transaction. A calendar made `PRIVATE` keeps its
+rows but drops out of the followers' lists until it is shared again. Routes, rules and the calendar model:
+[EVENTS.md](./EVENTS.md#calendars) and `openspec/specs/event-calendars/spec.md`.
