@@ -72,8 +72,10 @@ export interface ActivationEmailInput {
   html: (stopUrl: string) => string;
   /** The plain-text body; the service appends the footer text with the stop link. */
   text: (stopUrl: string) => string;
-  /** The email has text in weight 700 and loads Inter 700 for it ("update your team" only). */
+  /** The email has text in weight 700 and loads Inter 700 for it (no email since "update your team" went to 600, LAB-3661). */
   interBold?: boolean;
+  /** The logo at the left, over left-aligned text (`emailShell`'s `logoAlign`; "update your team" only, LAB-3661). */
+  logoAlign?: 'left';
   /** Extra PostHog properties for `activation-email-sent` (F1: viewerCount, investorCount, missing). */
   trackProperties?: Record<string, string | number | boolean | string[] | null>;
 }
@@ -326,6 +328,7 @@ export function renderActivationEmail(input: ActivationEmailInput, stopUrl: stri
       preheader: input.preheader,
       rawRows: [input.html(stopUrl)],
       interBold: input.interBold,
+      logoAlign: input.logoAlign,
       stopUrl,
       activationPreferencesUrl: activationPreferencesUrl(),
     }),

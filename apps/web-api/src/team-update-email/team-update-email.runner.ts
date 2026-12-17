@@ -21,6 +21,7 @@ import { isTeamHiddenFromPublic } from '../teams/team-public-visibility';
 import { AwsService } from '../utils/aws/aws.service';
 import { teamUpdateEmail, teamUpdateRows, type TeamUpdateTodos } from './team-update-email';
 import { TEAM_UPDATE_MIN_SIGNED_IN_VIEWERS } from './team-update-email.constants';
+import { nextTeamUpdateEvent, type TeamUpdateEvent } from './team-update-email.event';
 
 export type TeamUpdateRunOptions = {
   /** Only these teams (the service route). Unset: every team, or `ACTIVATION_TEAM_UPDATE_TEAM_UIDS` when set (the cron). */
@@ -116,6 +117,8 @@ export class TeamUpdateEmailRunner {
         ...(email ? { email } : {}),
       });
 
+    // The events card's event is the same in every email: one read per run, and none when nobody gets an email.
+    const event = drafts.length ? await nextTeamUpdateEvent(this.prisma, now) : null;
     const summaries = new Map<string, Promise<TeamViewersSummary>>();
     const inputOf = async (draft: Draft) => {
       let summary = summaries.get(draft.team.uid);
@@ -123,7 +126,7 @@ export class TeamUpdateEmailRunner {
         summary = this.teamViewers.summary({ uid: draft.team.uid, name: draft.team.name, logoUrl: null }, now);
         summaries.set(draft.team.uid, summary);
       }
-      return this.input(draft, await summary);
+      return this.input(draft, await summary, event);
     };
 
     if (options.renderOnly) {
@@ -246,7 +249,11 @@ export class TeamUpdateEmailRunner {
     return outcome;
   }
 
-  private input({ lead, team }: Draft, summary: TeamViewersSummary): ActivationEmailInput {
+  private input(
+    { lead, team }: Draft,
+    summary: TeamViewersSummary,
+    event: TeamUpdateEvent | null
+  ): ActivationEmailInput {
     const email = teamUpdateEmail({
       team,
       lead: { uid: lead.memberUid, name: lead.name },
@@ -257,6 +264,7 @@ export class TeamUpdateEmailRunner {
       },
       todos: team.todos,
       viewersPageEnabled: isTeamViewersPageEnabled(),
+      event,
     });
     return {
       memberUid: lead.memberUid,
@@ -269,7 +277,8 @@ export class TeamUpdateEmailRunner {
       preheader: email.preheader,
       html: () => email.html,
       text: () => email.text,
-      interBold: true,
+      // The heading is 600 (LAB-3661): no text in 700, so no Inter 700 to load.
+      logoAlign: 'left',
       trackProperties: { viewerCount: team.viewerCount, rows: teamUpdateRows(team.todos) },
     };
   }
