@@ -1,0 +1,309 @@
+jest.mock('../shared/prisma.service', () => ({ PrismaService: class {} }));
+
+import { InMemoryPrisma, InMemoryTables } from './fixtures/in-memory-prisma';
+import { HostMatcher, matchOf } from './pl-event-host-match';
+import { suggestHosts } from './pl-event-host-suggestions.service';
+
+/** LAB-3655: members and teams the submit form suggests for the host and co-host fields. */
+
+const APPROVED = { memberApproval: { state: 'APPROVED' } };
+
+const member = (uid: string, name: string, extra: Record<string, unknown> = {}) => ({
+  uid,
+  name,
+  imageUid: null,
+  deletedAt: null,
+  ...APPROVED,
+  ...extra,
+});
+const team = (uid: string, name: string, extra: Record<string, unknown> = {}) => ({
+  uid,
+  name,
+  logoUid: null,
+  status: 'ACTIVE',
+  accessLevel: 'L1',
+  ...extra,
+});
+const range = (count: number) => Array.from({ length: count }, (_, i) => String(i + 1).padStart(2, '0'));
+
+async function suggest(tables: InMemoryTables, query: string) {
+  const db = new InMemoryPrisma(tables);
+  const { items } = await suggestHosts(db.client(), query);
+  return { items, db, names: items.map((item) => item.name) };
+}
+
+describe('host suggestions: order', () => {
+  // The uids run against the names, and the table order is neither, so no order can come from them.
+  const TABLES: InMemoryTables = {
+    member: [
+      member('m-1', 'Zoe Annan'),
+      member('m-2', 'Joanna Lee'),
+      member('m-3', 'Annabel Zed'),
+      member('m-4', 'ann lowercase'),
+      member('m-5', 'Somebody Else'),
+    ],
+    team: [team('t-1', 'Mann Co'), team('t-2', 'Big Annual Co'), team('t-3', 'Annex Labs'), team('t-4', 'Other')],
+  };
+
+  it('starts with the query first, then a word that starts with it, then any other contains; A to Z ignoring case', async () => {
+    const { items } = await suggest(TABLES, 'ann');
+    expect(items.map((item) => [item.kind, item.name])).toEqual([
+      // Starts with "ann", members and teams mixed. Ignoring case, "ann lowercase" comes before "Annabel".
+      ['member', 'ann lowercase'],
+      ['member', 'Annabel Zed'],
+      ['team', 'Annex Labs'],
+      // A word inside the name starts with "ann".
+      ['team', 'Big Annual Co'],
+      ['member', 'Zoe Annan'],
+      // Contains "ann" anywhere else.
+      ['member', 'Joanna Lee'],
+      ['team', 'Mann Co'],
+    ]);
+  });
+
+  it('ignores the case of the query', async () => {
+    expect((await suggest(TABLES, 'ANN')).names).toEqual((await suggest(TABLES, 'ann')).names);
+  });
+
+  it('gives no suggestions when nothing contains the query', async () => {
+    expect((await suggest(TABLES, 'qqq')).items).toEqual([]);
+  });
+
+  it('suggests each member or team once, though several of its queries return it', async () => {
+    // "Ann Ann" starts with "ann", has a word that starts with it, and contains it.
+    const { items } = await suggest({ member: [member('m-1', 'Ann Ann')], team: [] }, 'ann');
+    expect(items.map((item) => item.uid)).toEqual(['m-1']);
+  });
+
+  // More rows than one query reads (12), stored Z to A, so the first 8 come only from reading them A to Z.
+  it('returns at most 8 members, the first 8 in order', async () => {
+    const tables = {
+      member: range(15)
+        .reverse()
+        .map((n) => member(`m-${n}`, `Anna ${n}`)),
+      team: [team('t-1', 'Banana Co')],
+    };
+    expect((await suggest(tables, 'anna')).names).toEqual(range(8).map((n) => `Anna ${n}`));
+  });
+
+  it('returns at most 8 teams, the first 8 in order', async () => {
+    const tables = {
+      member: [member('m-1', 'Banana Lee')],
+      team: range(15)
+        .reverse()
+        .map((n) => team(`t-${n}`, `Anna Team ${n}`)),
+    };
+    expect((await suggest(tables, 'anna')).names).toEqual(range(8).map((n) => `Anna Team ${n}`));
+  });
+
+  it('names that start with the query are not crowded out by earlier names with a word that starts with it', async () => {
+    // Twelve "Aaron Jo.." sort before "John Smith"; a single "contains" query of 12 rows would miss John.
+    const tables = {
+      member: [...range(12).map((n) => member(`m-${n}`, `Aaron Jo${n}`)), member('m-john', 'John Smith')],
+      team: [],
+    };
+    const { names } = await suggest(tables, 'jo');
+    expect(names[0]).toBe('John Smith');
+    expect(names.slice(1)).toEqual(range(7).map((n) => `Aaron Jo${n}`));
+  });
+
+  it('names with a word that starts with the query are not crowded out by earlier names that only contain it', async () => {
+    const tables = {
+      member: [...range(12).map((n) => member(`m-${n}`, `Ajo ${n}`)), member('m-zed', 'Zed Jones')],
+      team: [],
+    };
+    const { names } = await suggest(tables, 'jo');
+    expect(names[0]).toBe('Zed Jones');
+    expect(names.slice(1)).toEqual(range(7).map((n) => `Ajo ${n}`));
+  });
+});
+
+describe('host suggestions: who can be suggested', () => {
+  it('only members and teams a host name can match: visible members, live public teams', async () => {
+    const tables: InMemoryTables = {
+      member: [
+        member('m-ok', 'Ann Visible'),
+        member('m-deleted', 'Ann Deleted', { deletedAt: new Date('2026-01-01') }),
+        member('m-rejected', 'Ann Rejected', { memberApproval: { state: 'REJECTED' } }),
+        member('m-pending', 'Ann Pending', { memberApproval: { state: 'PENDING' } }),
+      ],
+      team: [
+        team('t-ok', 'Ann Team'),
+        team('t-null-level', 'Ann Open Team', { accessLevel: null }),
+        team('t-inactive', 'Ann Inactive', { status: 'INACTIVE' }),
+        team('t-l0', 'Ann Stealth', { accessLevel: 'L0' }),
+      ],
+    };
+    const { items } = await suggest(tables, 'ann');
+    expect(items.map((item) => item.uid)).toEqual(['t-null-level', 't-ok', 'm-ok']);
+  });
+
+  it('hidden members and teams do not take the rows the visible ones need', async () => {
+    // Twelve hidden "Ann A.." sort before the visible "Ann Zed" (and twelve deleted teams before "Ann Zulu Team").
+    const tables: InMemoryTables = {
+      member: [
+        ...range(12).map((n) => member(`m-${n}`, `Ann A${n}`, { memberApproval: { state: 'REJECTED' } })),
+        member('m-zed', 'Ann Zed'),
+      ],
+      team: [
+        ...range(12).map((n) => team(`t-${n}`, `Ann A${n} Team`, { status: 'INACTIVE' })),
+        team('t-zulu', 'Ann Zulu Team'),
+      ],
+    };
+    expect((await suggest(tables, 'ann')).names).toEqual(['Ann Zed', 'Ann Zulu Team']);
+  });
+});
+
+describe('host suggestions: the query is text, not a pattern', () => {
+  const TABLES: InMemoryTables = {
+    member: [member('m-under', 'Jane_Doe'), member('m-space', 'Jane Doe'), member('m-slash', 'Fab\\Lab')],
+    team: [team('t-pct', '100% Labs'), team('t-zero', '1000 Labs'), team('t-plain', 'Fabulous')],
+  };
+
+  it('_ matches only _', async () => {
+    expect((await suggest(TABLES, 'e_d')).names).toEqual(['Jane_Doe']);
+  });
+
+  it('% matches only %', async () => {
+    expect((await suggest(TABLES, '100%')).names).toEqual(['100% Labs']);
+  });
+
+  it('a query ending in \\ matches only the backslash and does not fail', async () => {
+    expect((await suggest(TABLES, 'ab\\')).names).toEqual(['Fab\\Lab']);
+  });
+});
+
+describe('host suggestions: a suggestion, saved as a host, links to itself (LAB-3637 match)', () => {
+  const TABLES: InMemoryTables = {
+    member: [
+      member('m-ak-1', 'Alex Kim'),
+      member('m-ak-2', 'alex kim'),
+      member('m-akb', 'Alex Kimball'),
+      member('m-fc', 'Filecoin'),
+      member('m-spacey', ' Jane Spacey '),
+      member('m-spacey-2', 'Jane Spaceyson'),
+      // A hidden namesake: it neither shows nor makes "Alex Kimball" ambiguous.
+      member('m-akb-hidden', 'Alex Kimball', { memberApproval: { state: 'REJECTED' } }),
+    ],
+    team: [
+      team('t-fc', 'Filecoin'),
+      team('t-fcf', 'Filecoin Foundation'),
+      team('t-pl', 'Protocol Labs'),
+      // A deleted duplicate of the live team: it must not knock the live one out.
+      team('t-pl-old', 'protocol labs', { status: 'INACTIVE' }),
+    ],
+  };
+
+  it('two members with one name (any case): neither is suggested', async () => {
+    expect((await suggest(TABLES, 'alex')).items.map((item) => item.uid)).toEqual(['m-akb']);
+  });
+
+  it('a member and a team with one name: neither is suggested', async () => {
+    expect((await suggest(TABLES, 'filecoin')).items.map((item) => item.uid)).toEqual(['t-fcf']);
+  });
+
+  it('a deleted duplicate team does not knock out the live one', async () => {
+    expect((await suggest(TABLES, 'protocol')).items.map((item) => item.uid)).toEqual(['t-pl']);
+  });
+
+  it('a name stored with stray spaces is not suggested (the host match would not find it)', async () => {
+    expect((await suggest(TABLES, 'spacey')).items.map((item) => item.uid)).toEqual(['m-spacey-2']);
+  });
+
+  it('a name stored with stray spaces is not suggested when its trimmed twin exists (it would link to the twin)', async () => {
+    // Saved as a host, " Ann Space " trims to "Ann Space" and links to m-twin, not to m-stray.
+    const tables = {
+      member: [member('m-stray', ' Ann Space '), member('m-twin', 'Ann Space')],
+      team: [],
+    };
+    expect((await suggest(tables, 'space')).items.map((item) => item.uid)).toEqual(['m-twin']);
+  });
+
+  it('every suggestion resolves through HostMatcher to the same member or team', async () => {
+    const db = new InMemoryPrisma(TABLES);
+    for (const query of ['alex', 'filecoin', 'protocol', 'spacey', 'an', 'la', 'co']) {
+      const { items } = await suggestHosts(db.client(), query);
+      const matches = await HostMatcher.resolve(
+        db.client(),
+        items.map((item) => item.name)
+      );
+      for (const item of items) {
+        expect({ query, name: item.name, match: matchOf(matches, item.name) }).toEqual({
+          query,
+          name: item.name,
+          match: expect.objectContaining({ kind: item.kind, uid: item.uid }),
+        });
+      }
+    }
+  });
+
+  it('dropped duplicates leave room: 8 suggestions when 4 of the first 12 names are dropped', async () => {
+    const tables = {
+      member: [
+        member('m-a1', 'Anna A'),
+        member('m-a2', 'Anna A'),
+        member('m-b1', 'Anna B'),
+        member('m-b2', 'Anna B'),
+        ...['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K'].map((letter) => member(`m-${letter}`, `Anna ${letter}`)),
+      ],
+      team: [],
+    };
+    expect((await suggest(tables, 'anna')).names).toEqual(
+      ['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'].map((l) => `Anna ${l}`)
+    );
+  });
+});
+
+describe('host suggestions: fields', () => {
+  const TABLES: InMemoryTables = {
+    image: [
+      { uid: 'img-ann', url: 'https://img/ann.jpg' },
+      { uid: 'img-team', url: 'https://img/team.png' },
+    ],
+    member: [
+      member('m-main', 'Ann Main', { imageUid: 'img-ann' }),
+      member('m-hidden-main', 'Ann Hidden Main'),
+      member('m-no-main', 'Ann No Main'),
+      member('m-none', 'Ann None'),
+    ],
+    team: [
+      team('t-pl', 'Protocol Labs', { logoUid: 'img-team' }),
+      team('t-other', 'Other Team'),
+      team('t-l0', 'Stealth Co', { accessLevel: 'L0' }),
+      team('t-dead', 'Dead Co', { status: 'INACTIVE' }),
+    ],
+    // The non-main rows come first, so a rule that takes the first role picks the wrong team.
+    teamMemberRole: [
+      { id: 1, memberUid: 'm-main', teamUid: 't-other', mainTeam: false },
+      { id: 2, memberUid: 'm-main', teamUid: 't-pl', mainTeam: true },
+      { id: 3, memberUid: 'm-hidden-main', teamUid: 't-other', mainTeam: false },
+      { id: 4, memberUid: 'm-hidden-main', teamUid: 't-l0', mainTeam: true },
+      { id: 5, memberUid: 'm-no-main', teamUid: 't-other', mainTeam: false },
+      { id: 6, memberUid: 'm-none', teamUid: 't-dead', mainTeam: true },
+    ],
+  };
+
+  it('a member: photo URL and main team name', async () => {
+    const { items } = await suggest(TABLES, 'ann main');
+    expect(items).toEqual([
+      { kind: 'member', uid: 'm-main', name: 'Ann Main', image: 'https://img/ann.jpg', team: 'Protocol Labs' },
+    ]);
+  });
+
+  it('team is null when the main team is hidden, when no team is main, or with no team; image null with no photo', async () => {
+    const { items } = await suggest(TABLES, 'ann');
+    expect(items).toEqual([
+      { kind: 'member', uid: 'm-hidden-main', name: 'Ann Hidden Main', image: null, team: null },
+      { kind: 'member', uid: 'm-main', name: 'Ann Main', image: 'https://img/ann.jpg', team: 'Protocol Labs' },
+      { kind: 'member', uid: 'm-no-main', name: 'Ann No Main', image: null, team: null },
+      { kind: 'member', uid: 'm-none', name: 'Ann None', image: null, team: null },
+    ]);
+  });
+
+  it('a team: logo URL, and team always null', async () => {
+    const { items } = await suggest(TABLES, 'protocol');
+    expect(items).toEqual([
+      { kind: 'team', uid: 't-pl', name: 'Protocol Labs', image: 'https://img/team.png', team: null },
+    ]);
+  });
+});

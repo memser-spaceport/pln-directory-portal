@@ -288,6 +288,26 @@ export const ResponsePLEventAgendaParseSchema = z.object({
 
 export const ResponsePLEventPlaceSuggestionsSchema = z.array(z.object({ text: z.string(), placeId: z.string() }));
 
+/**
+ * LAB-3655: a member or team the submit form suggests while a host or co-host name is typed. The form puts `name` in
+ * the host field as it is; saved, that name matches this same member or team on read (LAB-3637).
+ */
+export const PLEventHostSuggestionSchema = z.object({
+  kind: z.enum(['member', 'team']),
+  uid: z.string(),
+  /** The directory name, as stored. */
+  name: z.string(),
+  /** The member's photo URL or the team's logo URL. */
+  image: z.string().nullable(),
+  /** The member's main team name; null when they have none, and always null for a team. */
+  team: z.string().nullable(),
+});
+
+export const ResponsePLEventHostSuggestionsSchema = z.object({ items: z.array(PLEventHostSuggestionSchema).max(8) });
+
+export type PLEventHostSuggestion = z.infer<typeof PLEventHostSuggestionSchema>;
+export type ResponsePLEventHostSuggestions = z.infer<typeof ResponsePLEventHostSuggestionsSchema>;
+
 export const ResponsePLEventPlaceSchema = z.object({
   placeId: z.string().nullable(),
   address: z.string().nullable(),

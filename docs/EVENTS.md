@@ -247,12 +247,14 @@ The member routes share one write path with the curation API and the MCP `submit
 
 ### Form lookups
 
-For the submit form. Each route needs a signed-in member (401 without a session) and uses the normal rate limit.
+For the submit form. Each route needs a signed-in member (401 without a session) and uses the normal rate limit. Each
+answers 404 while `EVENTS_LOCAL_SUBMIT_ENABLED` is off.
 
 | Route                                                       | Answer                                                                                                                                                                                                                                                   |
 | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /v1/irl/events/places?query=`                          | Up to 5 suggestions: `[{ text, placeId }]`. Empty `query`: 400                                                                                                                                                                                           |
 | `GET /v1/irl/events/places/resolve?placeId=` or `?address=` | `{ placeId, address, city, state, country, latitude, longitude, locationUrl, timezone }`. No match: 404. `timezone` is null when the time zone lookup fails                                                                                              |
+| `GET /v1/irl/events/hosts?query=`                           | Up to 8 members and teams whose name contains `query` (LAB-3655): `{ items: [{ kind, uid, name, image, team }] }`. See `openspec/specs/irl-event-details/spec.md`. Blank or over 100 characters: 400. Under 2: `{ items: [] }`                           |
 | `POST /v1/irl/events/agenda/parse`                          | Body `{ text, startDate, endDate, timezone }`. Answer `{ sessions: [{ name, description, start_date, end_date, timezone }], message }`. A session with no end lasts one hour. With no sessions, `message` says what is missing. Model not reachable: 503 |
 
 The venue routes use `GOOGLE_PLACES_API_KEY` (Places, Geocoding and Time Zone APIs). Agenda parsing uses the API's

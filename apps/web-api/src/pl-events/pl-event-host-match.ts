@@ -64,13 +64,16 @@ export type HostMatchDb = {
   team: { findMany(args: Prisma.TeamFindManyArgs): Promise<unknown[]> };
 };
 
-/** Members anyone can open: not deleted, and approved, or holding `member.profile.visible` and not rejected. */
-function visibleMemberWhere(): Prisma.MemberWhereInput {
+/**
+ * Members anyone can open: not deleted, and approved, or holding `member.profile.visible` and not rejected. The host
+ * suggestions of the submit form (LAB-3655) read the same members.
+ */
+export function visibleMemberWhere(): Prisma.MemberWhereInput {
   return { AND: [{ deletedAt: null }, directoryVisibleMemberWhere()] };
 }
 
-/** Teams anyone can open: not deleted (`INACTIVE`) and not `L0`. */
-const VISIBLE_TEAM_WHERE: Prisma.TeamWhereInput = { AND: [LIVE_TEAM_WHERE, PUBLICLY_VISIBLE_TEAM_WHERE] };
+/** Teams anyone can open: not deleted (`INACTIVE`) and not `L0`. The host suggestions (LAB-3655) read the same teams. */
+export const VISIBLE_TEAM_WHERE: Prisma.TeamWhereInput = { AND: [LIVE_TEAM_WHERE, PUBLICLY_VISIBLE_TEAM_WHERE] };
 
 export const HostMatcher = {
   /**
