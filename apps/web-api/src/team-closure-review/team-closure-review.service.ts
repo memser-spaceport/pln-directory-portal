@@ -39,6 +39,9 @@ export type ActivityRouteOutcome = 'auto_confirmed' | 'opened' | 'refreshed' | '
 export type ClosureCandidateListQuery = {
   state: TeamClosureCandidateState;
   source?: TeamClosureCandidateSource;
+  /** Part of the team name, any case. */
+  q?: string;
+  sort?: 'detectedAt' | 'score';
   page: number;
   pageSize: number;
 };
@@ -379,12 +382,18 @@ export class TeamClosureReviewService {
     const where: Prisma.TeamClosureCandidateWhereInput = {
       state: query.state,
       ...(query.source ? { source: query.source } : {}),
+      ...(query.q ? { team: { name: { contains: query.q, mode: 'insensitive' } } } : {}),
     };
+    const newestFirst: Prisma.TeamClosureCandidateOrderByWithRelationInput[] = [{ detectedAt: 'desc' }, { uid: 'asc' }];
+    // Only scorecard candidates have a score. Source goes first (AFFINITY < ACTIVITY_SCORECARD), because
+    // Postgres puts NULL scores before all others on DESC.
+    const orderBy: Prisma.TeamClosureCandidateOrderByWithRelationInput[] =
+      query.sort === 'score' ? [{ source: 'desc' }, { score: 'desc' }, ...newestFirst] : newestFirst;
     const [rows, total] = await Promise.all([
       this.prisma.teamClosureCandidate.findMany({
         where,
         select: CANDIDATE_SELECT,
-        orderBy: { detectedAt: 'desc' },
+        orderBy,
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
       }),

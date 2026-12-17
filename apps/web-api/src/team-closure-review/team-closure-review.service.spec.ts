@@ -591,6 +591,27 @@ describe('TeamClosureReviewService', () => {
     });
   });
 
+  describe('list search and sort', () => {
+    it('matches part of the team name in any case', async () => {
+      const { service, prisma } = setup();
+      await service.list({ state: TeamClosureCandidateState.OPEN, q: 'mosa', page: 1, pageSize: 20 });
+      const where = { state: 'OPEN', team: { name: { contains: 'mosa', mode: 'insensitive' } } };
+      expect(prisma.teamClosureCandidate.findMany).toHaveBeenCalledWith(expect.objectContaining({ where }));
+      expect(prisma.teamClosureCandidate.count).toHaveBeenCalledWith({ where });
+    });
+
+    it('sorts newest first by default, and by score with Affinity candidates last', async () => {
+      const { service, prisma } = setup();
+      await service.list({ state: TeamClosureCandidateState.OPEN, page: 1, pageSize: 20 });
+      await service.list({ state: TeamClosureCandidateState.OPEN, sort: 'score', page: 1, pageSize: 20 });
+      const orders = prisma.teamClosureCandidate.findMany.mock.calls.map(([args]: any[]) => args.orderBy);
+      expect(orders).toEqual([
+        [{ detectedAt: 'desc' }, { uid: 'asc' }],
+        [{ source: 'desc' }, { score: 'desc' }, { detectedAt: 'desc' }, { uid: 'asc' }],
+      ]);
+    });
+  });
+
   describe('list source filter', () => {
     it('filters by source when given', async () => {
       const { service, prisma } = setup();

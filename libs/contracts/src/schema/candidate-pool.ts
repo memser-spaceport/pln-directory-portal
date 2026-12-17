@@ -1,0 +1,66 @@
+import { z } from 'zod';
+
+/** The Reach out message cap. The form shows the same limit. */
+export const CANDIDATE_POOL_MESSAGE_MAX = 1000;
+
+export const CandidatePoolJobSearchStatusSchema = z.enum(['actively-looking', 'open-to-right-role']);
+
+export const CandidatePoolOpenRoleSchema = z.object({
+  uid: z.string(),
+  title: z.string(),
+});
+export type CandidatePoolOpenRole = z.infer<typeof CandidatePoolOpenRoleSchema>;
+
+export const CandidatePoolLeadTeamSchema = z.object({
+  uid: z.string(),
+  name: z.string(),
+  openRoles: z.array(CandidatePoolOpenRoleSchema),
+});
+export type CandidatePoolLeadTeam = z.infer<typeof CandidatePoolLeadTeamSchema>;
+
+/** Navbar gate. `canAccess` is false for a signed-in member who may not open the pool. Never 403. */
+export const CandidatePoolAccessResponseSchema = z.object({
+  canAccess: z.boolean(),
+  leadTeams: z.array(CandidatePoolLeadTeamSchema),
+});
+export type CandidatePoolAccessResponse = z.infer<typeof CandidatePoolAccessResponseSchema>;
+
+/**
+ * One Job Aspirant in the pool. Thin enough for the row. The profile page still
+ * reads `/members/:uid`. `searchText` is the CV and bio text the rail searches.
+ * `completenessScore` orders the list and is never drawn.
+ */
+export const CandidatePoolItemSchema = z.object({
+  uid: z.string(),
+  name: z.string(),
+  imageUrl: z.string().nullable(),
+  title: z.string().nullable(),
+  company: z.string().nullable(),
+  location: z.string().nullable(),
+  country: z.string().nullable(),
+  jobSearchStatus: CandidatePoolJobSearchStatusSchema.nullable(),
+  skills: z.array(z.string()),
+  years: z.number().int().nullable(),
+  joinedAt: z.string(),
+  hasCv: z.boolean(),
+  cvFileName: z.string().nullable(),
+  completenessScore: z.number().min(0).max(1),
+  searchText: z.string(),
+});
+export type CandidatePoolItem = z.infer<typeof CandidatePoolItemSchema>;
+
+export const CandidatePoolResponseSchema = z.object({
+  candidates: z.array(CandidatePoolItemSchema),
+  leadTeams: z.array(CandidatePoolLeadTeamSchema),
+});
+export type CandidatePoolResponse = z.infer<typeof CandidatePoolResponseSchema>;
+
+export const CandidatePoolReachOutBodySchema = z.object({
+  message: z.string().trim().min(1).max(CANDIDATE_POOL_MESSAGE_MAX),
+});
+export type CandidatePoolReachOutBody = z.infer<typeof CandidatePoolReachOutBodySchema>;
+
+export const CandidatePoolReachOutResponseSchema = z.object({
+  sent: z.literal(true),
+});
+export type CandidatePoolReachOutResponse = z.infer<typeof CandidatePoolReachOutResponseSchema>;
