@@ -153,7 +153,7 @@ A sent link SHALL be saved only when its member or team is visible (the host mat
 
 ### Requirement: An edit keeps a saved host link while the name stays
 
-An edit with no `hostLink` SHALL keep the saved host link while the host name stays the same, trimmed and ignoring case, and SHALL drop it when the name changes. A co-host row sent with no `link` SHALL keep the link of the saved row with the same name, the row at the same place first. This SHALL hold for every write path: member, admin, partner key and MCP.
+An edit with no `hostLink` SHALL keep the saved host link while the host name stays the same, trimmed and ignoring case, and SHALL drop it when the name changes. A co-host row sent with no `link` SHALL keep the saved link only when exactly one saved co-host row has that name, trimmed and ignoring case; otherwise it SHALL have none. The place of a row SHALL NOT decide which saved link it gets. This SHALL hold for every write path: member, admin, partner key and MCP.
 
 #### Scenario: An admin edit from the back office
 
@@ -166,6 +166,12 @@ An edit with no `hostLink` SHALL keep the saved host link while the host name st
 - **GIVEN** an event with host "Alex Kim" and a saved link
 - **WHEN** the host is changed to "Jane Doe" with no `hostLink`
 - **THEN** the link is gone and "Jane Doe" matches by name
+
+#### Scenario: A namesake co-host is removed
+
+- **GIVEN** an event with two co-hosts "Alex Kim", each linked to another member
+- **WHEN** it is saved with one co-host "Alex Kim" and no `link`
+- **THEN** that co-host has no saved link
 
 ### Requirement: A saved host link comes before the name
 
@@ -185,7 +191,7 @@ A host or co-host with a saved link SHALL match its member or team while that on
 
 ### Requirement: The event read returns visible saved host links
 
-`GET /v1/irl/events/:uid` SHALL give `details.host` and each `details.coHosts` item a `link`: the saved `{ kind, uid }` while that member or team is visible, else `null`. The submitter and a directory admin SHALL also get `hostLink` and a `link` on each `coHosts` item, with the same rule. The list SHALL return no `link`. A hidden member's or team's uid SHALL NOT be returned.
+`GET /v1/irl/events/:uid` SHALL give `details.host` and each `details.coHosts` item a `link`: the saved `{ kind, uid }` while that member or team is visible, else `null`. The submitter and a directory admin SHALL also get `hostLink` and a `link` on each `coHosts` item, with the same rule. The list SHALL return no `link`. A hidden member's or team's uid SHALL NOT be returned. The partner curation list and get SHALL give each co-host as `{ name, email }`, with no `link`.
 
 #### Scenario: The edit form
 

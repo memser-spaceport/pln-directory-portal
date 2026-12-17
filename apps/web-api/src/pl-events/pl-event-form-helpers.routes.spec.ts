@@ -75,7 +75,9 @@ describe('GET /v1/irl/events/hosts (LAB-3655)', () => {
     })
     class HostRoutesTestModule {}
     app = await NestFactory.create(HostRoutesTestModule, { logger: false });
-    await app.init();
+    // Listen once, on the address supertest connects to. Left to supertest, the server listens on `::`, and the port
+    // it gets may already be taken on 127.0.0.1 by another local process, which then answers instead (a random 401).
+    await app.listen(0, '127.0.0.1');
   });
 
   afterAll(async () => {

@@ -220,6 +220,28 @@ describe('reading events in every status', () => {
   });
 });
 
+describe('co-host saved links (LAB-3655)', () => {
+  it('the curation list and get give each co-host a name and email only, with no saved link or uid', async () => {
+    const { curation, event } = setup({
+      member: [{ uid: 'm-cohost', name: 'Cody Host', memberApproval: { state: 'APPROVED' } }],
+    });
+    const { uid } = await curation.upsert(TEAM, 'evt-co', {
+      ...EVENT,
+      coHosts: [{ name: 'Cody Host', email: 'cody@example.org', link: { kind: 'member', uid: 'm-cohost' } }],
+    });
+    // The link is stored, so the reads below have something to leak.
+    expect((event(uid).privateDetails as any).coHosts[0].link).toEqual({ kind: 'member', uid: 'm-cohost' });
+
+    const list = await curation.list(TEAM, {});
+    const item = await curation.item(uid, TEAM);
+    for (const read of [list.items[0], item]) {
+      expect(read.coHosts).toEqual([{ name: 'Cody Host', email: 'cody@example.org' }]);
+      expect(JSON.stringify(read)).not.toContain('"link"');
+      expect(JSON.stringify(read)).not.toContain('m-cohost');
+    }
+  });
+});
+
 describe('decisions', () => {
   it('approves a pending submission: it is in the events list at once, with its named hosts going', async () => {
     const { curation, memberSubmits, listed, event, db } = setup();

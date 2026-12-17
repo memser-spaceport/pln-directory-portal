@@ -5,14 +5,7 @@ import sanitizeHtml from 'sanitize-html';
 import { isDateOnly, PLEventBodyFields } from 'libs/contracts/src/schema/pl-event-body';
 import type { PLEventDetails } from 'libs/contracts/src/schema/pl-event-details';
 import { EVENT_DETAILS_KEY, readEventDetails } from './pl-event-details.mapper';
-import {
-  HostLink,
-  hostKey,
-  hostLinkKey,
-  readHostLink,
-  readStoredHostLinks,
-  storedCoHostLink,
-} from './pl-event-host-match';
+import { HostLink, hostKey, hostLinkKey, readHostLink, readStoredHostLinks } from './pl-event-host-match';
 
 /**
  * Pure helpers of the event write path (LAB-3325): who the caller is, which status a new event gets, the derived
@@ -225,6 +218,23 @@ export function keptHostLink(
   return hostKey(directoryName) === hostKey(name) || sameAsStored ? { kind: sent.kind, uid: sent.uid } : null;
 }
 
+/**
+ * LAB-3655: the stored link `keptHostLink` compares a sent co-host row with. Rows have no id and may be removed or
+ * moved, so a place says nothing about which row was sent:
+ * - `sent` missing: the link of the one stored row with this name; null when no row or several rows have it.
+ * - `sent` a link: that link, when a stored row has this name with it.
+ */
+function storedCoHostLinkOnWrite(
+  stored: EventContacts['coHosts'],
+  name: string,
+  sent: HostLink | null | undefined
+): HostLink | null {
+  const rows = stored.filter((row) => hostKey(row.name) === hostKey(name));
+  if (sent === undefined) return rows.length === 1 ? rows[0].link : null;
+  if (sent === null) return null;
+  return rows.find((row) => row.link && hostLinkKey(row.link) === hostLinkKey(sent))?.link ?? null;
+}
+
 /** The links a body sends (host and co-hosts), for `HostMatcher.visibleLinkNames`. */
 export function sentHostLinks(body: EventBodyPatch): HostLink[] {
   return [body.hostLink, ...(body.coHosts ?? []).map((coHost) => coHost.link)].filter(
@@ -260,13 +270,13 @@ export function eventWriteData(
   const coHosts =
     body.coHosts === undefined
       ? contacts.coHosts
-      : (body.coHosts ?? []).map((coHost, index) => ({
+      : (body.coHosts ?? []).map((coHost) => ({
           name: coHost.name,
           email: coHost.email ?? null,
           link: keptHostLink(
             coHost.name,
             coHost.link,
-            storedCoHostLink(contacts.coHosts, coHost.name, index),
+            storedCoHostLinkOnWrite(contacts.coHosts, coHost.name, coHost.link),
             linkNames
           ),
         }));

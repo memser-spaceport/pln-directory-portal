@@ -174,15 +174,16 @@ older reads that return whole event rows do not show it.
   (trimmed, ignoring case), or the event already has this name with this link (a member renamed since keeps the link
   on edit). Otherwise the link is dropped with no error, and the name alone is saved. `null` clears a link.
 - Edit: a `PATCH` with no `hostLink` keeps the saved host link while `hostName` stays the same (trimmed, ignoring
-  case) and drops it when the name changes. A co-host row with no `link` keeps the link of the saved row with the same
-  name (the row at the same place first). The back office, partner keys and the MCP tool, which send no links, keep
-  them this way.
+  case) and drops it when the name changes. A co-host row with no `link` keeps the saved link only when exactly one
+  saved co-host row has that name; with two or more rows of one name it gets none. The back office, partner keys and
+  the MCP tool, which send no links, keep them this way.
 - Read: a row with a saved link matches that member or team while it is visible, whatever the name rule says, and
   matches nobody while it is hidden or deleted (no fallback to the name). A row with no link uses the name rule above.
   Old events have no links. The host links of LAB-3638 (`HOST` / `CO_HOST`, and going rows) follow the same match.
 - `GET /v1/irl/events/:uid` returns each host and co-host's `link` in `details` (`{ kind, uid }` or `null`; `null`
   also while the member or team is hidden). The submitter and a directory admin also get `hostLink` and `coHosts[].link`
-  for the edit form to send back. The list returns `match` only.
+  for the edit form to send back. The list returns `match` only, and the curation list and get give co-hosts as
+  `{ name, email }`.
 
 ## Submit an event
 
