@@ -64,6 +64,8 @@ const COPY = {
   intro: (name: string) => `Hi ${name}, that’s in ${TEAM_VIEWERS_WINDOW_PHRASE}. Keep what they see up to date.`,
   editProfile: 'Keep your team profile up to date',
   viewers: (team: string) => `See who viewed ${team}`,
+  /** The viewers card's title while the viewers page is off: no page to see, so no "See". */
+  viewersNoPage: (team: string) => `Who viewed ${team}`,
   focusAreas: { title: 'Add focus areas', detail: 'Show what your team works on.' },
   deal: { title: 'Add a deal for network teams', detail: 'Increase your product’s reach with a deal, like 10% off.' },
   events: { title: 'Add events you’re going to', noEvent: 'Add an event your team hosts, speaks at or joins.' },
@@ -133,14 +135,26 @@ type Card = { card: TeamUpdateCard; title: string; href: string | null; detail: 
 
 const plain = (detail: string) => ({ detail, detailHtml: escapeHtml(detail) });
 
+/**
+ * The role mix with each item on one line: "2&nbsp;outside&nbsp;the&nbsp;network", so a phone breaks it only at " · ",
+ * never "2 / outside the network". The text version keeps plain spaces.
+ */
+function unbrokenItems(roleMix: string): string {
+  return roleMix
+    .split(' · ')
+    .map((item) => escapeHtml(item).replace(/ /g, '&nbsp;'))
+    .join(' · ');
+}
+
 function cards(args: TeamUpdateEmailArgs, team: string): Card[] {
   const links = teamUpdateLinks(args.team.uid);
   const viewers: Card = {
     card: 'viewers',
-    title: COPY.viewers(team),
     // With the viewers page off the card stays, as the breakdown, and its title is no link.
+    title: args.viewersPageEnabled ? COPY.viewers(team) : COPY.viewersNoPage(team),
     href: args.viewersPageEnabled ? links.viewers : null,
-    ...plain(args.views.roleMixLabel),
+    detail: args.views.roleMixLabel,
+    detailHtml: unbrokenItems(args.views.roleMixLabel),
   };
   return [viewers, ...teamUpdateRows(args.todos).map((key) => rowCard(key, links, args.event))];
 }
@@ -190,11 +204,12 @@ export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailConte
   const intro = COPY.intro(name);
 
   const blocks = [
-    rawText(escapeHtml(heading), `${font(LAYOUT.heading)} text-align: left;`),
+    // "profile" never alone on a phone's second line.
+    rawText(escapeHtml(heading).replace(/ profile$/, '&nbsp;profile'), `${font(LAYOUT.heading)} text-align: left;`),
     spacer(LAYOUT.headingGap),
     rawText(escapeHtml(intro), `${font(LAYOUT.intro)} text-align: left;`),
     spacer(LAYOUT.buttonGap),
-    button(links.team, COPY.editProfile, { fullOnPhone: true, align: 'left' }),
+    button(links.team, COPY.editProfile, { fullOnPhone: true, align: 'left', ...LAYOUT.button }),
     spacer(LAYOUT.cardsGap),
     all.map(cardHtml).join(`\n${spacer(LAYOUT.cardGap)}\n`),
   ];
@@ -219,10 +234,12 @@ export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailConte
 
 /** The sizes of Polina's mockup (LAB-3661, measured at the 640px column), in px. */
 const LAYOUT = {
-  bodyPadding: '12px 60px 32px 60px',
+  bodyPadding: '16px 60px 32px 60px',
   heading: { size: 28, line: 36, weight: 600, color: COLORS.text, tracking: -0.8 },
   headingGap: 12,
   intro: { size: 16, line: 24, color: COLORS.text },
+  /** The mockup's button, about 256x40: 1px less padding each side and tighter text than the shared one. */
+  button: { padding: '9px 19px', tracking: -0.2 },
   buttonGap: 24,
   cardsGap: 24,
   cardGap: 12,

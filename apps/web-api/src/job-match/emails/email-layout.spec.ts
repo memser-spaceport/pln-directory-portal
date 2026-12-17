@@ -45,6 +45,18 @@ describe('email layout opt-ins (LAB-3661)', () => {
     );
   });
 
+  it('keeps the button’s 10px 20px padding and no tracking unless an email sets its own', () => {
+    const anchor = (html: string) => /<a href="[^"]+" style="([^"]+)">/.exec(html)?.[1];
+    const font =
+      'font-family: Inter, Arial, Helvetica, sans-serif; font-size: 14px; line-height: 20px; font-weight: 500;';
+    expect(anchor(button('https://x.test/a', 'Go', { fullOnPhone: true, align: 'left' }))).toBe(
+      `display: inline-block; padding: 10px 20px; ${font} color: #ffffff; text-decoration: none; border-radius: 8px;`
+    );
+    expect(anchor(button('https://x.test/a', 'Go', { padding: '9px 19px', tracking: -0.2 }))).toBe(
+      `display: inline-block; padding: 9px 19px; ${font} letter-spacing: -0.2px; color: #ffffff; text-decoration: none; border-radius: 8px;`
+    );
+  });
+
   it('draws a link underlined by default, with a rule, or with no decoration', () => {
     const style = (decoration?: 'underline' | 'rule' | 'none') =>
       /style="([^"]+)"/.exec(link('https://x.test', 'X', decoration ? { decoration } : {}))?.[1];

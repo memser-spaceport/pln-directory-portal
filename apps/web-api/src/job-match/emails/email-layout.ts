@@ -311,17 +311,26 @@ const BUTTON_STYLES: Record<ButtonVariant, { fill: string; border: string; color
 };
 
 /** One button cell: the cell paints the fill and the border, the link carries the padding. */
-function buttonCell(href: string, text: string, variant: ButtonVariant, display: 'inline-block' | 'block'): string {
+/** A button's own padding and tracking, for one email that matches its mockup (LAB-3661); unset keeps the defaults. */
+type ButtonFit = { padding?: string; tracking?: number };
+
+function buttonCell(
+  href: string,
+  text: string,
+  variant: ButtonVariant,
+  display: 'inline-block' | 'block',
+  fit: ButtonFit = {}
+): string {
   const style = BUTTON_STYLES[variant];
   return `<td align="center" bgcolor="${style.fill}" style="background-color: ${style.fill}; border: ${
     style.border
   }; border-radius: 8px;">
-      <a href="${escapeHtml(href)}" style="display: ${display}; padding: 10px 20px; ${font({
+      <a href="${escapeHtml(href)}" style="display: ${display}; padding: ${fit.padding ?? '10px 20px'}; ${font({
     size: 14,
     line: 20,
     weight: 500,
     color: style.color,
-    tracking: style.tracking,
+    tracking: fit.tracking ?? style.tracking,
   })} text-decoration: none; border-radius: 8px;">${escapeHtml(text)}</a>
     </td>`;
 }
@@ -329,14 +338,19 @@ function buttonCell(href: string, text: string, variant: ButtonVariant, display:
 /**
  * The design's primary button, bulletproof: the cell paints the colour where a client drops the link's padding.
  * `fullOnPhone` stretches it to the column on a phone (LAB-3139 mobile design). `align: 'left'` puts it at the start of
- * a left-aligned body (LAB-3661); it has no `align` attribute, which Outlook would float.
+ * a left-aligned body (LAB-3661); it has no `align` attribute, which Outlook would float. `padding` and `tracking`
+ * replace the link's 10px 20px and no tracking (LAB-3661: "update your team" only).
  */
-export function button(href: string, text: string, args: { fullOnPhone?: boolean; align?: 'left' } = {}): string {
+export function button(
+  href: string,
+  text: string,
+  args: { fullOnPhone?: boolean; align?: 'left' } & ButtonFit = {}
+): string {
   return `<table role="presentation"${args.fullOnPhone ? ' class="email-button-full"' : ''}${
     args.align === 'left' ? '' : ' align="center"'
   } cellpadding="0" cellspacing="0" border="0" style="margin: ${args.align === 'left' ? '0' : '0 auto'};">
   <tr>
-    ${buttonCell(href, text, 'primary', 'inline-block')}
+    ${buttonCell(href, text, 'primary', 'inline-block', { padding: args.padding, tracking: args.tracking })}
   </tr>
 </table>`;
 }

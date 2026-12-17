@@ -80,7 +80,7 @@ export async function nextTeamUpdateEvent(prisma: EventStore, now: Date): Promis
     orderBy: [{ startDate: 'asc' }, { uid: 'asc' }],
     select: EVENT_SELECT,
   });
-  const city = cityOf(event?.location?.location);
+  const city = displayCity(cityOf(event?.location?.location));
   if (!event || !city) return null;
   return {
     uid: event.uid,
@@ -91,6 +91,15 @@ export async function nextTeamUpdateEvent(prisma: EventStore, now: Date): Promis
     isAllDay: event.isAllDay,
     timezone: event.timezone ?? event.location?.timezone ?? null,
   };
+}
+
+/**
+ * The city as the All Events page shows it (the frontend's `toDisplayCity`): a name stored all in lower case is
+ * title-cased per word, also after a hyphen ("new york" → "New York"); any other name stays as stored ("McLean").
+ */
+export function displayCity(city: string | null): string | null {
+  if (!city || city !== city.toLowerCase()) return city;
+  return city.replace(/(^|[\s-])(\p{L})/gu, (start) => start.toUpperCase());
 }
 
 /** "FIL Dev Summit is in Lisbon on Dec 21–23." (plain text; the HTML escapes it). */

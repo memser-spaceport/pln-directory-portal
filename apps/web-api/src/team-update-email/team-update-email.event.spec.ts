@@ -1,5 +1,11 @@
 import { InMemoryPrisma } from '../pl-events/fixtures/in-memory-prisma';
-import { eventDates, nextTeamUpdateEvent, teamUpdateEventLine, type TeamUpdateEvent } from './team-update-email.event';
+import {
+  displayCity,
+  eventDates,
+  nextTeamUpdateEvent,
+  teamUpdateEventLine,
+  type TeamUpdateEvent,
+} from './team-update-email.event';
 
 /** The events card's event (LAB-3661): the rule over the in-memory Prisma, which evaluates the real `where`. */
 
@@ -14,6 +20,7 @@ const GATHERINGS: Row[] = [
   { uid: 'g-online', location: 'Online', timezone: null },
   { uid: 'g-others', location: 'Others', timezone: null },
   { uid: 'g-blank', location: ' , Nowhere', timezone: null },
+  { uid: 'g-ny', location: 'new york, usa', timezone: 'America/New_York' },
 ];
 
 /** An approved in-person event in Lisbon, Dec 21–23. */
@@ -79,6 +86,22 @@ describe('the events card event (LAB-3661)', () => {
     );
   });
 
+  it('names the city as the All Events page does: an all lower-case name title-cased', async () => {
+    expect((await pick([event('ny', { locationUid: 'g-ny' })]))?.city).toBe('New York');
+  });
+
+  it.each([
+    ['new york', 'New York'],
+    ['miami beach', 'Miami Beach'],
+    ['saint-étienne', 'Saint-Étienne'],
+    ['Lisbon', 'Lisbon'],
+    ['McLean', 'McLean'],
+    ['NEW YORK', 'NEW YORK'],
+    ['san Diego', 'san Diego'],
+  ])('displays the city %j as %j (the frontend’s toDisplayCity)', (city, shown) => {
+    expect(displayCity(city)).toBe(shown);
+  });
+
   it('is null when no event qualifies', async () => {
     expect(await pick([])).toBeNull();
     expect(await pick([event('past', { startDate: at('2026-12-01T09:00:00Z') })])).toBeNull();
@@ -99,6 +122,7 @@ describe('the events card dates (LAB-3661)', () => {
   it.each([
     ['in one month', '2026-12-21T09:00:00Z', '2026-12-23T18:00:00Z', 'Dec 21–23'],
     ['across months', '2026-12-30T09:00:00Z', '2027-01-02T18:00:00Z', 'Dec 30 – Jan 2'],
+    ['across months of one year', '2027-03-30T09:00:00Z', '2027-04-02T18:00:00Z', 'Mar 30 – Apr 2'],
     ['on one day', '2026-12-21T09:00:00Z', '2026-12-21T18:00:00Z', 'Dec 21'],
     ['in the same month of another year', '2026-12-21T09:00:00Z', '2027-12-23T18:00:00Z', 'Dec 21 – Dec 23'],
   ])('reads %s', (_, start, end, expected) => {

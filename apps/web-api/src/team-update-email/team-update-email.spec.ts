@@ -26,6 +26,9 @@ const EVENT: TeamUpdateEvent = {
   timezone: 'Europe/Lisbon',
 };
 
+/** The role mix in the HTML: each item's words joined by non-breaking spaces, so a phone breaks only at " · ". */
+const MIX_HTML = '1&nbsp;investor · 1&nbsp;founder · 1&nbsp;engineer · 2&nbsp;outside&nbsp;the&nbsp;network';
+
 const args = (over: Partial<TeamUpdateEmailArgs> = {}): TeamUpdateEmailArgs => ({
   team: { uid: 't1', name: 'Acme' },
   lead: { uid: 'm1', name: 'Maria Silva' },
@@ -88,7 +91,7 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
   it('has the same order, titles, details, icons and links in the HTML', () => {
     const { html } = teamUpdateEmail(args());
     expect(cards(html)).toEqual([
-      ['email-icon-eye-duo@3x.png', 'See who viewed Acme', VIEWS.roleMixLabel],
+      ['email-icon-eye-duo@3x.png', 'See who viewed Acme', MIX_HTML],
       ['email-icon-target-duo@3x.png', 'Add focus areas', 'Show what your team works on.'],
       [
         'email-icon-seal-percent-duo@3x.png',
@@ -170,15 +173,24 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
     expect(text).toContain('  R&D <Summit> is in São "Paulo" on Dec 21–23.\n');
   });
 
-  it('keeps the viewers card with the page off: its title is plain text in the text colour, with no link', () => {
+  it('keeps the viewers card with the page off: "Who viewed {Team}" as plain text in the text colour, no link', () => {
     const { html, text } = teamUpdateEmail(args({ viewersPageEnabled: false }));
-    expect(cards(html)[0]).toEqual(['email-icon-eye-duo@3x.png', 'See who viewed Acme', VIEWS.roleMixLabel]);
-    expect(html).not.toContain('/viewers');
-    expect(text).not.toContain('/viewers');
-    expect(text).toContain(`- See who viewed Acme\n  ${VIEWS.roleMixLabel}\n- Add focus areas`);
+    expect(cards(html)[0]).toEqual(['email-icon-eye-duo@3x.png', 'Who viewed Acme', MIX_HTML]);
+    expect(html).not.toMatch(/\/viewers|See who viewed/);
+    expect(text).not.toMatch(/\/viewers|See who viewed/);
+    expect(text).toContain(`- Who viewed Acme\n  ${VIEWS.roleMixLabel}\n- Add focus areas`);
     expect(html).toMatch(
-      /<p style="margin: 0; font-family: Inter, Arial, Helvetica, sans-serif; font-size: 16px; line-height: 24px; font-weight: 600; color: #000000;">See who viewed Acme<\/p>/
+      /<p style="margin: 0; font-family: Inter, Arial, Helvetica, sans-serif; font-size: 16px; line-height: 24px; font-weight: 600; color: #000000;">Who viewed Acme<\/p>/
     );
+  });
+
+  it('keeps each role-mix item on one line in the HTML, with plain spaces in the text, escaped', () => {
+    const views = { ...VIEWS, roleMixLabel: '2 R&D leads · 1 founder · 3 outside the network' };
+    const { html, text } = teamUpdateEmail(args({ views }));
+    expect(cards(html)[0][2]).toBe('2&nbsp;R&amp;D&nbsp;leads · 1&nbsp;founder · 3&nbsp;outside&nbsp;the&nbsp;network');
+    expect(text).toContain('\n  2 R&D leads · 1 founder · 3 outside the network\n');
+    // Only the viewers card: the other lines wrap as usual.
+    expect(html).toContain('>Show what your team works on.</p>');
   });
 
   it('draws each card as in the mockup: grey, 20px 24px padding, a 40px icon in the middle, 16px before the text', () => {
@@ -223,7 +235,7 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
   it('has the heading in 28/36 semibold and the line in 16/24, left-aligned, and a left-aligned button', () => {
     const { html } = teamUpdateEmail(args());
     expect(html).toContain(
-      '<p style="margin: 0; font-family: Inter, Arial, Helvetica, sans-serif; font-size: 28px; line-height: 36px; font-weight: 600; letter-spacing: -0.8px; color: #000000; text-align: left;">5 people viewed Acme’s profile</p>'
+      '<p style="margin: 0; font-family: Inter, Arial, Helvetica, sans-serif; font-size: 28px; line-height: 36px; font-weight: 600; letter-spacing: -0.8px; color: #000000; text-align: left;">5 people viewed Acme’s&nbsp;profile</p>'
     );
     expect(html).toContain(
       '<p style="margin: 0; font-family: Inter, Arial, Helvetica, sans-serif; font-size: 16px; line-height: 24px; font-weight: 400; color: #000000; text-align: left;">Hi Maria, that’s in the last 2 weeks. Keep what they see up to date.</p>'
@@ -231,7 +243,11 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
     expect(html).toContain(
       '<table role="presentation" class="email-button-full" cellpadding="0" cellspacing="0" border="0" style="margin: 0;">'
     );
-    expect(html).toContain('<td class="email-pad-wide" align="left" style="padding: 12px 60px 32px 60px;">');
+    // The mockup's button, about 256x40: padding 9px 19px and tracking -0.2px (the shared one has 10px 20px, none).
+    expect(html).toContain(
+      'style="display: inline-block; padding: 9px 19px; font-family: Inter, Arial, Helvetica, sans-serif; font-size: 14px; line-height: 20px; font-weight: 500; letter-spacing: -0.2px; color: #ffffff; text-decoration: none; border-radius: 8px;">Keep your team profile up to date</a>'
+    );
+    expect(html).toContain('<td class="email-pad-wide" align="left" style="padding: 16px 60px 32px 60px;">');
     expect(html).not.toContain('text-align: center');
     // Only the button's own cell centres its text.
     expect(html.match(/align="center"/g)).toEqual(['align="center"']);
@@ -283,7 +299,7 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
   it('escapes names in the HTML', () => {
     const { html } = teamUpdateEmail(args({ team: { uid: 't1', name: 'A<b>' }, lead: { uid: 'm1', name: '<i>' } }));
     expect(html).not.toMatch(/<(b|i)>/);
-    expect(html).toContain('5 people viewed A&lt;b&gt;’s profile');
+    expect(html).toContain('5 people viewed A&lt;b&gt;’s&nbsp;profile');
     expect(html).toContain('Hi &lt;i&gt;, that’s');
     expect(html).toContain('>See who viewed A&lt;b&gt;</a>');
   });
@@ -295,7 +311,8 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
     ['Labs\n', 'Labs’', 'Labs'],
   ])('has the heading in the possessive: %j', (name, possessive, plain) => {
     const { html, text } = teamUpdateEmail(args({ team: { uid: 't1', name } }));
-    expect(html).toContain(`>5 people viewed ${possessive} profile</p>`);
+    // "profile" stays with the name on a phone; the text version has a plain space.
+    expect(html).toContain(`>5 people viewed ${possessive}&nbsp;profile</p>`);
     expect(text.split('\n')[0]).toBe(`5 people viewed ${possessive} profile`);
     expect(text).toContain(`- See who viewed ${plain}\n`);
   });

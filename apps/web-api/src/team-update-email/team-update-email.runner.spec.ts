@@ -706,8 +706,9 @@ describe('TeamUpdateEmailRunner (LAB-3606, LAB-3640)', () => {
       );
       process.env.TEAM_VIEWERS_PAGE_ENABLED = 'false';
       const off = await render();
-      // The card stays, as the breakdown, with no link.
-      expect(off?.text).toContain('- See who viewed acme\n  4 other\n- Add focus areas');
+      // The card stays, as the breakdown, titled "Who viewed", with no link.
+      expect(off?.text).toContain('- Who viewed acme\n  4 other\n- Add focus areas');
+      expect(off?.text).not.toContain('See who viewed');
       expect(off?.html).not.toContain('/viewers');
     });
   });
