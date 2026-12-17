@@ -167,7 +167,7 @@ Each create and edit of an event through the LabOS write path (submit form, MCP,
 
 ### Requirement: A member host is going when the event is approved
 
-A linked member host or co-host SHALL be marked as going, with the host flag, while the event is approved, not deleted and has a gathering, as other named members are. The submitter SHALL NOT be marked unless they are a host. A team host SHALL mark no member of the team and no team lead. A virtual event, which has no gathering, SHALL mark nobody.
+A linked member host or co-host SHALL be marked as going, with the host flag, while the event is approved, not deleted and has a gathering, as other named members are. The submitter SHALL NOT be marked unless they are a host. A team host SHALL mark no member of the team and no team lead. A virtual event, and an event with no city, SHALL use the shared `Online` gathering, so its linked member host SHALL be marked as going there.
 
 #### Scenario: Approving an event with a member host
 
@@ -185,6 +185,11 @@ A linked member host or co-host SHALL be marked as going, with the host flag, wh
 
 - **WHEN** an event whose host is the team "Protocol Labs" is approved
 - **THEN** no member of the team and no team lead is marked as going
+
+#### Scenario: A virtual event or an event with no city
+
+- **WHEN** a virtual event with host "Jane Doe" (one member), or an in-person event with no city and that host, is approved
+- **THEN** Jane is going with the host flag on the shared `Online` gathering, the same gathering for every such event
 
 #### Scenario: The event is rejected or deleted
 

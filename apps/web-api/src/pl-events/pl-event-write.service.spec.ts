@@ -922,14 +922,43 @@ describe('host links from names (LAB-3638)', () => {
       expect(guests(uid)).toEqual([]);
     });
 
-    it('a virtual event gives no row', async () => {
-      const { service, guests, links } = hostSetup();
-      const { uid } = await service.createEvent(
+    it('a virtual or city-less event, approved, gives its member host one going row at the shared Online gathering', async () => {
+      const { service, guests, links, event, db } = hostSetup();
+      const virtual = await service.createEvent(
         body({ hostName: 'Jane Doe', format: 'VIRTUAL', address: undefined }),
-        FORUM_MEMBER
+        PLAIN_MEMBER
       );
-      expect(links(uid)).toEqual(['HOST:m-jane:derived']);
-      expect(guests(uid)).toEqual([]);
+      const cityless = await service.createEvent(
+        body({ hostName: 'John Roe', name: 'No city night', address: undefined }),
+        PLAIN_MEMBER
+      );
+      for (const { uid, status } of [virtual, cityless]) {
+        expect(status).toBe('PENDING');
+        expect(guests(uid)).toEqual([]);
+        await service.decide(event(uid) as any, 'APPROVED' as any);
+      }
+
+      // 36a404bc5: one gathering named "Online", not deleted, holds both events.
+      const online = db.all('pLEventLocation').filter((row) => row.location === 'Online' && !row.isDeleted);
+      expect(online).toHaveLength(1);
+      for (const [{ uid }, memberUid] of [
+        [virtual, 'm-jane'],
+        [cityless, 'm-john'],
+      ] as const) {
+        expect(event(uid).locationUid).toBe(online[0].uid);
+        expect(links(uid)).toEqual([`HOST:${memberUid}:derived`]);
+        const hostLink = db.all('pLEventAssociation').find((row) => row.eventUid === uid);
+        expect(guests(uid)).toEqual([
+          expect.objectContaining({
+            memberUid,
+            locationUid: online[0].uid,
+            associationUid: hostLink?.uid,
+            isHost: true,
+            isSpeaker: false,
+            isSponsor: false,
+          }),
+        ]);
+      }
     });
 
     it("reject and delete remove Jane's row", async () => {
