@@ -384,7 +384,7 @@ export class TeamClosureReviewService {
       this.prisma.teamClosureCandidate.findMany({
         where,
         select: CANDIDATE_SELECT,
-        orderBy: { detectedAt: 'desc' },
+        orderBy: [{ detectedAt: 'desc' }, { uid: 'asc' }],
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
       }),

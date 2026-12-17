@@ -134,7 +134,7 @@ The system SHALL, when a directory admin dismisses an open candidate, leave the 
 
 ### Requirement: Admins review candidates in back-office
 
-The back-office SHALL show a closure review page that lists open candidates with their team and Affinity evidence, and lets a directory admin confirm a closure or dismiss a candidate with an optional note. A confirmed or dismissed candidate SHALL leave the open list.
+The back-office SHALL show a closure review page that lists open candidates with their team and Affinity evidence, newest first and 20 per page. Page controls SHALL reach every candidate. It lets a directory admin confirm a closure or dismiss a candidate with an optional note. A confirmed or dismissed candidate SHALL leave the open list.
 
 #### Scenario: An admin confirms from back-office
 
@@ -142,3 +142,15 @@ The back-office SHALL show a closure review page that lists open candidates with
 - **WHEN** the admin clicks Confirm closure and accepts the prompt
 - **THEN** the candidate leaves the open list
 - **AND** the team shows as Inactive on the back-office teams page
+
+#### Scenario: The queue is longer than one page
+
+- **GIVEN** 178 open candidates
+- **WHEN** an admin opens the Open tab and goes to page 9
+- **THEN** the page shows the 18 oldest open candidates
+
+#### Scenario: The last candidate on the last page is reviewed
+
+- **GIVEN** 21 open candidates and an admin on page 2
+- **WHEN** the admin confirms the only candidate on that page
+- **THEN** the list shows page 1

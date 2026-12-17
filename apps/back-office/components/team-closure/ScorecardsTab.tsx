@@ -8,6 +8,7 @@ import {
   useTeamActivityScorecards,
 } from '../../hooks/teams/useTeamActivityScorecards';
 import { EvidenceList } from './EvidenceList';
+import { LIST_PAGE_SIZE, ListPagination } from './ListPagination';
 import s from '../../pages/teams/closure-review.module.scss';
 
 const ALIVE_LABELS: Record<string, string> = {
@@ -53,12 +54,21 @@ const SignalCell: React.FC<{ row: TeamActivityScorecard }> = ({ row }) => {
 /** Every checked active team with its "chance inactive" score (LAB-3567). */
 export const ScorecardsTab: React.FC<{ authToken: string | null }> = ({ authToken }) => {
   const [search, setSearch] = useState('');
-  const [filters, setFilters] = useState<ScorecardFilters>({ q: '', minScore: null, sort: 'score' });
-  const { data, isLoading, isError } = useTeamActivityScorecards(authToken, filters);
+  const [filters, setFilters] = useState<ScorecardFilters>({
+    q: '',
+    minScore: null,
+    sort: 'score',
+    page: 1,
+    pageSize: LIST_PAGE_SIZE,
+  });
+  const { data, isLoading, isError, isPreviousData } = useTeamActivityScorecards(authToken, filters);
   const runMutation = useRunTeamActivityScorecard();
 
   useEffect(() => {
-    const timer = setTimeout(() => setFilters((current) => ({ ...current, q: search })), 300);
+    const timer = setTimeout(
+      () => setFilters((current) => (current.q === search ? current : { ...current, q: search, page: 1 })),
+      300
+    );
     return () => clearTimeout(timer);
   }, [search]);
 
@@ -91,7 +101,11 @@ export const ScorecardsTab: React.FC<{ authToken: string | null }> = ({ authToke
           className={s.select}
           value={filters.minScore ?? ''}
           onChange={(e) =>
-            setFilters((current) => ({ ...current, minScore: e.target.value === '' ? null : Number(e.target.value) }))
+            setFilters((current) => ({
+              ...current,
+              minScore: e.target.value === '' ? null : Number(e.target.value),
+              page: 1,
+            }))
           }
           aria-label="Minimum score"
         >
@@ -103,7 +117,9 @@ export const ScorecardsTab: React.FC<{ authToken: string | null }> = ({ authToke
         <select
           className={s.select}
           value={filters.sort}
-          onChange={(e) => setFilters((current) => ({ ...current, sort: e.target.value as ScorecardFilters['sort'] }))}
+          onChange={(e) =>
+            setFilters((current) => ({ ...current, sort: e.target.value as ScorecardFilters['sort'], page: 1 }))
+          }
           aria-label="Sort"
         >
           <option value="score">Highest score first</option>
@@ -112,7 +128,7 @@ export const ScorecardsTab: React.FC<{ authToken: string | null }> = ({ authToke
         {data && <span className={s.muted}>{data.total} teams</span>}
       </div>
 
-      {isLoading ? (
+      {isLoading || isPreviousData ? (
         <div className={s.empty}>Loading…</div>
       ) : items.length === 0 ? (
         <div className={s.empty}>No scorecards yet.</div>
@@ -179,6 +195,14 @@ export const ScorecardsTab: React.FC<{ authToken: string | null }> = ({ authToke
             ))}
           </tbody>
         </table>
+      )}
+      {data && (
+        <ListPagination
+          key={`${filters.q}|${filters.minScore}|${filters.sort}`}
+          page={filters.page}
+          total={data.total}
+          onPageChange={(page) => setFilters((current) => ({ ...current, page }))}
+        />
       )}
     </div>
   );
