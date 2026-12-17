@@ -21,6 +21,7 @@ jest.mock('./pl-events.service', () => ({ PLEventsService: class {} }));
 jest.mock('./pl-event-sync.service', () => ({ PLEventSyncService: class {} }));
 jest.mock('./pl-event-locations.service', () => ({ PLEventLocationsService: class {} }));
 jest.mock('./pl-event-guests.service', () => ({ PLEventGuestsService: class {} }));
+jest.mock('./pl-event-contributors.service', () => ({ PLEventContributorsService: class {} }));
 
 import { INestApplication, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -33,6 +34,8 @@ import { PLEventSyncService } from './pl-event-sync.service';
 import { PLEventsController } from './pl-events.controller';
 import { ProfileActivityService } from '../activation-emails/profile-activity.service';
 import { PLEventsService } from './pl-events.service';
+import { PLEventContributorsController } from './pl-event-contributors.controller';
+import { PLEventContributorsService } from './pl-event-contributors.service';
 
 /**
  * LAB-3213: `GET /v1/irl/events/:uid` sits next to static `/v1/irl/events/*` paths. These requests go through Nest's
@@ -52,11 +55,13 @@ describe('/v1/irl/events routes (LAB-3213)', () => {
   };
   const teamService = { getAllPLEventContibutors: jest.fn(async () => [{ uid: 'team-1' }]) };
   const memberService = { findMemberByEmail: jest.fn(async () => null) };
+  const contributorsService = { list: jest.fn(async () => ({ windowStart: 'w', people: [], teams: [] })) };
 
   beforeAll(async () => {
     // NestFactory, not @nestjs/testing: the installed @nestjs/testing (9.0) does not match @nestjs/core (9.4).
     @Module({
-      controllers: [PLEventsController],
+      // The module's order: the contributors controller sits before PLEventsController.
+      controllers: [PLEventContributorsController, PLEventsController],
       providers: [
         { provide: MembersService, useValue: memberService },
         { provide: PLEventsService, useValue: eventService },
@@ -64,6 +69,7 @@ describe('/v1/irl/events routes (LAB-3213)', () => {
         { provide: PLEventGuestsService, useValue: {} },
         { provide: PLEventSyncService, useValue: {} },
         { provide: TeamsService, useValue: teamService },
+        { provide: PLEventContributorsService, useValue: contributorsService },
         {
           provide: ProfileActivityService,
           useValue: { memberEdited: jest.fn(), teamEdited: jest.fn(), seen: jest.fn() },
@@ -92,6 +98,14 @@ describe('/v1/irl/events routes (LAB-3213)', () => {
     const res = await request(app.getHttpServer()).get('/v1/irl/events/contributors').expect(200);
     expect(res.body).toEqual([{ uid: 'team-1' }]);
     expect(teamService.getAllPLEventContibutors).toHaveBeenCalledTimes(1);
+    expect(eventService.getPLEventDetail).not.toHaveBeenCalled();
+  });
+
+  it('/v1/irl/contributors reaches the contributors list handler, with no user token (LAB-3645)', async () => {
+    const res = await request(app.getHttpServer()).get('/v1/irl/contributors').expect(200);
+    expect(res.body).toEqual({ windowStart: 'w', people: [], teams: [] });
+    expect(contributorsService.list).toHaveBeenCalledTimes(1);
+    expect(teamService.getAllPLEventContibutors).not.toHaveBeenCalled();
     expect(eventService.getPLEventDetail).not.toHaveBeenCalled();
   });
 
