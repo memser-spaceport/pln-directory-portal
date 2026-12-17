@@ -13,7 +13,7 @@ import {
 } from '../job-match/emails/email-layout';
 import { webUiBase } from '../job-openings/job-openings-url';
 import { TEAM_VIEWERS_WINDOW_PHRASE } from '../team-viewers/team-viewers.constants';
-import { teamUpdateEventLine, type TeamUpdateEvent } from './team-update-email.event';
+import { teamUpdateEventLine, type TeamUpdateEventCard } from './team-update-email.event';
 import { TEAM_UPDATE_UTM_CAMPAIGN } from './team-update-email.constants';
 
 /**
@@ -48,8 +48,8 @@ export type TeamUpdateEmailArgs = {
   todos: TeamUpdateTodos;
   /** `TEAM_VIEWERS_PAGE_ENABLED` (on unless `false`): the viewers card links to the page only while it exists. */
   viewersPageEnabled: boolean;
-  /** `nextTeamUpdateEvent`: the event of the events card; null for its static line. */
-  event: TeamUpdateEvent | null;
+  /** `teamUpdateEventCard`: the reader's event, or their city with its events; null for the static line (LAB-3670). */
+  event: TeamUpdateEventCard;
 };
 
 export type TeamUpdateEmailContent = { subject: string; preheader: string; html: string; text: string };
@@ -70,7 +70,12 @@ const COPY = {
   viewersNoPage: (team: string) => `Who viewed ${team}`,
   focusAreas: { title: 'Add focus areas', detail: 'Show what your team works on.' },
   deal: { title: 'Add a deal for network teams', detail: 'Increase your product’s reach with a deal, like 10% off.' },
-  events: { title: 'Add events you’re going to', noEvent: 'Add an event your team hosts, speaks at or joins.' },
+  events: {
+    title: 'Add events you’re going to',
+    noEvent: 'Add an event your team hosts, speaks at or joins.',
+    /** Two or more events in the reader's city (LAB-3670). */
+    inCity: (count: number, city: string) => `${count} upcoming events in ${city}.`,
+  },
   postNews: { title: 'Post team news', detail: 'Share a launch, hire or milestone with the network.' },
 } as const;
 
@@ -91,8 +96,8 @@ function postNewsUrl(teamPage: string): string {
 
 /**
  * The links. `event` opens that event's drawer on the All Events page (the frontend's `?event=`, as its share link;
- * the page keeps the UTM parameters it does not track); `events` is the page itself, for the card with no event. The
- * frontend has no link that opens the deal form.
+ * the page keeps the UTM parameters it does not track); `city` is the page with its City filter on one city (LAB-3670);
+ * `events` is the page itself, for the card with no event. The frontend has no link that opens the deal form.
  */
 export function teamUpdateLinks(teamUid: string) {
   const team = `${webUiBase()}/teams/${encodeURIComponent(teamUid)}`;
@@ -101,9 +106,18 @@ export function teamUpdateLinks(teamUid: string) {
     viewers: `${team}/viewers?${UTM}`,
     events: `${webUiBase()}/events/all?${UTM}`,
     event: (eventUid: string) => `${webUiBase()}/events/all?event=${encodeURIComponent(eventUid)}&${UTM}`,
+    city: (city: string) => `${webUiBase()}/events/all?city=${encodeURIComponent(cityFilterValue(city))}&${UTM}`,
     deals: `${webUiBase()}/deals?${UTM}`,
     postNews: postNewsUrl(team),
   };
+}
+
+/**
+ * One city as the City filter's value, before URL encoding: the frontend's `encodeFilterValues([city])`, which escapes a
+ * "|" (its separator between values) as the text "%7C"; `decodeFilterValues(params.get('city'))` reads it back.
+ */
+function cityFilterValue(city: string): string {
+  return city.replace(/\|/g, '%7C');
 }
 
 function isStaticRow(row: TeamUpdateRow): row is StaticRow {
@@ -161,7 +175,7 @@ function cards(args: TeamUpdateEmailArgs, team: string): Card[] {
   return [viewers, ...teamUpdateRows(args.todos).map((key) => rowCard(key, links, args.event))];
 }
 
-function rowCard(key: TeamUpdateRow, links: ReturnType<typeof teamUpdateLinks>, event: TeamUpdateEvent | null): Card {
+function rowCard(key: TeamUpdateRow, links: ReturnType<typeof teamUpdateLinks>, event: TeamUpdateEventCard): Card {
   switch (key) {
     case 'focus-areas':
       return { card: key, title: COPY.focusAreas.title, href: links.team, ...plain(COPY.focusAreas.detail) };
@@ -169,6 +183,10 @@ function rowCard(key: TeamUpdateRow, links: ReturnType<typeof teamUpdateLinks>, 
       return { card: key, title: COPY.deal.title, href: links.deals, ...plain(COPY.deal.detail) };
     case 'events': {
       if (!event) return { card: key, title: COPY.events.title, href: links.events, ...plain(COPY.events.noEvent) };
+      if ('count' in event) {
+        const detail = COPY.events.inCity(event.count, event.city);
+        return { card: key, title: COPY.events.title, href: links.city(event.city), ...plain(detail) };
+      }
       const { lead, dates } = teamUpdateEventLine(event);
       return {
         card: key,

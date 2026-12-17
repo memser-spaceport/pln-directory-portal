@@ -21,7 +21,12 @@ import { isTeamHiddenFromPublic } from '../teams/team-public-visibility';
 import { AwsService } from '../utils/aws/aws.service';
 import { teamUpdateEmail, teamUpdateRows, type TeamUpdateTodos } from './team-update-email';
 import { TEAM_UPDATE_MIN_SIGNED_IN_VIEWERS } from './team-update-email.constants';
-import { nextTeamUpdateEvent, type TeamUpdateEvent } from './team-update-email.event';
+import {
+  teamUpdateEventCard,
+  teamUpdateEvents,
+  type MemberPlace,
+  type TeamUpdateEventCard,
+} from './team-update-email.event';
 
 export type TeamUpdateRunOptions = {
   /** Only these teams (the service route). Unset: every team, or `ACTIVATION_TEAM_UPDATE_TEAM_UIDS` when set (the cron). */
@@ -81,7 +86,7 @@ export class TeamUpdateEmailRunner {
     const teams = await this.teams(scope, now);
     const open = [...teams.values()].filter((team) => !team.hidden && team.enoughViewers).map((team) => team.uid);
     const allLeads = await this.f1.leads(open, now, null);
-    const approved = await this.approved(allLeads);
+    const { approved, places } = await this.leadMembers(allLeads);
     const leads = allLeads.filter((lead) => approved.has(lead.memberUid));
     const drafts = this.drafts(leads, teams);
 
@@ -117,8 +122,8 @@ export class TeamUpdateEmailRunner {
         ...(email ? { email } : {}),
       });
 
-    // The events card's event is the same in every email: one read per run, and none when nobody gets an email.
-    const event = drafts.length ? await nextTeamUpdateEvent(this.prisma, now) : null;
+    // The events card depends on the lead's city (LAB-3670): one events read per run, none when nobody gets an email.
+    const events = drafts.length ? await teamUpdateEvents(this.prisma, now) : null;
     const summaries = new Map<string, Promise<TeamViewersSummary>>();
     const inputOf = async (draft: Draft) => {
       let summary = summaries.get(draft.team.uid);
@@ -126,7 +131,7 @@ export class TeamUpdateEmailRunner {
         summary = this.teamViewers.summary({ uid: draft.team.uid, name: draft.team.name, logoUrl: null }, now);
         summaries.set(draft.team.uid, summary);
       }
-      return this.input(draft, await summary, event);
+      return this.input(draft, await summary, teamUpdateEventCard(events, places.get(draft.lead.memberUid)));
     };
 
     if (options.renderOnly) {
@@ -204,18 +209,30 @@ export class TeamUpdateEmailRunner {
     );
   }
 
-  /** The leads whose membership is approved, as for M1 (LAB-3565): not `PENDING`, and not without an approval row. */
-  private async approved(leads: Lead[]): Promise<Set<string>> {
-    if (!leads.length) return new Set();
+  /**
+   * One read for every lead: whose membership is approved, as for M1 (LAB-3565): not `PENDING`, and not without an
+   * approval row; and each one's profile place, for the events card (LAB-3670).
+   */
+  private async leadMembers(
+    leads: Lead[]
+  ): Promise<{ approved: Set<string>; places: Map<string, MemberPlace | null> }> {
+    if (!leads.length) return { approved: new Set(), places: new Map() };
     const rows = await this.prisma.member.findMany({
       where: { uid: { in: [...new Set(leads.map((lead) => lead.memberUid))] } },
-      select: { uid: true, memberApproval: { select: { state: true } } },
+      select: {
+        uid: true,
+        memberApproval: { select: { state: true } },
+        location: { select: { city: true, metroArea: true, region: true, country: true } },
+      },
     });
-    return new Set(
-      rows
-        .filter(({ memberApproval }) => memberApproval && M1_APPROVED_STATES.includes(memberApproval.state))
-        .map((row) => row.uid)
-    );
+    return {
+      approved: new Set(
+        rows
+          .filter(({ memberApproval }) => memberApproval && M1_APPROVED_STATES.includes(memberApproval.state))
+          .map((row) => row.uid)
+      ),
+      places: new Map(rows.map((row) => [row.uid, row.location])),
+    };
   }
 
   /** Each lead with each of their teams. The rows depend only on the team. */
@@ -249,11 +266,7 @@ export class TeamUpdateEmailRunner {
     return outcome;
   }
 
-  private input(
-    { lead, team }: Draft,
-    summary: TeamViewersSummary,
-    event: TeamUpdateEvent | null
-  ): ActivationEmailInput {
+  private input({ lead, team }: Draft, summary: TeamViewersSummary, event: TeamUpdateEventCard): ActivationEmailInput {
     const email = teamUpdateEmail({
       team,
       lead: { uid: lead.memberUid, name: lead.name },
