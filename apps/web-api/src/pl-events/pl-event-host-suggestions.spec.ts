@@ -306,4 +306,79 @@ describe('host suggestions: fields', () => {
       { kind: 'team', uid: 't-pl', name: 'Protocol Labs', image: 'https://img/team.png', team: null },
     ]);
   });
+
+  it('the image comes from the host match, not from the name queries', async () => {
+    const db = new InMemoryPrisma(TABLES);
+    const client = db.client();
+    const selects: unknown[] = [];
+    for (const delegate of [client.member, client.team]) {
+      const findMany = delegate.findMany;
+      delegate.findMany = (args) => {
+        selects.push(args?.select);
+        return findMany(args);
+      };
+    }
+    const { items } = await suggestHosts(client, 'ann main');
+    expect(items[0].image).toBe('https://img/ann.jpg');
+    // One name query per kind, then the two reads of HostMatcher, which alone load the photo and the logo.
+    expect(selects).toEqual([
+      { uid: true, name: true },
+      { uid: true, name: true },
+      { uid: true, name: true, image: { select: { url: true } } },
+      { uid: true, name: true, logo: { select: { url: true } } },
+    ]);
+  });
+
+  it('a main role that has ended gives no team; one that ends later still counts', async () => {
+    const tables: InMemoryTables = {
+      member: [member('m-ended', 'Ann Ended'), member('m-leaving', 'Ann Leaving')],
+      team: [team('t-pl', 'Protocol Labs')],
+      teamMemberRole: [
+        { id: 1, memberUid: 'm-ended', teamUid: 't-pl', mainTeam: true, endDate: new Date('2020-01-01') },
+        { id: 2, memberUid: 'm-leaving', teamUid: 't-pl', mainTeam: true, endDate: new Date('2999-01-01') },
+      ],
+    };
+    const { items } = await suggest(tables, 'ann');
+    expect(items.map((item) => [item.uid, item.team])).toEqual([
+      ['m-ended', null],
+      ['m-leaving', 'Protocol Labs'],
+    ]);
+  });
+});
+
+describe('host suggestions: how many reads', () => {
+  const tables = (count: number): InMemoryTables => ({
+    member: range(count).map((n) => member(`m-${n}`, `Anna ${n}`)),
+    team: [team('t-1', 'Anna Team')],
+  });
+
+  it('a kind with fewer than 12 names containing the query is read by one query (plus the host match)', async () => {
+    const { db } = await suggest(tables(11), 'anna');
+    expect(db.findManyCalls('member')).toBe(2);
+    expect(db.findManyCalls('team')).toBe(2);
+  });
+
+  it('a kind with 12 such names also reads "starts with" and "word starts with"; the other kind does not', async () => {
+    const { db } = await suggest(tables(12), 'anna');
+    expect(db.findManyCalls('member')).toBe(4);
+    expect(db.findManyCalls('team')).toBe(2);
+  });
+
+  it('main teams are read once, and only for the members returned', async () => {
+    const db = new InMemoryPrisma(tables(15));
+    const client = db.client();
+    const findMany = client.teamMemberRole.findMany;
+    const wheres: any[] = [];
+    client.teamMemberRole.findMany = (args) => {
+      wheres.push(args?.where);
+      return findMany(args);
+    };
+    await suggestHosts(client, 'anna');
+    expect(wheres.map((where) => where.memberUid)).toEqual([{ in: range(8).map((n) => `m-${n}`) }]);
+  });
+
+  it('no main team read when no member is returned', async () => {
+    const { db } = await suggest(tables(0), 'anna');
+    expect(db.findManyCalls('teamMemberRole')).toBe(0);
+  });
 });

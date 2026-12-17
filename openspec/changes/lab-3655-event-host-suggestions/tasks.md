@@ -5,7 +5,7 @@
 ## 2. Backend
 
 - [x] 2.1 Export the member and team filters of `pl-event-host-match.ts` (`visibleMemberWhere`, `VISIBLE_TEAM_WHERE`)
-- [x] 2.2 `suggestHosts` and `PLEventHostSuggestionsService` (`pl-event-host-suggestions.service.ts`): three name queries per kind, the `HostMatcher` check, ranking, at most 8
+- [x] 2.2 `suggestHosts` and `PLEventHostSuggestionsService` (`pl-event-host-suggestions.service.ts`): a "contains" name query per kind, plus "starts with" and "word starts with" only when it fills its 12 rows, the main team read for the returned members only, the `HostMatcher` check, ranking, at most 8
 - [x] 2.3 `searchHosts` in `PLEventFormHelpersController` (flag, query checks) and the provider in `PLEventsModule`
 - [x] 2.4 `docs/EVENTS.md` form lookups table and the `pl-events` line in `AGENTS.md`
 

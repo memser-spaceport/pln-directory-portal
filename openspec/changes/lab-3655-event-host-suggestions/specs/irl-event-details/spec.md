@@ -42,7 +42,7 @@ The query SHALL be trimmed. A missing or blank query SHALL be answered 400 "quer
 
 ### Requirement: Host suggestions are the members and teams a host name can match
 
-Suggestions SHALL come from the members and teams the host match reads: members not deleted whose public profile is reachable, and teams whose status is not `INACTIVE` and whose access level is not `L0`. A suggestion's `team` SHALL be the name of the member's main team only when that team is one of these teams.
+Suggestions SHALL come from the members and teams the host match reads: members not deleted whose public profile is reachable, and teams whose status is not `INACTIVE` and whose access level is not `L0`. A suggestion's `team` SHALL be the name of the member's main team only when that team is one of these teams and the member's role in it is current: no end date, or an end date that has not passed.
 
 #### Scenario: Hidden members and teams
 
@@ -55,6 +55,12 @@ Suggestions SHALL come from the members and teams the host match reads: members 
 - **GIVEN** a visible member whose main team has access level `L0`
 - **WHEN** the member is suggested
 - **THEN** `team` is null
+
+#### Scenario: An ended main role
+
+- **GIVEN** a visible member whose main team role has an end date in the past
+- **WHEN** the member is suggested
+- **THEN** the suggestion's `team` is null
 
 ### Requirement: Host suggestions match the query as text
 
