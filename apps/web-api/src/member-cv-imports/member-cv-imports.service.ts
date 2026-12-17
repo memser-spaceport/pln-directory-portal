@@ -23,6 +23,7 @@ import { AiProviderService } from '../shared/ai-provider.service';
 import { PrismaService } from '../shared/prisma.service';
 import { LocationTransferService } from '../utils/location-transfer/location-transfer.service';
 import { MembersService } from '../members/members.service';
+import { CandidatePoolService } from '../candidate-pool/candidate-pool.service';
 import {
   CV_IMPORT_MAX_TEXT_CHARS,
   CV_IMPORT_S3_PREFIX,
@@ -57,7 +58,8 @@ export class MemberCvImportsService {
     private readonly aiProvider: AiProviderService,
     private readonly membersService: MembersService,
     private readonly locationTransferService: LocationTransferService,
-    private readonly cacheService: CacheService
+    private readonly cacheService: CacheService,
+    private readonly candidatePoolService: CandidatePoolService
   ) {}
 
   async upload(memberUid: string, file: MulterFile, requestorEmail: string) {
@@ -465,10 +467,13 @@ export class MemberCvImportsService {
             select: { uid: true },
           })
         : null;
-    if (!application) {
-      throw new ForbiddenException(`Member isn't authorized to view the CV`);
+    if (application) {
+      return requestor;
     }
-    return requestor;
+    if (await this.candidatePoolService.canViewAspirantCv(requestor.uid, memberUid)) {
+      return requestor;
+    }
+    throw new ForbiddenException(`Member isn't authorized to view the CV`);
   }
 
   private async assertMemberExists(memberUid: string) {
