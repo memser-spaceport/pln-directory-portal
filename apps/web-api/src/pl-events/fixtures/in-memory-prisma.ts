@@ -47,6 +47,7 @@ export type InMemoryTables = {
   deal?: Row[];
   dealSubmission?: Row[];
   activationEmailSend?: Row[];
+  location?: Row[];
   memberApproval?: Row[];
   policyAssignment?: Row[];
   policy?: Row[];
@@ -60,6 +61,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   pLEventGuest: {
     member: { model: 'member', local: 'memberUid', foreign: 'uid' },
     event: { model: 'pLEvent', local: 'eventUid', foreign: 'uid' },
+    team: { model: 'team', local: 'teamUid', foreign: 'uid' },
   },
   pLEventAssociation: { event: { model: 'pLEvent', local: 'eventUid', foreign: 'uid' } },
   pLEventLocationAssociation: { location: { model: 'pLEventLocation', local: 'locationUid', foreign: 'uid' } },
@@ -81,7 +83,10 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   member: {
     teamMemberRoles: { model: 'teamMemberRole', local: 'uid', foreign: 'memberUid', many: true },
     image: { model: 'image', local: 'imageUid', foreign: 'uid' },
+    location: { model: 'location', local: 'locationUid', foreign: 'uid' },
     memberApproval: { model: 'memberApproval', local: 'uid', foreign: 'memberUid' },
+    // From their tables, or given inline on the member row (`[{ permission: { code } }]`,
+    // `[{ policy: { policyPermissions: [...] } }]`); an inline value wins.
     policyAssignmentsV2: { model: 'policyAssignment', local: 'uid', foreign: 'memberUid', many: true },
     memberPermissionsV2: { model: 'memberPermissionV2', local: 'uid', foreign: 'memberUid', many: true },
   },
