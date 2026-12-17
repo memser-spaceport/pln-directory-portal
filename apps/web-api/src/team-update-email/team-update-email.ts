@@ -6,7 +6,6 @@ import {
   escapeHtml,
   firstName,
   font,
-  link,
   oneLine,
   rawText,
   row,
@@ -61,7 +60,10 @@ const COPY = {
   subject: (viewerCount: number, team: string) =>
     `${viewerCount} people viewed ${team} in ${TEAM_VIEWERS_WINDOW_PHRASE}`,
   heading: (viewerCount: number, team: string) => `${viewerCount} people viewed ${possessive(team)} profile`,
-  intro: (name: string) => `Hi ${name}, that’s in ${TEAM_VIEWERS_WINDOW_PHRASE}. Keep what they see up to date.`,
+  intro: (name: string, team: string) =>
+    `Hi ${name}, that’s in ${TEAM_VIEWERS_WINDOW_PHRASE}. Reach more of the network: add what’s missing to ${possessive(
+      team
+    )} profile.`,
   editProfile: 'Keep your team profile up to date',
   viewers: (team: string) => `See who viewed ${team}`,
   /** The viewers card's title while the viewers page is off: no page to see, so no "See". */
@@ -173,8 +175,11 @@ function rowCard(key: TeamUpdateRow, links: ReturnType<typeof teamUpdateLinks>, 
         title: COPY.events.title,
         href: links.event(event.uid),
         detail: `${lead}${dates}.`,
-        // The dates stay on one line on a phone: no "Dec 21–" with "23." alone below it.
-        detailHtml: `${escapeHtml(lead)}<span style="white-space: nowrap;">${escapeHtml(dates)}.</span>`,
+        // The dates stay on one line on a phone: no "Dec 21–" with "23." alone below it. The span is a text run inside
+        // the card's link, so it has its own colour and no underline (`cardHtml`).
+        detailHtml: `${escapeHtml(lead)}<span style="white-space: nowrap; color: ${
+          LAYOUT.detail.color
+        }; text-decoration: none;">${escapeHtml(dates)}.</span>`,
       };
     }
     case 'post-news':
@@ -201,7 +206,7 @@ export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailConte
   const all = cards(args, team);
 
   const heading = COPY.heading(views.viewerCount, team);
-  const intro = COPY.intro(name);
+  const intro = COPY.intro(name, team);
 
   const blocks = [
     // "profile" never alone on a phone's second line.
@@ -253,19 +258,42 @@ const LAYOUT = {
   detail: { size: 14, line: 22, color: COLORS.meta },
 } as const;
 
-/** One grey card: the icon in the middle of the text's height, then the title (the card's link) and its line. */
+/**
+ * Outlook for Windows (the Word engine) reads `<!--[if mso]>`; every other client takes those parts as comments and
+ * reads the `<!--[if !mso]><!-- -->` ones. An `<a>` may open in one conditional part and close in another.
+ */
+const ifMso = (html: string) => `<!--[if mso]>${html}<![endif]-->`;
+const ifNotMso = (html: string) => `<!--[if !mso]><!-- -->${html}<!--<![endif]-->`;
+
+/**
+ * One grey card: the icon in the middle of the text's height, then the title and its line. A card with a link is one
+ * link (LAB-3661): one block `<a>` around the whole card, padding included, for every client but classic Outlook for
+ * Windows, whose Word engine does not keep a link around a table; there the icon, the title and the line are each a
+ * link to the same URL instead. Every text run has its own colour and no underline, so no client draws it blue or
+ * underlined. A card with no link (the viewers card with the page off) has no `<a>` at all.
+ */
 function cardHtml(card: Card): string {
-  const { size, line, weight } = LAYOUT.title;
-  const title = card.href
-    ? link(card.href, escapeHtml(card.title), { size, line, weight, decoration: 'none' })
-    : escapeHtml(card.title);
-  // A title with no link is in the text colour, so it does not look like a link.
-  const titleFont = card.href ? LAYOUT.title : { ...LAYOUT.title, color: COLORS.text };
+  const { href } = card;
+  const titleFont = href ? LAYOUT.title : { ...LAYOUT.title, color: COLORS.text };
+  const textRun = (color: string, rawInner: string) =>
+    `<span style="color: ${color}; text-decoration: none;">${rawInner}</span>`;
+  /** In Outlook for Windows only: `rawInner` as a link to the card's URL, in the given font. */
+  const msoLink = (rawInner: string, style: string) =>
+    href
+      ? `${ifMso(`<a href="${escapeHtml(href)}" style="${style} text-decoration: none;">`)}${rawInner}${ifMso('</a>')}`
+      : rawInner;
+  const title = msoLink(textRun(titleFont.color, escapeHtml(card.title)), font(titleFont));
   const detail = card.detailHtml
-    ? `\n            <p style="margin: ${LAYOUT.detailGap}px 0 0 0; ${font(LAYOUT.detail)}">${card.detailHtml}</p>`
+    ? `\n            <p style="margin: ${LAYOUT.detailGap}px 0 0 0; ${font(LAYOUT.detail)}">${msoLink(
+        textRun(LAYOUT.detail.color, card.detailHtml),
+        font(LAYOUT.detail)
+      )}</p>`
     : '';
   const icon = LAYOUT.iconSize;
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%;">
+  const img = `<img src="${teamUpdateIconUrl(
+    card.card
+  )}" width="${icon}" height="${icon}" alt="" style="display: block; width: ${icon}px; height: ${icon}px; border: 0; outline: none; text-decoration: none;" />`;
+  const table = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%;">
   <tr>
     <td class="email-card" bgcolor="${COLORS.card}" align="left" style="background-color: ${
     COLORS.card
@@ -273,9 +301,7 @@ function cardHtml(card: Card): string {
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%;">
         <tr>
           <td width="${icon}" valign="middle" style="width: ${icon}px;">
-            <img src="${teamUpdateIconUrl(
-              card.card
-            )}" width="${icon}" height="${icon}" alt="" style="display: block; width: ${icon}px; height: ${icon}px; border: 0; outline: none; text-decoration: none;" />
+            ${msoLink(img, 'display: block;')}
           </td>
           <td valign="middle" align="left" style="padding-left: ${LAYOUT.iconGap}px; text-align: left;">
             <p style="margin: 0; ${font(titleFont)}">${title}</p>${detail}
@@ -285,4 +311,10 @@ function cardHtml(card: Card): string {
     </td>
   </tr>
 </table>`;
+  if (!href) return table;
+  return `${ifNotMso(
+    `<a href="${escapeHtml(href)}" style="display: block; color: ${LAYOUT.detail.color}; text-decoration: none;">`
+  )}
+${table}
+${ifNotMso('</a>')}`;
 }

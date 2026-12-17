@@ -1,3 +1,4 @@
+import { DomUtils, parseDocument } from 'htmlparser2';
 import { TEAM_UPDATE_ROWS } from 'libs/contracts/src/schema/team-update-email';
 import { f1Email, f1Links } from '../team-viewers/team-viewers-email';
 import {
@@ -39,17 +40,54 @@ const args = (over: Partial<TeamUpdateEmailArgs> = {}): TeamUpdateEmailArgs => (
   ...over,
 });
 
-/** Every link of the HTML as [text, href], `&amp;` read back. */
-const links = (html: string) =>
-  [...html.matchAll(/<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map((m) => [m[2], m[1].replace(/&amp;/g, '&')]);
+/**
+ * The HTML as Outlook for Windows (the Word engine) reads it: the `<!--[if mso]>` parts shown, the
+ * `<!--[if !mso]><!-- -->` parts dropped. Every other client reads the HTML as it is, those parts being comments.
+ */
+const asOutlook = (html: string) =>
+  html.replace(/<!--\[if !mso\]>[\s\S]*?<!\[endif\]-->/g, '').replace(/<!--\[if mso\]>([\s\S]*?)<!\[endif\]-->/g, '$1');
 
-/** The cards of the HTML, in order: [icon file, title, detail HTML]. */
+/** The HTML with every comment gone: what clients other than Outlook for Windows lay out. */
+const noComments = (html: string) => html.replace(/<!--[\s\S]*?-->/g, '');
+
+/**
+ * Parsed as written, entities kept: htmlparser2 does not mend markup the way a browser does, so an `<a>` written
+ * inside another stays inside it here and the nesting check sees it.
+ */
+const parse = (html: string) => parseDocument(html, { decodeEntities: false });
+type Doc = ReturnType<typeof parse>;
+type El = ReturnType<typeof DomUtils.getElementsByTagName>[number];
+
+const href = (a: El) => a.attribs.href.replace(/&amp;/g, '&');
+const allLinks = (doc: Doc) => DomUtils.getElementsByTagName('a', doc);
+/** The `<a>` elements around `node`, nearest first. */
+const linksAround = (node: El | Doc['children'][number]): El[] => {
+  const out: El[] = [];
+  for (let up = node.parent; up; up = up.parent) if (DomUtils.isTag(up) && up.name === 'a') out.push(up);
+  return out;
+};
+const cardCells = (doc: Doc) => DomUtils.findAll((e) => e.attribs.class === 'email-card', doc.children);
+/** A card's title and line paragraphs. */
+const paragraphs = (card: El) => DomUtils.getElementsByTagName('p', card);
+/** The text runs of a node: its text nodes that are not blank. */
+const textRuns = (node: El) =>
+  DomUtils.filter((n) => DomUtils.isText(n) && n.data.trim() !== '', node, true).filter(DomUtils.isText);
+
+/** Every link of the HTML as [label, href], as clients other than Outlook for Windows read it; a card's label is its title. */
+const links = (html: string) =>
+  allLinks(parse(html)).map((a) => [DomUtils.textContent(paragraphs(a)[0] ?? a).trim(), href(a)]);
+
+/** The cards of the HTML, in order: [icon file, title, the HTML of the line's text run]. */
 const cards = (html: string) =>
-  [
-    ...html.matchAll(
-      /<img src="https:\/\/ui\.example\.com\/images\/email\/([^"]+)"[^>]*\/>\s*<\/td>\s*<td [^>]*>\s*<p style="[^"]+">(?:<a [^>]+>)?([^<]+)(?:<\/a>)?<\/p>(?:\s*<p style="[^"]+">(.*?)<\/p>)?/g
-    ),
-  ].map((m) => [m[1], m[2], m[3] ?? null]);
+  cardCells(parse(html)).map((card) => {
+    const [title, detail] = paragraphs(card);
+    const run = detail ? DomUtils.getElementsByTagName('span', detail, true, 1)[0] : undefined;
+    return [
+      DomUtils.getElementsByTagName('img', card)[0].attribs.src.replace(`${UI}/images/email/`, ''),
+      DomUtils.textContent(title),
+      run ? DomUtils.getInnerHTML(run, { decodeEntities: false }) : null,
+    ];
+  });
 
 describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', () => {
   const env = { ...process.env };
@@ -65,7 +103,7 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
       [
         '5 people viewed Acme’s profile',
         '',
-        'Hi Maria, that’s in the last 2 weeks. Keep what they see up to date.',
+        'Hi Maria, that’s in the last 2 weeks. Reach more of the network: add what’s missing to Acme’s profile.',
         '',
         `Keep your team profile up to date: ${UI}/teams/t1?${UTM}`,
         '',
@@ -101,7 +139,7 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
       [
         'email-icon-calendar-dots@3x.png',
         'Add events you’re going to',
-        'FIL Dev Summit is in Lisbon on <span style="white-space: nowrap;">Dec 21–23.</span>',
+        'FIL Dev Summit is in Lisbon on <span style="white-space: nowrap; color: #455468; text-decoration: none;">Dec 21–23.</span>',
       ],
       ['email-icon-megaphone-duo@3x.png', 'Post team news', 'Share a launch, hire or milestone with the network.'],
     ]);
@@ -119,9 +157,14 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
   });
 
   it('puts the UTM on every link, after the query and before any hash, and no link without it', () => {
-    for (const email of [teamUpdateEmail(args()), teamUpdateEmail(args({ todos: {}, event: null }))]) {
+    for (const email of [
+      teamUpdateEmail(args()),
+      teamUpdateEmail(args({ todos: {}, event: null, viewersPageEnabled: false })),
+    ]) {
+      // Both readings of the HTML: Outlook for Windows links the icon, title and line, the others the whole card.
       const hrefs = [
-        ...links(email.html).map(([, href]) => href),
+        ...allLinks(parse(email.html)).map(href),
+        ...allLinks(parse(asOutlook(email.html))).map(href),
         ...[...email.text.matchAll(/https:\/\/\S+/g)].map((m) => m[0]),
       ];
       expect(hrefs.length).toBeGreaterThan(4);
@@ -180,7 +223,7 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
     expect(text).not.toMatch(/\/viewers|See who viewed/);
     expect(text).toContain(`- Who viewed Acme\n  ${VIEWS.roleMixLabel}\n- Add focus areas`);
     expect(html).toMatch(
-      /<p style="margin: 0; font-family: Inter, Arial, Helvetica, sans-serif; font-size: 16px; line-height: 24px; font-weight: 600; color: #000000;">Who viewed Acme<\/p>/
+      /<p style="margin: 0; font-family: Inter, Arial, Helvetica, sans-serif; font-size: 16px; line-height: 24px; font-weight: 600; color: #000000;"><span style="color: #000000; text-decoration: none;">Who viewed Acme<\/span><\/p>/
     );
   });
 
@@ -190,11 +233,11 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
     expect(cards(html)[0][2]).toBe('2&nbsp;R&amp;D&nbsp;leads · 1&nbsp;founder · 3&nbsp;outside&nbsp;the&nbsp;network');
     expect(text).toContain('\n  2 R&D leads · 1 founder · 3 outside the network\n');
     // Only the viewers card: the other lines wrap as usual.
-    expect(html).toContain('>Show what your team works on.</p>');
+    expect(html).toContain('>Show what your team works on.</span>');
   });
 
   it('draws each card as in the mockup: grey, 20px 24px padding, a 40px icon in the middle, 16px before the text', () => {
-    const { html } = teamUpdateEmail(args());
+    const html = noComments(teamUpdateEmail(args()).html);
     const cells = [...html.matchAll(/<td class="email-card" ([^>]+)>/g)].map((m) => m[1]);
     expect(cells).toHaveLength(5);
     for (const cell of cells) {
@@ -215,20 +258,21 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
       expect(text).toBe('valign="middle" align="left" style="padding-left: 16px; text-align: left;"');
     }
     // 24px under the button, then five cards 12px apart.
-    const gap = /<\/table>\n<table [^\n]+<td height="(\d+)"[^\n]+\n<table [^\n]+>\n  <tr>\n    <td class="email-card"/g;
+    const gap =
+      /<\/table>\n(?:<\/a>\n)?<table [^\n]+<td height="(\d+)"[^\n]+\n(?:<a [^\n]+\n)?<table [^\n]+>\n  <tr>\n    <td class="email-card"/g;
     expect([...html.matchAll(gap)].map((m) => m[1])).toEqual(['24', '12', '12', '12', '12']);
   });
 
   it('has blue 16/24 semibold titles with no underline or rule, and 14/22 details 4px under them', () => {
-    const { html } = teamUpdateEmail(args());
-    const titleStyle =
-      'font-family: Inter, Arial, Helvetica, sans-serif; font-size: 16px; line-height: 24px; font-weight: 600; color: #1b4dff; text-decoration: none;';
+    const html = noComments(teamUpdateEmail(args()).html);
     for (const title of ['See who viewed Acme', 'Add focus areas', 'Post team news']) {
-      expect(new RegExp(`<a href="[^"]+" style="([^"]+)">${title}</a>`).exec(html)?.[1]).toBe(titleStyle);
+      expect(html).toContain(
+        `<p style="margin: 0; font-family: Inter, Arial, Helvetica, sans-serif; font-size: 16px; line-height: 24px; font-weight: 600; color: #1b4dff;"><span style="color: #1b4dff; text-decoration: none;">${title}</span></p>`
+      );
     }
     expect(html).not.toContain('border-bottom');
     expect(html).toContain(
-      '<p style="margin: 4px 0 0 0; font-family: Inter, Arial, Helvetica, sans-serif; font-size: 14px; line-height: 22px; font-weight: 400; color: #455468;">Show what your team works on.</p>'
+      '<p style="margin: 4px 0 0 0; font-family: Inter, Arial, Helvetica, sans-serif; font-size: 14px; line-height: 22px; font-weight: 400; color: #455468;"><span style="color: #455468; text-decoration: none;">Show what your team works on.</span></p>'
     );
   });
 
@@ -238,7 +282,7 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
       '<p style="margin: 0; font-family: Inter, Arial, Helvetica, sans-serif; font-size: 28px; line-height: 36px; font-weight: 600; letter-spacing: -0.8px; color: #000000; text-align: left;">5 people viewed Acme’s&nbsp;profile</p>'
     );
     expect(html).toContain(
-      '<p style="margin: 0; font-family: Inter, Arial, Helvetica, sans-serif; font-size: 16px; line-height: 24px; font-weight: 400; color: #000000; text-align: left;">Hi Maria, that’s in the last 2 weeks. Keep what they see up to date.</p>'
+      '<p style="margin: 0; font-family: Inter, Arial, Helvetica, sans-serif; font-size: 16px; line-height: 24px; font-weight: 400; color: #000000; text-align: left;">Hi Maria, that’s in the last 2 weeks. Reach more of the network: add what’s missing to Acme’s profile.</p>'
     );
     expect(html).toContain(
       '<table role="presentation" class="email-button-full" cellpadding="0" cellspacing="0" border="0" style="margin: 0;">'
@@ -259,10 +303,12 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
   it('has no second button, no old viewers card and no "Reach more of the network" heading', () => {
     const { html, text } = teamUpdateEmail(args());
     for (const body of [html, text]) {
-      expect(body).not.toMatch(
-        /Reach more of the network|viewers in the last 2 weeks|Hi Maria,\n|Post news\.|Add your team’s events/
-      );
+      expect(body).not.toMatch(/viewers in the last 2 weeks|Hi Maria,\n|Post news\.|Add your team’s events/);
+      // Only inside the line under the heading (LAB-3661), never as a heading of its own.
+      expect(body.match(/Reach more of the network/g)).toHaveLength(1);
     }
+    expect(html).not.toMatch(/>\s*Reach more of the network/);
+    expect(text.split('\n')).not.toContain('Reach more of the network');
     expect(html).not.toContain('border: 1px solid #1b4dff');
     expect(links(html).filter(([text]) => text === 'See who viewed Acme')).toHaveLength(1);
   });
@@ -292,7 +338,9 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
 
   it('greets a lead without a name as "there"', () => {
     const { html, text } = teamUpdateEmail(args({ lead: { uid: 'm1', name: null } }));
-    expect(text).toContain('\nHi there, that’s in the last 2 weeks. Keep what they see up to date.\n');
+    expect(text).toContain(
+      '\nHi there, that’s in the last 2 weeks. Reach more of the network: add what’s missing to Acme’s profile.\n'
+    );
     expect(html).toContain('>Hi there, that’s in the last 2 weeks.');
   });
 
@@ -301,7 +349,8 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
     expect(html).not.toMatch(/<(b|i)>/);
     expect(html).toContain('5 people viewed A&lt;b&gt;’s&nbsp;profile');
     expect(html).toContain('Hi &lt;i&gt;, that’s');
-    expect(html).toContain('>See who viewed A&lt;b&gt;</a>');
+    expect(html).toContain('add what’s missing to A&lt;b&gt;’s profile.</p>');
+    expect(html).toContain('>See who viewed A&lt;b&gt;</span>');
   });
 
   it.each([
@@ -314,6 +363,8 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
     // "profile" stays with the name on a phone; the text version has a plain space.
     expect(html).toContain(`>5 people viewed ${possessive}&nbsp;profile</p>`);
     expect(text.split('\n')[0]).toBe(`5 people viewed ${possessive} profile`);
+    expect(html).toContain(`add what’s missing to ${possessive} profile.</p>`);
+    expect(text).toContain(`add what’s missing to ${possessive} profile.\n`);
     expect(text).toContain(`- See who viewed ${plain}\n`);
   });
 
@@ -327,5 +378,130 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
     expect(Object.keys(TEAM_UPDATE_ICONS).sort()).toEqual(
       (['viewers', ...TEAM_UPDATE_ROWS] as TeamUpdateCard[]).sort()
     );
+  });
+});
+
+describe('the "update your team" cards are one link each (LAB-3661)', () => {
+  const env = { ...process.env };
+  beforeEach(() => {
+    process.env.WEB_UI_BASE_URL = UI;
+  });
+  afterEach(() => {
+    process.env = { ...env };
+  });
+
+  /** The URL of each card of `args()`, in order. */
+  const CARD_URLS = [
+    `${UI}/teams/t1/viewers?${UTM}`,
+    `${UI}/teams/t1?${UTM}`,
+    `${UI}/deals?${UTM}`,
+    `${UI}/events/all?event=ev%201&${UTM}`,
+    `${UI}/teams/t1?post=news&${UTM}`,
+  ];
+  const TEXT = '#1b4dff';
+  const META = '#455468';
+
+  it('wraps each whole card, padding, icon, title and line, in one link, for every client but Outlook for Windows', () => {
+    const doc = parse(teamUpdateEmail(args()).html);
+    const cells = cardCells(doc);
+    expect(cells).toHaveLength(5);
+    cells.forEach((card, i) => {
+      const around = linksAround(card);
+      expect(around).toHaveLength(1);
+      const [wrap] = around;
+      expect(href(wrap)).toBe(CARD_URLS[i]);
+      expect(wrap.attribs.style).toBe(`display: block; color: ${META}; text-decoration: none;`);
+      // Only the card's own table is in the link: the cell with the padding and the grey, nothing around it.
+      const inside = wrap.children.filter(DomUtils.isTag);
+      expect(inside).toHaveLength(1);
+      expect(inside[0].name).toBe('table');
+      expect(card.parent?.parent === inside[0]).toBe(true);
+      // The icon, the title and the line are all in it, and no other link is inside the card.
+      const [title, detail] = paragraphs(card);
+      for (const node of [DomUtils.getElementsByTagName('img', card)[0], title, detail]) {
+        expect(linksAround(node).map((a) => a === wrap)).toEqual([true]);
+      }
+      expect(textRuns(detail).length).toBeGreaterThan(0);
+      expect(DomUtils.getElementsByTagName('a', card)).toHaveLength(0);
+    });
+  });
+
+  it('links the icon, the title and the line, each to the card’s URL, in Outlook for Windows', () => {
+    const doc = parse(asOutlook(teamUpdateEmail(args()).html));
+    const cells = cardCells(doc);
+    expect(cells).toHaveLength(5);
+    cells.forEach((card, i) => {
+      expect(linksAround(card)).toHaveLength(0);
+      const inside = DomUtils.getElementsByTagName('a', card);
+      expect(inside.map(href)).toEqual([CARD_URLS[i], CARD_URLS[i], CARD_URLS[i]]);
+      // Word takes the text's size from the link around it, so each link has its paragraph's font.
+      expect(inside.map((a) => a.attribs.style)).toEqual([
+        'display: block; text-decoration: none;',
+        `font-family: Inter, Arial, Helvetica, sans-serif; font-size: 16px; line-height: 24px; font-weight: 600; color: ${TEXT}; text-decoration: none;`,
+        `font-family: Inter, Arial, Helvetica, sans-serif; font-size: 14px; line-height: 22px; font-weight: 400; color: ${META}; text-decoration: none;`,
+      ]);
+      const [title, detail] = paragraphs(card);
+      const img = DomUtils.getElementsByTagName('img', card)[0];
+      expect(linksAround(img).map((a) => a === inside[0])).toEqual([true]);
+      for (const [p, link] of [
+        [title, inside[1]],
+        [detail, inside[2]],
+      ] as const) {
+        const runs = textRuns(p);
+        expect(runs.length).toBeGreaterThan(0);
+        for (const run of runs) expect(linksAround(run).map((a) => a === link)).toEqual([true]);
+      }
+    });
+  });
+
+  it('has no <a> in or around the "Who viewed" card with the viewers page off, in either reading', () => {
+    const { html } = teamUpdateEmail(args({ viewersPageEnabled: false }));
+    for (const doc of [parse(html), parse(asOutlook(html))]) {
+      const [viewers, ...rest] = cardCells(doc);
+      expect(DomUtils.textContent(paragraphs(viewers)[0])).toBe('Who viewed Acme');
+      expect(linksAround(viewers)).toHaveLength(0);
+      expect(DomUtils.getElementsByTagName('a', viewers)).toHaveLength(0);
+      for (const card of rest) {
+        expect(linksAround(card).length + DomUtils.getElementsByTagName('a', card).length).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('never puts an <a> inside another, in either reading', () => {
+    const emails = [args(), args({ viewersPageEnabled: false, todos: {}, event: null })].map((a) => teamUpdateEmail(a));
+    for (const { html } of emails) {
+      for (const doc of [parse(html), parse(asOutlook(html))]) {
+        const all = allLinks(doc);
+        // At least the button and the events and post news cards.
+        expect(all.length).toBeGreaterThanOrEqual(3);
+        for (const a of all) expect(linksAround(a)).toHaveLength(0);
+      }
+    }
+  });
+
+  it('gives every text run in a link its own colour and no underline, so no client draws it blue or underlined', () => {
+    const { html } = teamUpdateEmail(args());
+    for (const doc of [parse(html), parse(asOutlook(html))]) {
+      for (const card of cardCells(doc)) {
+        const [title, detail] = paragraphs(card);
+        for (const [p, color] of [
+          [title, TEXT],
+          [detail, META],
+        ] as const) {
+          const runs = textRuns(p);
+          expect(runs.length).toBeGreaterThan(0);
+          for (const run of runs) {
+            const parent = run.parent as El;
+            expect(parent.name).toBe('span');
+            expect(parent.attribs.style).toMatch(new RegExp(`(^|; )color: ${color};`));
+            expect(parent.attribs.style).toContain('text-decoration: none;');
+          }
+        }
+      }
+      for (const a of allLinks(doc)) {
+        expect(a.attribs.style).toContain('text-decoration: none;');
+        expect(a.attribs.style).not.toMatch(/underline/);
+      }
+    }
   });
 });
