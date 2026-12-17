@@ -94,24 +94,137 @@ Names that start with the query SHALL come first, then names in which a word sta
 - **WHEN** the form looks up "jo"
 - **THEN** "John Smith" is first
 
-### Requirement: A host suggestion links to itself when saved
+### Requirement: Host suggestions include namesakes
 
-Every suggestion SHALL be a name that, saved as a host or co-host, matches that same member or team under the host match rule. A member or team SHALL NOT be suggested when its name is shared by another visible member or team (ignoring case), or is stored with leading or trailing spaces. A hidden namesake SHALL NOT stop a suggestion.
+Members and teams that share a name SHALL all be suggested, because a pick is saved by uid. A member's `team` SHALL tell namesakes apart. Equal names SHALL be ordered member before team, then by uid. A name stored with stray spaces SHALL be suggested as stored. Hidden members and teams SHALL NOT be suggested.
 
 #### Scenario: Two members with one name
 
-- **GIVEN** two visible members "Alex Kim" and "alex kim", and a visible member "Alex Kimball"
+- **GIVEN** two visible members "Alex Kim" (main team "Team A") and "alex kim" (main team "Team B")
 - **WHEN** the form looks up "alex"
-- **THEN** only "Alex Kimball" is suggested
+- **THEN** both are suggested, each with its `team`
 
 #### Scenario: A member and a team with one name
 
 - **GIVEN** a visible member and a live team both named "Filecoin"
 - **WHEN** the form looks up "filecoin"
-- **THEN** neither is suggested
+- **THEN** both are suggested, the member first
 
 #### Scenario: A deleted duplicate team
 
 - **GIVEN** a live team "Protocol Labs" and an `INACTIVE` team "protocol labs"
 - **WHEN** the form looks up "protocol"
-- **THEN** the live team is suggested
+- **THEN** only the live team is suggested
+
+### Requirement: The event body takes the picked host and co-hosts
+
+`POST` and `PATCH /v1/irl/events` and the partner routes SHALL take `hostLink` and `coHosts[].link`: `{ kind, uid }` with `kind` `member` or `team` and `uid` of 1 to 100 characters, or `null`, or missing. Any other value SHALL answer 400 (422 on the partner routes). The link SHALL be stored privately, never in `additionalInfo`.
+
+#### Scenario: A pick is sent
+
+- **WHEN** a member submits an event with host "Alex Kim" and `hostLink: { kind: "member", uid: <uid> }`
+- **THEN** the event is saved with that link for that host name
+
+#### Scenario: Another kind
+
+- **WHEN** the body has `hostLink: { kind: "person", uid: "m-1" }`
+- **THEN** the answer is 400 and nothing is stored
+
+### Requirement: A sent host link is saved only for its own name
+
+A sent link SHALL be saved only when its member or team is visible (the host match rules) and either its directory name equals the row's name, trimmed and ignoring case, or the event already has this name with this link. Otherwise the link SHALL be dropped with no error and the name saved alone. `null` SHALL clear the link.
+
+#### Scenario: Someone else on the name
+
+- **GIVEN** a visible member "Jane Doe"
+- **WHEN** an event is saved with host "Protocol Labs" and Jane's uid as `hostLink`
+- **THEN** no link is saved, and the host matches by name
+
+#### Scenario: A hidden member
+
+- **WHEN** an event is saved with a `hostLink` to a rejected, deleted or `L0`, `INACTIVE` or unknown member or team
+- **THEN** no link is saved
+
+#### Scenario: A member renamed since the pick
+
+- **GIVEN** an event whose host "Jane Maiden" is linked to Jane, who is now named "Jane Married"
+- **WHEN** the edit form sends host "Jane Maiden" with Jane's link
+- **THEN** the link is kept, and another event cannot save that name with that link
+
+### Requirement: An edit keeps a saved host link while the name stays
+
+An edit with no `hostLink` SHALL keep the saved host link while the host name stays the same, trimmed and ignoring case, and SHALL drop it when the name changes. A co-host row sent with no `link` SHALL keep the link of the saved row with the same name, the row at the same place first. This SHALL hold for every write path: member, admin, partner key and MCP.
+
+#### Scenario: An admin edit from the back office
+
+- **GIVEN** an event with host "Alex Kim" linked to one of two members of that name
+- **WHEN** a directory admin saves the event with host "alex kim" and no `hostLink`
+- **THEN** the link stays
+
+#### Scenario: The host changes
+
+- **GIVEN** an event with host "Alex Kim" and a saved link
+- **WHEN** the host is changed to "Jane Doe" with no `hostLink`
+- **THEN** the link is gone and "Jane Doe" matches by name
+
+### Requirement: A saved host link comes before the name
+
+A host or co-host with a saved link SHALL match its member or team while that one is visible, whatever the name rule gives, and SHALL match nobody while it is hidden or deleted, with no fallback to the name. A saved host link SHALL apply only while the host name is the name it was saved for. Rows with no link SHALL use the name rule. Old events SHALL NOT be given links.
+
+#### Scenario: A picked namesake
+
+- **GIVEN** two visible members "Alex Kim" and an event whose host "Alex Kim" is linked to one of them
+- **WHEN** the list or the event is read
+- **THEN** the host matches the linked member
+
+#### Scenario: The linked member is deleted
+
+- **GIVEN** an event whose co-host "Jane Doe" is linked to a member who is deleted later, and another visible "Jane Doe"
+- **WHEN** the event is read
+- **THEN** that co-host has `match: null` and `link: null`
+
+### Requirement: The event read returns visible saved host links
+
+`GET /v1/irl/events/:uid` SHALL give `details.host` and each `details.coHosts` item a `link`: the saved `{ kind, uid }` while that member or team is visible, else `null`. The submitter and a directory admin SHALL also get `hostLink` and a `link` on each `coHosts` item, with the same rule. The list SHALL return no `link`. A hidden member's or team's uid SHALL NOT be returned.
+
+#### Scenario: The edit form
+
+- **GIVEN** an event with a host and a co-host picked from suggestions
+- **WHEN** its submitter reads it
+- **THEN** the read has `hostLink` and the co-host's `link`, and the form can send them back
+
+## MODIFIED Requirements
+
+### Requirement: A host matches one member or team by exact name
+
+A host or co-host with no saved link (LAB-3655) SHALL match by name when, after trimming spaces and ignoring case, it equals the name of exactly one visible member or visible team, counted together. No match, or two or more (two members, two teams, or a member and a team), SHALL give `match: null`. There SHALL be no nickname, partial or fuzzy matching. An empty name SHALL give `match: null`.
+
+#### Scenario: Spaces and case
+
+- **GIVEN** a co-host named " protocol labs" and one team "Protocol Labs"
+- **WHEN** the list is read
+- **THEN** the co-host matches that team
+
+#### Scenario: Two members share the name
+
+- **GIVEN** an event with host "Alex Kim" and two visible members named "Alex Kim"
+- **WHEN** the event is read
+- **THEN** the host has `match: null` and keeps its name
+
+#### Scenario: A member and a team share the name
+
+- **GIVEN** an event with host "Filecoin" and both a visible member and a visible team named "Filecoin"
+- **WHEN** the event is read
+- **THEN** the host has `match: null`
+
+#### Scenario: Nobody has the name
+
+- **GIVEN** an event with host "PL" and no member or team named "PL"
+- **WHEN** the event is read
+- **THEN** the host has `match: null`
+
+#### Scenario: A short name does not match a full name
+
+- **GIVEN** an event with host "Anuj" and one member named "Anuj Example"
+- **WHEN** the event is read
+- **THEN** the host has `match: null`

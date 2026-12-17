@@ -160,8 +160,29 @@ Sponsors get no `match`. The existing `name` and `logo` fields do not change.
   member or team neither matches nor makes a name ambiguous.
 - The match is the same for every viewer, signed in or not.
 - It is worked out on every read and never stored, so old events, new events and events synced from the PL events app
-  behave the same. A response makes at most one members query and one teams query for all its names
+  behave the same. A response makes at most one members query and one teams query for all its names and saved links
   (`pl-event-host-match.ts`).
+
+### Saved host links (LAB-3655)
+
+A host or co-host picked from the submit form's suggestions is saved with that member or team: the body sends
+`hostLink` and `coHosts[].link` as `{ "kind": "member" | "team", "uid" }`. The link is stored in `privateDetails`
+(`hostLink` with the host name it was saved for, and `link` on each co-host row), never in `additionalInfo`, so the
+older reads that return whole event rows do not show it.
+
+- Save: a sent link is kept only when its member or team is visible and its directory name equals the sent name
+  (trimmed, ignoring case), or the event already has this name with this link (a member renamed since keeps the link
+  on edit). Otherwise the link is dropped with no error, and the name alone is saved. `null` clears a link.
+- Edit: a `PATCH` with no `hostLink` keeps the saved host link while `hostName` stays the same (trimmed, ignoring
+  case) and drops it when the name changes. A co-host row with no `link` keeps the link of the saved row with the same
+  name (the row at the same place first). The back office, partner keys and the MCP tool, which send no links, keep
+  them this way.
+- Read: a row with a saved link matches that member or team while it is visible, whatever the name rule says, and
+  matches nobody while it is hidden or deleted (no fallback to the name). A row with no link uses the name rule above.
+  Old events have no links. The host links of LAB-3638 (`HOST` / `CO_HOST`, and going rows) follow the same match.
+- `GET /v1/irl/events/:uid` returns each host and co-host's `link` in `details` (`{ kind, uid }` or `null`; `null`
+  also while the member or team is hidden). The submitter and a directory admin also get `hostLink` and `coHosts[].link`
+  for the edit form to send back. The list returns `match` only.
 
 ## Submit an event
 
@@ -197,7 +218,8 @@ Body fields:
 | `allDay`                                                     |                   | `true` for dates with no time of day                                                                                                                                                                |
 | `accessOption`                                               |                   | `OPEN`, `INVITE` or `PAID`                                                                                                                                                                          |
 | `description`                                                |                   | Text or HTML. Stored as safe HTML: paragraphs, headings, bold, italic, underline, strikethrough, lists, alignment, line breaks and `http` / `https` links. Every other tag and attribute is dropped |
-| `hostEmail`, `coHosts[{ name, email? }]`                     |                   | The emails are returned only to the submitter and a directory admin                                                                                                                                 |
+| `hostLink`                                                   |                   | `{ kind, uid }` of the member or team picked from the host suggestions, or `null`. See [Saved host links](#saved-host-links-lab-3655)                                                               |
+| `hostEmail`, `coHosts[{ name, email?, link? }]`              |                   | The emails are returned only to the submitter and a directory admin. `link` as `hostLink`                                                                                                           |
 | `websiteUrl`, `registrationUrl`, `meetingUrl`, `locationUrl` |                   | `http` or `https` only                                                                                                                                                                              |
 | `contactInfos`                                               |                   | Addresses by platform: `{ "twitter": ["https://x.com/pl"] }`                                                                                                                                        |
 | `agenda`                                                     |                   | `{ sessions: [{ name, description?, start_date, end_date, timezone? }], agendaSummary? }`                                                                                                           |
@@ -235,12 +257,12 @@ An invalid body answers 400 and stores nothing. `message` names each problem wit
 
 ### Your own events
 
-| Route                        | Who                        | What                                                                                                                                                                                                                                                                        |
-| ---------------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/irl/events/mine`    | signed-in member           | The events the member submitted, in every status, newest first: `uid`, `name`, dates, `allDay`, `timezone`, `status`, `reviewNote`, `updatedAt`                                                                                                                             |
-| `GET /v1/irl/events/:uid`    | submitter, directory admin | A non-approved event answers 404 to everyone else. The submitter and a directory admin also get `status` and the edit form's fields (`hostEmail`, `coHosts` with emails, `address`, `agenda`, `contactInfos`, `logoUid`, `associations`). A draft is for its submitter only |
-| `PATCH /v1/irl/events/:uid`  | submitter, directory admin | Any subset of the body fields. A missing field keeps its value; `null` clears it. The status does not change, except: `submit: true` sends a draft for approval, and a directory admin may send `status` (`PENDING`, `APPROVED`, `REJECTED`). Others get 403                |
-| `DELETE /v1/irl/events/:uid` | submitter, directory admin | The event leaves every read. A submitter cannot delete their approved event (403); a directory admin can                                                                                                                                                                    |
+| Route                        | Who                        | What                                                                                                                                                                                                                                                                                              |
+| ---------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/irl/events/mine`    | signed-in member           | The events the member submitted, in every status, newest first: `uid`, `name`, dates, `allDay`, `timezone`, `status`, `reviewNote`, `updatedAt`                                                                                                                                                   |
+| `GET /v1/irl/events/:uid`    | submitter, directory admin | A non-approved event answers 404 to everyone else. The submitter and a directory admin also get `status` and the edit form's fields (`hostEmail`, `hostLink`, `coHosts` with emails and links, `address`, `agenda`, `contactInfos`, `logoUid`, `associations`). A draft is for its submitter only |
+| `PATCH /v1/irl/events/:uid`  | submitter, directory admin | Any subset of the body fields. A missing field keeps its value; `null` clears it. The status does not change, except: `submit: true` sends a draft for approval, and a directory admin may send `status` (`PENDING`, `APPROVED`, `REJECTED`). Others get 403                                      |
+| `DELETE /v1/irl/events/:uid` | submitter, directory admin | The event leaves every read. A submitter cannot delete their approved event (403); a directory admin can                                                                                                                                                                                          |
 
 The member routes share one write path with the curation API and the MCP `submit_event` tool:
 `PLEventWriteService` (`apps/web-api/src/pl-events/pl-event-write.service.ts`).
@@ -250,12 +272,12 @@ The member routes share one write path with the curation API and the MCP `submit
 For the submit form. Each route needs a signed-in member (401 without a session) and uses the normal rate limit. Each
 answers 404 while `EVENTS_LOCAL_SUBMIT_ENABLED` is off.
 
-| Route                                                       | Answer                                                                                                                                                                                                                                                   |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/irl/events/places?query=`                          | Up to 5 suggestions: `[{ text, placeId }]`. Empty `query`: 400                                                                                                                                                                                           |
-| `GET /v1/irl/events/places/resolve?placeId=` or `?address=` | `{ placeId, address, city, state, country, latitude, longitude, locationUrl, timezone }`. No match: 404. `timezone` is null when the time zone lookup fails                                                                                              |
-| `GET /v1/irl/events/hosts?query=`                           | Up to 8 members and teams whose name contains `query` (LAB-3655): `{ items: [{ kind, uid, name, image, team }] }`. See `openspec/specs/irl-event-details/spec.md`. Blank or over 100 characters: 400. Under 2: `{ items: [] }`                           |
-| `POST /v1/irl/events/agenda/parse`                          | Body `{ text, startDate, endDate, timezone }`. Answer `{ sessions: [{ name, description, start_date, end_date, timezone }], message }`. A session with no end lasts one hour. With no sessions, `message` says what is missing. Model not reachable: 503 |
+| Route                                                       | Answer                                                                                                                                                                                                                                                                                                                           |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/irl/events/places?query=`                          | Up to 5 suggestions: `[{ text, placeId }]`. Empty `query`: 400                                                                                                                                                                                                                                                                   |
+| `GET /v1/irl/events/places/resolve?placeId=` or `?address=` | `{ placeId, address, city, state, country, latitude, longitude, locationUrl, timezone }`. No match: 404. `timezone` is null when the time zone lookup fails                                                                                                                                                                      |
+| `GET /v1/irl/events/hosts?query=`                           | Up to 8 members and teams whose name contains `query` (LAB-3655): `{ items: [{ kind, uid, name, image, team }] }`, namesakes included (`team` tells members apart; send the pick as `hostLink` or `coHosts[].link`). See `openspec/specs/irl-event-details/spec.md`. Blank or over 100 characters: 400. Under 2: `{ items: [] }` |
+| `POST /v1/irl/events/agenda/parse`                          | Body `{ text, startDate, endDate, timezone }`. Answer `{ sessions: [{ name, description, start_date, end_date, timezone }], message }`. A session with no end lasts one hour. With no sessions, `message` says what is missing. Model not reachable: 503                                                                         |
 
 The venue routes use `GOOGLE_PLACES_API_KEY` (Places, Geocoding and Time Zone APIs). Agenda parsing uses the API's
 AI provider (`EVENT_AGENDA_PARSE_AI_PROVIDER` overrides it). A failed model call logs the model, the error class, the HTTP status and the

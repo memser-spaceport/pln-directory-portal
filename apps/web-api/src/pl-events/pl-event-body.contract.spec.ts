@@ -148,3 +148,49 @@ describe('rule helpers', () => {
     ).toEqual(['format', 'tags', 'hostName']);
   });
 });
+
+describe('host links in the write body (LAB-3655)', () => {
+  const BASE = {
+    name: 'Lisbon Builders Night',
+    startDate: '2026-07-24T18:00:00+01:00',
+    endDate: '2026-07-24T21:00:00+01:00',
+    timezone: 'Europe/Lisbon',
+    format: 'IN_PERSON',
+    tags: ['AI'],
+    hostName: 'Alex Twin',
+  };
+
+  it('takes hostLink and coHosts[].link as { kind, uid }, null, or missing, on submit, edit and partner bodies', () => {
+    const link = { kind: 'member', uid: ' m-1 ' };
+    const parsed = PLEventSubmitBodySchema.parse({
+      ...BASE,
+      hostLink: link,
+      coHosts: [{ name: 'A', link: { kind: 'team', uid: 't-1' } }, { name: 'B', link: null }, { name: 'C' }],
+    });
+    expect(parsed.hostLink).toEqual({ kind: 'member', uid: 'm-1' });
+    expect(parsed.coHosts?.map((coHost) => coHost.link)).toEqual([{ kind: 'team', uid: 't-1' }, null, undefined]);
+    expect(PLEventPatchBodySchema.parse({ hostLink: null }).hostLink).toBeNull();
+    expect(PLEventPartnerBodySchema.parse({ ...BASE, hostLink: link }).hostLink).toEqual({
+      kind: 'member',
+      uid: 'm-1',
+    });
+  });
+
+  it('refuses another kind, a blank or long uid, and a link that is not an object', () => {
+    for (const hostLink of [
+      { kind: 'person', uid: 'm-1' },
+      { kind: 'member', uid: '  ' },
+      { kind: 'member', uid: 'x'.repeat(101) },
+      { kind: 'member' },
+      'm-1',
+    ]) {
+      expect({ hostLink, ok: PLEventSubmitBodySchema.safeParse({ ...BASE, hostLink }).success }).toEqual({
+        hostLink,
+        ok: false,
+      });
+    }
+    expect(
+      PLEventPatchBodySchema.safeParse({ coHosts: [{ name: 'A', link: { kind: 'org', uid: 't-1' } }] }).success
+    ).toBe(false);
+  });
+});

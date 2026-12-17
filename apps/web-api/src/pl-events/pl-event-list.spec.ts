@@ -539,6 +539,63 @@ describe('PLEventsService.listPLEvents: host matches (LAB-3637)', () => {
     expect(db.findManyCalls('team')).toBe(1);
   });
 
+  it('LAB-3655: a saved link comes first, a hidden link matches nobody; one members and one teams query a page', async () => {
+    const twins: InMemoryTables = {
+      member: [
+        ...(DIRECTORY.member ?? []),
+        { uid: 'm-twin-1', name: 'Alex Twin', imageUid: null, deletedAt: null, memberApproval: { state: 'APPROVED' } },
+        { uid: 'm-twin-2', name: 'Alex Twin', imageUid: null, deletedAt: null, memberApproval: { state: 'APPROVED' } },
+        {
+          uid: 'm-old',
+          name: 'Jane Doe',
+          imageUid: null,
+          deletedAt: new Date(),
+          memberApproval: { state: 'APPROVED' },
+        },
+      ],
+    };
+    const linked = (uid: string, hostLink: unknown, coHostLink: unknown) =>
+      event(uid, {
+        hostName: 'Alex Twin',
+        additionalInfo: { details: { coHosts: [{ name: 'Jane Doe', logo: null }] } },
+        privateDetails: {
+          hostLink,
+          coHosts: [{ name: 'Jane Doe', email: 'jane@pl.xyz', link: coHostLink }],
+        },
+      });
+    const { db, service } = over({
+      ...twins,
+      pLEvent: [
+        linked('e1', { kind: 'member', uid: 'm-twin-2', name: 'Alex Twin' }, null),
+        linked('e2', null, { kind: 'member', uid: 'm-old' }),
+        ...Array.from({ length: 20 }, (_, i) =>
+          linked(`p${i}`, { kind: 'member', uid: i % 2 ? 'm-twin-1' : 'm-twin-2', name: 'Alex Twin' }, null)
+        ),
+      ],
+    });
+    const result = await service.listPLEvents(parseEventListQuery({ limit: '50' }), null);
+    const byUid = new Map(result.items.map((item) => [item.uid, item]));
+
+    expect(byUid.get('e1')?.host).toEqual({
+      name: 'Alex Twin',
+      logo: null,
+      match: { kind: 'member', uid: 'm-twin-2', image: null },
+    });
+    // No link: two members have the name, so nobody (LAB-3637).
+    expect(byUid.get('e2')?.host?.match).toBeNull();
+    // Linked to a deleted member: nobody, although visible Jane has the name.
+    expect(byUid.get('e2')?.coHosts).toEqual([{ name: 'Jane Doe', match: null }]);
+    expect(byUid.get('e1')?.coHosts).toEqual([
+      { name: 'Jane Doe', match: { kind: 'member', uid: 'm-jane', image: 'https://img/jane.jpg' } },
+    ]);
+    expect(byUid.get('p1')?.host?.match?.uid).toBe('m-twin-1');
+    // The list returns no link and nothing private.
+    expect(JSON.stringify(result)).not.toContain('jane@pl.xyz');
+    expect(JSON.stringify(result)).not.toContain('"link"');
+    expect(db.findManyCalls('member')).toBe(1);
+    expect(db.findManyCalls('team')).toBe(1);
+  });
+
   it('a page with no host names makes no host query', async () => {
     const { db, service } = over({ pLEvent: [hosted('e1', null), hosted('e2', '  ')] });
     const result = await service.listPLEvents(parseEventListQuery({}), null);

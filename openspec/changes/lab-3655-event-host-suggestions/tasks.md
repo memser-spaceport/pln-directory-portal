@@ -15,3 +15,12 @@
 - [x] 3.2 Controller: trim, 400s, under 2 characters, 100 characters, flag off, no cache
 - [x] 3.3 Route through Nest's router: `/v1/irl/events/hosts` is not taken by `/:uid`
 - [x] 3.4 Mutation check of the population filter, the escape, the ranking, the `HostMatcher` check and the query limits
+
+## 4. Saved host links (scope change, 2026-12-17)
+
+- [x] 4.1 Contract: `hostLink` and `coHosts[].link` on the write body; `link` on the read's hosts and co-hosts; editor `hostLink` and `coHosts[].link`
+- [x] 4.2 Store the links in `privateDetails` (`hostLink` with its name, `link` per co-host row); keep, drop or clear them on save (`keptHostLink`, `HostMatcher.visibleLinkNames`)
+- [x] 4.3 `HostMatcher.resolve` takes rows with saved links: one members and one teams query for links and names together; a hidden link matches nobody
+- [x] 4.4 Detail, list and `syncHostLinks` read the saved links (`eventHostRefs`)
+- [x] 4.5 Suggestions: drop the `HostMatcher` check, so namesakes are suggested; images come with the name queries
+- [x] 4.6 Specs and a mutation check of the save, read and suggestion rules; `docs/EVENTS.md`

@@ -5,6 +5,14 @@ import sanitizeHtml from 'sanitize-html';
 import { isDateOnly, PLEventBodyFields } from 'libs/contracts/src/schema/pl-event-body';
 import type { PLEventDetails } from 'libs/contracts/src/schema/pl-event-details';
 import { EVENT_DETAILS_KEY, readEventDetails } from './pl-event-details.mapper';
+import {
+  HostLink,
+  hostKey,
+  hostLinkKey,
+  readHostLink,
+  readStoredHostLinks,
+  storedCoHostLink,
+} from './pl-event-host-match';
 
 /**
  * Pure helpers of the event write path (LAB-3325): who the caller is, which status a new event gets, the derived
@@ -128,14 +136,19 @@ type Party = { name: string; logo: string | null };
  */
 export type EventContacts = {
   hostEmail: string | null;
-  /** Co-hosts as the form sent them, with their emails. */
-  coHosts: Array<{ name: string; email: string | null }>;
+  /**
+   * LAB-3655: the member or team the host was picked as, with the host name it was saved for. Kept here, not in the
+   * details, because older reads return `additionalInfo` as it is and the link must not reveal a hidden member.
+   */
+  hostLink: (HostLink & { name: string }) | null;
+  /** Co-hosts as the form sent them, with their emails and their saved links (LAB-3655). */
+  coHosts: Array<{ name: string; email: string | null; link: HostLink | null }>;
   /** The address parts the gathering was resolved from. */
   address: { city: string | null; state: string | null; country: string | null };
 };
 
 export function emptyEventContacts(): EventContacts {
-  return { hostEmail: null, coHosts: [], address: { city: null, state: null, country: null } };
+  return { hostEmail: null, hostLink: null, coHosts: [], address: { city: null, state: null, country: null } };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -149,10 +162,11 @@ export function readEventContacts(stored: unknown): EventContacts {
   const address = isPlainObject(stored.address) ? stored.address : {};
   return {
     hostEmail: text(stored.hostEmail),
+    hostLink: readStoredHostLinks(stored).host,
     coHosts: Array.isArray(stored.coHosts)
       ? stored.coHosts
           .filter(isPlainObject)
-          .map((item) => ({ name: text(item.name) ?? '', email: text(item.email) }))
+          .map((item) => ({ name: text(item.name) ?? '', email: text(item.email), link: readHostLink(item.link) }))
           .filter((item) => item.name)
       : [],
     address: { city: text(address.city), state: text(address.state), country: text(address.country) },
@@ -186,12 +200,46 @@ export type EventStoredFields = {
 type EventBodyPatch = Partial<PLEventBodyFields>;
 
 /**
+ * LAB-3655: the link a host or co-host row is saved with.
+ * - `sent` missing: the link the event already has for this name (`stored`), so an edit by a client that does not
+ *   know links keeps it, and a changed name drops it.
+ * - `sent` null: none.
+ * - `sent` a link: kept only when its member or team is visible (`linkNames`, the directory names of the visible sent
+ *   links) and either its directory name is the row's name (trimmed, ignoring case) or the event already has this
+ *   name with this link (a member renamed since keeps their link on edit). Otherwise none: a client cannot put
+ *   someone's face on any name.
+ * A row with no name has no link.
+ */
+export function keptHostLink(
+  name: string | null | undefined,
+  sent: HostLink | null | undefined,
+  stored: HostLink | null,
+  linkNames: ReadonlyMap<string, string>
+): HostLink | null {
+  if (!hostKey(name)) return null;
+  if (sent === undefined) return stored;
+  if (sent === null) return null;
+  const directoryName = linkNames.get(hostLinkKey(sent));
+  if (directoryName === undefined) return null;
+  const sameAsStored = !!stored && stored.kind === sent.kind && stored.uid === sent.uid;
+  return hostKey(directoryName) === hostKey(name) || sameAsStored ? { kind: sent.kind, uid: sent.uid } : null;
+}
+
+/** The links a body sends (host and co-hosts), for `HostMatcher.visibleLinkNames`. */
+export function sentHostLinks(body: EventBodyPatch): HostLink[] {
+  return [body.hostLink, ...(body.coHosts ?? []).map((coHost) => coHost.link)].filter(
+    (link): link is HostLink => !!link
+  );
+}
+
+/**
  * The `data` of an event write, without the dates, the gathering and the status (the service owns those).
  * `additionalInfo.details` holds the public part that is not a column; `privateDetails` the private part.
  */
 export function eventWriteData(
   body: EventBodyPatch,
-  stored: EventStoredFields | null
+  stored: EventStoredFields | null,
+  linkNames: ReadonlyMap<string, string> = new Map()
 ): Omit<EventStoredFields, 'additionalInfo' | 'privateDetails'> & {
   type: PLEventType;
   resources: Prisma.InputJsonValue[];
@@ -212,7 +260,21 @@ export function eventWriteData(
   const coHosts =
     body.coHosts === undefined
       ? contacts.coHosts
-      : (body.coHosts ?? []).map((coHost) => ({ name: coHost.name, email: coHost.email ?? null }));
+      : (body.coHosts ?? []).map((coHost, index) => ({
+          name: coHost.name,
+          email: coHost.email ?? null,
+          link: keptHostLink(
+            coHost.name,
+            coHost.link,
+            storedCoHostLink(contacts.coHosts, coHost.name, index),
+            linkNames
+          ),
+        }));
+  const storedHostLink: HostLink | null =
+    contacts.hostLink && hostKey(contacts.hostLink.name) === hostKey(hostName)
+      ? { kind: contacts.hostLink.kind, uid: contacts.hostLink.uid }
+      : null;
+  const hostLink = keptHostLink(hostName, body.hostLink, storedHostLink, linkNames);
   const coHostParties: Party[] =
     body.coHosts === undefined
       ? details.coHosts
@@ -241,6 +303,7 @@ export function eventWriteData(
 
   const nextContacts: EventContacts = {
     hostEmail: pick(body.hostEmail, contacts.hostEmail),
+    hostLink: hostLink && hostName ? { ...hostLink, name: hostName } : null,
     coHosts,
     address:
       address === undefined

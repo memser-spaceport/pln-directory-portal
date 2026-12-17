@@ -1,7 +1,7 @@
 jest.mock('../shared/prisma.service', () => ({ PrismaService: class {} }));
 
 import { InMemoryPrisma, InMemoryTables } from './fixtures/in-memory-prisma';
-import { HostMatcher, matchOf } from './pl-event-host-match';
+import { HostMatcher, HostRef, matchOf } from './pl-event-host-match';
 import { suggestHosts } from './pl-event-host-suggestions.service';
 
 /** LAB-3655: members and teams the submit form suggests for the host and co-host fields. */
@@ -173,84 +173,70 @@ describe('host suggestions: the query is text, not a pattern', () => {
   });
 });
 
-describe('host suggestions: a suggestion, saved as a host, links to itself (LAB-3637 match)', () => {
+describe('host suggestions: namesakes are all suggested, and a pick links to itself by uid', () => {
   const TABLES: InMemoryTables = {
     member: [
-      member('m-ak-1', 'Alex Kim'),
       member('m-ak-2', 'alex kim'),
+      member('m-ak-1', 'Alex Kim'),
       member('m-akb', 'Alex Kimball'),
       member('m-fc', 'Filecoin'),
       member('m-spacey', ' Jane Spacey '),
       member('m-spacey-2', 'Jane Spaceyson'),
-      // A hidden namesake: it neither shows nor makes "Alex Kimball" ambiguous.
+      // A hidden namesake is never suggested.
       member('m-akb-hidden', 'Alex Kimball', { memberApproval: { state: 'REJECTED' } }),
     ],
     team: [
       team('t-fc', 'Filecoin'),
       team('t-fcf', 'Filecoin Foundation'),
       team('t-pl', 'Protocol Labs'),
-      // A deleted duplicate of the live team: it must not knock the live one out.
       team('t-pl-old', 'protocol labs', { status: 'INACTIVE' }),
+      team('t-a', 'Team A'),
+      team('t-b', 'Team B'),
+    ],
+    teamMemberRole: [
+      { id: 1, memberUid: 'm-ak-1', teamUid: 't-a', mainTeam: true },
+      { id: 2, memberUid: 'm-ak-2', teamUid: 't-b', mainTeam: true },
     ],
   };
 
-  it('two members with one name (any case): neither is suggested', async () => {
-    expect((await suggest(TABLES, 'alex')).items.map((item) => item.uid)).toEqual(['m-akb']);
+  it('two members with one name (any case) are both suggested, told apart by their team; ties go by uid', async () => {
+    const { items } = await suggest(TABLES, 'alex');
+    expect(items.map((item) => [item.uid, item.name, item.team])).toEqual([
+      ['m-ak-1', 'Alex Kim', 'Team A'],
+      ['m-ak-2', 'alex kim', 'Team B'],
+      ['m-akb', 'Alex Kimball', null],
+    ]);
   });
 
-  it('a member and a team with one name: neither is suggested', async () => {
-    expect((await suggest(TABLES, 'filecoin')).items.map((item) => item.uid)).toEqual(['t-fcf']);
+  it('a member and a team with one name are both suggested, the member first', async () => {
+    expect((await suggest(TABLES, 'filecoin')).items.map((item) => item.uid)).toEqual(['m-fc', 't-fc', 't-fcf']);
   });
 
-  it('a deleted duplicate team does not knock out the live one', async () => {
+  it('a hidden team with the same name as a live one is not suggested', async () => {
     expect((await suggest(TABLES, 'protocol')).items.map((item) => item.uid)).toEqual(['t-pl']);
   });
 
-  it('a name stored with stray spaces is not suggested (the host match would not find it)', async () => {
-    expect((await suggest(TABLES, 'spacey')).items.map((item) => item.uid)).toEqual(['m-spacey-2']);
+  it('a name stored with stray spaces is suggested, as stored', async () => {
+    expect((await suggest(TABLES, 'spacey')).items.map((item) => [item.uid, item.name])).toEqual([
+      ['m-spacey', ' Jane Spacey '],
+      ['m-spacey-2', 'Jane Spaceyson'],
+    ]);
   });
 
-  it('a name stored with stray spaces is not suggested when its trimmed twin exists (it would link to the twin)', async () => {
-    // Saved as a host, " Ann Space " trims to "Ann Space" and links to m-twin, not to m-stray.
-    const tables = {
-      member: [member('m-stray', ' Ann Space '), member('m-twin', 'Ann Space')],
-      team: [],
-    };
-    expect((await suggest(tables, 'space')).items.map((item) => item.uid)).toEqual(['m-twin']);
-  });
-
-  it('every suggestion resolves through HostMatcher to the same member or team', async () => {
+  it('every suggestion, saved with its link, resolves through HostMatcher to the same member or team', async () => {
     const db = new InMemoryPrisma(TABLES);
     for (const query of ['alex', 'filecoin', 'protocol', 'spacey', 'an', 'la', 'co']) {
       const { items } = await suggestHosts(db.client(), query);
-      const matches = await HostMatcher.resolve(
-        db.client(),
-        items.map((item) => item.name)
-      );
-      for (const item of items) {
-        expect({ query, name: item.name, match: matchOf(matches, item.name) }).toEqual({
+      const refs: HostRef[] = items.map((item) => ({ name: item.name, link: { kind: item.kind, uid: item.uid } }));
+      const matches = await HostMatcher.resolve(db.client(), refs);
+      refs.forEach((ref, index) => {
+        expect({ query, name: ref.name, match: matchOf(matches, ref) }).toEqual({
           query,
-          name: item.name,
-          match: expect.objectContaining({ kind: item.kind, uid: item.uid }),
+          name: ref.name,
+          match: { kind: items[index].kind, uid: items[index].uid, image: items[index].image },
         });
-      }
+      });
     }
-  });
-
-  it('dropped duplicates leave room: 8 suggestions when 4 of the first 12 names are dropped', async () => {
-    const tables = {
-      member: [
-        member('m-a1', 'Anna A'),
-        member('m-a2', 'Anna A'),
-        member('m-b1', 'Anna B'),
-        member('m-b2', 'Anna B'),
-        ...['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K'].map((letter) => member(`m-${letter}`, `Anna ${letter}`)),
-      ],
-      team: [],
-    };
-    expect((await suggest(tables, 'anna')).names).toEqual(
-      ['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'].map((l) => `Anna ${l}`)
-    );
   });
 });
 
@@ -307,7 +293,7 @@ describe('host suggestions: fields', () => {
     ]);
   });
 
-  it('the image comes from the host match, not from the name queries', async () => {
+  it('the photo and the logo come with the name queries; no other member or team read', async () => {
     const db = new InMemoryPrisma(TABLES);
     const client = db.client();
     const selects: unknown[] = [];
@@ -320,10 +306,7 @@ describe('host suggestions: fields', () => {
     }
     const { items } = await suggestHosts(client, 'ann main');
     expect(items[0].image).toBe('https://img/ann.jpg');
-    // One name query per kind, then the two reads of HostMatcher, which alone load the photo and the logo.
     expect(selects).toEqual([
-      { uid: true, name: true },
-      { uid: true, name: true },
       { uid: true, name: true, image: { select: { url: true } } },
       { uid: true, name: true, logo: { select: { url: true } } },
     ]);
@@ -352,16 +335,16 @@ describe('host suggestions: how many reads', () => {
     team: [team('t-1', 'Anna Team')],
   });
 
-  it('a kind with fewer than 12 names containing the query is read by one query (plus the host match)', async () => {
+  it('a kind with fewer than 12 names containing the query is read by one query', async () => {
     const { db } = await suggest(tables(11), 'anna');
-    expect(db.findManyCalls('member')).toBe(2);
-    expect(db.findManyCalls('team')).toBe(2);
+    expect(db.findManyCalls('member')).toBe(1);
+    expect(db.findManyCalls('team')).toBe(1);
   });
 
   it('a kind with 12 such names also reads "starts with" and "word starts with"; the other kind does not', async () => {
     const { db } = await suggest(tables(12), 'anna');
-    expect(db.findManyCalls('member')).toBe(4);
-    expect(db.findManyCalls('team')).toBe(2);
+    expect(db.findManyCalls('member')).toBe(3);
+    expect(db.findManyCalls('team')).toBe(1);
   });
 
   it('main teams are read once, and only for the members returned', async () => {
