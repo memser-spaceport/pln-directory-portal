@@ -2,7 +2,6 @@ import { TEAM_UPDATE_ROWS, type TeamUpdateRow } from 'libs/contracts/src/schema/
 import { ACTIVATION_EMAIL_UTM } from '../activation-emails/activation-emails.constants';
 import {
   button,
-  buttonStack,
   COLORS,
   escapeHtml,
   firstName,
@@ -14,14 +13,15 @@ import {
   spacer,
 } from '../job-match/emails/email-layout';
 import { webUiBase } from '../job-openings/job-openings-url';
-import { card } from '../team-viewers/team-viewers-email';
 import { TEAM_VIEWERS_WINDOW_PHRASE } from '../team-viewers/team-viewers.constants';
+import { teamUpdateEventLine, type TeamUpdateEvent } from './team-update-email.event';
 import { TEAM_UPDATE_UTM_CAMPAIGN } from './team-update-email.constants';
 
 /**
- * The "update your team" email (LAB-3606, LAB-3640): F1's header and viewers card, then the card with the rows
- * (Figma 13367:2130 and 13460:2675; the combined email has no frame of its own). Only the email's own rows:
- * `ActivationEmailService.send` wraps them in the shell with the shared activation footer. It names no viewer.
+ * The "update your team" email (LAB-3606, LAB-3640, redrawn in LAB-3661 from Polina's mockup): left-aligned, the heading
+ * with the viewer count, one line, the button to the team page, then one grey card per action: who viewed, focus areas
+ * and the deal when their rule applies, events, post news. Only the email's own rows: `ActivationEmailService.send`
+ * wraps them in the shell (logo at the left) with the shared activation footer. It names no viewer.
  */
 
 /** What the views block shows. Every email has it: only a team with `TEAM_UPDATE_MIN_SIGNED_IN_VIEWERS` gets one. */
@@ -39,36 +39,35 @@ type StaticRow = typeof STATIC_ROWS[number];
 /** The rows that show only when their rule applies to the team. A missing key leaves the row out. */
 export type TeamUpdateTodos = { [Row in Exclude<TeamUpdateRow, StaticRow>]?: true };
 
+/** The cards, in the email's order: the viewers card, then the rows (`TEAM_UPDATE_ROWS`). */
+export type TeamUpdateCard = 'viewers' | TeamUpdateRow;
+
 export type TeamUpdateEmailArgs = {
   team: { uid: string; name: string };
   lead: { uid: string; name: string | null };
   views: TeamUpdateViews;
   todos: TeamUpdateTodos;
-  /** `TEAM_VIEWERS_PAGE_ENABLED` (on unless `false`): "See who viewed" only while the page exists. */
+  /** `TEAM_VIEWERS_PAGE_ENABLED` (on unless `false`): the viewers card links to the page only while it exists. */
   viewersPageEnabled: boolean;
+  /** `nextTeamUpdateEvent`: the event of the events card; null for its static line. */
+  event: TeamUpdateEvent | null;
 };
 
 export type TeamUpdateEmailContent = { subject: string; preheader: string; html: string; text: string };
 
-/** Every string of the email (LAB-3561, LAB-3640), in one place. Polina approved the events and post news copy. */
+/** Every string of the email (LAB-3561, LAB-3640, LAB-3661), in one place. */
 const COPY = {
   /** F1's subject, so a lead sees the same line as before. */
   subject: (viewerCount: number, team: string) =>
     `${viewerCount} people viewed ${team} in ${TEAM_VIEWERS_WINDOW_PHRASE}`,
-  intro: (team: string) =>
-    ` viewed ${possessive(team)} profile in ${TEAM_VIEWERS_WINDOW_PHRASE}. Make sure what they see is up to date.`,
-  viewersTitle: (viewerCount: number) => `${viewerCount} viewers in ${TEAM_VIEWERS_WINDOW_PHRASE}`,
-  todosTitle: (team: string) => `Reach more of the network: add what’s missing to ${possessive(team)} profile`,
-  deal: { title: 'Add a deal for network teams', detail: 'Increase your product’s reach with a deal, like 10% off.' },
-  events: { title: 'Add your team’s events', detail: 'Add an event your team hosts, speaks at or joins.' },
-  postNews: {
-    title: 'Post news',
-    detail:
-      'Want to share something? Post it on the news feed. It can be part of the next LabOS digest that goes to all subscribers.',
-  },
-  focusAreas: { title: 'Add focus areas', detail: 'Show what your team works on.' },
+  heading: (viewerCount: number, team: string) => `${viewerCount} people viewed ${possessive(team)} profile`,
+  intro: (name: string) => `Hi ${name}, that’s in ${TEAM_VIEWERS_WINDOW_PHRASE}. Keep what they see up to date.`,
   editProfile: 'Keep your team profile up to date',
   viewers: (team: string) => `See who viewed ${team}`,
+  focusAreas: { title: 'Add focus areas', detail: 'Show what your team works on.' },
+  deal: { title: 'Add a deal for network teams', detail: 'Increase your product’s reach with a deal, like 10% off.' },
+  events: { title: 'Add events you’re going to', noEvent: 'Add an event your team hosts, speaks at or joins.' },
+  postNews: { title: 'Post team news', detail: 'Share a launch, hire or milestone with the network.' },
 } as const;
 
 /** "Acme’s", "Protocol Labs’". */
@@ -79,7 +78,7 @@ function possessive(name: string): string {
 const UTM = `${ACTIVATION_EMAIL_UTM}&${TEAM_UPDATE_UTM_CAMPAIGN}`;
 
 /**
- * Where the "Post news" row goes: the team page with `?post=news`, which opens the team's Post news form (F1's
+ * Where the "Post team news" card goes: the team page with `?post=news`, which opens the team's Post news form (F1's
  * `postNews`, LAB-3534 R6), then the email's UTM; the query goes before any hash (LAB-3640, approved by Polina).
  */
 function postNewsUrl(teamPage: string): string {
@@ -87,15 +86,17 @@ function postNewsUrl(teamPage: string): string {
 }
 
 /**
- * The links. `events` opens the Events section of the team profile, where a lead has "Add event" (the query goes before
- * the hash). The frontend has no link that opens the deal form.
+ * The links. `event` opens that event's drawer on the All Events page (the frontend's `?event=`, as its share link;
+ * the page keeps the UTM parameters it does not track); `events` is the page itself, for the card with no event. The
+ * frontend has no link that opens the deal form.
  */
 export function teamUpdateLinks(teamUid: string) {
   const team = `${webUiBase()}/teams/${encodeURIComponent(teamUid)}`;
   return {
     team: `${team}?${UTM}`,
     viewers: `${team}/viewers?${UTM}`,
-    events: `${team}?${UTM}#events`,
+    events: `${webUiBase()}/events/all?${UTM}`,
+    event: (eventUid: string) => `${webUiBase()}/events/all?event=${encodeURIComponent(eventUid)}&${UTM}`,
     deals: `${webUiBase()}/deals?${UTM}`,
     postNews: postNewsUrl(team),
   };
@@ -111,38 +112,59 @@ export function teamUpdateRows(todos: TeamUpdateTodos): TeamUpdateRow[] {
 }
 
 /**
- * The row icons (Figma "F1 · Who viewed your team · checklist with icons"), file names in the frontend's
- * `public/images/email/`, drawn at 20x20 (email clients render no SVG): Phosphor regular icons in the link colour as
- * 60x60 PNGs. Post news uses the digest's megaphone (80x80, already on production), approved by Polina (LAB-3640).
+ * The card icons, file names in the frontend's `public/images/email/` (email clients render no SVG): Phosphor regular
+ * icons, a black outline with the link colour at 25% inside, as 120x120 PNGs drawn at 40x40 (LAB-3661). The old row
+ * icons stay on the image host for emails already sent.
  */
-export const TEAM_UPDATE_ICONS: Record<TeamUpdateRow, string> = {
-  'focus-areas': 'email-icon-target@3x.png',
-  deal: 'email-icon-tag@3x.png',
-  events: 'email-icon-calendar-blank@3x.png',
-  'post-news': 'email-icon-megaphone@2x.png',
+export const TEAM_UPDATE_ICONS: Record<TeamUpdateCard, string> = {
+  viewers: 'email-icon-eye-duo@3x.png',
+  'focus-areas': 'email-icon-target-duo@3x.png',
+  deal: 'email-icon-seal-percent-duo@3x.png',
+  events: 'email-icon-calendar-dots@3x.png',
+  'post-news': 'email-icon-megaphone-duo@3x.png',
 };
 
-export function teamUpdateIconUrl(row: TeamUpdateRow): string {
-  return `${webUiBase()}/images/email/${TEAM_UPDATE_ICONS[row]}`;
+export function teamUpdateIconUrl(card: TeamUpdateCard): string {
+  return `${webUiBase()}/images/email/${TEAM_UPDATE_ICONS[card]}`;
 }
 
-type Step = { row: TeamUpdateRow; title: string; detail: string; href: string };
+/** One card: its title (a link, or plain text with no `href`) and its line, as text and as HTML. */
+type Card = { card: TeamUpdateCard; title: string; href: string | null; detail: string; detailHtml: string };
 
-function steps(args: TeamUpdateEmailArgs): Step[] {
+const plain = (detail: string) => ({ detail, detailHtml: escapeHtml(detail) });
+
+function cards(args: TeamUpdateEmailArgs, team: string): Card[] {
   const links = teamUpdateLinks(args.team.uid);
-  return teamUpdateRows(args.todos).map((row) => ({ ...rowStep(row, links), row }));
+  const viewers: Card = {
+    card: 'viewers',
+    title: COPY.viewers(team),
+    // With the viewers page off the card stays, as the breakdown, and its title is no link.
+    href: args.viewersPageEnabled ? links.viewers : null,
+    ...plain(args.views.roleMixLabel),
+  };
+  return [viewers, ...teamUpdateRows(args.todos).map((key) => rowCard(key, links, args.event))];
 }
 
-function rowStep(key: TeamUpdateRow, links: ReturnType<typeof teamUpdateLinks>): Omit<Step, 'row'> {
+function rowCard(key: TeamUpdateRow, links: ReturnType<typeof teamUpdateLinks>, event: TeamUpdateEvent | null): Card {
   switch (key) {
     case 'focus-areas':
-      return { ...COPY.focusAreas, href: links.team };
+      return { card: key, title: COPY.focusAreas.title, href: links.team, ...plain(COPY.focusAreas.detail) };
     case 'deal':
-      return { ...COPY.deal, href: links.deals };
-    case 'events':
-      return { ...COPY.events, href: links.events };
+      return { card: key, title: COPY.deal.title, href: links.deals, ...plain(COPY.deal.detail) };
+    case 'events': {
+      if (!event) return { card: key, title: COPY.events.title, href: links.events, ...plain(COPY.events.noEvent) };
+      const { lead, dates } = teamUpdateEventLine(event);
+      return {
+        card: key,
+        title: COPY.events.title,
+        href: links.event(event.uid),
+        detail: `${lead}${dates}.`,
+        // The dates stay on one line on a phone: no "Dec 21–" with "23." alone below it.
+        detailHtml: `${escapeHtml(lead)}<span style="white-space: nowrap;">${escapeHtml(dates)}.</span>`,
+      };
+    }
     case 'post-news':
-      return { ...COPY.postNews, href: links.postNews };
+      return { card: key, title: COPY.postNews.title, href: links.postNews, ...plain(COPY.postNews.detail) };
   }
 }
 
@@ -159,104 +181,89 @@ function preheaderOf({ investorCount }: TeamUpdateViews): string {
 
 export function teamUpdateEmail(args: TeamUpdateEmailArgs): TeamUpdateEmailContent {
   const { views } = args;
-  const todos = steps(args);
   const team = oneLine(args.team.name);
   const name = firstName(args.lead.name) || 'there';
   const links = teamUpdateLinks(args.team.uid);
-  const viewersButton = args.viewersPageEnabled;
+  const all = cards(args, team);
 
-  const subject = COPY.subject(views.viewerCount, team);
-  const people = `${views.viewerCount} people`;
-  const todosTitle = COPY.todosTitle(team);
-  const intro = COPY.intro(team);
+  const heading = COPY.heading(views.viewerCount, team);
+  const intro = COPY.intro(name);
 
   const blocks = [
-    rawText(
-      escapeHtml(`Hi ${name},`),
-      `${font({ size: 16, line: 24, weight: 500, color: COLORS.text, tracking: -0.3 })} text-align: center;`
-    ),
-    spacer(8),
-    rawText(
-      `<strong style="font-weight: 700;">${people}</strong>${escapeHtml(intro)}`,
-      `${font({ size: 15, line: 24, color: COLORS.text })} text-align: center;`
-    ),
-    spacer(24),
-    // Every email has rows: `events` and `post-news` are in all of them (LAB-3640).
-    [card(COPY.viewersTitle(views.viewerCount), views.roleMixLabel), todoCard(todosTitle, todos)].join(
-      `\n${spacer(12)}\n`
-    ),
-    spacer(24),
-    viewersButton
-      ? buttonStack(
-          [
-            { href: links.team, text: COPY.editProfile, variant: 'primary' },
-            { href: links.viewers, text: COPY.viewers(team), variant: 'outlined' },
-          ],
-          { gap: 8, fullOnPhone: true }
-        )
-      : button(links.team, COPY.editProfile, { fullOnPhone: true }),
+    rawText(escapeHtml(heading), `${font(LAYOUT.heading)} text-align: left;`),
+    spacer(LAYOUT.headingGap),
+    rawText(escapeHtml(intro), `${font(LAYOUT.intro)} text-align: left;`),
+    spacer(LAYOUT.buttonGap),
+    button(links.team, COPY.editProfile, { fullOnPhone: true, align: 'left' }),
+    spacer(LAYOUT.cardsGap),
+    all.map(cardHtml).join(`\n${spacer(LAYOUT.cardGap)}\n`),
   ];
-  const html = row(blocks.join('\n'), { padding: '16px 60px 32px 60px', align: 'center', phonePadding: 'wide' });
+  const html = row(blocks.join('\n'), { padding: LAYOUT.bodyPadding, align: 'left', phonePadding: 'wide' });
 
   const text = [
-    `Hi ${name},`,
+    heading,
     '',
-    `${people}${intro}`,
-    '',
-    COPY.viewersTitle(views.viewerCount),
-    views.roleMixLabel,
-    '',
-    `${todosTitle}:`,
-    ...todos.flatMap((todo) => [`- ${todo.title}. ${todo.detail}`, `  ${todo.href}`]),
+    intro,
     '',
     `${COPY.editProfile}: ${links.team}`,
-    ...(viewersButton ? [`${COPY.viewers(team)}: ${links.viewers}`] : []),
+    '',
+    ...all.flatMap((card) => [
+      `- ${card.title}`,
+      ...(card.detail ? [`  ${card.detail}`] : []),
+      ...(card.href ? [`  ${card.href}`] : []),
+    ]),
   ].join('\n');
 
-  return { subject, preheader: preheaderOf(views), html, text };
+  return { subject: COPY.subject(views.viewerCount, team), preheader: preheaderOf(views), html, text };
 }
 
-/**
- * The grey card with the rows, 14px apart (20px padding; 16px on a phone). Each row: its 20px icon, 2px down so it sits
- * in the middle of the title's 24px line, 12px gap, then the title, which is the row's link, and the detail.
- */
-function todoCard(title: string, todos: Step[]): string {
-  const rows = todos.map(
-    (todo) => `        <tr>
-          <td width="20" valign="top" style="width: 20px; padding-top: 16px;">
-            <img src="${teamUpdateIconUrl(
-              todo.row
-            )}" width="20" height="20" alt="" style="display: block; width: 20px; height: 20px; border: 0; outline: none; text-decoration: none;" />
-          </td>
-          <td valign="top" align="left" style="padding-top: 14px; padding-left: 12px; text-align: left;">
-            <p style="margin: 0; ${font({ size: 15, line: 24, weight: 600, color: COLORS.link })}">${link(
-      todo.href,
-      escapeHtml(todo.title),
-      { size: 15, line: 24, weight: 600, decoration: 'rule' }
-    )}</p>
-            <p style="margin: 2px 0 0 0; ${font({
-              size: 14,
-              line: 22,
-              color: COLORS.meta,
-              tracking: -0.2,
-            })}">${escapeHtml(todo.detail)}</p>
-          </td>
-        </tr>`
-  );
+/** The sizes of Polina's mockup (LAB-3661, measured at the 640px column), in px. */
+const LAYOUT = {
+  bodyPadding: '12px 60px 32px 60px',
+  heading: { size: 28, line: 36, weight: 600, color: COLORS.text, tracking: -0.8 },
+  headingGap: 12,
+  intro: { size: 16, line: 24, color: COLORS.text },
+  buttonGap: 24,
+  cardsGap: 24,
+  cardGap: 12,
+  cardRadius: 10,
+  /** 16px on a phone (`email-card`). */
+  cardPadding: '20px 24px',
+  iconSize: 40,
+  iconGap: 16,
+  title: { size: 16, line: 24, weight: 600, color: COLORS.link },
+  detailGap: 4,
+  detail: { size: 14, line: 22, color: COLORS.meta },
+} as const;
+
+/** One grey card: the icon in the middle of the text's height, then the title (the card's link) and its line. */
+function cardHtml(card: Card): string {
+  const { size, line, weight } = LAYOUT.title;
+  const title = card.href
+    ? link(card.href, escapeHtml(card.title), { size, line, weight, decoration: 'none' })
+    : escapeHtml(card.title);
+  // A title with no link is in the text colour, so it does not look like a link.
+  const titleFont = card.href ? LAYOUT.title : { ...LAYOUT.title, color: COLORS.text };
+  const detail = card.detailHtml
+    ? `\n            <p style="margin: ${LAYOUT.detailGap}px 0 0 0; ${font(LAYOUT.detail)}">${card.detailHtml}</p>`
+    : '';
+  const icon = LAYOUT.iconSize;
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%;">
   <tr>
     <td class="email-card" bgcolor="${COLORS.card}" align="left" style="background-color: ${
     COLORS.card
-  }; border-radius: 10px; padding: 20px; text-align: left;">
-      <p style="margin: 0; ${font({
-        size: 16,
-        line: 24,
-        weight: 500,
-        color: COLORS.text,
-        tracking: -0.3,
-      })}">${escapeHtml(title)}</p>
+  }; border-radius: ${LAYOUT.cardRadius}px; padding: ${LAYOUT.cardPadding}; text-align: left;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%;">
-${rows.join('\n')}
+        <tr>
+          <td width="${icon}" valign="middle" style="width: ${icon}px;">
+            <img src="${teamUpdateIconUrl(
+              card.card
+            )}" width="${icon}" height="${icon}" alt="" style="display: block; width: ${icon}px; height: ${icon}px; border: 0; outline: none; text-decoration: none;" />
+          </td>
+          <td valign="middle" align="left" style="padding-left: ${LAYOUT.iconGap}px; text-align: left;">
+            <p style="margin: 0; ${font(titleFont)}">${title}</p>${detail}
+          </td>
+        </tr>
       </table>
     </td>
   </tr>
