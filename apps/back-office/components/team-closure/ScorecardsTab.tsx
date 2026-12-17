@@ -8,7 +8,11 @@ import {
   useTeamActivityScorecards,
 } from '../../hooks/teams/useTeamActivityScorecards';
 import { EvidenceList } from './EvidenceList';
+import { LIST_PAGE_SIZE, ListPagination } from './ListPagination';
 import s from '../../pages/teams/closure-review.module.scss';
+
+/** Used until the list has loaded; the API sends the configured value. */
+const DEFAULT_AUTO_CONFIRM_THRESHOLD = 95;
 
 const ALIVE_LABELS: Record<string, string> = {
   news: 'Recent news',
@@ -21,9 +25,9 @@ const ALIVE_LABELS: Record<string, string> = {
 const formatDateTime = (value: string | null) => (value ? new Date(value).toLocaleString() : '—');
 const formatDate = (value: string | null) => (value ? new Date(value).toLocaleDateString() : '—');
 
-const scoreClass = (score: number | null) => {
+const scoreClass = (score: number | null, autoConfirmThreshold: number) => {
   if (score === null) return s.scoreNone;
-  if (score > 95) return s.scoreHigh;
+  if (score > autoConfirmThreshold) return s.scoreHigh;
   if (score >= 50) return s.scoreMid;
   return s.scoreLow;
 };
@@ -53,12 +57,21 @@ const SignalCell: React.FC<{ row: TeamActivityScorecard }> = ({ row }) => {
 /** Every checked active team with its "chance inactive" score (LAB-3567). */
 export const ScorecardsTab: React.FC<{ authToken: string | null }> = ({ authToken }) => {
   const [search, setSearch] = useState('');
-  const [filters, setFilters] = useState<ScorecardFilters>({ q: '', minScore: null, sort: 'score' });
-  const { data, isLoading, isError } = useTeamActivityScorecards(authToken, filters);
+  const [filters, setFilters] = useState<ScorecardFilters>({
+    q: '',
+    minScore: null,
+    sort: 'score',
+    page: 1,
+    pageSize: LIST_PAGE_SIZE,
+  });
+  const { data, isLoading, isError, isPreviousData } = useTeamActivityScorecards(authToken, filters);
   const runMutation = useRunTeamActivityScorecard();
 
   useEffect(() => {
-    const timer = setTimeout(() => setFilters((current) => ({ ...current, q: search })), 300);
+    const timer = setTimeout(
+      () => setFilters((current) => (current.q === search ? current : { ...current, q: search, page: 1 })),
+      300
+    );
     return () => clearTimeout(timer);
   }, [search]);
 
@@ -77,6 +90,7 @@ export const ScorecardsTab: React.FC<{ authToken: string | null }> = ({ authToke
   };
 
   const items = data?.items ?? [];
+  const autoConfirmThreshold = data?.autoConfirmThreshold ?? DEFAULT_AUTO_CONFIRM_THRESHOLD;
 
   return (
     <div>
@@ -91,19 +105,25 @@ export const ScorecardsTab: React.FC<{ authToken: string | null }> = ({ authToke
           className={s.select}
           value={filters.minScore ?? ''}
           onChange={(e) =>
-            setFilters((current) => ({ ...current, minScore: e.target.value === '' ? null : Number(e.target.value) }))
+            setFilters((current) => ({
+              ...current,
+              minScore: e.target.value === '' ? null : Number(e.target.value),
+              page: 1,
+            }))
           }
           aria-label="Minimum score"
         >
           <option value="">Any score</option>
           <option value="50">50% and up</option>
           <option value="80">80% and up</option>
-          <option value="96">Above 95%</option>
+          <option value={autoConfirmThreshold + 1}>Above {autoConfirmThreshold}%</option>
         </select>
         <select
           className={s.select}
           value={filters.sort}
-          onChange={(e) => setFilters((current) => ({ ...current, sort: e.target.value as ScorecardFilters['sort'] }))}
+          onChange={(e) =>
+            setFilters((current) => ({ ...current, sort: e.target.value as ScorecardFilters['sort'], page: 1 }))
+          }
           aria-label="Sort"
         >
           <option value="score">Highest score first</option>
@@ -112,7 +132,7 @@ export const ScorecardsTab: React.FC<{ authToken: string | null }> = ({ authToke
         {data && <span className={s.muted}>{data.total} teams</span>}
       </div>
 
-      {isLoading ? (
+      {isLoading || isPreviousData ? (
         <div className={s.empty}>Loading…</div>
       ) : items.length === 0 ? (
         <div className={s.empty}>No scorecards yet.</div>
@@ -150,7 +170,9 @@ export const ScorecardsTab: React.FC<{ authToken: string | null }> = ({ authToke
                   </div>
                 </td>
                 <td>
-                  <span className={scoreClass(row.score)}>{row.score === null ? 'Not scored' : `${row.score}%`}</span>
+                  <span className={scoreClass(row.score, autoConfirmThreshold)}>
+                    {row.score === null ? 'Not scored' : `${row.score}%`}
+                  </span>
                 </td>
                 <td>
                   <SignalCell row={row} />
@@ -179,6 +201,14 @@ export const ScorecardsTab: React.FC<{ authToken: string | null }> = ({ authToke
             ))}
           </tbody>
         </table>
+      )}
+      {data && (
+        <ListPagination
+          key={`${filters.q}|${filters.minScore}|${filters.sort}`}
+          page={filters.page}
+          total={data.total}
+          onPageChange={(page) => setFilters((current) => ({ ...current, page }))}
+        />
       )}
     </div>
   );

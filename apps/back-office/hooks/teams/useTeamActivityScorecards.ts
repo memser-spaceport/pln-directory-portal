@@ -25,9 +25,22 @@ export type TeamActivityScorecard = {
   aiScoredAt: string | null;
 };
 
-export type ScorecardFilters = { q: string; minScore: number | null; sort: 'score' | 'checkedAt' };
+export type ScorecardFilters = {
+  q: string;
+  minScore: number | null;
+  sort: 'score' | 'checkedAt';
+  page: number;
+  pageSize: number;
+};
 
-type ScorecardsResponse = { items: TeamActivityScorecard[]; total: number; page: number; pageSize: number };
+type ScorecardsResponse = {
+  items: TeamActivityScorecard[];
+  total: number;
+  page: number;
+  pageSize: number;
+  /** A team that scores above this, with strong evidence, is closed automatically. */
+  autoConfirmThreshold: number;
+};
 
 const authConfig = (authToken: string) => ({ headers: { authorization: `Bearer ${authToken}` } });
 
@@ -39,7 +52,11 @@ export function useTeamActivityScorecards(
   return useQuery({
     queryKey: [TeamsQueryKeys.ACTIVITY_SCORECARDS, filters],
     queryFn: async () => {
-      const params = new URLSearchParams({ sort: filters.sort, pageSize: '100' });
+      const params = new URLSearchParams({
+        sort: filters.sort,
+        page: String(filters.page),
+        pageSize: String(filters.pageSize),
+      });
       if (filters.q.trim()) params.set('q', filters.q.trim());
       if (filters.minScore !== null) params.set('minScore', String(filters.minScore));
       const { data } = await api.get<ScorecardsResponse>(
@@ -50,6 +67,7 @@ export function useTeamActivityScorecards(
       return data;
     },
     enabled: !!authToken && enabled,
+    keepPreviousData: true,
   });
 }
 
