@@ -24,6 +24,10 @@ function setup(existingEvents: Array<Record<string, unknown>>) {
     },
     image: { create: jest.fn() },
     member: { findMany: jest.fn().mockResolvedValue([]) },
+    pLEventLocation: {
+      findFirst: jest.fn().mockResolvedValue({ uid: 'loc-online', timezone: null }),
+      create: jest.fn().mockResolvedValue({ uid: 'loc-online', timezone: null }),
+    },
   };
   const cacheService = { reset: jest.fn() };
   const eventsService = { createEventLocation: jest.fn().mockResolvedValue({ uid: 'loc-1' }) };
@@ -315,14 +319,14 @@ describe('waiting events and drafts move with the cutover (LAB-3327)', () => {
     expect(prisma.pLEvent.findMany.mock.calls[0][0].where).toMatchObject({ sourceTeamUid: null, isDeleted: false });
   });
 
-  it('keeps an event with an address it cannot place, with no gathering', async () => {
+  it('gives the shared Online gathering to an event whose city cannot be placed', async () => {
     serviceByStatus({ PENDING: [draft] });
     const { service, prisma, eventsService } = setup([]);
     eventsService.createEventLocation.mockRejectedValue(new Error('no city'));
 
     await service.importNonApprovedEvents();
 
-    expect(prisma.pLEvent.create.mock.calls[0][0].data).toMatchObject({ externalId: 'd-1', locationUid: null });
+    expect(prisma.pLEvent.create.mock.calls[0][0].data).toMatchObject({ externalId: 'd-1', locationUid: 'loc-online' });
   });
 
   it('does nothing once LabOS owns events', async () => {

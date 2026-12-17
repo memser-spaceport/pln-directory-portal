@@ -11,11 +11,16 @@ import { AccessControlV2Service } from '../access-control-v2/services/access-con
 import { PrismaService } from '../shared/prisma.service';
 import { AI_APPS_ACCESS_CANDIDATES_LIMIT, buildAppUrl } from './ai-apps.constants';
 
-/** A member an app is published to by name, as Back Office lists them. */
+/** A member an app is published to by name, as LabOS and Back Office list them. */
 export interface AiAppAudienceMemberView {
   uid: string;
   name: string;
   email: string | null;
+  image: string | null;
+  /** Main team name, when the member has one. */
+  teamName: string | null;
+  /** Role on that team. */
+  role: string | null;
 }
 
 /** An app's audience and LabOS settings as Back Office shows and saves them. */
@@ -219,21 +224,11 @@ export class AiAppsAudienceService {
         deletedAt: null,
         memberApproval: { state: 'APPROVED' },
       },
-      select: {
-        uid: true,
-        name: true,
-        email: true,
-        image: { select: { url: true } },
-      },
+      select: AUDIENCE_MEMBER_SELECT,
       orderBy: { name: 'asc' },
       take: AI_APPS_ACCESS_CANDIDATES_LIMIT,
     });
-    return members.map((member) => ({
-      uid: member.uid,
-      name: member.name,
-      email: member.email ?? null,
-      image: member.image?.url ?? null,
-    }));
+    return members.map((member) => toAudienceMemberView(member));
   }
 
   /**
@@ -374,7 +369,7 @@ export class AiAppsAudienceService {
     const members = memberUids.length
       ? await this.prisma.member.findMany({
           where: { uid: { in: memberUids } },
-          select: { uid: true, name: true, email: true },
+          select: AUDIENCE_MEMBER_SELECT,
           orderBy: { name: 'asc' },
         })
       : [];
@@ -384,7 +379,7 @@ export class AiAppsAudienceService {
       name: app.name,
       policyCodes: sorted(app.audiencePolicyCodes),
       permissionCodes: sorted(app.audiencePermissionCodes),
-      members: members.map((member) => ({ uid: member.uid, name: member.name, email: member.email ?? null })),
+      members: members.map((member) => toAudienceMemberView(member)),
       showInMore: app.showInMore,
       path: app.path,
       iconUrl: app.iconUrl,
@@ -435,6 +430,36 @@ const UNKNOWN_FIELD = {
 } as const;
 
 const UNKNOWN_LABEL = { policy: 'policy codes', permission: 'permission codes', member: 'members' } as const;
+
+const AUDIENCE_MEMBER_SELECT = {
+  uid: true,
+  name: true,
+  email: true,
+  image: { select: { url: true } },
+  teamMemberRoles: {
+    select: { role: true, team: { select: { name: true } } },
+    orderBy: { mainTeam: 'desc' as const },
+    take: 1,
+  },
+};
+
+function toAudienceMemberView(member: {
+  uid: string;
+  name: string;
+  email: string | null;
+  image?: { url: string | null } | null;
+  teamMemberRoles?: Array<{ role: string | null; team: { name: string } | null }>;
+}): AiAppAudienceMemberView {
+  const teamRole = member.teamMemberRoles?.[0];
+  return {
+    uid: member.uid,
+    name: member.name,
+    email: member.email ?? null,
+    image: member.image?.url ?? null,
+    teamName: teamRole?.team?.name ?? null,
+    role: teamRole?.role ?? null,
+  };
+}
 
 function sorted(values: string[] | null | undefined): string[] {
   return [...(values ?? [])].sort();
