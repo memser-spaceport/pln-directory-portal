@@ -153,7 +153,7 @@ A sent link SHALL be saved only when its member or team is visible (the host mat
 
 ### Requirement: An edit keeps a saved host link while the name stays
 
-An edit with no `hostLink` SHALL keep the saved host link while the host name stays the same, trimmed and ignoring case, and SHALL drop it when the name changes. A co-host row sent with no `link` SHALL keep the saved link only when exactly one saved co-host row has that name, trimmed and ignoring case; otherwise it SHALL have none. The place of a row SHALL NOT decide which saved link it gets. This SHALL hold for every write path: member, admin, partner key and MCP.
+An edit with no `hostLink` SHALL keep the saved host link while the host name stays the same, trimmed and ignoring case, and SHALL drop it when the name changes. A co-host row sent with no `link` SHALL keep the saved link only when exactly one saved co-host row has that name, trimmed and ignoring case; otherwise it SHALL have none. The place of a row SHALL NOT decide which saved link it gets. Known limit: a co-host row whose link is dropped because two or more saved rows share its name falls back to the name rule; a real fix needs row ids. This SHALL hold for every write path: member, admin, partner key and MCP.
 
 #### Scenario: An admin edit from the back office
 

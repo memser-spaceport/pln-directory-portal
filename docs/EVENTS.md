@@ -176,7 +176,8 @@ older reads that return whole event rows do not show it.
 - Edit: a `PATCH` with no `hostLink` keeps the saved host link while `hostName` stays the same (trimmed, ignoring
   case) and drops it when the name changes. A co-host row with no `link` keeps the saved link only when exactly one
   saved co-host row has that name; with two or more rows of one name it gets none. The back office, partner keys and
-  the MCP tool, which send no links, keep them this way.
+  the MCP tool, which send no links, keep them this way. Known limit: a co-host row whose link is dropped because two
+  or more saved rows share its name falls back to the name rule; a real fix needs row ids.
 - Read: a row with a saved link matches that member or team while it is visible, whatever the name rule says, and
   matches nobody while it is hidden or deleted (no fallback to the name). A row with no link uses the name rule above.
   Old events have no links. The host links of LAB-3638 (`HOST` / `CO_HOST`, and going rows) follow the same match.
