@@ -1,0 +1,150 @@
+# event-calendars Specification
+
+## Purpose
+
+Custom event calendars (LAB-3664, Goal LAB-3663): a member saves a named set of All Events filters, shares it privately, with members or by link, and follows focus areas, cities and other members' shared calendars. The backend stores and guards calendars and follows; the frontend counts and lists the matching events with the All Events filter.
+
+## Requirements
+
+### Requirement: A member creates custom calendars
+
+`POST /v1/irl/calendars` SHALL need a signed-in member (401 otherwise) and answer 201 with the calendar. A calendar SHALL have a `uid` of 16 random bytes in base64url (22 URL-safe characters; never a name slug or a `cuid`, as it is a LINK calendar's only secret), a name (trimmed, 1 to 80 characters), an optional description (at most 500; empty is none), filters `focus`, `city`, `host`, `topic`, and a visibility `PRIVATE` (default), `MEMBERS` or `LINK`.
+
+#### Scenario: Defaults
+
+- **WHEN** a member creates a calendar with a name and one city
+- **THEN** it is `PRIVATE`, `isOwner` is true, and the other filter lists are empty
+
+#### Scenario: Random uid
+
+- **WHEN** a member creates two calendars
+- **THEN** their uids differ and each matches `^[A-Za-z0-9_-]{22}$`
+
+### Requirement: Filters are stored and guarded, not evaluated
+
+Each filter list SHALL be trimmed, without empty values and without repeats ignoring case (first spelling kept), at most 20 values of at most 120 characters. `focus` SHALL hold only `FA1`..`FA4`, upper-cased. A calendar SHALL have at least one value across the four lists. The backend SHALL NOT count events: the frontend runs the All Events filter over these lists.
+
+#### Scenario: Normalised filters
+
+- **WHEN** focus `['fa4', 'FA4']` and cities `[' Lisbon ', 'lisbon']` are sent
+- **THEN** the calendar stores focus `['FA4']` and cities `['Lisbon']`
+
+#### Scenario: Refused filters
+
+- **WHEN** a focus area name, `FA5`, 21 distinct cities or no value at all is sent
+- **THEN** the answer is 400 and nothing is written
+
+### Requirement: Bodies and queries are parsed in the controller
+
+Each route SHALL parse its body or query with the contract's zod schema before any read or write, refuse unknown fields, and answer 400 with every problem in `message` as one line of text (`path: problem; ...`).
+
+#### Scenario: Unknown field
+
+- **WHEN** a create body carries `owner`
+- **THEN** the answer is 400 naming `owner`
+
+### Requirement: At most 50 calendars per member
+
+Creating a 51st calendar SHALL answer 400. The count SHALL be taken inside the create transaction after a `FOR UPDATE` lock on the owner's member row, so two parallel creates cannot pass the cap. Other members' calendars SHALL NOT count.
+
+#### Scenario: The cap
+
+- **GIVEN** a member with 50 calendars
+- **WHEN** they create another
+- **THEN** the answer is 400 and they still have 50
+
+### Requirement: Who can read a calendar
+
+`GET /v1/irl/calendars/:uid` SHALL take an optional session. Its owner SHALL always read it. Anyone else SHALL get 404 for `PRIVATE`, 401 for `MEMBERS` when signed out, and 200 for `MEMBERS` when signed in and for `LINK`. An unknown uid SHALL get the same 404 as a private calendar. Error bodies SHALL NOT carry the calendar's name.
+
+#### Scenario: Private calendar of another member
+
+- **WHEN** a member or a signed-out visitor reads another member's private calendar
+- **THEN** the answer is the same 404 as for an unknown uid
+
+#### Scenario: Members calendar signed out
+
+- **WHEN** a signed-out visitor reads a `MEMBERS` calendar
+- **THEN** the answer is 401 without the calendar's name
+
+### Requirement: The owner is shown only when the directory shows them
+
+A calendar SHALL carry `owner` `{ uid, name, image }` when the owner is not deleted and passes `directoryVisibleMemberWhere` (approved, or holding `member.profile.visible` and not rejected), and `owner: null` otherwise, signed in or not, on every route.
+
+#### Scenario: Unapproved owner
+
+- **WHEN** anyone reads a `LINK` calendar whose owner is not approved and has no `member.profile.visible`
+- **THEN** `owner` is null
+
+### Requirement: Only the owner edits or deletes
+
+`PATCH` and `DELETE /v1/irl/calendars/:uid` SHALL answer 404 to anyone but the owner and change nothing. `PATCH` SHALL change only the fields sent; `filters` replaces all four lists; `description: null` clears it; an empty body is 400. `DELETE` SHALL delete the calendar and every `EVENT_CALENDAR` follow of it in one transaction.
+
+#### Scenario: Delete removes follows
+
+- **GIVEN** two members follow a calendar
+- **WHEN** its owner deletes it
+- **THEN** both follows are gone and the members' other follows remain
+
+### Requirement: Members follow focus areas, cities and shared calendars
+
+`POST /v1/irl/calendar-follows` with `{ type, value }` SHALL need a signed-in member and answer 201 `{ following: true, type, value }`. `FOCUS_AREA` SHALL accept `FA1`..`FA4` in any case and store the code. `CITY` SHALL accept 1 to 120 characters after trimming. `EVENT_CALENDAR` SHALL accept another member's `MEMBERS` or `LINK` calendar. Following twice SHALL keep one row, and two parallel follows of one key SHALL both answer 201: the row is inserted with `ON CONFLICT DO NOTHING`.
+
+#### Scenario: Own, private or unknown calendar
+
+- **WHEN** a member follows their own calendar, another member's private one, or an unknown uid
+- **THEN** the answer is the same 404 and nothing is written
+
+### Requirement: A city is one follow whatever its case
+
+A member SHALL have at most one `CITY` follow per city ignoring case. The first spelling SHALL be stored and returned on later follows. Unfollowing in any case SHALL remove it. A member SHALL follow at most 100 cities: a new city above that is 400, checked in a transaction after a `FOR UPDATE` lock on the member's row; following a city already followed is not counted.
+
+#### Scenario: Second spelling
+
+- **GIVEN** a member follows `Lisbon`
+- **WHEN** they follow `LISBON`
+- **THEN** the answer's value is `Lisbon` and they have one city follow
+
+#### Scenario: City cap
+
+- **GIVEN** a member follows 100 cities
+- **WHEN** they follow a new city, and then one they follow in another case
+- **THEN** the first is 400 and writes nothing; the second answers 201 with the stored spelling
+
+### Requirement: Unfollow is idempotent and confirms nothing
+
+`DELETE /v1/irl/calendar-follows?type=&value=` SHALL need a signed-in member, remove only the caller's follow, and answer 200 `{ following: false, type, value }` even when nothing was followed or the uid is unknown. Its query SHALL be validated like the follow body.
+
+#### Scenario: Unknown calendar
+
+- **WHEN** a member unfollows an unknown calendar uid
+- **THEN** the answer is 200 with `following: false`
+
+### Requirement: The Your calendars lists
+
+`GET /v1/irl/calendars/mine` SHALL need a signed-in member and return `created` (own calendars, newest first) and `followed`: `focusAreas` in FA order, `cities` in follow order (once each ignoring case), and `calendars`: other members' followed calendars that are `MEMBERS` or `LINK` now, in follow order, with `isFollowed` true. It is exempt from `page` + `limit`: a composite capped at 50 own calendars and the member's own follows, not a list.
+
+#### Scenario: A followed calendar made private
+
+- **GIVEN** a member follows a `MEMBERS` calendar
+- **WHEN** its owner makes it `PRIVATE`, then `LINK` again
+- **THEN** it leaves the member's `followed.calendars`, keeps the follow row, and comes back
+
+### Requirement: Team follow reads ignore the new follow kinds
+
+Every read of team follows SHALL filter `Follow` by `entityType = TEAM`: the followed team uids (teams list and search `isFollowed`, `followingOnly`, `followingTotal`, team news), follower counts, the followed teams list, a team's followers, the `TEAM_NEWS` push copy and the digest page.
+
+#### Scenario: Same uid in another kind
+
+- **GIVEN** a member with team follows and `FOCUS_AREA`, `CITY` and `EVENT_CALENDAR` rows whose `entityUid` equals a team uid
+- **WHEN** any team read runs
+- **THEN** it returns only the `TEAM` follows
+
+### Requirement: Calendar routes are not cached
+
+Every calendar and calendar-follow route SHALL answer per viewer and skip the response cache. `GET /calendars/mine` SHALL be matched before `GET /calendars/:uid`.
+
+#### Scenario: Two viewers
+
+- **WHEN** the owner and then a signed-out visitor read the same `PRIVATE` calendar
+- **THEN** the owner gets 200 and the visitor 404

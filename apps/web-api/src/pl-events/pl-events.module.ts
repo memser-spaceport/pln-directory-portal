@@ -35,6 +35,8 @@ import { PLEventCurationController } from './pl-event-curation.controller';
 import { PLEventCurationService } from './pl-event-curation.service';
 import { PLEventContributorsController } from './pl-event-contributors.controller';
 import { PLEventContributorsService } from './pl-event-contributors.service';
+import { PLEventCalendarsController } from './pl-event-calendars.controller';
+import { PLEventCalendarsService } from './pl-event-calendars.service';
 import { IntegrationKeysModule } from '../integration-keys/integration-keys.module';
 import { ImagesModule } from '../images/images.module';
 import { ActivationEmailsCoreModule } from '../activation-emails/activation-emails-core.module';
@@ -47,6 +49,7 @@ import { ActivationEmailsCoreModule } from '../activation-emails/activation-emai
     PLEventFormHelpersController,
     PLEventCurationController,
     PLEventContributorsController,
+    PLEventCalendarsController,
     PLEventsController,
     ProfileEventsController,
     TeamEventAttendanceController,
@@ -71,6 +74,7 @@ import { ActivationEmailsCoreModule } from '../activation-emails/activation-emai
     PLEventFormHelpersService,
     PLEventCurationService,
     PLEventContributorsService,
+    PLEventCalendarsService,
   ],
   exports: [
     PLEventsService,

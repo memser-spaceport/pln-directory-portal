@@ -212,6 +212,7 @@ model Member {
   teamMemberRoles                    TeamMemberRole[]
   memberRoles                        MemberRole[]
   following                          Follow[]                          @relation("MemberFollowing")
+  eventCalendars                     PLEventCalendar[]                 @relation("MemberEventCalendars")
   inviteCode                         MemberInviteCode?
   preferences                        Json?
   /// One-time UI callout dismissals, as a flat map of key -> true.
@@ -886,6 +887,41 @@ model PLEventGuestOptOut {
 
   @@unique([eventUid, memberUid])
   @@index([memberUid])
+}
+
+/// LAB-3664: who may open a custom events calendar. PRIVATE: its owner only. MEMBERS: any signed-in member.
+/// LINK: anyone with the URL, signed out too.
+enum PLEventCalendarVisibility {
+  PRIVATE
+  MEMBERS
+  LINK
+}
+
+/// LAB-3664: a member's custom events calendar, a named set of All Events filters. The backend stores and guards the
+/// filters only; the frontend runs the All Events filter over them, so a calendar's events match All Events exactly.
+/// `uid` is the link id and a LINK calendar's only secret: the service sets 16 random bytes in base64url (never a
+/// name slug); the cuid default is only a fallback. Members follow a shared one with a `Follow` row
+/// (entityType EVENT_CALENDAR, entityUid = uid); deleting a calendar deletes those rows in the same transaction.
+model PLEventCalendar {
+  id          Int                       @id @default(autoincrement())
+  uid         String                    @unique @default(cuid())
+  owner       Member                    @relation("MemberEventCalendars", fields: [ownerUid], references: [uid], onDelete: Cascade)
+  ownerUid    String
+  name        String
+  description String?
+  /// Focus area codes FA1..FA4.
+  focus       String[]                  @default([])
+  /// Gathering cities, as All Events shows them.
+  city        String[]                  @default([])
+  /// Host names.
+  host        String[]                  @default([])
+  /// Event tags other than focus areas.
+  topic       String[]                  @default([])
+  visibility  PLEventCalendarVisibility @default(PRIVATE)
+  createdAt   DateTime                  @default(now())
+  updatedAt   DateTime                  @updatedAt
+
+  @@index([ownerUid])
 }
 
 model FocusArea {
@@ -4940,10 +4976,14 @@ model AffinityListMembership {
   @@index([personUid])
 }
 
-/// Polymorphic "follow" edge: a Member follows some entity. Today only Teams
-/// are followable (entityType = TEAM, entityUid = Team.uid), but the shape is
+/// Polymorphic "follow" edge: a Member follows some entity. Teams are
+/// followable (entityType = TEAM, entityUid = Team.uid), and the shape is
 /// intentionally generic — adding member-follows-member later means inserting
 /// rows with entityType = MEMBER and entityUid = Member.uid, no schema change.
+/// LAB-3664 event calendars: FOCUS_AREA (entityUid = FA1..FA4), CITY
+/// (entityUid = the city as All Events shows it, first spelling kept; one
+/// follow per city ignoring case) and EVENT_CALENDAR (PLEventCalendar.uid).
+/// Every read must filter by entityType.
 ///
 /// `entityUid` is deliberately NOT a hard FK (it points at different tables per
 /// entityType), so cleanup of a followed entity is handled in the service layer
@@ -4952,6 +4992,9 @@ model AffinityListMembership {
 enum FollowEntityType {
   TEAM
   MEMBER
+  FOCUS_AREA
+  CITY
+  EVENT_CALENDAR
 }
 
 model Follow {
