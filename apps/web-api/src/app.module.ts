@@ -102,6 +102,7 @@ import { RoadmapModule } from './roadmap/roadmap.module';
 import { AiAppsModule } from './ai-apps/ai-apps.module';
 import { IntegrationKeysModule } from './integration-keys/integration-keys.module';
 import { PartnerSignUpModule } from './partner-sign-up/partner-sign-up.module';
+import { PartnerSignInModule } from './partner-sign-in/partner-sign-in.module';
 import { AgentSessionsModule } from './agent-sessions/agent-sessions.module';
 import { McpModule } from './mcp/mcp.module';
 import { MemberInvitesModule } from './member-invites/member-invites.module';
@@ -234,6 +235,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     AiAppsModule,
     IntegrationKeysModule,
     PartnerSignUpModule,
+    PartnerSignInModule,
     AgentSessionsModule,
     McpModule,
     MemberInvitesModule,
