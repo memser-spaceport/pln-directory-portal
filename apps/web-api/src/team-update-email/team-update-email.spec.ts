@@ -160,6 +160,7 @@ describe('the "update your team" email (LAB-3606, LAB-3640, LAB-3661 layout)', (
     for (const email of [
       teamUpdateEmail(args()),
       teamUpdateEmail(args({ todos: {}, event: null, viewersPageEnabled: false })),
+      teamUpdateEmail(args({ event: { city: 'A|B City', count: 2 } })),
     ]) {
       // Both readings of the HTML: Outlook for Windows links the icon, title and line, the others the whole card.
       const hrefs = [
@@ -468,7 +469,11 @@ describe('the "update your team" cards are one link each (LAB-3661)', () => {
   });
 
   it('never puts an <a> inside another, in either reading', () => {
-    const emails = [args(), args({ viewersPageEnabled: false, todos: {}, event: null })].map((a) => teamUpdateEmail(a));
+    const emails = [
+      args(),
+      args({ viewersPageEnabled: false, todos: {}, event: null }),
+      args({ event: { city: 'Lisbon', count: 3 } }),
+    ].map((a) => teamUpdateEmail(a));
     for (const { html } of emails) {
       for (const doc of [parse(html), parse(asOutlook(html))]) {
         const all = allLinks(doc);
@@ -503,5 +508,69 @@ describe('the "update your team" cards are one link each (LAB-3661)', () => {
         expect(a.attribs.style).not.toMatch(/underline/);
       }
     }
+  });
+});
+
+/** The frontend's `decodeFilterValues` (services/filters/decodeFilterValues.ts): how All Events reads `?city=`. */
+const decodeFilterValues = (raw: string | null) =>
+  (raw ?? '')
+    .split('|')
+    .map((value) => value.trim().replaceAll('%7C', '|'))
+    .filter(Boolean);
+
+describe('the events card by the reader’s city (LAB-3670)', () => {
+  const env = { ...process.env };
+  beforeEach(() => {
+    process.env.WEB_UI_BASE_URL = UI;
+  });
+  afterEach(() => {
+    process.env = { ...env };
+  });
+
+  const SF = { city: 'San Francisco', count: 3 };
+  const SF_URL = `${UI}/events/all?city=San%20Francisco&${UTM}`;
+  const EVENTS_CARD = 3;
+
+  it('says "N upcoming events in City." and links the City filter, in the HTML and the text', () => {
+    const { html, text } = teamUpdateEmail(args({ event: SF }));
+    expect(cards(html)[EVENTS_CARD]).toEqual([
+      'email-icon-calendar-dots@3x.png',
+      'Add events you’re going to',
+      '3 upcoming events in San Francisco.',
+    ]);
+    expect(links(html)).toContainEqual(['Add events you’re going to', SF_URL]);
+    expect(text).toContain(`- Add events you’re going to\n  3 upcoming events in San Francisco.\n  ${SF_URL}\n`);
+    expect(text).not.toMatch(/is in San Francisco|\?event=/);
+  });
+
+  it('links the whole card for every client, and the icon, the title and the line in Outlook for Windows', () => {
+    const { html } = teamUpdateEmail(args({ event: SF }));
+    const card = cardCells(parse(html))[EVENTS_CARD];
+    expect(linksAround(card).map(href)).toEqual([SF_URL]);
+    expect(DomUtils.getElementsByTagName('a', card)).toHaveLength(0);
+    const outlook = cardCells(parse(asOutlook(html)))[EVENTS_CARD];
+    expect(linksAround(outlook)).toHaveLength(0);
+    expect(DomUtils.getElementsByTagName('a', outlook).map(href)).toEqual([SF_URL, SF_URL, SF_URL]);
+    const [, detail] = paragraphs(outlook);
+    expect(DomUtils.textContent(detail)).toBe('3 upcoming events in San Francisco.');
+  });
+
+  it.each([
+    ['San Francisco', `${UI}/events/all?city=San%20Francisco&${UTM}`],
+    ['A|B City', `${UI}/events/all?city=A%257CB%20City&${UTM}`],
+    ['A|B|C City', `${UI}/events/all?city=A%257CB%257CC%20City&${UTM}`],
+    ['São "Paulo" & <Co>', `${UI}/events/all?city=S%C3%A3o%20%22Paulo%22%20%26%20%3CCo%3E&${UTM}`],
+    ['100% Town', `${UI}/events/all?city=100%25%20Town&${UTM}`],
+  ])('encodes the city %j so the frontend reads it back as one value', (city, url) => {
+    const { html, text } = teamUpdateEmail(args({ event: { city, count: 2 } }));
+    expect(links(html)).toContainEqual(['Add events you’re going to', url]);
+    expect(text).toContain(`  2 upcoming events in ${city}.\n  ${url}\n`);
+    expect(decodeFilterValues(new URL(url).searchParams.get('city'))).toEqual([city]);
+  });
+
+  it('escapes the city in the HTML', () => {
+    const { html } = teamUpdateEmail(args({ event: { city: 'São "Paulo" & <Co>', count: 2 } }));
+    expect(cards(html)[EVENTS_CARD][2]).toBe('2 upcoming events in São &quot;Paulo&quot; &amp; &lt;Co&gt;.');
+    expect(html).not.toContain('<Co>');
   });
 });

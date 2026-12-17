@@ -21,3 +21,18 @@ export const TEAM_UPDATE_CRON_TIME_ZONE = 'America/New_York';
  * shows them in its count and role mix. Not F1's minimum (`meetsF1Minimum`): 3 signed-in viewers are enough here.
  */
 export const TEAM_UPDATE_MIN_SIGNED_IN_VIEWERS = 2;
+
+/**
+ * The events card when the reader's profile place has no upcoming event, or the reader has no place (LAB-3670, open
+ * with Vova): `'static'` gives the card's static line; `'soonest-anywhere'` gives the line of the soonest event in any
+ * city (LAB-3661's rule).
+ */
+export type TeamUpdateEventCityMiss = 'static' | 'soonest-anywhere';
+export const TEAM_UPDATE_EVENT_CITY_MISS: TeamUpdateEventCityMiss = 'static';
+
+/**
+ * Only events that start within this many days of the run decide the events card's case and can fill its line
+ * (LAB-3670, open with Vova): none in the lead's city gives `TEAM_UPDATE_EVENT_CITY_MISS`, one gives its line, two or
+ * more the count line. The count is every upcoming event in the city, so it equals the page it links. `null`: no window.
+ */
+export const TEAM_UPDATE_EVENT_WINDOW_DAYS: number | null = null;
