@@ -621,9 +621,9 @@ The one-event line SHALL read "{event name} is in {city} on {dates}.", the name 
 - **WHEN** their dates are written
 - **THEN** they read "Dec 30 – Jan 2", "Dec 21" and "Jun 2"
 
-### Requirement: Update your team, the open events choices
+### Requirement: Update your team, the events card defaults
 
-Two defaults SHALL wait for Vova, each one constant in `team-update-email.constants.ts`: `TEAM_UPDATE_EVENT_CITY_MISS` is `'static'` (`'soonest-anywhere'` gives the soonest qualifying event's line when the lead's city has none or the lead has no place); `TEAM_UPDATE_EVENT_WINDOW_DAYS` is `null`, no window (next requirement).
+Vova decided both on 2026-12-17: `TEAM_UPDATE_EVENT_CITY_MISS` SHALL be `'static'` (the static line when the lead's city has no event or the lead has no place; `'soonest-anywhere'` would give the soonest qualifying event's line) and `TEAM_UPDATE_EVENT_WINDOW_DAYS` SHALL be `null`, no time limit (next requirement). Each stays one constant in `team-update-email.constants.ts`, so a change is one line.
 
 #### Scenario: The soonest event anywhere
 

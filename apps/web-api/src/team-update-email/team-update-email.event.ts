@@ -11,9 +11,9 @@ import {
 } from './team-update-email.constants';
 
 /**
- * The events card of the "update your team" email (LAB-3661), by the reader's city (LAB-3670). The rule is a default
- * until Vova answers the two open questions (`TEAM_UPDATE_EVENT_CITY_MISS`, `TEAM_UPDATE_EVENT_WINDOW_DAYS`), so all of
- * it is in this file: `teamUpdateEvents` reads the events once per run, `teamUpdateEventCard` picks each reader's card,
+ * The events card of the "update your team" email (LAB-3661), by the reader's city (LAB-3670). Vova decided its two
+ * options on 2026-12-17 (`TEAM_UPDATE_EVENT_CITY_MISS` static, `TEAM_UPDATE_EVENT_WINDOW_DAYS` no window). All of the
+ * rule is in this file: `teamUpdateEvents` reads the events once per run, `teamUpdateEventCard` picks each reader's card,
  * `teamUpdateEventLine` writes the line of one event.
  */
 
