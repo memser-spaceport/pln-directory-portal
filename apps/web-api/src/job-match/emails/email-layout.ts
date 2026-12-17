@@ -96,6 +96,12 @@ export function emailShell(
     rawRows: string[];
     /** Also loads Inter 700. Without it 700 is drawn with the 600 font, in every email that does not ask. */
     interBold?: boolean;
+    /**
+     * `left`: the logo sits at the left edge of a body with 60px sides (24px on a phone, `email-pad-wide`), for an email
+     * whose text is left-aligned ("update your team", LAB-3661): the image starts at 58px, so the mark inside its 2.5px
+     * outline lines up with the text. Without it the logo is centred, as in every other email.
+     */
+    logoAlign?: 'left';
   } & EmailFooterLinks
 ): string {
   return `<!DOCTYPE html>
@@ -128,7 +134,11 @@ export function emailShell(
         <td class="email-outer" align="center" style="padding: 32px 0;">
           <table class="email-container" role="presentation" width="640" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width: 640px; max-width: 640px; margin: 0 auto; background-color: #ffffff;">
             <tr>
-              <td align="center" style="padding: 30px 24px 13px 24px;">
+              ${
+                args.logoAlign === 'left'
+                  ? `<td class="email-pad-wide" align="left" style="padding: ${LEFT_LOGO_PADDING};">`
+                  : '<td align="center" style="padding: 30px 24px 13px 24px;">'
+              }
                 <img src="${emailOutlinedLogoUrl()}" width="198" height="49" alt="Protocol Labs" style="display: block; width: 198px; height: 49px; border: 0; outline: none; text-decoration: none; ${font(
     { size: 16, line: 24, weight: 600, color: COLORS.text }
   )}" />
@@ -148,6 +158,9 @@ ${
 </html>
 `;
 }
+
+/** The left logo's cell (`emailShell`'s `logoAlign: 'left'`): the mark, 2.5px inside the image, starts at 60px. */
+const LEFT_LOGO_PADDING = '30px 24px 13px 58px';
 
 export const FOOTER_REASON = 'You received this email because you are a member of the Protocol Labs network.';
 
@@ -266,15 +279,20 @@ export function rawText(rawInline: string, style: string, extra = 'margin: 0;'):
   return `<p style="${extra} ${style}">${rawInline}</p>`;
 }
 
-/** An inline link in the design's blue: underlined (`underline`) or with a 1px bottom rule (`rule`). */
+/**
+ * An inline link in the design's blue: underlined (`underline`), with a 1px bottom rule (`rule`) or with neither
+ * (`none`, the "update your team" card titles, LAB-3661).
+ */
 export function link(
   href: string,
   rawInner: string,
-  args: { size?: number; line?: number; weight?: 400 | 500 | 600; decoration?: 'underline' | 'rule' } = {}
+  args: { size?: number; line?: number; weight?: 400 | 500 | 600; decoration?: 'underline' | 'rule' | 'none' } = {}
 ): string {
   const decoration =
     args.decoration === 'rule'
       ? `text-decoration: none; border-bottom: 1px solid ${COLORS.link};`
+      : args.decoration === 'none'
+      ? 'text-decoration: none;'
       : 'text-decoration: underline;';
   return `<a href="${escapeHtml(href)}" style="${font({
     size: args.size ?? 14,
@@ -293,31 +311,46 @@ const BUTTON_STYLES: Record<ButtonVariant, { fill: string; border: string; color
 };
 
 /** One button cell: the cell paints the fill and the border, the link carries the padding. */
-function buttonCell(href: string, text: string, variant: ButtonVariant, display: 'inline-block' | 'block'): string {
+/** A button's own padding and tracking, for one email that matches its mockup (LAB-3661); unset keeps the defaults. */
+type ButtonFit = { padding?: string; tracking?: number };
+
+function buttonCell(
+  href: string,
+  text: string,
+  variant: ButtonVariant,
+  display: 'inline-block' | 'block',
+  fit: ButtonFit = {}
+): string {
   const style = BUTTON_STYLES[variant];
   return `<td align="center" bgcolor="${style.fill}" style="background-color: ${style.fill}; border: ${
     style.border
   }; border-radius: 8px;">
-      <a href="${escapeHtml(href)}" style="display: ${display}; padding: 10px 20px; ${font({
+      <a href="${escapeHtml(href)}" style="display: ${display}; padding: ${fit.padding ?? '10px 20px'}; ${font({
     size: 14,
     line: 20,
     weight: 500,
     color: style.color,
-    tracking: style.tracking,
+    tracking: fit.tracking ?? style.tracking,
   })} text-decoration: none; border-radius: 8px;">${escapeHtml(text)}</a>
     </td>`;
 }
 
 /**
  * The design's primary button, bulletproof: the cell paints the colour where a client drops the link's padding.
- * `fullOnPhone` stretches it to the column on a phone (LAB-3139 mobile design).
+ * `fullOnPhone` stretches it to the column on a phone (LAB-3139 mobile design). `align: 'left'` puts it at the start of
+ * a left-aligned body (LAB-3661); it has no `align` attribute, which Outlook would float. `padding` and `tracking`
+ * replace the link's 10px 20px and no tracking (LAB-3661: "update your team" only).
  */
-export function button(href: string, text: string, args: { fullOnPhone?: boolean } = {}): string {
-  return `<table role="presentation"${
-    args.fullOnPhone ? ' class="email-button-full"' : ''
-  } align="center" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+export function button(
+  href: string,
+  text: string,
+  args: { fullOnPhone?: boolean; align?: 'left' } & ButtonFit = {}
+): string {
+  return `<table role="presentation"${args.fullOnPhone ? ' class="email-button-full"' : ''}${
+    args.align === 'left' ? '' : ' align="center"'
+  } cellpadding="0" cellspacing="0" border="0" style="margin: ${args.align === 'left' ? '0' : '0 auto'};">
   <tr>
-    ${buttonCell(href, text, 'primary', 'inline-block')}
+    ${buttonCell(href, text, 'primary', 'inline-block', { padding: args.padding, tracking: args.tracking })}
   </tr>
 </table>`;
 }
