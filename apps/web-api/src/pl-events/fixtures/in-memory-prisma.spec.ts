@@ -135,3 +135,38 @@ describe('InMemoryPrisma: pLEventGuestOptOut and fromHostName', () => {
     ]);
   });
 });
+
+describe('InMemoryPrisma: $transaction (LAB-3681)', () => {
+  it('a callback that throws rolls back its creates, updates and deletes; the rows keep their identity', async () => {
+    const db = new InMemoryPrisma({
+      pLEventAssociation: [{ uid: 'a1', eventUid: 'e1' }],
+      pLEventGuest: [{ uid: 'g1', eventUid: 'e1', associationUid: 'a1', isHost: false }],
+    });
+    const client = db.client();
+    const guest = db.all('pLEventGuest')[0];
+
+    await expect(
+      client.$transaction(async (tx: ReturnType<InMemoryPrisma['client']>) => {
+        await tx.pLEventGuest.update({ where: { uid: 'g1' }, data: { isHost: true } });
+        await tx.pLEventAssociation.create({ data: { uid: 'a2', eventUid: 'e1' } });
+        await tx.pLEventAssociation.deleteMany({ where: { uid: 'a1' } });
+        throw new Error('rollback');
+      })
+    ).rejects.toThrow('rollback');
+
+    expect(db.all('pLEventAssociation').map((row) => row.uid)).toEqual(['a1']);
+    expect(db.all('pLEventGuest')).toEqual([guest]);
+    expect(db.all('pLEventGuest')[0]).toBe(guest);
+    expect(guest.isHost).toBe(false);
+  });
+
+  it('a callback that returns keeps its writes', async () => {
+    const db = new InMemoryPrisma({ pLEventAssociation: [] });
+    await db
+      .client()
+      .$transaction(async (tx: ReturnType<InMemoryPrisma['client']>) =>
+        tx.pLEventAssociation.create({ data: { uid: 'a1' } })
+      );
+    expect(db.all('pLEventAssociation').map((row) => row.uid)).toEqual(['a1']);
+  });
+});
