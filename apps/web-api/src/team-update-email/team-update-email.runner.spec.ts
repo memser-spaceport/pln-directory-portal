@@ -76,6 +76,11 @@ function setup(
     roles?: Row[];
     deals?: Row[];
     sends?: Row[];
+    /** `pLEvent` rows (the events card) and their gatherings. Default: none, so the card has its static line. */
+    events?: Row[];
+    gatherings?: Row[];
+    /** `Location` rows: the members' profile places (`member.locationUid`). */
+    locations?: Row[];
     /** By team uid. Default: 2 signed-in viewers for every team, the least that gets an email. */
     views?: Record<string, Views>;
   } = {}
@@ -88,6 +93,9 @@ function setup(
     teamMemberRole: tables.roles ?? [role('acme', 'maria')],
     deal: tables.deals ?? [],
     activationEmailSend: tables.sends ?? [],
+    pLEvent: tables.events ?? [],
+    pLEventLocation: tables.gatherings ?? [],
+    location: tables.locations ?? [],
   });
   const prisma = {
     ...db.client(),
@@ -127,7 +135,21 @@ function setup(
     aws as never
   );
   const mails = () => aws.sendHtmlEmail.mock.calls.map(([mail]) => `${mail.to[0]}: ${mail.subject}`);
-  return { runner, send, aws, analytics, mails, sends: () => db.all('activationEmailSend') };
+  const eventReads = jest.spyOn(prisma.pLEvent, 'findMany');
+  const memberReads = jest.spyOn(prisma.member, 'findMany');
+  /** The member reads that take the profile place (`location`). */
+  const placeReads = () =>
+    memberReads.mock.calls.filter(([args]) => !!(args as { select?: { location?: unknown } })?.select?.location);
+  return {
+    runner,
+    send,
+    aws,
+    analytics,
+    mails,
+    eventReads,
+    placeReads,
+    sends: () => db.all('activationEmailSend'),
+  };
 }
 
 type Result = Awaited<ReturnType<TeamUpdateEmailRunner['run']>>;
@@ -189,11 +211,12 @@ describe('TeamUpdateEmailRunner (LAB-3606, LAB-3640)', () => {
       });
       for (const { email } of result.teams[0].recipients) {
         expect(email?.subject).toBe('5 people viewed acme in the last 2 weeks');
-        expect(email?.text).toContain('5 viewers in the last 2 weeks\n3 other · 2 outside the network');
+        expect(email?.text).toContain('5 people viewed acme’s profile\n');
+        expect(email?.text).toContain('- See who viewed acme\n  3 other · 2 outside the network\n');
         expect(email?.text).toContain('Add a deal for network teams');
         expect(email?.text).toContain('Add focus areas');
-        expect(email?.text).toContain('Add your team’s events');
-        expect(email?.text).toContain('Post news');
+        expect(email?.text).toContain('Add events you’re going to');
+        expect(email?.text).toContain('Post team news');
         expect(email?.text).not.toContain('Office Hours');
       }
       // Nothing is sent or recorded, and each lead has their own working stop link.
@@ -316,18 +339,146 @@ describe('TeamUpdateEmailRunner (LAB-3606, LAB-3640)', () => {
       }
     });
 
-    it('links Post news to the team’s Post news form with the UTM, with the megaphone icon', async () => {
+    it('links Post team news to the team’s Post news form with the UTM, with the megaphone icon', async () => {
       const result = await setup().runner.run({ teamUids: ['acme'], renderOnly: true }, NOW);
       const email = result.teams[0].recipients[0].email;
       const href =
         'https://ui.example.com/teams/acme?post=news&utm_source=activation_email&utm_medium=email&utm_campaign=team_update';
       expect(email?.text).toContain(
-        `Post it on the news feed. It can be part of the next LabOS digest that goes to all subscribers.\n  ${href}\n`
+        `- Post team news\n  Share a launch, hire or milestone with the network.\n  ${href}\n`
       );
       expect(email?.html).toContain(`<a href="${href.replace(/&/g, '&amp;')}"`);
       expect(email?.html).toContain(
-        '<img src="https://ui.example.com/images/email/email-icon-megaphone@2x.png" width="20" height="20"'
+        '<img src="https://ui.example.com/images/email/email-icon-megaphone-duo@3x.png" width="40" height="40"'
       );
+    });
+  });
+
+  describe('the events card by the lead’s city (LAB-3661, LAB-3670)', () => {
+    const GATHERINGS = [
+      { uid: 'g-lisbon', location: 'Lisbon, Portugal', timezone: 'Europe/Lisbon' },
+      { uid: 'g-sf', location: 'san francisco, CA', timezone: 'America/Los_Angeles' },
+      { uid: 'g-tokyo', location: 'Tokyo', timezone: 'Asia/Tokyo' },
+      { uid: 'g-dubai', location: 'Dubai', timezone: 'Asia/Dubai' },
+      { uid: 'g-singapore', location: 'Singapore', timezone: 'Asia/Singapore' },
+      { uid: 'g-online', location: 'Online', timezone: null },
+    ];
+    const LOCATIONS = [
+      // Each place needs its own field: the city alone (the region is spelled otherwise), the metro area, the region
+      // (an emirate), the country (a city-state). Dropping any of them from the read leaves that lead the static line.
+      { uid: 'loc-lisbon', city: 'Lisbon', metroArea: null, region: 'Lisboa', country: 'Portugal' },
+      { uid: 'loc-dubai', city: null, metroArea: null, region: 'Dubai', country: 'United Arab Emirates' },
+      { uid: 'loc-singapore', city: null, metroArea: null, region: null, country: 'Singapore' },
+      { uid: 'loc-sf', city: null, metroArea: 'San Francisco', region: 'California', country: 'USA' },
+      { uid: 'loc-paris', city: 'Paris', metroArea: null, region: 'Île-de-France', country: 'France' },
+    ];
+    const event = (uid: string, over: Row = {}): Row => ({
+      uid,
+      name: 'FIL Dev Summit',
+      format: 'IN_PERSON',
+      startDate: new Date('2026-12-21T09:00:00Z'),
+      endDate: new Date('2026-12-23T18:00:00Z'),
+      isAllDay: false,
+      timezone: null,
+      locationUid: 'g-lisbon',
+      ...over,
+    });
+    /** Lisbon has 2 events, San Francisco 1; the soonest one anywhere is in Tokyo, and one is online. */
+    const EVENTS = [
+      event('online', { name: 'Online Call', startDate: new Date('2026-12-15T09:00:00Z'), locationUid: 'g-online' }),
+      event('tokyo', { name: 'Tokyo Meetup', startDate: new Date('2026-12-16T09:00:00Z'), locationUid: 'g-tokyo' }),
+      event('sf', { name: 'SF Hack Day', startDate: new Date('2026-12-18T09:00:00Z'), locationUid: 'g-sf' }),
+      event('later', { name: 'Later Event', startDate: new Date('2027-01-05T09:00:00Z') }),
+      event('fil'),
+      event('dubai', {
+        name: 'ConferenceX Dubai',
+        startDate: new Date('2027-04-18T20:00:00Z'),
+        endDate: new Date('2027-04-19T20:00:00Z'),
+        locationUid: 'g-dubai',
+      }),
+      event('sg', {
+        name: 'SG Summit',
+        startDate: new Date('2027-03-02T01:00:00Z'),
+        endDate: new Date('2027-03-03T10:00:00Z'),
+        locationUid: 'g-singapore',
+      }),
+    ];
+    const UTM = 'utm_source=activation_email&utm_medium=email&utm_campaign=team_update';
+    const card = (text: string | undefined) =>
+      (text ?? '').split('- Add events you’re going to\n')[1]?.split('\n- ')[0].trimEnd();
+    const LEADS = ['maria', 'bo', 'kim', 'lee', 'ana', 'raj', 'sam'];
+    const leadsInPlaces = () => ({
+      teams: LEADS.map((uid) => team(`t-${uid}`)),
+      members: [
+        member('maria', { locationUid: 'loc-lisbon' }),
+        member('bo', { locationUid: 'loc-sf' }),
+        member('kim', { locationUid: 'loc-paris' }),
+        member('lee'),
+        member('ana', { locationUid: 'loc-lisbon' }),
+        member('raj', { locationUid: 'loc-dubai' }),
+        member('sam', { locationUid: 'loc-singapore' }),
+      ],
+      roles: LEADS.map((uid) => role(`t-${uid}`, uid)),
+      gatherings: GATHERINGS,
+      locations: LOCATIONS,
+      events: EVENTS,
+    });
+
+    it('gives each lead the card of their profile city, with one events read and one member-place read', async () => {
+      const { runner, eventReads, placeReads } = setup(leadsInPlaces());
+      const result = await runner.run({ renderOnly: true }, NOW);
+      const byLead = Object.fromEntries(
+        result.teams.flatMap((entry) => entry.recipients.map((r) => [r.memberUid, card(r.email?.text)]))
+      );
+      expect(byLead).toEqual({
+        // 2 events in Lisbon: the count, and the City filter in the events' spelling.
+        maria: `  2 upcoming events in Lisbon.\n  https://ui.example.com/events/all?city=Lisbon&${UTM}`,
+        ana: `  2 upcoming events in Lisbon.\n  https://ui.example.com/events/all?city=Lisbon&${UTM}`,
+        // 1 event in their metro area: that event's line, as the All Events page names the city.
+        bo: `  SF Hack Day is in San Francisco on Dec 18–23.\n  https://ui.example.com/events/all?event=sf&${UTM}`,
+        // No event in Paris, and no place: the static line, not the soonest event anywhere.
+        kim: `  Add an event your team hosts, speaks at or joins.\n  https://ui.example.com/events/all?${UTM}`,
+        lee: `  Add an event your team hosts, speaks at or joins.\n  https://ui.example.com/events/all?${UTM}`,
+        // A region (an emirate) and a country (a city-state) with an event: that event's line, in its zone.
+        raj: `  ConferenceX Dubai is in Dubai on Apr 19.\n  https://ui.example.com/events/all?event=dubai&${UTM}`,
+        sam: `  SG Summit is in Singapore on Mar 2–3.\n  https://ui.example.com/events/all?event=sg&${UTM}`,
+      });
+      expect(eventReads).toHaveBeenCalledTimes(1);
+      expect(placeReads()).toHaveLength(1);
+    });
+
+    it('reads the events and the places once whatever the number of leads, also when sending', async () => {
+      const one = setup({
+        members: [member('maria', { locationUid: 'loc-lisbon' })],
+        gatherings: GATHERINGS,
+        locations: LOCATIONS,
+        events: EVENTS,
+      });
+      await one.runner.run({}, NOW);
+      const many = setup(leadsInPlaces());
+      const result = await many.runner.run({}, NOW);
+      expect(result.teams.flatMap((entry) => entry.recipients.map((r) => r.status))).toEqual(Array(7).fill('sent'));
+      for (const { eventReads, placeReads } of [one, many]) {
+        expect(eventReads).toHaveBeenCalledTimes(1);
+        expect(placeReads()).toHaveLength(1);
+      }
+    });
+
+    it('has the static line and the All Events page when no event qualifies, and reads no events when nobody gets an email', async () => {
+      const { runner } = setup({
+        members: [member('maria', { locationUid: 'loc-lisbon' })],
+        locations: LOCATIONS,
+        gatherings: GATHERINGS,
+        events: [event('online', { locationUid: 'g-online' })],
+      });
+      const text = (await runner.run({ renderOnly: true }, NOW)).teams[0].recipients[0].email?.text;
+      expect(text).toContain(
+        `- Add events you’re going to\n  Add an event your team hosts, speaks at or joins.\n  https://ui.example.com/events/all?${UTM}\n`
+      );
+      const quiet = setup({ views: { acme: { signedIn: 1 } }, events: [event('fil')], gatherings: GATHERINGS });
+      expect(statuses(await quiet.runner.run({}, NOW))).toEqual({ acme: 'too-few-viewers' });
+      expect(quiet.eventReads).not.toHaveBeenCalled();
+      expect(quiet.placeReads()).toHaveLength(0);
     });
   });
 
@@ -343,9 +494,11 @@ describe('TeamUpdateEmailRunner (LAB-3606, LAB-3640)', () => {
       ]);
       const rendered = await runner.run({ teamUids: ['acme'], renderOnly: true }, NOW);
       const text = rendered.teams[0].recipients[0].email?.text;
+      expect(text).toContain('- See who viewed acme\n  2 other\n  https://ui.example.com/teams/acme/viewers?');
       expect(text).toContain(
-        '2 viewers in the last 2 weeks\n2 other\n\nReach more of the network: add what’s missing to acme’s profile:\n- Add your team’s events.'
+        '/viewers?utm_source=activation_email&utm_medium=email&utm_campaign=team_update\n- Add events'
       );
+      expect(text).not.toMatch(/Add focus areas|Add a deal/);
     });
 
     it('every lead of a team gets the same rows, whatever their own Office Hours', async () => {
@@ -622,18 +775,26 @@ describe('TeamUpdateEmailRunner (LAB-3606, LAB-3640)', () => {
       ]);
     });
 
-    it('loads Inter 700, for its bold titles', async () => {
-      const result = await setup().runner.run({ teamUids: ['acme'], renderOnly: true }, NOW);
-      expect(result.teams[0].recipients[0].email?.html).toContain('css2?family=Inter:wght@400;500;600;700&amp;family=');
+    it('has the logo at the left and loads no Inter 700, which it no longer uses (LAB-3661)', async () => {
+      const html = (await setup().runner.run({ teamUids: ['acme'], renderOnly: true }, NOW)).teams[0].recipients[0]
+        .email?.html;
+      expect(html).toContain('css2?family=Inter:wght@400;500;600&amp;family=');
+      expect(html).toMatch(
+        /<td class="email-pad-wide" align="left" style="padding: 30px 24px 13px 58px;">\s*<img src="https:\/\/ui\.example\.com\/images\/email\/digest-logo-protocol-labs\.png"/
+      );
     });
 
     it('has no "See who viewed" link while the viewers page is off', async () => {
       const tables = { views: { acme: { signedIn: 4 } } };
       const render = async () =>
         (await setup(tables).runner.run({ teamUids: ['acme'], renderOnly: true }, NOW)).teams[0].recipients[0].email;
-      expect((await render())?.text).toContain('See who viewed acme: https://ui.example.com/teams/acme/viewers?');
+      expect((await render())?.text).toContain(
+        '- See who viewed acme\n  4 other\n  https://ui.example.com/teams/acme/viewers?'
+      );
       process.env.TEAM_VIEWERS_PAGE_ENABLED = 'false';
       const off = await render();
+      // The card stays, as the breakdown, titled "Who viewed", with no link.
+      expect(off?.text).toContain('- Who viewed acme\n  4 other\n- Add focus areas');
       expect(off?.text).not.toContain('See who viewed');
       expect(off?.html).not.toContain('/viewers');
     });

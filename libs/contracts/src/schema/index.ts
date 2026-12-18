@@ -18,6 +18,7 @@ export * from './join-requests';
 export * from './pl-event';
 export * from './pl-event-body';
 export * from './pl-event-list';
+export * from './pl-event-calendar';
 export * from './pl-event-contributors';
 export * from './pl-event-curation';
 export * from './pl-event-guest';

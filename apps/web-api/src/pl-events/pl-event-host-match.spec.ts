@@ -1,5 +1,18 @@
 import { InMemoryPrisma, InMemoryTables } from './fixtures/in-memory-prisma';
-import { HostMatcher, hostKey, hostNamesOf, likeLiteral, matchOf, pickHostMatch } from './pl-event-host-match';
+import {
+  eventHostRefs,
+  HostMatcher,
+  hostKey,
+  hostNamesOf,
+  HostRef,
+  likeLiteral,
+  linkOf,
+  matchOf,
+  pickHostMatch,
+  readHostLink,
+  readStoredHostLinks,
+  storedCoHostLink,
+} from './pl-event-host-match';
 
 /** LAB-3637: which directory member or team a host or co-host name is (design D2, D3). */
 
@@ -161,7 +174,7 @@ describe('HostMatcher.resolve', () => {
 
   it('an empty or missing name gives null and no query', async () => {
     const { of, db, matches } = await resolve(['', '   ', null, undefined]);
-    expect(matches.size).toBe(0);
+    expect(matches.byName.size + matches.byLink.size).toBe(0);
     expect(of('')).toBeNull();
     expect(of(null)).toBeNull();
     expect(db.findManyCalls('member')).toBe(0);
@@ -263,7 +276,193 @@ describe('hostNamesOf and matchOf', () => {
   });
 
   it('reads null for a name that was not looked up or with no matches at all', () => {
-    expect(matchOf(new Map(), 'PL')).toBeNull();
+    expect(matchOf({ byName: new Map(), byLink: new Map() }, 'PL')).toBeNull();
     expect(matchOf(undefined, 'PL')).toBeNull();
+  });
+});
+
+describe('saved links (LAB-3655)', () => {
+  const JANE = { kind: 'member' as const, uid: 'm-jane' };
+  const TWIN_1 = { kind: 'member' as const, uid: 'm-twin-1' };
+  const PL = { kind: 'team' as const, uid: 't-pl' };
+
+  it('a row with a visible link matches it, whatever the name rule says', async () => {
+    const db = new InMemoryPrisma(DIRECTORY);
+    const refs: HostRef[] = [
+      // Two members have this name: by name, nobody.
+      { name: 'Alex Twin', link: TWIN_1 },
+      // A name that matches nobody.
+      { name: 'Jane at PL', link: JANE },
+      { name: 'PL', link: PL },
+    ];
+    const matches = await HostMatcher.resolve(db.client(), refs);
+    expect(refs.map((ref) => matchOf(matches, ref))).toEqual([
+      { kind: 'member', uid: 'm-twin-1', image: null },
+      { kind: 'member', uid: 'm-jane', image: 'https://img/jane.jpg' },
+      { kind: 'team', uid: 't-pl', image: 'https://img/pl.png' },
+    ]);
+    expect(refs.map((ref) => linkOf(matches, ref))).toEqual([TWIN_1, JANE, PL]);
+  });
+
+  it('a row with a hidden, deleted or unknown link matches nobody, and never falls back to its name', async () => {
+    const tables: InMemoryTables = {
+      ...DIRECTORY,
+      member: [
+        ...(DIRECTORY.member ?? []),
+        // Visible namesakes of each hidden link, which the name rule alone would match.
+        member('m-deleted-twin', 'Deleted Person'),
+        member('m-rejected-twin', 'Rejected Person'),
+        member('m-pending-twin', 'Pending Person'),
+        member('m-hidden-team-twin', 'Hidden Team'),
+        member('m-nobody-twin', 'Nobody Known'),
+      ],
+      team: [...(DIRECTORY.team ?? []), team('t-old-twin', 'Old Team'), team('t-pl-old-name', 'Old PL')],
+    };
+    const db = new InMemoryPrisma(tables);
+    const refs: HostRef[] = [
+      { name: 'Deleted Person', link: { kind: 'member', uid: 'm-deleted' } },
+      { name: 'Rejected Person', link: { kind: 'member', uid: 'm-rejected' } },
+      { name: 'Pending Person', link: { kind: 'member', uid: 'm-pending' } },
+      { name: 'Hidden Team', link: { kind: 'team', uid: 't-l0' } },
+      { name: 'Old PL', link: { kind: 'team', uid: 't-pl-old' } },
+      { name: 'Nobody Known', link: { kind: 'member', uid: 'm-not-there' } },
+      // The right uid, the wrong kind.
+      { name: 'Jane Doe', link: { kind: 'team', uid: 'm-jane' } },
+    ];
+    const matches = await HostMatcher.resolve(db.client(), refs);
+    for (const ref of refs) {
+      expect({ name: ref.name, match: matchOf(matches, ref), link: linkOf(matches, ref) }).toEqual({
+        name: ref.name,
+        match: null,
+        link: null,
+      });
+    }
+    // The same names with no link do match their visible namesakes.
+    const byName = await HostMatcher.resolve(db.client(), ['Deleted Person', 'Hidden Team', 'Old PL', 'Jane Doe']);
+    expect(matchOf(byName, 'Deleted Person')).toEqual(expect.objectContaining({ uid: 'm-deleted-twin' }));
+    expect(matchOf(byName, 'Hidden Team')).toEqual(expect.objectContaining({ uid: 'm-hidden-team-twin' }));
+    expect(matchOf(byName, 'Old PL')).toEqual(expect.objectContaining({ uid: 't-pl-old-name' }));
+    expect(matchOf(byName, 'Jane Doe')).toEqual(expect.objectContaining({ uid: 'm-jane' }));
+  });
+
+  it('rows with no link keep the name rule next to linked rows of the same name', async () => {
+    const db = new InMemoryPrisma(DIRECTORY);
+    const linked: HostRef = { name: 'Same Name', link: { kind: 'member', uid: 'm-tie' } };
+    const plain: HostRef = { name: 'Same Name', link: null };
+    const matches = await HostMatcher.resolve(db.client(), [linked, plain, 'Ann']);
+    expect(matchOf(matches, linked)).toEqual({ kind: 'member', uid: 'm-tie', image: null });
+    // A member and a team share the name: by name, nobody.
+    expect(matchOf(matches, plain)).toBeNull();
+    expect(linkOf(matches, plain)).toBeNull();
+    expect(matchOf(matches, 'Ann')).toEqual({ kind: 'member', uid: 'm-ann', image: null });
+  });
+
+  it('a page of linked and named rows makes one members query and one teams query', async () => {
+    const db = new InMemoryPrisma(DIRECTORY);
+    await HostMatcher.resolve(db.client(), [
+      ...Array.from({ length: 30 }, (_, i): HostRef => ({ name: `Host ${i}`, link: i % 2 ? JANE : PL })),
+      ...Array.from({ length: 30 }, (_, i) => `Name ${i}`),
+    ]);
+    expect(db.findManyCalls('member')).toBe(1);
+    expect(db.findManyCalls('team')).toBe(1);
+  });
+
+  it('links of one kind and no names query only that kind', async () => {
+    const members = new InMemoryPrisma(DIRECTORY);
+    await HostMatcher.resolve(members.client(), [{ name: 'Jane', link: JANE }]);
+    expect([members.findManyCalls('member'), members.findManyCalls('team')]).toEqual([1, 0]);
+
+    const teams = new InMemoryPrisma(DIRECTORY);
+    await HostMatcher.resolve(teams.client(), [{ name: 'PL', link: PL }]);
+    expect([teams.findManyCalls('member'), teams.findManyCalls('team')]).toEqual([0, 1]);
+  });
+
+  it('a linked member is found by uid also when the page has names: their rows do not hide each other', async () => {
+    const db = new InMemoryPrisma(DIRECTORY);
+    const matches = await HostMatcher.resolve(db.client(), [{ name: 'X', link: TWIN_1 }, 'Protocol Labs']);
+    expect(matchOf(matches, { name: 'X', link: TWIN_1 })).toEqual(expect.objectContaining({ uid: 'm-twin-1' }));
+    expect(matchOf(matches, 'Protocol Labs')).toEqual(expect.objectContaining({ uid: 't-pl' }));
+  });
+
+  it('visibleLinkNames: the directory names of the visible sent links, one query per kind sent', async () => {
+    const db = new InMemoryPrisma(DIRECTORY);
+    const names = await HostMatcher.visibleLinkNames(db.client(), [
+      JANE,
+      TWIN_1,
+      { kind: 'member', uid: 'm-rejected' },
+      { kind: 'member', uid: 'm-deleted' },
+      { kind: 'team', uid: 't-l0' },
+      { kind: 'team', uid: 't-pl-old' },
+      PL,
+      null,
+    ]);
+    expect([...names.entries()].sort()).toEqual([
+      ['member:m-jane', 'Jane Doe'],
+      ['member:m-twin-1', 'Alex Twin'],
+      ['team:t-pl', 'Protocol Labs'],
+    ]);
+    expect([db.findManyCalls('member'), db.findManyCalls('team')]).toEqual([1, 1]);
+
+    const none = new InMemoryPrisma(DIRECTORY);
+    expect((await HostMatcher.visibleLinkNames(none.client(), [null, undefined])).size).toBe(0);
+    expect([none.findManyCalls('member'), none.findManyCalls('team')]).toEqual([0, 0]);
+  });
+});
+
+describe('eventHostRefs and readStoredHostLinks (LAB-3655)', () => {
+  const JANE = { kind: 'member' as const, uid: 'm-jane' };
+  const TWIN_1 = { kind: 'member' as const, uid: 'm-twin-1' };
+  const TWIN_2 = { kind: 'member' as const, uid: 'm-twin-2' };
+  const details = (host: string | null, coHosts: string[]) => ({
+    host: host === null ? null : { name: host },
+    coHosts: coHosts.map((name) => ({ name })),
+  });
+
+  it('the host link applies while the host name is the one it was saved for, trimmed and ignoring case', () => {
+    const stored = { hostLink: { ...JANE, name: 'Jane Doe' } };
+    expect(eventHostRefs(details(' jane DOE', []), stored).host).toEqual({ name: ' jane DOE', link: JANE });
+    // A sync or an old write path changed the name: the link no longer applies, the name rule does.
+    expect(eventHostRefs(details('Jane Roe', []), stored).host).toEqual({ name: 'Jane Roe', link: null });
+    expect(eventHostRefs(details(null, []), stored).host).toBeNull();
+  });
+
+  it('a co-host takes the link of the stored row at its place, else of the first stored row with its name', () => {
+    const stored = {
+      coHosts: [
+        { name: 'Alex Twin', email: null, link: TWIN_2 },
+        { name: 'Alex Twin', email: null, link: TWIN_1 },
+        { name: 'Jane Doe', email: 'j@pl.xyz', link: JANE },
+      ],
+    };
+    expect(eventHostRefs(details(null, ['Alex Twin', 'alex twin', 'Ann']), stored).coHosts).toEqual([
+      { name: 'Alex Twin', link: TWIN_2 },
+      { name: 'alex twin', link: TWIN_1 },
+      { name: 'Ann', link: null },
+    ]);
+    // Moved: Jane is first now, and found by her name.
+    expect(eventHostRefs(details(null, ['Jane Doe']), stored).coHosts).toEqual([{ name: 'Jane Doe', link: JANE }]);
+    expect(storedCoHostLink(stored.coHosts, '  ', 0)).toBeNull();
+  });
+
+  it('reads nothing from an event with no private details, and ignores links that are not { kind, uid }', () => {
+    expect(eventHostRefs(details('Jane Doe', ['Ann']), null)).toEqual({
+      host: { name: 'Jane Doe', link: null },
+      coHosts: [{ name: 'Ann', link: null }],
+    });
+    expect(
+      readStoredHostLinks({
+        hostLink: { kind: 'person', uid: 'm-jane', name: 'Jane Doe' },
+        coHosts: [{ name: 'A', link: { kind: 'member' } }, { name: 'B', link: { kind: 'team', uid: '' } }, 'C'],
+      })
+    ).toEqual({
+      host: null,
+      coHosts: [
+        { name: 'A', link: null },
+        { name: 'B', link: null },
+      ],
+    });
+    // A host link stored with no name is never used.
+    expect(readStoredHostLinks({ hostLink: { ...JANE, name: ' ' } }).host).toBeNull();
+    expect(readHostLink({ ...JANE, extra: 1 })).toEqual(JANE);
   });
 });

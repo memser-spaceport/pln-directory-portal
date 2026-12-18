@@ -317,8 +317,9 @@ export class PLEventCurationService {
 export function toCurationItem(row: CurationRow, teamUid: string): PLEventCurationItem {
   const details = assembleEventDetails(row.additionalInfo, row);
   const contacts = readEventContacts(row.privateDetails);
+  // Name and email only: a stored row also has its saved link (LAB-3655), which can name a hidden member.
   const coHosts = contacts.coHosts.length
-    ? contacts.coHosts
+    ? contacts.coHosts.map((coHost) => ({ name: coHost.name, email: coHost.email }))
     : details.coHosts.map((coHost) => ({ name: coHost.name, email: null }));
 
   return {

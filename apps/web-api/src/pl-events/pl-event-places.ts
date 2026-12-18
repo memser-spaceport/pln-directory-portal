@@ -4,7 +4,7 @@ export function normalizeText(text: string): string {
 }
 
 /** The events app's catch-all gathering. */
-const NO_PLACE = 'others';
+export const NO_PLACE = 'others';
 
 export function isNoPlace(label: string): boolean {
   return normalizeText(label) === NO_PLACE;

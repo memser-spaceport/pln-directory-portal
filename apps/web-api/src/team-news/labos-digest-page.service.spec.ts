@@ -10,6 +10,7 @@ import { DigestLinkError, issueDigestLinkToken } from './labos-digest-link-token
 import { LabosDigestPageService } from './labos-digest-page.service';
 import { LabosDigestPublicController } from './labos-digest-public.controller';
 import { digestTopics } from './labos-digest-topics.util';
+import { InMemoryPrisma } from '../pl-events/fixtures/in-memory-prisma';
 
 // labos-digest.service pulls in the AI SDK, which ships ESM jest can't load; the page only needs this filter.
 jest.mock('./labos-digest.service', () => ({ excludedTeamsWhere: () => null }));
@@ -211,6 +212,27 @@ describe('LabosDigestPageService', () => {
       expect(prisma.follow.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ where: { memberUid: 'm1', entityType: 'TEAM' } })
       );
+    });
+
+    it('marks only team follows: focus area, city and calendar follows never make followsTeam (LAB-3664)', async () => {
+      const { service, prisma } = build({ items: [item('a'), item('b')] });
+      // The new kinds' rows carry a team's uid, so a read without its TEAM filter would mark story b.
+      const db = new InMemoryPrisma({
+        follow: [
+          { memberUid: 'm1', entityType: 'TEAM', entityUid: 'team-a' },
+          { memberUid: 'm1', entityType: 'FOCUS_AREA', entityUid: 'team-b' },
+          { memberUid: 'm1', entityType: 'CITY', entityUid: 'team-b' },
+          { memberUid: 'm1', entityType: 'EVENT_CALENDAR', entityUid: 'team-b' },
+        ],
+      } as any);
+      prisma.follow.findMany.mockImplementation(db.delegate('follow').findMany as any);
+
+      const page = await service.read(token());
+
+      expect(page.stories.map((s) => [s.uid, s.followsTeam])).toEqual([
+        ['b', false],
+        ['a', true],
+      ]);
     });
 
     it('is not a team member without an active role', async () => {

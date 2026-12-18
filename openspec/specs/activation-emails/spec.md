@@ -491,39 +491,161 @@ A lead SHALL get at most one email per run: about the team with the most rows th
 
 ### Requirement: Update your team, the email
 
-The subject SHALL be F1's: "{N} people viewed {Team} in the last 2 weeks", and the preheader F1's. "The last 2 weeks" SHALL be F1's fixed `TEAM_VIEWERS_WINDOW_PHRASE` in the subject, the intro and the viewers card: the email SHALL NOT name the 60-day window (`TEAM_VIEWERS_WINDOW_DAYS`) that the viewers are counted in. The body SHALL have, in order: "Hi {first name}," ("Hi there," without a name); "{N} people viewed {Team}’s profile in the last 2 weeks. Make sure what they see is up to date."; F1's viewers card "{N} viewers in the last 2 weeks" with the role mix; the card with the rows, which every email has, titled "Reach more of the network: add what’s missing to {Team}’s profile"; both card titles in Inter 16/24 medium (500), as F1's card; the button "Keep your team profile up to date" to the team page; the button "See who viewed {Team}" to the viewers page, unless `TEAM_VIEWERS_PAGE_ENABLED` is `false`; then the shared activation footer. N SHALL be F1's count: signed-in viewers and visitors who were not signed in. In every "{Team}’s" a name ending in "s" SHALL take only the apostrophe ("Protocol Labs’").
+The subject SHALL be F1's: "{N} people viewed {Team} in the last 2 weeks", and the preheader F1's. "The last 2 weeks" SHALL be F1's fixed `TEAM_VIEWERS_WINDOW_PHRASE`: the email SHALL NOT name the 60-day window (`TEAM_VIEWERS_WINDOW_DAYS`) that the viewers are counted in. N SHALL be F1's count: signed-in viewers and visitors who were not signed in. In every "{Team}’s" a name ending in "s" SHALL take only the apostrophe ("Protocol Labs’").
 
-Each row SHALL start with its icon, drawn 20px square, 2px below the top of the title's 24px line and 12px before the text, from `{WEB_UI}/images/email/<file>` (`TEAM_UPDATE_ICONS` holds the whole file name; email clients draw no SVG): `email-icon-target@3x.png` for focus areas, `email-icon-tag@3x.png` for the deal and `email-icon-calendar-blank@3x.png` for events (Phosphor regular in the link colour #1B4DFF, 60x60 PNGs), and the digest's megaphone `email-icon-megaphone@2x.png` (80x80, already on production) for post news. Then a semibold 15/24 title that is the row's link, and one line of detail: "Add focus areas", with "Show what your team works on.", to the team profile; "Add a deal for network teams", with "Increase your product’s reach with a deal, like 10% off.", to the Deals page; "Add your team’s events", with "Add an event your team hosts, speaks at or joins.", to the Events section of the team profile (`#events`); "Post news", with "Want to share something? Post it on the news feed. It can be part of the next LabOS digest that goes to all subscribers.", to the team page with `?post=news`, which opens the team's Post news form, as F1's link does. Every link of the body SHALL carry `utm_source=activation_email&utm_medium=email&utm_campaign=team_update`, after any other query and before any hash. The email SHALL name no viewer.
+The layout SHALL be Polina's (LAB-3661), all left-aligned on the 640px column with 60px sides (24px on a phone), the body 16px under the logo: the logo at the left (`emailShell`'s `logoAlign: 'left'`, cell padding 30px 24px 13px 58px, so the mark lines up with the text; every other email keeps its centred logo, byte for byte); the heading "{N} people viewed {Team}’s profile" in Inter 28/36 semibold, tracking −0.8px, with a non-breaking space before "profile" so it never sits alone on a phone's second line; 12px below it "Hi {first name}, that’s in the last 2 weeks. Reach more of the network: add what’s missing to {Team}’s profile." ("Hi there," without a name; the same line in the text version) in Inter 16/24; 24px below it the primary button "Keep your team profile up to date" to the team page, at the left (full width on a phone), with this email's own padding 9px 19px and tracking −0.2px (about 256x40, as the mockup; every other button keeps 10px 20px); 24px below it the cards, 12px apart; then the shared activation footer. The email SHALL have no second button, no separate "Reach more of the network" heading and no "{N} viewers in the last 2 weeks" card, and no text in weight 700 (it loads no Inter 700).
+
+Each card SHALL be its own grey (`#f9fafb`) table with a 10px radius and 20px 24px padding (16px on a phone): its icon, 40x40, in the middle of the card's height, from `{WEB_UI}/images/email/<file>` (`TEAM_UPDATE_ICONS` holds the whole file name; 120x120 PNGs, a black outline with the link colour at 25% inside; email clients draw no SVG), then 16px on the title in Inter 16/24 semibold in the link colour with no underline or rule, and 4px below it one line in Inter 14/22 `#455468`. A card with a link SHALL be one link to its URL: for every client but classic Outlook for Windows one block `<a>` wraps the whole card table (padding, icon, title and line); in Outlook for Windows (the Word engine, `<!--[if mso]>` parts), which does not keep a link around a table, the icon, the title and the line are each a link to that URL instead. No `<a>` SHALL sit inside another, and every text run inside a link SHALL have its own colour (the title in the link colour, the line in `#455468`) and no underline, so the card looks the same as with no link. The "Who viewed {Team}" card (viewers page off) SHALL have no `<a>`. The cards, in this order:
+
+1. `email-icon-eye-duo@3x.png`, "See who viewed {Team}", with F1's role mix ("1 investor · 1 founder · 2 outside the network"; in the HTML each item's words are joined by non-breaking spaces, so a line breaks only at " · "), to the viewers page. When `TEAM_VIEWERS_PAGE_ENABLED` is `false` the card stays, titled "Who viewed {Team}" in plain text in the text colour, with no link.
+2. `email-icon-target-duo@3x.png`, "Add focus areas", with "Show what your team works on.", to the team profile; only when the team has no focus area.
+3. `email-icon-seal-percent-duo@3x.png`, "Add a deal for network teams", with "Increase your product’s reach with a deal, like 10% off.", to the Deals page; only when the F2 rule applies.
+4. `email-icon-calendar-dots@3x.png`, "Add events you’re going to", with the events line (next requirements).
+5. `email-icon-megaphone-duo@3x.png`, "Post team news", with "Share a launch, hire or milestone with the network.", to the team page with `?post=news`, which opens the team's Post news form, as F1's link does.
+
+Every link of the body SHALL carry `utm_source=activation_email&utm_medium=email&utm_campaign=team_update`, after any other query and before any hash. The text version SHALL have the same order and copy: the heading, the line, the button with its link, then per card its title, its line and its link (no link line for a title with no link). The email SHALL name no viewer.
 
 #### Scenario: The viewers page is off
 
 - **GIVEN** `TEAM_VIEWERS_PAGE_ENABLED` is `false`
 - **WHEN** the email is rendered
-- **THEN** it has no "See who viewed {Team}"
+- **THEN** it has the "Who viewed {Team}" card with the role mix, its title is not a link, no link goes to the viewers page, and the email has no "See who viewed"
 
-#### Scenario: The title of the to-do card
+#### Scenario: A card is one link
 
-- **GIVEN** the teams "Acme" and "Protocol Labs", each with a row
+- **GIVEN** the team "Acme" with the viewers page on
+- **WHEN** its email is rendered
+- **THEN** outside Outlook for Windows each card is inside exactly one `<a>` to its URL with no `<a>` inside it; in Outlook for Windows each card has three links to that URL, around its icon, its title and its line; and with the viewers page off the "Who viewed Acme" card has no `<a>` in either
+
+#### Scenario: The line under the heading
+
+- **GIVEN** the team "Acme" and the lead "Maria Silva"
+- **WHEN** the email is rendered
+- **THEN** the line under the heading is "Hi Maria, that’s in the last 2 weeks. Reach more of the network: add what’s missing to Acme’s profile."
+
+#### Scenario: The heading
+
+- **GIVEN** the teams "Acme" and "Protocol Labs", each with 5 viewers
 - **WHEN** their emails are rendered
-- **THEN** the card titles are "Reach more of the network: add what’s missing to Acme’s profile" and "… to Protocol Labs’ profile"
+- **THEN** the headings are "5 people viewed Acme’s profile" and "5 people viewed Protocol Labs’ profile"
 
 #### Scenario: No rule that applies
 
 - **GIVEN** the team "Acme" with 2 signed-in viewers, a focus area and no deal row
 - **WHEN** its email is rendered
-- **THEN** the subject is "2 people viewed Acme in the last 2 weeks", and the email has the viewers card, the rows card with only "Add your team’s events" and "Post news", and the buttons
+- **THEN** the subject is "2 people viewed Acme in the last 2 weeks", and the email has the button and three cards: "See who viewed Acme", "Add events you’re going to" and "Post team news"
 
-#### Scenario: Post news link
+#### Scenario: Post team news link
 
 - **GIVEN** the team with uid `t1`
 - **WHEN** its email is rendered
-- **THEN** "Post news" links to `{WEB_UI}/teams/t1?post=news&utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+- **THEN** "Post team news" links to `{WEB_UI}/teams/t1?post=news&utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
 
-#### Scenario: Row icons
+#### Scenario: Card icons
 
-- **GIVEN** a team with all four rows
+- **GIVEN** a team with all five cards
 - **WHEN** the email is rendered
-- **THEN** the rows start with the target, tag, calendar and megaphone icons, in that order, each 20x20 with an empty alt text, and no row has a clock icon
+- **THEN** the cards start with the eye, target, seal-percent, calendar and megaphone icons, in that order, each 40x40 with an empty alt text
+
+### Requirement: Update your team, the events card by the lead's city
+
+The events card SHALL depend on the lead's city (LAB-3670): with one qualifying event there, that event's line, linking `{WEB_UI}/events/all?event={uid}&{UTM}`; with two or more, "{N} upcoming events in {City}." linking `{WEB_UI}/events/all?city={City}&{UTM}`; with none, or when the lead has no place, "Add an event your team hosts, speaks at or joins." linking `{WEB_UI}/events/all?{UTM}`. N SHALL count every qualifying event in that city, with no cap.
+
+#### Scenario: One event in the lead's city
+
+- **GIVEN** a lead whose profile city is Lisbon, the approved, in-person event "FIL Dev Summit" in the gathering "Lisbon, Portugal" from Dec 21 to Dec 23 (Europe/Lisbon), and an earlier event in Tokyo
+- **WHEN** the lead's email is rendered
+- **THEN** the events card reads "FIL Dev Summit is in Lisbon on Dec 21–23." and links to `{WEB_UI}/events/all?event={its uid}&utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+#### Scenario: Two or more events in the lead's city
+
+- **GIVEN** a lead whose profile city is San Francisco and 3 qualifying events in the gathering "San Francisco, CA"
+- **WHEN** the lead's email is rendered
+- **THEN** the events card reads "3 upcoming events in San Francisco." and links to `{WEB_UI}/events/all?city=San%20Francisco&utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+#### Scenario: No event in the lead's city
+
+- **GIVEN** a lead whose profile city is Paris, no qualifying event in Paris and one in Tokyo
+- **WHEN** the lead's email is rendered
+- **THEN** the events card reads "Add an event your team hosts, speaks at or joins." and links to `{WEB_UI}/events/all?utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+#### Scenario: A lead with no place
+
+- **GIVEN** a lead with no profile location, and qualifying events
+- **WHEN** the lead's email is rendered
+- **THEN** the events card has the static line and links to `{WEB_UI}/events/all?utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+#### Scenario: No upcoming event
+
+- **GIVEN** no approved upcoming event in a city
+- **WHEN** the email is rendered
+- **THEN** the events card reads "Add an event your team hosts, speaks at or joins." and links to `{WEB_UI}/events/all?utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+### Requirement: Update your team, the events that count
+
+An event SHALL count when the All Events page shows it and it is in a city: `status` `APPROVED`, not deleted (`VISIBLE_PL_EVENT_WHERE`), starting after the run's time, `format` not `VIRTUAL` (no format counts as in person), not in the "Online" or "Others" gathering. The run SHALL read them in one query, soonest first, ties by the lower uid, and not at all when nobody gets an email.
+
+#### Scenario: One events read per run
+
+- **GIVEN** a run with five leads in different cities
+- **WHEN** it runs
+- **THEN** it reads the events once and the leads' places once, and an earlier event in the "Online" gathering is in no card
+
+### Requirement: Update your team, matching the lead's city
+
+An event's city SHALL be its gathering's name up to the first comma, trimmed, title-cased per word when stored all in lower case (the frontend's `toDisplayCity`); "Online" and "Others" in any case are no city. The lead's place SHALL be the most specific non-empty of `location.city`, `metroArea`, `region` and `country` (the frontend's `getMemberProfileCity`). They SHALL match when their first comma parts are equal in lower case.
+
+#### Scenario: A metro area and another spelling
+
+- **GIVEN** a lead whose location has no city and the metro area "San Francisco", and one event in the gathering "san francisco, CA"
+- **WHEN** the lead's email is rendered
+- **THEN** the events card names that event, in "San Francisco"
+
+### Requirement: Update your team, the city link
+
+For two or more events the city SHALL be the soonest event's spelling (as Near you on All Events names it), HTML-escaped in the line. The link's `city` value SHALL be what the frontend's `encodeFilterValues([city])` writes, "|" as the text `%7C`, then URL-encoded, so `decodeFilterValues(params.get('city'))` reads the city back.
+
+#### Scenario: A city with a "|"
+
+- **GIVEN** a lead in the city "A|B City", which has 2 qualifying events
+- **WHEN** the lead's email is rendered
+- **THEN** the events card links to `{WEB_UI}/events/all?city=A%257CB%20City&utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+### Requirement: Update your team, the event line
+
+The one-event line SHALL read "{event name} is in {city} on {dates}.", the name and the city HTML-escaped and the dates kept on one line: the event's days in its own time zone (`PLEvent.timezone`, else the gathering's, else UTC; an unknown zone reads as UTC): "Dec 21" for one day, "Dec 21–23" (en dash) in one month, "Dec 30 – Jan 2" across months. A timed event (not `isAllDay`) that ends exactly at midnight SHALL end on the day before.
+
+#### Scenario: Across months, one day, midnight end
+
+- **GIVEN** events from Dec 30 to Jan 2, on Dec 21 only, and from Jun 2 00:00 to Jun 3 00:00 Paris time (not all day)
+- **WHEN** their dates are written
+- **THEN** they read "Dec 30 – Jan 2", "Dec 21" and "Jun 2"
+
+### Requirement: Update your team, the events card defaults
+
+Vova decided both on 2026-12-17: `TEAM_UPDATE_EVENT_CITY_MISS` SHALL be `'static'` (the static line when the lead's city has no event or the lead has no place; `'soonest-anywhere'` would give the soonest qualifying event's line) and `TEAM_UPDATE_EVENT_WINDOW_DAYS` SHALL be `null`, no time limit (next requirement). Each stays one constant in `team-update-email.constants.ts`, so a change is one line.
+
+#### Scenario: The soonest event anywhere
+
+- **GIVEN** `TEAM_UPDATE_EVENT_CITY_MISS` set to `'soonest-anywhere'`, a lead in Paris with no event there, and the soonest qualifying event in Tokyo
+- **WHEN** the lead's email is rendered
+- **THEN** the events card names the Tokyo event
+
+### Requirement: Update your team, the events window
+
+With `TEAM_UPDATE_EVENT_WINDOW_DAYS` set to N, only events that start within N days of the run SHALL decide the card's case and fill its line: none in the lead's city gives the miss rule (the soonest event anywhere only if it starts in the window), one gives its line, two or more the count line. That count SHALL still be every upcoming event in the city, as the linked page lists them. The run SHALL still read the events once, with no window in the query.
+
+#### Scenario: A 60-day window with two events in it
+
+- **GIVEN** `TEAM_UPDATE_EVENT_WINDOW_DAYS` set to 60 and Lisbon events starting in 1, 60 and 61 days
+- **WHEN** the lead in Lisbon gets the email
+- **THEN** the events card reads "3 upcoming events in Lisbon."
+
+#### Scenario: A 60-day window with one event in it
+
+- **GIVEN** `TEAM_UPDATE_EVENT_WINDOW_DAYS` set to 60 and Lisbon events starting in 1, 61 and 90 days
+- **WHEN** the lead in Lisbon gets the email
+- **THEN** the events card has the line of the event that starts in 1 day
 
 ### Requirement: Update your team, schedule and on-demand run
 
@@ -620,13 +742,13 @@ The T2 email SHALL have the subject "Want an intro to {Team}?", the preheader "W
 
 ### Requirement: T2 Viewed a team, schedule and on-demand run
 
-T2 SHALL run from a cron (`ACTIVATION_T2_CRON`, default Thursday 09:00 UTC, after F1 or "Update your team" on Monday, J3 on Tuesday and M1 on Wednesday) only when `ACTIVATION_T2_ENABLED` is exactly `true`, for every member or only those in `ACTIVATION_T2_MEMBER_UIDS` (comma list) when it is set. `ACTIVATION_EMAIL_DRY_RUN` and `IS_EMAIL_ENABLED` SHALL apply as for every activation email.
+T2 SHALL run from a cron (`ACTIVATION_T2_CRON`, default Thursday 09:00 UTC, after F1 or "Update your team" on Monday, J3 on Tuesday and M1 on Wednesday) only when `ACTIVATION_T2_ENABLED` is `true` in any letter case (SSM may hold `True`), for every member or only those in `ACTIVATION_T2_MEMBER_UIDS` (comma list) when it is set. `ACTIVATION_EMAIL_DRY_RUN` and `IS_EMAIL_ENABLED` SHALL apply as for every activation email.
 
 `POST v1/service/activation-emails/viewed-team/run` (service auth) SHALL run T2 for 1 to 20 given viewers (`memberUids` is required, LAB-3624: only the cron runs every member), ignoring `ACTIVATION_T2_ENABLED` and keeping every rule. It SHALL report one entry per viewer and team with the status (the first failing check: `unknown-member`, `rejected`, `not-approved`, `pl-infra`, `cannot-request-intro`, `no-view`, `team-member`, `requested-intro`, `viewed-recently`, `already-sent`, `not-picked`, or `ran`), the view days and the last view, and the send result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of every pair. A bad body or one with an unknown key SHALL get 400.
 
 #### Scenario: Cron off by default
 
-- **GIVEN** `ACTIVATION_T2_ENABLED` is unset or `TRUE`
+- **GIVEN** `ACTIVATION_T2_ENABLED` is unset or `false`
 - **WHEN** the cron fires
 - **THEN** nothing is read and no email is sent
 
@@ -656,7 +778,7 @@ The subject SHALL be "Still want to connect with {name}?" and the preheader "{fi
 
 There SHALL be no T3 without bookable Office Hours (LAB-3626 decision, 2026-12-15): no version of the email offers the profile instead.
 
-T3 SHALL run from a cron (`ACTIVATION_T3_CRON`, default Friday 09:00 UTC, the last activation email of the week) only when `ACTIVATION_T3_ENABLED` is `true`, for every viewer, or only the viewers in `ACTIVATION_T3_MEMBER_UIDS` (comma list) when it is set. The run SHALL log how many views it checked, how many are eligible, the count of each other status, and the count of each send result. `POST v1/service/activation-emails/viewed-member/run` (service auth) SHALL run T3 for 1 to 20 given viewers (`memberUids` is required, LAB-3624: only the cron runs every viewer), ignoring `ACTIVATION_T3_ENABLED` and keeping every T3 check and send rule. It SHALL report each viewer and viewed member with the status, the team, the day, the button and the recipient result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each known pair whose viewed member has Office Hours that the viewer can book, whatever the status; other pairs (among them `no-office-hours` and `cannot-book`) SHALL have no email, no button and a null recipient. A bad body, one with an unknown key, or one with no `memberUids` SHALL get 400.
+T3 SHALL run from a cron (`ACTIVATION_T3_CRON`, default Friday 09:00 UTC, the last activation email of the week) only when `ACTIVATION_T3_ENABLED` is `true` in any letter case (SSM may hold `True`), for every viewer, or only the viewers in `ACTIVATION_T3_MEMBER_UIDS` (comma list) when it is set. The run SHALL log how many views it checked, how many are eligible, the count of each other status, and the count of each send result. `POST v1/service/activation-emails/viewed-member/run` (service auth) SHALL run T3 for 1 to 20 given viewers (`memberUids` is required, LAB-3624: only the cron runs every viewer), ignoring `ACTIVATION_T3_ENABLED` and keeping every T3 check and send rule. It SHALL report each viewer and viewed member with the status, the team, the day, the button and the recipient result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each known pair whose viewed member has Office Hours that the viewer can book, whatever the status; other pairs (among them `no-office-hours` and `cannot-book`) SHALL have no email, no button and a null recipient. A bad body, one with an unknown key, or one with no `memberUids` SHALL get 400.
 
 #### Scenario: Viewed a member with Office Hours
 
@@ -755,7 +877,7 @@ T3 SHALL run from a cron (`ACTIVATION_T3_CRON`, default Friday 09:00 UTC, the la
 
 ### Requirement: Email masthead logo in dark mode
 
-The masthead of every email on the shared layout (`emailShell`: the activation emails F1, M1, J3, "Update your team", T2 "Viewed a team" and T3 "Viewed a member", and the job-match suggested-candidates, candidate-intro and time-request emails) SHALL show the black Protocol Labs logo with a white outline, `{WEB_UI}/images/email/digest-logo-protocol-labs.png` (the digest's file), at 198x49 so that the logo itself stays about 193px wide. The outline SHALL keep the logo visible when Gmail's forced dark mode darkens the header, which it does to backgrounds and text but never to images.
+The masthead of every email on the shared layout (`emailShell`: the activation emails F1, M1, J3, "Update your team", T2 "Viewed a team" and T3 "Viewed a member", and the job-match suggested-candidates, candidate-intro and time-request emails) SHALL show the black Protocol Labs logo with a white outline, `{WEB_UI}/images/email/digest-logo-protocol-labs.png` (the digest's file), at 198x49 so that the logo itself stays about 193px wide, centred; only "Update your team" puts it at the left, over its left-aligned text (LAB-3661). The outline SHALL keep the logo visible when Gmail's forced dark mode darkens the header, which it does to backgrounds and text but never to images.
 
 #### Scenario: Gmail dark mode
 

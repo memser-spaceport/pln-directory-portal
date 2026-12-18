@@ -93,8 +93,23 @@ export const PLEventHostMatchSchema = z
   })
   .nullable();
 
-/** A host or co-host as the event reads return it: the stored party plus its directory match. */
-export const PLEventReadPartySchema = PLEventDetailsPartySchema.extend({ match: PLEventHostMatchSchema });
+/**
+ * LAB-3655: the member or team a host or co-host was picked as from the submit form's suggestions. The write body sends
+ * it, and the event read returns the saved one. Stored privately with the name it was saved for, never in the details.
+ */
+export const PLEventHostLinkSchema = z.object({
+  kind: z.enum(['member', 'team']),
+  uid: z.string(),
+});
+
+/**
+ * A host or co-host as the event read returns it: the stored party, its directory match, and its saved link
+ * (LAB-3655): `{ kind, uid }` only while that member or team is visible, else null, so no hidden uid is returned.
+ */
+export const PLEventReadPartySchema = PLEventDetailsPartySchema.extend({
+  match: PLEventHostMatchSchema,
+  link: PLEventHostLinkSchema.nullable(),
+});
 
 /**
  * `details` as `GET /v1/irl/events/:uid` returns it. `PLEventDetailsSchema` is also the stored shape, so `match` lives
@@ -110,6 +125,7 @@ export type PLEventDetailsTag = z.infer<typeof PLEventDetailsTagSchema>;
 export type PLEventDetailsAgenda = z.infer<typeof PLEventDetailsAgendaSchema>;
 export type PLEventDetails = z.infer<typeof PLEventDetailsSchema>;
 export type PLEventHostMatch = z.infer<typeof PLEventHostMatchSchema>;
+export type PLEventHostLink = z.infer<typeof PLEventHostLinkSchema>;
 export type PLEventReadDetails = z.infer<typeof PLEventReadDetailsSchema>;
 
 /** What an event that was never synced with details (or sent none) reads as. */

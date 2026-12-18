@@ -31,22 +31,26 @@ import { PLEventSubmissionsController } from './pl-event-submissions.controller'
 import { PLEventWriteService } from './pl-event-write.service';
 import { PLEventFormHelpersController } from './pl-event-form-helpers.controller';
 import { PLEventFormHelpersService } from './pl-event-form-helpers.service';
+import { PLEventHostSuggestionsService } from './pl-event-host-suggestions.service';
 import { PLEventCurationController } from './pl-event-curation.controller';
 import { PLEventCurationService } from './pl-event-curation.service';
 import { PLEventContributorsController } from './pl-event-contributors.controller';
 import { PLEventContributorsService } from './pl-event-contributors.service';
+import { PLEventCalendarsController } from './pl-event-calendars.controller';
+import { PLEventCalendarsService } from './pl-event-calendars.service';
 import { IntegrationKeysModule } from '../integration-keys/integration-keys.module';
 import { ImagesModule } from '../images/images.module';
 import { ActivationEmailsCoreModule } from '../activation-emails/activation-emails-core.module';
 
 @Module({
   controllers: [
-    // Before PLEventsController: their static paths (/v1/irl/events/mine, /places) must be matched before
+    // Before PLEventsController: their static paths (/v1/irl/events/mine, /places, /hosts) must be matched before
     // /v1/irl/events/:uid.
     PLEventSubmissionsController,
     PLEventFormHelpersController,
     PLEventCurationController,
     PLEventContributorsController,
+    PLEventCalendarsController,
     PLEventsController,
     ProfileEventsController,
     TeamEventAttendanceController,
@@ -69,8 +73,10 @@ import { ActivationEmailsCoreModule } from '../activation-emails/activation-emai
     TeamEventAttendanceService,
     PLEventWriteService,
     PLEventFormHelpersService,
+    PLEventHostSuggestionsService,
     PLEventCurationService,
     PLEventContributorsService,
+    PLEventCalendarsService,
   ],
   exports: [
     PLEventsService,

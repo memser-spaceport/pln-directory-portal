@@ -52,13 +52,18 @@ describe('the T2 cron (LAB-3625)', () => {
     process.env = { ...env };
   });
 
-  it.each([undefined, 'false', 'TRUE', ' true'])('does nothing while ACTIVATION_T2_ENABLED is %p', async (value) => {
+  it.each([undefined, '', 'false', 'False', 'yes'])('does nothing while ACTIVATION_T2_ENABLED is %p', async (value) => {
     if (value === undefined) delete process.env.ACTIVATION_T2_ENABLED;
     else process.env.ACTIVATION_T2_ENABLED = value;
     expect(isT2Enabled()).toBe(false);
     const runner = { run: jest.fn() };
     await new ViewedTeamEmailJob(runner as never).run();
     expect(runner.run).not.toHaveBeenCalled();
+  });
+
+  it.each(['true', 'True', 'TRUE', ' true '])('is on when ACTIVATION_T2_ENABLED is %p (SSM may hold True)', (value) => {
+    process.env.ACTIVATION_T2_ENABLED = value;
+    expect(isT2Enabled()).toBe(true);
   });
 
   it('runs once when ACTIVATION_T2_ENABLED is true, and skips a tick while the previous run is going', async () => {
