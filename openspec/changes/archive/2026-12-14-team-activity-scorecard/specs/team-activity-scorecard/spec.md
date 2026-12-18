@@ -107,7 +107,7 @@ The system SHALL run the scorecard on a configurable schedule, monthly by defaul
 
 ### Requirement: Admins list scorecards
 
-The system SHALL let a directory admin list scorecards with the team (uid, name, logo, status), the score, signals, AI evidence and check times. The list SHALL be sortable by score and filterable by team name and minimum score, with pagination. A caller who is not a directory admin SHALL be refused.
+The system SHALL let a directory admin list scorecards with the team (uid, name, logo, status), the score, signals, AI evidence and check times. The list SHALL be sortable by score and filterable by team name and minimum score, with pagination. The response SHALL include the configured automatic closure threshold. A caller who is not a directory admin SHALL be refused.
 
 #### Scenario: Highest risk first
 
@@ -122,7 +122,7 @@ The system SHALL let a directory admin list scorecards with the team (uid, name,
 
 ### Requirement: Admins see scorecards in back-office
 
-The back-office closure review page SHALL have a Scorecards tab that lists teams with their score as a percentage, the signals, the AI summary and evidence links, and the last check time.
+The back-office closure review page SHALL have a Scorecards tab that lists teams with their score as a percentage, the signals, the AI summary and evidence links, and the last check time. The list SHALL show 20 teams per page with page controls, and a change of search, minimum score or sort SHALL return to the first page. The highest score filter and the red score color SHALL use the configured automatic closure threshold.
 
 #### Scenario: An admin opens the Scorecards tab
 
