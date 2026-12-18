@@ -500,7 +500,7 @@ Each card SHALL be its own grey (`#f9fafb`) table with a 10px radius and 20px 24
 1. `email-icon-eye-duo@3x.png`, "See who viewed {Team}", with F1's role mix ("1 investor · 1 founder · 2 outside the network"; in the HTML each item's words are joined by non-breaking spaces, so a line breaks only at " · "), to the viewers page. When `TEAM_VIEWERS_PAGE_ENABLED` is `false` the card stays, titled "Who viewed {Team}" in plain text in the text colour, with no link.
 2. `email-icon-target-duo@3x.png`, "Add focus areas", with "Show what your team works on.", to the team profile; only when the team has no focus area.
 3. `email-icon-seal-percent-duo@3x.png`, "Add a deal for network teams", with "Increase your product’s reach with a deal, like 10% off.", to the Deals page; only when the F2 rule applies.
-4. `email-icon-calendar-dots@3x.png`, "Add events you’re going to", with the events line (next requirement).
+4. `email-icon-calendar-dots@3x.png`, "Add events you’re going to", with the events line (next requirements).
 5. `email-icon-megaphone-duo@3x.png`, "Post team news", with "Share a launch, hire or milestone with the network.", to the team page with `?post=news`, which opens the team's Post news form, as F1's link does.
 
 Every link of the body SHALL carry `utm_source=activation_email&utm_medium=email&utm_campaign=team_update`, after any other query and before any hash. The text version SHALL have the same order and copy: the heading, the line, the button with its link, then per card its title, its line and its link (no link line for a title with no link). The email SHALL name no viewer.
@@ -547,19 +547,73 @@ Every link of the body SHALL carry `utm_source=activation_email&utm_medium=email
 - **WHEN** the email is rendered
 - **THEN** the cards start with the eye, target, seal-percent, calendar and megaphone icons, in that order, each 40x40 with an empty alt text
 
-### Requirement: Update your team, the events line
+### Requirement: Update your team, the events card by the lead's city
 
-The events card SHALL name the soonest event that the All Events page shows and that is in a city: `status` `APPROVED`, not deleted (`VISIBLE_PL_EVENT_WHERE`), starting after the run's time, `format` not `VIRTUAL` (no format counts as in person), in a gathering that is not the "Online" gathering or the events app's catch-all "Others" gathering, ties by the lower uid. The run SHALL read it once, and not at all when nobody gets an email; every email of the run has the same event. Its city SHALL be the gathering's name up to the first comma (`cityOf`: "Lisbon" from "Lisbon, Portugal"), shown as the All Events page shows it (the frontend's `toDisplayCity`): a name stored all in lower case title-cased per word, also after a hyphen ("new york" → "New York"), any other name as stored; when the soonest event's gathering gives no city the card SHALL have the static line. The rule is a default until Polina and Anuj choose the event (LAB-3661); it lives in `team-update-email.event.ts`.
+The events card SHALL depend on the lead's city (LAB-3670): with one qualifying event there, that event's line, linking `{WEB_UI}/events/all?event={uid}&{UTM}`; with two or more, "{N} upcoming events in {City}." linking `{WEB_UI}/events/all?city={City}&{UTM}`; with none, or when the lead has no place, "Add an event your team hosts, speaks at or joins." linking `{WEB_UI}/events/all?{UTM}`. N SHALL count every qualifying event in that city, with no cap.
 
-The line SHALL read "{event name} is in {city} on {dates}.", with the name and the city HTML-escaped and the dates kept on one line. The dates SHALL be the event's days in its own time zone (`PLEvent.timezone`, else the gathering's, else UTC; an unknown zone reads as UTC): "Dec 21" for one day, "Dec 21–23" (en dash) in one month, "Dec 30 – Jan 2" across months. A timed event (not `isAllDay`) that ends exactly at midnight SHALL end on the day before. The card SHALL link to that event on the All Events page, `{WEB_UI}/events/all?event={uid}&{UTM}`, which opens its drawer.
+#### Scenario: One event in the lead's city
 
-When no event qualifies the line SHALL be "Add an event your team hosts, speaks at or joins." and the card SHALL link to `{WEB_UI}/events/all?{UTM}`.
-
-#### Scenario: An event in Lisbon
-
-- **GIVEN** the approved, in-person event "FIL Dev Summit" in the gathering "Lisbon, Portugal" from Dec 21 to Dec 23 (Europe/Lisbon), and an earlier event in the "Online" gathering
-- **WHEN** the email is rendered
+- **GIVEN** a lead whose profile city is Lisbon, the approved, in-person event "FIL Dev Summit" in the gathering "Lisbon, Portugal" from Dec 21 to Dec 23 (Europe/Lisbon), and an earlier event in Tokyo
+- **WHEN** the lead's email is rendered
 - **THEN** the events card reads "FIL Dev Summit is in Lisbon on Dec 21–23." and links to `{WEB_UI}/events/all?event={its uid}&utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+#### Scenario: Two or more events in the lead's city
+
+- **GIVEN** a lead whose profile city is San Francisco and 3 qualifying events in the gathering "San Francisco, CA"
+- **WHEN** the lead's email is rendered
+- **THEN** the events card reads "3 upcoming events in San Francisco." and links to `{WEB_UI}/events/all?city=San%20Francisco&utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+#### Scenario: No event in the lead's city
+
+- **GIVEN** a lead whose profile city is Paris, no qualifying event in Paris and one in Tokyo
+- **WHEN** the lead's email is rendered
+- **THEN** the events card reads "Add an event your team hosts, speaks at or joins." and links to `{WEB_UI}/events/all?utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+#### Scenario: A lead with no place
+
+- **GIVEN** a lead with no profile location, and qualifying events
+- **WHEN** the lead's email is rendered
+- **THEN** the events card has the static line and links to `{WEB_UI}/events/all?utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+#### Scenario: No upcoming event
+
+- **GIVEN** no approved upcoming event in a city
+- **WHEN** the email is rendered
+- **THEN** the events card reads "Add an event your team hosts, speaks at or joins." and links to `{WEB_UI}/events/all?utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+### Requirement: Update your team, the events that count
+
+An event SHALL count when the All Events page shows it and it is in a city: `status` `APPROVED`, not deleted (`VISIBLE_PL_EVENT_WHERE`), starting after the run's time, `format` not `VIRTUAL` (no format counts as in person), not in the "Online" or "Others" gathering. The run SHALL read them in one query, soonest first, ties by the lower uid, and not at all when nobody gets an email.
+
+#### Scenario: One events read per run
+
+- **GIVEN** a run with five leads in different cities
+- **WHEN** it runs
+- **THEN** it reads the events once and the leads' places once, and an earlier event in the "Online" gathering is in no card
+
+### Requirement: Update your team, matching the lead's city
+
+An event's city SHALL be its gathering's name up to the first comma, trimmed, title-cased per word when stored all in lower case (the frontend's `toDisplayCity`); "Online" and "Others" in any case are no city. The lead's place SHALL be the most specific non-empty of `location.city`, `metroArea`, `region` and `country` (the frontend's `getMemberProfileCity`). They SHALL match when their first comma parts are equal in lower case.
+
+#### Scenario: A metro area and another spelling
+
+- **GIVEN** a lead whose location has no city and the metro area "San Francisco", and one event in the gathering "san francisco, CA"
+- **WHEN** the lead's email is rendered
+- **THEN** the events card names that event, in "San Francisco"
+
+### Requirement: Update your team, the city link
+
+For two or more events the city SHALL be the soonest event's spelling (as Near you on All Events names it), HTML-escaped in the line. The link's `city` value SHALL be what the frontend's `encodeFilterValues([city])` writes, "|" as the text `%7C`, then URL-encoded, so `decodeFilterValues(params.get('city'))` reads the city back.
+
+#### Scenario: A city with a "|"
+
+- **GIVEN** a lead in the city "A|B City", which has 2 qualifying events
+- **WHEN** the lead's email is rendered
+- **THEN** the events card links to `{WEB_UI}/events/all?city=A%257CB%20City&utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+### Requirement: Update your team, the event line
+
+The one-event line SHALL read "{event name} is in {city} on {dates}.", the name and the city HTML-escaped and the dates kept on one line: the event's days in its own time zone (`PLEvent.timezone`, else the gathering's, else UTC; an unknown zone reads as UTC): "Dec 21" for one day, "Dec 21–23" (en dash) in one month, "Dec 30 – Jan 2" across months. A timed event (not `isAllDay`) that ends exactly at midnight SHALL end on the day before.
 
 #### Scenario: Across months, one day, midnight end
 
@@ -567,11 +621,31 @@ When no event qualifies the line SHALL be "Add an event your team hosts, speaks 
 - **WHEN** their dates are written
 - **THEN** they read "Dec 30 – Jan 2", "Dec 21" and "Jun 2"
 
-#### Scenario: No upcoming event
+### Requirement: Update your team, the events card defaults
 
-- **GIVEN** no approved upcoming event in a city
-- **WHEN** the email is rendered
-- **THEN** the events card reads "Add an event your team hosts, speaks at or joins." and links to `{WEB_UI}/events/all?utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+Vova decided both on 2026-12-17: `TEAM_UPDATE_EVENT_CITY_MISS` SHALL be `'static'` (the static line when the lead's city has no event or the lead has no place; `'soonest-anywhere'` would give the soonest qualifying event's line) and `TEAM_UPDATE_EVENT_WINDOW_DAYS` SHALL be `null`, no time limit (next requirement). Each stays one constant in `team-update-email.constants.ts`, so a change is one line.
+
+#### Scenario: The soonest event anywhere
+
+- **GIVEN** `TEAM_UPDATE_EVENT_CITY_MISS` set to `'soonest-anywhere'`, a lead in Paris with no event there, and the soonest qualifying event in Tokyo
+- **WHEN** the lead's email is rendered
+- **THEN** the events card names the Tokyo event
+
+### Requirement: Update your team, the events window
+
+With `TEAM_UPDATE_EVENT_WINDOW_DAYS` set to N, only events that start within N days of the run SHALL decide the card's case and fill its line: none in the lead's city gives the miss rule (the soonest event anywhere only if it starts in the window), one gives its line, two or more the count line. That count SHALL still be every upcoming event in the city, as the linked page lists them. The run SHALL still read the events once, with no window in the query.
+
+#### Scenario: A 60-day window with two events in it
+
+- **GIVEN** `TEAM_UPDATE_EVENT_WINDOW_DAYS` set to 60 and Lisbon events starting in 1, 60 and 61 days
+- **WHEN** the lead in Lisbon gets the email
+- **THEN** the events card reads "3 upcoming events in Lisbon."
+
+#### Scenario: A 60-day window with one event in it
+
+- **GIVEN** `TEAM_UPDATE_EVENT_WINDOW_DAYS` set to 60 and Lisbon events starting in 1, 61 and 90 days
+- **WHEN** the lead in Lisbon gets the email
+- **THEN** the events card has the line of the event that starts in 1 day
 
 ### Requirement: Update your team, schedule and on-demand run
 
