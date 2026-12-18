@@ -8,6 +8,7 @@ import {
   InternalServerErrorException,
 } from '@nestjs/common';
 import {ChannelType} from "../demo-days/demo-days.service";
+import { withDefaultMemberServicesFrom } from '../utils/email/member-services-from';
 
 @Injectable()
 export class NotificationServiceClient {
@@ -36,7 +37,8 @@ export class NotificationServiceClient {
    */
   async sendNotification(payload: any) {
     try {
-      return await axios.post(`${this.notificationServiceBaseUrl}/notifications`, payload, {
+      const body = withDefaultMemberServicesFrom(payload);
+      return await axios.post(`${this.notificationServiceBaseUrl}/notifications`, body, {
         headers: {
           Authorization: `Basic ${this.notificationServiceSecret}`,
         },

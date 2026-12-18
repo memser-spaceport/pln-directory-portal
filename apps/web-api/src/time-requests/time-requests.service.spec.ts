@@ -109,7 +109,7 @@ describe('TimeRequestsService', () => {
     const email = sendHtmlEmail.mock.calls[0][0];
     expect(email.to).toEqual(['grace@example.com']);
     expect(email.replyTo).toBe(REQUESTER_EMAIL);
-    expect(email.from).toBe('noreply@example.com');
+    expect(email.from).toBe('"Protocol Labs - Member Services" <noreply@example.com>');
     expect(email.subject).toBe('Ada Lovelace would like time with you');
     expect(email.html).toContain('Ada Lovelace asked for a conversation with you. Ada couldn’t book a time');
     expect(email.html).toContain('Engineer · Analytical Engines');

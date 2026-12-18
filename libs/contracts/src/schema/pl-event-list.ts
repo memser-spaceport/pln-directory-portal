@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PLEventAccessSchema, PLEventFormatSchema } from './pl-event-body';
 import { PLEventPersonSchema } from './pl-event-attendance';
+import { PLEventHostMatchSchema } from './pl-event-details';
 
 /**
  * `GET /v1/irl/events` (LAB-3281): approved events with search, filters and paging, for the All Events page in its
@@ -55,9 +56,10 @@ export const ResponsePLEventListItemSchema = z.object({
   isFeatured: z.boolean(),
   logo: z.string().nullable(),
   banner: z.string().nullable(),
-  host: z.object({ name: z.string(), logo: z.string().nullable() }).nullable(),
-  /** Co-host names, so a host filter on the client can match them. */
-  coHosts: z.array(z.object({ name: z.string() })),
+  /** LAB-3637: `match` is the directory member or team the host name matches, or null. */
+  host: z.object({ name: z.string(), logo: z.string().nullable(), match: PLEventHostMatchSchema }).nullable(),
+  /** Co-host names, so a host filter on the client can match them, each with its directory `match` (LAB-3637). */
+  coHosts: z.array(z.object({ name: z.string(), match: PLEventHostMatchSchema })),
   /** The gathering the event belongs to. Null for an event with none (a virtual event). */
   gathering: z.object({ uid: z.string(), city: z.string().nullable(), country: z.string().nullable() }).nullable(),
   /** Null when the event has no venue address and no position. */

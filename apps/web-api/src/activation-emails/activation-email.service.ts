@@ -9,6 +9,7 @@ import { AnalyticsService } from '../analytics/service/analytics.service';
 import { PrismaService } from '../shared/prisma.service';
 import { ANALYTICS_EVENTS } from '../utils/constants';
 import { AwsService } from '../utils/aws/aws.service';
+import { DEFAULT_MEMBER_SERVICES_EMAIL, defaultMemberServicesFrom } from '../utils/email/member-services-from';
 import { maskEmail } from '../utils/mask-email';
 import { hasActivationEmailTokenSecret, issueActivationEmailStopToken } from './activation-email-token.util';
 import {
@@ -16,6 +17,9 @@ import {
   F1_REPEAT_DAYS,
   J3_REPEAT_DAYS,
   M1_REPEAT_DAYS,
+  TEAM_UPDATE_REPEAT_DAYS,
+  TEAM_MEMBER_FALLBACK_KINDS,
+  TEAM_MEMBER_FALLBACK_REPEAT_DAYS,
   ACTIVATION_EMAIL_UTM,
   DAY_MS,
   PROFILE_UPDATE_PAUSE_DAYS,
@@ -24,9 +28,11 @@ import {
   type ActivationEmailKind,
 } from './activation-emails.constants';
 
-/** A copy of an F1 or M1 send, when `LABOS_EMAIL` is set and it is not the recipient. J3 is not copied. */
+const LABOS_COPIED_KINDS: readonly ActivationEmailKind[] = ['team-viewers', 'member-viewers', 'team-update'];
+
+/** A copy of an F1, M1 or "update your team" send, when `LABOS_EMAIL` is set and it is not the recipient. J3 is not copied. */
 function labosBcc(to: string, kind: ActivationEmailKind): string[] {
-  if (kind !== 'team-viewers' && kind !== 'member-viewers') return [];
+  if (!LABOS_COPIED_KINDS.includes(kind)) return [];
   const email = process.env.LABOS_EMAIL?.trim();
   if (!email || email.toLowerCase() === to.toLowerCase()) return [];
   return [email];
@@ -53,8 +59,10 @@ export interface ActivationEmailInput {
   notSeenSince: Date | null;
   /** The email asks for a profile update: skipped for 90 days after the member's (or `teamUid`'s) last one. */
   profilePrompt: boolean;
-  /** The team the email is about (F1). */
+  /** The team the email is about (F1, "update your team", T2). */
   teamUid?: string | null;
+  /** The member the email is about (T3, LAB-3626), recorded with the send. They are never told. */
+  aboutMemberUid?: string | null;
   subject: string;
   preheader: string;
   /**
@@ -64,6 +72,10 @@ export interface ActivationEmailInput {
   html: (stopUrl: string) => string;
   /** The plain-text body; the service appends the footer text with the stop link. */
   text: (stopUrl: string) => string;
+  /** The email has text in weight 700 and loads Inter 700 for it (no email since "update your team" went to 600, LAB-3661). */
+  interBold?: boolean;
+  /** The logo at the left, over left-aligned text (`emailShell`'s `logoAlign`; "update your team" only, LAB-3661). */
+  logoAlign?: 'left';
   /** Extra PostHog properties for `activation-email-sent` (F1: viewerCount, investorCount, missing). */
   trackProperties?: Record<string, string | number | boolean | string[] | null>;
 }
@@ -131,7 +143,7 @@ export class ActivationEmailService {
     if (!claimUid) return this.skipped(input, 'cap');
     try {
       await this.awsService.sendHtmlEmail({
-        from: process.env.SES_SOURCE_EMAIL || 'no-reply@plnetwork.io',
+        from: defaultMemberServicesFrom(DEFAULT_MEMBER_SERVICES_EMAIL),
         to: [recipient.email],
         bcc: labosBcc(recipient.email, input.kind),
         subject: email.subject,
@@ -151,6 +163,16 @@ export class ActivationEmailService {
     }
     this.trackSent(input);
     return { status: 'sent' };
+  }
+
+  /**
+   * Read-only: why `send` would skip this email now, null when it would go out. For a run that only lists who would get
+   * the email (LAB-3598). Sends, records and claims nothing.
+   */
+  async skipReason(input: ActivationEmailInput, now = new Date()): Promise<ActivationEmailSkipReason | null> {
+    const checked = await this.check(input, now);
+    if ('skip' in checked) return checked.skip;
+    return (await this.capped(this.prisma, input, now)) ? 'cap' : null;
   }
 
   /** `activation-email-sent` in PostHog (LAB-3504 goal metric). Fire-and-forget: a failure is only logged. */
@@ -214,8 +236,10 @@ export class ActivationEmailService {
   /**
    * Capped by either rule (LAB-3566):
    * - the gap: any activation email to this member, of any kind, on today's UTC date or the 6 before it;
-   * - the email's own repeat window: M1 and J3 to this member in the last 30 UTC dates; F1 about the same team to
-   *   this member in the last 14 days (a send about another team does not block F1).
+   * - the email's own repeat window: M1 and J3 to this member in the last 30 UTC dates, "update your team" in the last 14
+   *   UTC dates, whatever the team; F1 about the same team to this member in the last 14 days (a send about another team
+   *   does not block F1); T2 about the same team, or T3 about the same viewed member, to this member, ever; and any T2
+   *   or T3 to this member in the last 30 UTC dates (`TEAM_MEMBER_FALLBACK_REPEAT_DAYS`, LAB-3624).
    */
   private async capped(
     db: Pick<PrismaService, 'activationEmailSend'>,
@@ -243,7 +267,13 @@ export class ActivationEmailService {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`activation-email:${input.memberUid}`}))::text`;
       if (await this.capped(tx, input, now)) return null;
       const row = await tx.activationEmailSend.create({
-        data: { memberUid: input.memberUid, kind: input.kind, teamUid: input.teamUid ?? null, sentAt: now },
+        data: {
+          memberUid: input.memberUid,
+          kind: input.kind,
+          teamUid: input.teamUid ?? null,
+          aboutMemberUid: input.aboutMemberUid ?? null,
+          sentAt: now,
+        },
         select: { uid: true },
       });
       return row.uid;
@@ -297,6 +327,8 @@ export function renderActivationEmail(input: ActivationEmailInput, stopUrl: stri
       title: input.subject,
       preheader: input.preheader,
       rawRows: [input.html(stopUrl)],
+      interBold: input.interBold,
+      logoAlign: input.logoAlign,
       stopUrl,
       activationPreferencesUrl: activationPreferencesUrl(),
     }),
@@ -327,7 +359,24 @@ function repeatWhere(input: ActivationEmailInput, now: Date): Prisma.ActivationE
       return { kind: 'new-roles', sentAt: { gte: utcDateWindowStart(now, J3_REPEAT_DAYS) } };
     case 'member-viewers':
       return { kind: 'member-viewers', sentAt: { gte: utcDateWindowStart(now, M1_REPEAT_DAYS) } };
+    case 'team-update':
+      // Per lead, not per team: two teams taking turns would fill every week and keep M1 and J3 behind the gap.
+      return { kind: 'team-update', sentAt: { gte: utcDateWindowStart(now, TEAM_UPDATE_REPEAT_DAYS) } };
+    case 'viewed-team':
+      // Once per viewer and team, ever (LAB-3625); with no team, any earlier T2 blocks. Plus the T2/T3 window.
+      return { OR: [{ kind: 'viewed-team', teamUid: input.teamUid ?? undefined }, ...fallbackWindow(now)] };
+    case 'viewed-member':
+      // Once per viewer and viewed member, ever; with no viewed member, any earlier T3 blocks. Plus the T2/T3 window.
+      return {
+        OR: [{ kind: 'viewed-member', aboutMemberUid: input.aboutMemberUid ?? undefined }, ...fallbackWindow(now)],
+      };
   }
+}
+
+/** A T2 or T3 to the member in the last `TEAM_MEMBER_FALLBACK_REPEAT_DAYS` UTC dates, whatever it was about (LAB-3624). */
+function fallbackWindow(now: Date): Prisma.ActivationEmailSendWhereInput[] {
+  const since = utcDateWindowStart(now, TEAM_MEMBER_FALLBACK_REPEAT_DAYS);
+  return TEAM_MEMBER_FALLBACK_KINDS.map((kind) => ({ kind, sentAt: { gte: since } }));
 }
 
 function apiBase(): string {

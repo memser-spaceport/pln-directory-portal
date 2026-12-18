@@ -9,5 +9,6 @@ import { PartnerSignUpService } from './partner-sign-up.service';
   imports: [SharedModule, forwardRef(() => MembersModule), MemberSignUpNotificationsModule],
   controllers: [PartnerSignUpController],
   providers: [PartnerSignUpService],
+  exports: [PartnerSignUpService],
 })
 export class PartnerSignUpModule {}

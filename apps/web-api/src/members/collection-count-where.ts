@@ -1,15 +1,11 @@
-import { Prisma, TeamStatus } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
-import { PUBLICLY_VISIBLE_TEAM_WHERE } from '../teams/team-public-visibility';
+import { LISTED_TEAM_CONDITIONS } from '../teams/listed-team-conditions';
 
 /** The teams figure on a Members collection header. The Teams list uses this same where. */
 export function countedMemberTeamsWhere(memberWhere: Prisma.MemberWhereInput): Prisma.TeamWhereInput {
   return {
-    AND: [
-      PUBLICLY_VISIBLE_TEAM_WHERE,
-      { status: { not: TeamStatus.INACTIVE } },
-      { teamMemberRoles: { some: { mainTeam: true, member: memberWhere } } },
-    ],
+    AND: [...LISTED_TEAM_CONDITIONS, { teamMemberRoles: { some: { mainTeam: true, member: memberWhere } } }],
   };
 }
 

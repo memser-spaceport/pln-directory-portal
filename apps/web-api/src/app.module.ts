@@ -78,6 +78,7 @@ import { ArticleRequestsModule } from './article-requests/article-requests.modul
 import { JobOpeningsModule } from './job-openings/job-openings.module';
 import { JobMatchModule } from './job-match/job-match.module';
 import { TeamHiringModule } from './team-hiring/team-hiring.module';
+import { CandidatePoolModule } from './candidate-pool/candidate-pool.module';
 import { JobAlertsModule } from './job-alerts/job-alerts.module';
 import { TeamNewsModule } from './team-news/team-news.module';
 import { NetworkOverviewModule } from './network-overview/network-overview.module';
@@ -101,6 +102,7 @@ import { RoadmapModule } from './roadmap/roadmap.module';
 import { AiAppsModule } from './ai-apps/ai-apps.module';
 import { IntegrationKeysModule } from './integration-keys/integration-keys.module';
 import { PartnerSignUpModule } from './partner-sign-up/partner-sign-up.module';
+import { PartnerSignInModule } from './partner-sign-in/partner-sign-in.module';
 import { AgentSessionsModule } from './agent-sessions/agent-sessions.module';
 import { McpModule } from './mcp/mcp.module';
 import { MemberInvitesModule } from './member-invites/member-invites.module';
@@ -108,6 +110,9 @@ import { ActivationEmailsModule } from './activation-emails/activation-emails.mo
 import { TeamViewersModule } from './team-viewers/team-viewers.module';
 import { NewRolesEmailModule } from './new-roles-email/new-roles-email.module';
 import { MemberViewersModule } from './member-viewers/member-viewers.module';
+import { ViewedTeamEmailModule } from './viewed-team-email/viewed-team-email.module';
+import { TeamUpdateEmailModule } from './team-update-email/team-update-email.module';
+import { ViewedMemberEmailModule } from './viewed-member-email/viewed-member-email.module';
 import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
 
 @Module({
@@ -206,6 +211,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     JobOpeningsModule,
     JobMatchModule,
     TeamHiringModule,
+    CandidatePoolModule,
     JobAlertsModule,
     TeamNewsModule,
     NetworkOverviewModule,
@@ -229,6 +235,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     AiAppsModule,
     IntegrationKeysModule,
     PartnerSignUpModule,
+    PartnerSignInModule,
     AgentSessionsModule,
     McpModule,
     MemberInvitesModule,
@@ -236,6 +243,9 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     TeamViewersModule,
     NewRolesEmailModule,
     MemberViewersModule,
+    ViewedTeamEmailModule,
+    TeamUpdateEmailModule,
+    ViewedMemberEmailModule,
   ],
   providers: [
     {

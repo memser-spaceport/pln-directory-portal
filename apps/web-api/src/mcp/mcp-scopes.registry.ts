@@ -117,6 +117,7 @@ export const MCP_TOOL_SCOPES: Readonly<Record<string, McpToolScope>> = {
   remove_job_interest: { scope: 'profile', level: 'write' },
   mark_team_hiring_interest: { scope: 'profile', level: 'write' },
   refer_job: { scope: 'profile', level: 'write' },
+  submit_job: { scope: 'profile', level: 'write' },
   create_guide_comment: { scope: 'profile', level: 'write' },
   reply_guide_comment: { scope: 'profile', level: 'write' },
   update_guide_comment: { scope: 'profile', level: 'write' },

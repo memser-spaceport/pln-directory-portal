@@ -41,9 +41,9 @@ export function isMemberViewersPageEnabled(): boolean {
   return process.env.MEMBER_VIEWERS_PAGE_ENABLED?.toLowerCase() !== 'false';
 }
 
-/** The weekly M1 cron runs only while this is `true`. */
+/** The weekly M1 cron runs only while this is `true`, in any letter case and spacing: SSM may hold `True`. */
 export function isM1Enabled(): boolean {
-  return process.env.ACTIVATION_M1_ENABLED === 'true';
+  return process.env.ACTIVATION_M1_ENABLED?.trim().toLowerCase() === 'true';
 }
 
 /** Default: Wednesday 09:00 UTC, after F1 (Monday 09:00 US Eastern) and J3 (Tuesday 09:00 UTC). */

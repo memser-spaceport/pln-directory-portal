@@ -100,10 +100,13 @@ describe('MemberCvImportsService', () => {
     reset: jest.fn().mockResolvedValue(undefined),
   } as unknown as CacheService;
 
+  const canViewAspirantCv = jest.fn();
+
   let service: MemberCvImportsService;
 
   beforeEach(() => {
     jest.clearAllMocks();
+    canViewAspirantCv.mockResolvedValue(false);
     process.env.AWS_S3_UPLOAD_BUCKET_NAME = 'test-uploads';
     (membersService.findMemberByEmail as jest.Mock).mockResolvedValue(OWNER);
     memberFindUnique.mockResolvedValue({ uid: 'member-1', role: null, locationUid: null, skills: [] });
@@ -119,7 +122,8 @@ describe('MemberCvImportsService', () => {
       aiProvider,
       membersService,
       locationTransferService,
-      cacheService
+      cacheService,
+      { canViewAspirantCv } as never
     );
   });
 
@@ -137,7 +141,7 @@ describe('MemberCvImportsService', () => {
 
     it('rejects an oversized file', async () => {
       await expect(
-        service.upload('member-1', { ...PDF_FILE, size: 6 * 1024 * 1024 }, 'owner@example.com')
+        service.upload('member-1', { ...PDF_FILE, size: 11 * 1024 * 1024 }, 'owner@example.com')
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -543,6 +547,26 @@ describe('MemberCvImportsService', () => {
 
       const result = await service.getLatest('member-1', 'lead@example.com');
 
+      expect(result.file?.url).toBe('https://signed.example/cv.pdf');
+    });
+
+    it('allows a portfolio lead to view a pool job aspirant CV', async () => {
+      (membersService.findMemberByEmail as jest.Mock).mockResolvedValue(TEAM_LEAD);
+      canViewAspirantCv.mockResolvedValue(true);
+      cvFindUnique.mockResolvedValue({
+        uid: 'import-1',
+        status: MemberCvImportStatus.SUCCEEDED,
+        originalFilename: 'cv.pdf',
+        s3Bucket: 'test-uploads',
+        s3Key: 'cvs/import-1.pdf',
+        fileSizeBytes: 1024,
+        uploadedAt: new Date('2026-09-01T10:00:00.000Z'),
+        payload: { role: 'Engineer' },
+      });
+
+      const result = await service.getLatest('member-1', 'lead@example.com');
+
+      expect(canViewAspirantCv).toHaveBeenCalledWith('lead-1', 'member-1');
       expect(result.file?.url).toBe('https://signed.example/cv.pdf');
     });
 
