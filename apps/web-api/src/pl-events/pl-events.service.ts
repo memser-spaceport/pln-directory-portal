@@ -49,7 +49,7 @@ import {
 } from './pl-event-list';
 import { ResponsePLEventList } from 'libs/contracts/src/schema/pl-event-list';
 import { assembleEventDetails } from './pl-event-details.mapper';
-import { HostMatcher, hostNamesOf } from './pl-event-host-match';
+import { eventHostRefs, HostMatcher, hostRefsList } from './pl-event-host-match';
 
 
 @Injectable()
@@ -403,8 +403,12 @@ export class PLEventsService {
         : Promise.resolve(null),
       // The same invite-only rule as the attendee list: hidden from signed-out viewers, and for members unless they go.
       this.eventGuestsService.filterEventsByAttendanceAndAdminStatus(undefined, event.location?.events ?? [], viewer),
-      // LAB-3637: the directory member or team each host and co-host name is; the same for every viewer.
-      HostMatcher.resolve(this.prisma, hostNamesOf(assembleEventDetails(event.additionalInfo, event))),
+      // LAB-3637: the directory member or team each host and co-host is; the same for every viewer. LAB-3655: a saved
+      // link comes before the name.
+      HostMatcher.resolve(
+        this.prisma,
+        hostRefsList(eventHostRefs(assembleEventDetails(event.additionalInfo, event), event.privateDetails))
+      ),
     ]);
 
     return toPLEventDetail(event as any, {
@@ -516,10 +520,13 @@ export class PLEventsService {
             select: { eventUid: true },
           })
         : Promise.resolve([]),
-      // LAB-3637: one members query and one teams query for every host and co-host name of the page.
+      // LAB-3637: one members query and one teams query for every host and co-host of the page (LAB-3655: saved
+      // links and names together).
       HostMatcher.resolve(
         this.prisma,
-        events.flatMap((event) => hostNamesOf(assembleEventDetails(event.additionalInfo, event)))
+        events.flatMap((event) =>
+          hostRefsList(eventHostRefs(assembleEventDetails(event.additionalInfo, event), event.privateDetails))
+        )
       ),
     ]);
     const attendance = attendanceByEvent(guestRows);

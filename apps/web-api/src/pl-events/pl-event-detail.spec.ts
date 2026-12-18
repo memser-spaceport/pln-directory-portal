@@ -130,8 +130,8 @@ const VIEWER = { uid: 'm-viewer' } as any;
 function withNoMatches(details: PLEventDetails) {
   return {
     ...details,
-    host: details.host ? { ...details.host, match: null } : null,
-    coHosts: details.coHosts.map((coHost) => ({ ...coHost, match: null })),
+    host: details.host ? { ...details.host, match: null, link: null } : null,
+    coHosts: details.coHosts.map((coHost) => ({ ...coHost, match: null, link: null })),
   };
 }
 
@@ -325,7 +325,7 @@ describe('PLEventsService.getPLEventDetail (LAB-3213)', () => {
       { name: 'DeSci', color: '#0af' },
       { name: 'Robotics', color: null },
     ]);
-    expect(details.host).toEqual({ name: 'Protocol Labs R&D', logo: stored.host?.logo, match: null });
+    expect(details.host).toEqual({ name: 'Protocol Labs R&D', logo: stored.host?.logo, match: null, link: null });
     expect(details.agenda).toEqual(stored.agenda);
     expect(details.coHosts).toEqual(withNoMatches(stored).coHosts);
     expect(details.locationUrl).toBe(stored.locationUrl);
@@ -422,7 +422,7 @@ describe('PLEventsService.getPLEventDetail (LAB-3213)', () => {
     });
     const detail = await makeService(approved).service.getPLEventDetail('ev-1', VIEWER);
 
-    expect(detail.details.host).toEqual({ name: 'Protocol Labs', logo: null, match: null });
+    expect(detail.details.host).toEqual({ name: 'Protocol Labs', logo: null, match: null, link: null });
     expect(detail).not.toHaveProperty('status');
     expect(detail).not.toHaveProperty('hostEmail');
     expect(JSON.stringify(detail)).not.toContain('@');
@@ -503,11 +503,26 @@ describe('getPLEventDetail: host matches (LAB-3637)', () => {
     );
     const detail = await service.getPLEventDetail('ev-1', null);
 
-    expect(detail.details.host).toEqual({ name: 'Protocol Labs', logo: stored.host?.logo, match: PL_MATCH });
+    expect(detail.details.host).toEqual({
+      name: 'Protocol Labs',
+      logo: stored.host?.logo,
+      match: PL_MATCH,
+      link: null,
+    });
     expect(detail.details.coHosts).toEqual([
-      { name: 'jane DOE', logo: null, match: { kind: 'member', uid: 'm-jane', image: 'https://img/jane.jpg' } },
-      { name: 'Ann', logo: 'https://img/ann-logo.png', match: { kind: 'member', uid: 'm-ann', image: null } },
-      { name: 'Nobody Here', logo: null, match: null },
+      {
+        name: 'jane DOE',
+        logo: null,
+        match: { kind: 'member', uid: 'm-jane', image: 'https://img/jane.jpg' },
+        link: null,
+      },
+      {
+        name: 'Ann',
+        logo: 'https://img/ann-logo.png',
+        match: { kind: 'member', uid: 'm-ann', image: null },
+        link: null,
+      },
+      { name: 'Nobody Here', logo: null, match: null, link: null },
     ]);
     expect(detail.details.sponsors).toEqual([{ name: 'Example Sponsor', logo: null }]);
     expect(ResponsePLEventDetailSchema.safeParse(detail).success).toBe(true);
@@ -539,6 +554,7 @@ describe('getPLEventDetail: host matches (LAB-3637)', () => {
         name: 'Filecoin Foundation',
         logo: 'https://example.org/logos/ff.png',
         match: { kind: 'team', uid: 't-ff', image: null },
+        link: null,
       },
     ]);
   });
@@ -562,6 +578,115 @@ describe('getPLEventDetail: host matches (LAB-3637)', () => {
     expect(detail.details.host).toBeNull();
     expect(bare.directory.findManyCalls('member')).toBe(0);
     expect(bare.directory.findManyCalls('team')).toBe(0);
+  });
+});
+
+describe('getPLEventDetail: saved host links (LAB-3655)', () => {
+  const APPROVED = { memberApproval: { state: 'APPROVED' } };
+  const DIRECTORY: InMemoryTables = {
+    image: [{ uid: 'img-twin', url: 'https://img/twin.jpg' }],
+    member: [
+      { uid: 'm-twin-1', name: 'Alex Twin', imageUid: 'img-twin', deletedAt: null, ...APPROVED },
+      { uid: 'm-twin-2', name: 'Alex Twin', imageUid: null, deletedAt: null, ...APPROVED },
+      { uid: 'm-gone', name: 'Gone Person', imageUid: null, deletedAt: new Date('2026-01-01'), ...APPROVED },
+      { uid: 'm-gone-twin', name: 'Gone Person', imageUid: null, deletedAt: null, ...APPROVED },
+    ],
+    team: [{ uid: 't-l0', name: 'Stealth Co', logoUid: null, status: 'ACTIVE', accessLevel: 'L0' }],
+  };
+  const TWIN_1 = { kind: 'member', uid: 'm-twin-1' };
+  const TWIN_2 = { kind: 'member', uid: 'm-twin-2' };
+  const linkedEvent = (extra: Record<string, unknown> = {}) =>
+    eventRow({
+      submitterUid: 'm-submitter',
+      hostName: 'Alex Twin',
+      additionalInfo: withEventDetails(null, {
+        ...emptyPLEventDetails(),
+        coHosts: [
+          { name: 'Alex Twin', logo: null },
+          { name: 'Gone Person', logo: null },
+          { name: 'Stealth Co', logo: null },
+          { name: 'Gone Person', logo: null },
+        ],
+      }),
+      privateDetails: {
+        hostEmail: 'host@pl.xyz',
+        hostLink: { ...TWIN_1, name: 'Alex Twin' },
+        coHosts: [
+          { name: 'Alex Twin', email: null, link: TWIN_2 },
+          { name: 'Gone Person', email: null, link: { kind: 'member', uid: 'm-gone' } },
+          { name: 'Stealth Co', email: null, link: { kind: 'team', uid: 't-l0' } },
+          { name: 'Gone Person', email: null, link: null },
+        ],
+      },
+      ...extra,
+    });
+
+  it('a saved link gives the match and the link; a hidden one gives neither and no name match', async () => {
+    const detail = await makeService(linkedEvent(), { directory: DIRECTORY }).service.getPLEventDetail('ev-1', null);
+
+    expect(detail.details.host).toEqual({
+      name: 'Alex Twin',
+      logo: null,
+      match: { kind: 'member', uid: 'm-twin-1', image: 'https://img/twin.jpg' },
+      link: TWIN_1,
+    });
+    expect(detail.details.coHosts.map((coHost) => [coHost.name, coHost.match?.uid ?? null, coHost.link])).toEqual([
+      ['Alex Twin', 'm-twin-2', TWIN_2],
+      // Linked to a deleted member: nobody, although a visible "Gone Person" exists.
+      ['Gone Person', null, null],
+      ['Stealth Co', null, null],
+      // No link: the name rule finds the visible "Gone Person".
+      ['Gone Person', 'm-gone-twin', null],
+    ]);
+    // A signed-out viewer gets no private data and no hidden uid.
+    const text = JSON.stringify(detail);
+    expect(text).not.toContain('m-gone"');
+    expect(text).not.toContain('t-l0');
+    expect(detail).not.toHaveProperty('hostLink');
+    expect(ResponsePLEventDetailSchema.safeParse(detail).success).toBe(true);
+  });
+
+  it('the editor gets hostLink and each co-host link, visible ones only, for the edit form to send back', async () => {
+    const detail = await makeService(linkedEvent(), { directory: DIRECTORY }).service.getPLEventDetail('ev-1', {
+      uid: 'm-submitter',
+    } as any);
+
+    expect(detail.hostLink).toEqual(TWIN_1);
+    expect(detail.coHosts).toEqual([
+      { name: 'Alex Twin', email: null, link: TWIN_2 },
+      { name: 'Gone Person', email: null, link: null },
+      { name: 'Stealth Co', email: null, link: null },
+      { name: 'Gone Person', email: null, link: null },
+    ]);
+    expect(ResponsePLEventDetailSchema.safeParse(detail).success).toBe(true);
+  });
+
+  it('a host link saved for another name does not apply: the name rule does', async () => {
+    const detail = await makeService(linkedEvent({ hostName: 'Gone Person' }), {
+      directory: DIRECTORY,
+    }).service.getPLEventDetail('ev-1', { uid: 'm-submitter' } as any);
+    expect(detail.details.host?.match?.uid).toBe('m-gone-twin');
+    expect(detail.details.host?.link).toBeNull();
+    expect(detail.hostLink).toBeNull();
+  });
+
+  it('the editor gets hostLink null while the linked host is hidden, and no match by name', async () => {
+    const detail = await makeService(
+      linkedEvent({
+        hostName: 'Gone Person',
+        privateDetails: { hostLink: { kind: 'member', uid: 'm-gone', name: 'Gone Person' }, coHosts: [] },
+      }),
+      { directory: DIRECTORY }
+    ).service.getPLEventDetail('ev-1', { uid: 'm-submitter' } as any);
+    expect(detail.hostLink).toBeNull();
+    expect(detail.details.host).toEqual({ name: 'Gone Person', logo: null, match: null, link: null });
+  });
+
+  it('still one members query and one teams query', async () => {
+    const { service, directory } = makeService(linkedEvent(), { directory: DIRECTORY });
+    await service.getPLEventDetail('ev-1', null);
+    expect(directory.findManyCalls('member')).toBe(1);
+    expect(directory.findManyCalls('team')).toBe(1);
   });
 });
 

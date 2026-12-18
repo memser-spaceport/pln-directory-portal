@@ -21,7 +21,7 @@ import { LogService } from '../shared/log.service';
 import { PrismaService } from '../shared/prisma.service';
 import { CacheService } from '../utils/cache/cache.service';
 import { assembleEventDetails } from './pl-event-details.mapper';
-import { HostMatcher, hostNamesOf, matchOf } from './pl-event-host-match';
+import { eventHostRefs, HostMatcher, hostRefsList, matchOf } from './pl-event-host-match';
 import { IrlGatheringPushCandidatesService } from './push/irl-gathering-push-candidates.service';
 import { ensureOnlineGathering } from './pl-event-online-gathering';
 import {
@@ -31,6 +31,7 @@ import {
   guestFlagsOfRole,
   readEventContacts,
   resolveEventDate,
+  sentHostLinks,
   statusOnSubmit,
 } from './pl-event-write';
 
@@ -104,7 +105,9 @@ export class PLEventWriteService {
     await this.assertReferencesExist(body);
 
     const event = await this.prisma.$transaction(async (tx) => {
-      const data = eventWriteData(body, null);
+      // LAB-3655: the picked members and teams that are visible, with their directory names.
+      const linkNames = await HostMatcher.visibleLinkNames(tx, sentHostLinks(body));
+      const data = eventWriteData(body, null, linkNames);
       const contacts = readEventContacts(data.privateDetails);
       const gathering = await this.resolveGathering(data.format, contacts.address, body, tx);
       const timezone = body.timezone ?? gathering.timezone ?? DEFAULT_TIMEZONE;
@@ -165,7 +168,9 @@ export class PLEventWriteService {
     if (options.status) status = options.status;
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      const data = eventWriteData(patch, event);
+      // LAB-3655: the picked members and teams that are visible, with their directory names.
+      const linkNames = await HostMatcher.visibleLinkNames(tx, sentHostLinks(patch));
+      const data = eventWriteData(patch, event, linkNames);
       const name = patch.name ?? event.name;
 
       // A member's own event keeps what a submission needs; a draft waits for `submit`.
@@ -442,23 +447,26 @@ export class PLEventWriteService {
 
   /**
    * LAB-3638 (design D5): links the host and the co-hosts to the member their name matches (`HostMatcher`: exactly
-   * one visible member or team, trimmed, ignoring case) as `HOST` / `CO_HOST`, with `fromHostName: true`. A team, or
+   * one visible member or team, trimmed, ignoring case) as `HOST` / `CO_HOST`, with `fromHostName: true`. LAB-3655: a
+   * host or co-host with a saved link uses it instead of its name (a visible linked member is linked whatever the name
+   * rule says; a hidden one links nobody), the same match the reads show. A team, or
    * a name a member and a team share, links nobody. A pair a sent link already has is not linked again. Derived links
    * that no longer match are deleted (their guest rows go with them); the ones that stay are left alone, so their
    * guest rows keep `createdAt`. Runs on every create and edit, whoever the actor is (member, MCP, partner key).
    */
   private async syncHostLinks(event: PLEvent, tx: Tx): Promise<void> {
     const details = assembleEventDetails(event.additionalInfo, event);
-    const matches = await HostMatcher.resolve(tx, hostNamesOf(details));
+    const refs = eventHostRefs(details, event.privateDetails);
+    const matches = await HostMatcher.resolve(tx, hostRefsList(refs));
     const linkKey = (role: AssociationRole, memberUid: string) => `${role}:${memberUid}`;
 
     const wanted = new Map<string, { role: AssociationRole; memberUid: string }>();
-    const want = (role: AssociationRole, name: string | null | undefined) => {
-      const match = matchOf(matches, name);
+    const want = (role: AssociationRole, ref: Parameters<typeof matchOf>[1]) => {
+      const match = matchOf(matches, ref);
       if (match?.kind === 'member') wanted.set(linkKey(role, match.uid), { role, memberUid: match.uid });
     };
-    want(AssociationRole.HOST, details.host?.name);
-    details.coHosts.forEach((coHost) => want(AssociationRole.CO_HOST, coHost.name));
+    want(AssociationRole.HOST, refs.host);
+    refs.coHosts.forEach((coHost) => want(AssociationRole.CO_HOST, coHost));
 
     const rows = await tx.pLEventAssociation.findMany({
       where: { eventUid: event.uid, entityType: AssociationEntityType.MEMBER, memberUid: { not: null } },
