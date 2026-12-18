@@ -144,6 +144,37 @@ export class JobOpeningSubmissionsService {
     return team;
   }
 
+  /**
+   * LAB-3697: the identical submission this member already has in review, if any. The MCP tool answers a retried call
+   * with it instead of a second submission and a second Telegram alert. The same role in another location is not one.
+   */
+  async findSameInReview(email: string | undefined, body: CreateJobSubmission): Promise<JobSubmissionListItem | null> {
+    const actor = await this.requireActor(email);
+    const descriptionHtml = sanitizeJobDescriptionHtml(body.descriptionHtml);
+    if (!descriptionHtml) return null;
+    const rows = await this.prisma.jobOpeningSubmission.findMany({
+      where: {
+        teamUid: body.teamUid,
+        authorMemberUid: actor.uid,
+        status: JobOpeningSubmissionStatus.OPEN,
+        descriptionHtml,
+        seniority: body.seniority ?? '',
+        workMode: body.workMode ?? '',
+        sourceLink: body.applyUrl || null,
+      },
+      orderBy: { createdAt: 'asc' },
+      include: submissionInclude,
+    });
+    const key = (value: string) => value.trim().toLowerCase();
+    const same = rows.find(
+      (row) =>
+        key(row.roleTitle) === key(body.roleTitle) &&
+        key(row.roleCategory) === key(body.roleCategory) &&
+        row.location.map(key).join('|') === (body.location ?? []).map(key).join('|')
+    );
+    return same ? this.toSubmissionItem(same, actor) : null;
+  }
+
   async create(email: string | undefined, body: CreateJobSubmission): Promise<JobSubmissionListItem> {
     const actor = await this.requireActor(email);
     this.assertCanSubmit(actor, body.teamUid);

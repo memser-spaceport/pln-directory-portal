@@ -36,8 +36,8 @@ const CTX: McpActorContext = {
 
 const ARGS = {
   event_name: 'Lisbon Builders Night',
-  start_date: '2026-07-24T18:00:00+01:00',
-  end_date: '2026-07-24T21:00:00+01:00',
+  start_date: '2027-07-24T18:00:00+01:00',
+  end_date: '2027-07-24T21:00:00+01:00',
   timezone: 'Europe/Lisbon',
   format: 'IN_PERSON',
   tags: ['Networking Event'],
@@ -48,13 +48,20 @@ const ARGS = {
 
 function setup(forumAccess: boolean) {
   const db = new InMemoryPrisma({
+    // Visible members and teams, as the form's host suggestions read them (LAB-3655).
     member: [
-      { uid: 'm-1', name: 'Ada' },
-      { uid: 'm-2', name: 'Grace Hopper' },
+      { uid: 'm-1', name: 'Ada', isServiceAccount: false, deletedAt: null, memberApproval: { state: 'APPROVED' } },
+      {
+        uid: 'm-2',
+        name: 'Grace Hopper',
+        isServiceAccount: false,
+        deletedAt: null,
+        memberApproval: { state: 'APPROVED' },
+      },
     ],
     team: [
-      { uid: 't-1', name: 'Protocol Labs' },
-      { uid: 't-2', name: 'Filecoin Foundation' },
+      { uid: 't-1', name: 'Protocol Labs', status: 'ACTIVE', accessLevel: 'L1' },
+      { uid: 't-2', name: 'Filecoin Foundation', status: 'ACTIVE', accessLevel: 'L1' },
     ],
     image: [{ uid: 'img-1' }],
   });
@@ -119,19 +126,19 @@ describe('MCP submit_event (LAB-3325)', () => {
   it('refuses a submission that lacks what the form requires, and stores nothing', async () => {
     process.env.EVENTS_LOCAL_SUBMIT_ENABLED = 'true';
     const { tool, db } = setup(true);
-    await expect(tool.execute(CTX, { ...ARGS, tags: [], host_name: undefined })).rejects.toThrow(/tags: .*hostName: /);
+    await expect(tool.execute(CTX, { ...ARGS, tags: [], host_name: undefined })).rejects.toThrow(/tags: .*host_name: /);
     await expect(tool.execute(CTX, { ...ARGS, surprise: true })).rejects.toThrow();
     expect(db.all('pLEvent')).toHaveLength(0);
   });
 
   it.each([
-    ['event_name', 'name: Required'],
-    ['start_date', 'startDate: Required'],
-    ['end_date', 'endDate: endDate is required'],
+    ['event_name', 'event_name: is required'],
+    ['start_date', 'start_date: is required'],
+    ['end_date', 'end_date: end_date is required'],
     ['timezone', 'timezone: timezone is required'],
     ['format', 'format: format is required'],
     ['tags', 'tags: at least one tag is required'],
-    ['host_name', 'hostName: hostName is required'],
+    ['host_name', 'host_name: host_name is required'],
   ])('LAB-3620: a missing %s gets the form error and stores nothing', async (field, message) => {
     process.env.EVENTS_LOCAL_SUBMIT_ENABLED = 'true';
     const { tool, db } = setup(true);
@@ -144,12 +151,12 @@ describe('MCP submit_event (LAB-3325)', () => {
   it('LAB-3620: an end before the start gets the form error', async () => {
     process.env.EVENTS_LOCAL_SUBMIT_ENABLED = 'true';
     const { tool, db } = setup(true);
-    const error = await tool.execute(CTX, { ...ARGS, end_date: '2026-07-24T17:00:00+01:00' }).catch((e) => e);
-    expect(error.message).toBe('endDate: endDate is before startDate');
+    const error = await tool.execute(CTX, { ...ARGS, end_date: '2027-07-24T17:00:00+01:00' }).catch((e) => e);
+    expect(error.message).toBe('end_date: end_date is before start_date');
     expect(db.all('pLEvent')).toHaveLength(0);
   });
 
-  it('LAB-3620: stores a member host and a team host as links, with the name as host name', async () => {
+  it('LAB-3690: stores a member host and a team host as links, the way the form stores a picked host', async () => {
     process.env.EVENTS_LOCAL_SUBMIT_ENABLED = 'true';
     const { tool, db } = setup(false);
     const { host_name, ...rest } = ARGS;
@@ -157,18 +164,154 @@ describe('MCP submit_event (LAB-3325)', () => {
     await tool.execute(CTX, { ...rest, event_name: 'Team night', host_team_uid: 't-1' });
     const [byMember, byTeam] = db.all('pLEvent');
     expect(byMember.hostName).toBe('Grace Hopper');
+    expect(byMember.privateDetails.hostLink).toEqual({ kind: 'member', uid: 'm-2', name: 'Grace Hopper' });
     expect(byTeam.hostName).toBe('Protocol Labs');
+    expect(byTeam.privateDetails.hostLink).toEqual({ kind: 'team', uid: 't-1', name: 'Protocol Labs' });
     expect(db.all('pLEventAssociation')).toEqual([
-      expect.objectContaining({ eventUid: byMember.uid, role: 'HOST', memberUid: 'm-2', teamUid: null }),
-      expect.objectContaining({ eventUid: byTeam.uid, role: 'HOST', teamUid: 't-1', memberUid: null }),
+      expect.objectContaining({ eventUid: byMember.uid, role: 'HOST', memberUid: 'm-2', fromHostName: true }),
     ]);
+  });
+
+  it("LAB-3685: refuses a host name that is not the linked member's name, and stores nothing", async () => {
+    process.env.EVENTS_LOCAL_SUBMIT_ENABLED = 'true';
+    const { tool, db } = setup(false);
+    const error = await tool
+      .execute(CTX, { ...ARGS, host_name: 'Protocol Labs Official', host_member_uid: 'm-2' })
+      .catch((e) => e);
+    expect(error.message).toBe(
+      'host_name: the member\'s name is "Grace Hopper"; leave host_name out or send that name'
+    );
+    await tool.execute(CTX, { ...ARGS, host_name: 'grace hopper', host_member_uid: 'm-2' });
+    expect(db.all('pLEvent')).toEqual([expect.objectContaining({ hostName: 'Grace Hopper' })]);
+  });
+
+  it('LAB-3690: refuses a host or a co-host that names both a member and a team', async () => {
+    process.env.EVENTS_LOCAL_SUBMIT_ENABLED = 'true';
+    const { tool, db } = setup(false);
+    await expect(tool.execute(CTX, { ...ARGS, host_member_uid: 'm-2', host_team_uid: 't-1' })).rejects.toThrow(
+      'host_member_uid: send host_member_uid or host_team_uid, not both'
+    );
+    await expect(
+      tool.execute(CTX, { ...ARGS, co_hosts: [{ name: 'Both', member_uid: 'm-2', team_uid: 't-1' }] })
+    ).rejects.toThrow('co_hosts[0]: send member_uid or team_uid, not both');
+    expect(db.all('pLEvent')).toHaveLength(0);
   });
 
   it('LAB-3620: refuses an unknown host member and stores nothing', async () => {
     process.env.EVENTS_LOCAL_SUBMIT_ENABLED = 'true';
     const { tool, db } = setup(false);
-    await expect(tool.execute(CTX, { ...ARGS, host_member_uid: 'nope' })).rejects.toThrow('Unknown member: nope');
+    await expect(tool.execute(CTX, { ...ARGS, host_member_uid: 'nope' })).rejects.toThrow(
+      'host_member_uid: Unknown member: nope'
+    );
+    await expect(tool.execute(CTX, { ...ARGS, co_hosts: [{ team_uid: 'nope' }] })).rejects.toThrow(
+      'co_hosts[0].team_uid: Unknown team: nope'
+    );
     expect(db.all('pLEvent')).toHaveLength(0);
+  });
+
+  it.each([
+    ['a far end', { end_date: '9999-12-31T12:00:00Z' }, 'end_date: an event lasts at most 366 days'],
+    [
+      'a past event',
+      { start_date: '2019-03-05T10:00:00Z', end_date: '2019-03-05T12:00:00Z' },
+      'end_date: the event is over; submit events that have not ended yet',
+    ],
+    ['a zero-length event', { end_date: '2027-07-24T18:00:00+01:00' }, 'end_date: the event must end after it starts'],
+    [
+      'an offset of another zone',
+      { start_date: '2027-07-24T18:00:00+09:00', end_date: '2027-07-24T21:00:00+09:00' },
+      'start_date: the offset +09:00 is not the offset of Europe/Lisbon on that day (+01:00)',
+    ],
+  ])('LAB-3686: refuses %s and stores nothing', async (_case, dates, message) => {
+    process.env.EVENTS_LOCAL_SUBMIT_ENABLED = 'true';
+    const { tool, db } = setup(true);
+    await expect(tool.execute(CTX, { ...ARGS, ...dates })).rejects.toThrow(message);
+    expect(db.all('pLEvent')).toHaveLength(0);
+  });
+
+  it("LAB-3686: reads a time with no offset as a time in the event's zone", async () => {
+    process.env.EVENTS_LOCAL_SUBMIT_ENABLED = 'true';
+    const { tool, db } = setup(true);
+    await tool.execute(CTX, { ...ARGS, start_date: '2027-07-24T18:00', end_date: '2027-07-24T21:00:00' });
+    expect(db.all('pLEvent')[0].startDate.toISOString()).toBe('2027-07-24T17:00:00.000Z');
+  });
+
+  it.each([
+    [
+      'a session that ends before it starts',
+      [{ name: 'Backwards', start_date: '2027-07-24T19:00:00+01:00', end_date: '2027-07-24T18:30:00+01:00' }],
+      'agenda_sessions[0].end_date: a session must end after it starts',
+    ],
+    [
+      'a session outside the event',
+      [{ name: 'Next year', start_date: '2030-01-01T10:00:00Z', end_date: '2030-01-01T11:00:00Z' }],
+      "agenda_sessions[0]: a session must be inside the event's start and end",
+    ],
+    [
+      'a session with no date',
+      [{ name: 'Garbage', start_date: 'tomorrow', end_date: 'later' }],
+      'agenda_sessions[0].start_date: expected an ISO date-time with an offset',
+    ],
+  ])('LAB-3688: refuses %s', async (_case, sessions, message) => {
+    process.env.EVENTS_LOCAL_SUBMIT_ENABLED = 'true';
+    const { tool, db } = setup(true);
+    await expect(tool.execute(CTX, { ...ARGS, agenda_sessions: sessions })).rejects.toThrow(message);
+    expect(db.all('pLEvent')).toHaveLength(0);
+  });
+
+  it('LAB-3689: refuses more than ten tags and keeps one tag per spelling', async () => {
+    process.env.EVENTS_LOCAL_SUBMIT_ENABLED = 'true';
+    const { tool, db } = setup(true);
+    const many = Array.from({ length: 11 }, (_, index) => `t${index}`);
+    await expect(tool.execute(CTX, { ...ARGS, tags: many })).rejects.toThrow('tags: send at most 10 tags');
+    await tool.execute(CTX, { ...ARGS, tags: ['QA', 'qa', 'Qa', 'Web3'] });
+    expect(db.all('pLEvent')[0].tags).toEqual(['QA', 'Web3']);
+  });
+
+  it('LAB-3691: refuses markup in plain-text fields', async () => {
+    process.env.EVENTS_LOCAL_SUBMIT_ENABLED = 'true';
+    const { tool, db } = setup(true);
+    const error = await tool
+      .execute(CTX, {
+        ...ARGS,
+        event_name: '<img src=x onerror=alert(1)> Night',
+        tags: ['<svg onload=alert(1)>'],
+        agenda_text: '<iframe src="javascript:alert(3)"></iframe>',
+        contact_infos: { 'evil<b>': ['x'] },
+      })
+      .catch((e) => e);
+    expect(error.message).toContain('event_name: HTML is not allowed here');
+    expect(error.message).toContain('tags[0]: HTML is not allowed here');
+    expect(error.message).toContain('agenda_text: HTML is not allowed here');
+    expect(error.message).toContain('contact_infos.evil<b>: expected a platform name');
+    await tool.execute(CTX, { ...ARGS, event_name: 'R&D night: AI <3 builders' });
+    expect(db.all('pLEvent')[0].name).toBe('R&D night: AI <3 builders');
+    await tool.execute(CTX, {
+      ...ARGS,
+      event_name: 'Agenda night',
+      agenda_text: '18:00 Ana <ana@example.com>, join at <https://lu.ma/x>',
+    });
+    expect(db.all('pLEvent')).toHaveLength(2);
+  });
+
+  it('LAB-3687: the same submission again returns the first event and stores nothing new', async () => {
+    process.env.EVENTS_LOCAL_SUBMIT_ENABLED = 'true';
+    const { tool, db } = setup(true);
+    const first: any = await tool.execute(CTX, { ...ARGS });
+    const again: any = await tool.execute(CTX, { ...ARGS, event_name: 'lisbon builders night' });
+    expect(db.all('pLEvent')).toHaveLength(1);
+    expect(again).toMatchObject({ submitted: false, already_submitted: true, event: { uid: first.event.uid } });
+    await tool.execute(CTX, {
+      ...ARGS,
+      start_date: '2027-07-25T18:00:00+01:00',
+      end_date: '2027-07-25T21:00:00+01:00',
+    });
+    expect(db.all('pLEvent')).toHaveLength(2);
+
+    // The same name and time in another city, or with another host, is another event.
+    await tool.execute(CTX, { ...ARGS, city: 'Porto' });
+    await tool.execute(CTX, { ...ARGS, host_name: 'Filecoin Foundation' });
+    expect(db.all('pLEvent')).toHaveLength(4);
   });
 
   it('LAB-3620: stores two co-hosts, a logo and an agenda', async () => {
@@ -182,7 +325,7 @@ describe('MCP submit_event (LAB-3325)', () => {
       co_hosts: [{ name: 'Ana', email: 'ana@example.com' }, { team_uid: 't-2' }],
       logo_url: 'https://example.com/logo.png',
       agenda_sessions: [
-        { name: 'Doors open', start_date: '2026-07-24T17:00:00.000Z', end_date: '2026-07-24T17:30:00.000Z' },
+        { name: 'Doors open', start_date: '2027-07-24T17:00:00.000Z', end_date: '2027-07-24T17:30:00.000Z' },
       ],
       agenda_text: '18:00 Doors open',
       address: 'Avenida da Liberdade 10',
@@ -193,11 +336,10 @@ describe('MCP submit_event (LAB-3325)', () => {
     expect(event.logoUid).toBe('img-1');
     expect(event.privateDetails.coHosts).toEqual([
       { name: 'Ana', email: 'ana@example.com', link: null },
-      { name: 'Filecoin Foundation', email: null, link: null },
+      { name: 'Filecoin Foundation', email: null, link: { kind: 'team', uid: 't-2' } },
     ]);
     expect(JSON.stringify(event)).toContain('Doors open');
     expect(JSON.stringify(event)).toContain('https://lu.ma/builders');
-    expect(db.all('pLEventAssociation')).toEqual([expect.objectContaining({ role: 'CO_HOST', teamUid: 't-2' })]);
     logo.mockRestore();
   });
 

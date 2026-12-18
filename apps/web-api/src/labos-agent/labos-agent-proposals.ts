@@ -230,6 +230,9 @@ const JOB_FIELD_LABELS: Record<string, string> = {
   applyUrl: 'Apply link',
 };
 
+/** LAB-3699: the work mode as the board and the agent's text name it. */
+const WORK_MODE_TEXT: Record<string, string> = { remote: 'Remote', hybrid: 'Hybrid', 'in-office': 'In office' };
+
 const given = (value: unknown) =>
   value !== undefined &&
   value !== null &&
@@ -287,7 +290,12 @@ async function draftJobSubmission(
       field,
       label: JOB_FIELD_LABELS[field],
       oldValue: null,
-      newValue: field === 'teamUid' ? team.name : cardValue(args[field]),
+      newValue:
+        field === 'teamUid'
+          ? team.name
+          : field === 'workMode'
+          ? WORK_MODE_TEXT[String(args.workMode)] ?? cardValue(args.workMode)
+          : cardValue(args[field]),
     }));
   return {
     tool: 'submit_job',
