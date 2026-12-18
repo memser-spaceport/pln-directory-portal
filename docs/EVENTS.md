@@ -284,3 +284,25 @@ answers 404 while `EVENTS_LOCAL_SUBMIT_ENABLED` is off.
 The venue routes use `GOOGLE_PLACES_API_KEY` (Places, Geocoding and Time Zone APIs). Agenda parsing uses the API's
 AI provider (`EVENT_AGENDA_PARSE_AI_PROVIDER` overrides it). A failed model call logs the model, the error class, the HTTP status and the
 provider's error type and code, never the agenda text (LAB-3443).
+
+## Calendars
+
+A member saves a named set of All Events filters as a calendar and follows focus areas, cities and other members'
+shared calendars (LAB-3664). The API stores and guards the filters (`focus` FA1..FA4, `city`, `host`, `topic`); it
+does not count events. The frontend runs the All Events filter over a calendar's filters, so its count and next date
+match All Events. Contract: `libs/contracts/src/lib/contract-pl-event-calendars.ts`. Rules:
+`openspec/specs/event-calendars/spec.md`. No route is cached.
+
+| Route                                          | Who              | What                                                                                                                                                                                                       |
+| ---------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/irl/calendars/mine`                   | signed-in member | `{ created, followed: { focusAreas, cities, calendars } }`. A followed calendar that is private again, or deleted, is left out                                                                             |
+| `POST /v1/irl/calendars`                       | signed-in member | 201 with the calendar. At most 50 per member. `uid`: 16 random bytes in base64url (22 URL-safe characters)                                                                                                 |
+| `GET /v1/irl/calendars/:uid`                   | by visibility    | `PRIVATE`: owner only (404 to others). `MEMBERS`: any signed-in member (401 signed out). `LINK`: anyone. Errors never carry the name                                                                       |
+| `PATCH /v1/irl/calendars/:uid`                 | owner            | Any of `name`, `description` (`null` clears), `filters` (replaces all four lists), `visibility`. 404 to anyone else                                                                                        |
+| `DELETE /v1/irl/calendars/:uid`                | owner            | Deletes the calendar and every follow of it in one transaction. 404 to anyone else                                                                                                                         |
+| `POST /v1/irl/calendar-follows`                | signed-in member | Body `{ type: FOCUS_AREA \| CITY \| EVENT_CALENDAR, value }`, 201 `{ following, type, value }`. Own, private or unknown calendar: 404. At most 100 cities. Two parallel follows of one key both answer 201 |
+| `DELETE /v1/irl/calendar-follows?type=&value=` | signed-in member | 200 `{ following: false, type, value }`, also when nothing was followed                                                                                                                                    |
+
+A calendar is `{ uid, name, description, filters, visibility, owner, isOwner, isFollowed, createdAt, updatedAt }`.
+`owner` is `{ uid, name, image }`, or null when the directory does not show the owner. A city is one follow whatever its
+case; the first spelling is kept.

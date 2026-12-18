@@ -17,6 +17,7 @@
 
 - `apps/web-api`: NestJS API service
 - `apps/web-api/src`: domain modules (`members`, `teams`, `projects`, `deals`, etc.), controllers, services, guards, interceptors
+- `apps/web-api/src/pl-events/pl-event-calendars.*`: custom event calendars and follows of focus areas, cities and calendars (LAB-3664)
 - `apps/web-api/src/job-openings`: The crawler ingest writes pay and equity only for crawler-owned rows. See `openspec/specs/job-openings-ingest/spec.md`. The board list and facet filters (team type, pay, the 400 for bad query input) are in `openspec/specs/job-board-filters/spec.md`. Role submissions, review, edit, and hiding a role are in `openspec/specs/job-submissions/spec.md`.
 - `apps/web-api/src/app.module.ts`: central Nest module composition and global middleware/interceptor/filter wiring
 - `apps/web-api/prisma`: Prisma schema (`schema.prisma`), migrations, seeds, fixtures
