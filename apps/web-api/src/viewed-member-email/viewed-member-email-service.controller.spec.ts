@@ -51,7 +51,7 @@ describe('T3 cron (LAB-3626)', () => {
     process.env = { ...env };
   });
 
-  it.each([undefined, 'false'])('does nothing while ACTIVATION_T3_ENABLED is %s', async (value) => {
+  it.each([undefined, 'false', 'False'])('does nothing while ACTIVATION_T3_ENABLED is %s', async (value) => {
     if (value === undefined) delete process.env.ACTIVATION_T3_ENABLED;
     else process.env.ACTIVATION_T3_ENABLED = value;
     const runner = { run: jest.fn() };
@@ -59,7 +59,7 @@ describe('T3 cron (LAB-3626)', () => {
     expect(runner.run).not.toHaveBeenCalled();
   });
 
-  it.each(['true'])('runs when ACTIVATION_T3_ENABLED is %s', async (value) => {
+  it.each(['true', 'True', 'TRUE'])('runs when ACTIVATION_T3_ENABLED is %s', async (value) => {
     process.env.ACTIVATION_T3_ENABLED = value;
     const runner = { run: jest.fn().mockResolvedValue(undefined) };
     await new ViewedMemberEmailJob(runner as never).run();

@@ -742,13 +742,13 @@ The T2 email SHALL have the subject "Want an intro to {Team}?", the preheader "W
 
 ### Requirement: T2 Viewed a team, schedule and on-demand run
 
-T2 SHALL run from a cron (`ACTIVATION_T2_CRON`, default Thursday 09:00 UTC, after F1 or "Update your team" on Monday, J3 on Tuesday and M1 on Wednesday) only when `ACTIVATION_T2_ENABLED` is exactly `true`, for every member or only those in `ACTIVATION_T2_MEMBER_UIDS` (comma list) when it is set. `ACTIVATION_EMAIL_DRY_RUN` and `IS_EMAIL_ENABLED` SHALL apply as for every activation email.
+T2 SHALL run from a cron (`ACTIVATION_T2_CRON`, default Thursday 09:00 UTC, after F1 or "Update your team" on Monday, J3 on Tuesday and M1 on Wednesday) only when `ACTIVATION_T2_ENABLED` is `true` in any letter case (SSM may hold `True`), for every member or only those in `ACTIVATION_T2_MEMBER_UIDS` (comma list) when it is set. `ACTIVATION_EMAIL_DRY_RUN` and `IS_EMAIL_ENABLED` SHALL apply as for every activation email.
 
 `POST v1/service/activation-emails/viewed-team/run` (service auth) SHALL run T2 for 1 to 20 given viewers (`memberUids` is required, LAB-3624: only the cron runs every member), ignoring `ACTIVATION_T2_ENABLED` and keeping every rule. It SHALL report one entry per viewer and team with the status (the first failing check: `unknown-member`, `rejected`, `not-approved`, `pl-infra`, `cannot-request-intro`, `no-view`, `team-member`, `requested-intro`, `viewed-recently`, `already-sent`, `not-picked`, or `ran`), the view days and the last view, and the send result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of every pair. A bad body or one with an unknown key SHALL get 400.
 
 #### Scenario: Cron off by default
 
-- **GIVEN** `ACTIVATION_T2_ENABLED` is unset or `TRUE`
+- **GIVEN** `ACTIVATION_T2_ENABLED` is unset or `false`
 - **WHEN** the cron fires
 - **THEN** nothing is read and no email is sent
 
@@ -778,7 +778,7 @@ The subject SHALL be "Still want to connect with {name}?" and the preheader "{fi
 
 There SHALL be no T3 without bookable Office Hours (LAB-3626 decision, 2026-12-15): no version of the email offers the profile instead.
 
-T3 SHALL run from a cron (`ACTIVATION_T3_CRON`, default Friday 09:00 UTC, the last activation email of the week) only when `ACTIVATION_T3_ENABLED` is `true`, for every viewer, or only the viewers in `ACTIVATION_T3_MEMBER_UIDS` (comma list) when it is set. The run SHALL log how many views it checked, how many are eligible, the count of each other status, and the count of each send result. `POST v1/service/activation-emails/viewed-member/run` (service auth) SHALL run T3 for 1 to 20 given viewers (`memberUids` is required, LAB-3624: only the cron runs every viewer), ignoring `ACTIVATION_T3_ENABLED` and keeping every T3 check and send rule. It SHALL report each viewer and viewed member with the status, the team, the day, the button and the recipient result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each known pair whose viewed member has Office Hours that the viewer can book, whatever the status; other pairs (among them `no-office-hours` and `cannot-book`) SHALL have no email, no button and a null recipient. A bad body, one with an unknown key, or one with no `memberUids` SHALL get 400.
+T3 SHALL run from a cron (`ACTIVATION_T3_CRON`, default Friday 09:00 UTC, the last activation email of the week) only when `ACTIVATION_T3_ENABLED` is `true` in any letter case (SSM may hold `True`), for every viewer, or only the viewers in `ACTIVATION_T3_MEMBER_UIDS` (comma list) when it is set. The run SHALL log how many views it checked, how many are eligible, the count of each other status, and the count of each send result. `POST v1/service/activation-emails/viewed-member/run` (service auth) SHALL run T3 for 1 to 20 given viewers (`memberUids` is required, LAB-3624: only the cron runs every viewer), ignoring `ACTIVATION_T3_ENABLED` and keeping every T3 check and send rule. It SHALL report each viewer and viewed member with the status, the team, the day, the button and the recipient result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each known pair whose viewed member has Office Hours that the viewer can book, whatever the status; other pairs (among them `no-office-hours` and `cannot-book`) SHALL have no email, no button and a null recipient. A bad body, one with an unknown key, or one with no `memberUids` SHALL get 400.
 
 #### Scenario: Viewed a member with Office Hours
 

@@ -172,4 +172,12 @@ describe('MemberViewersEmailJob (LAB-3547)', () => {
     await job.run();
     expect(runner.run).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['True', 'TRUE'])('runs when ACTIVATION_M1_ENABLED is %s (SSM may hold True)', async (value) => {
+    const runner = { run: jest.fn(async () => ({ mode: 'send', members: [] })) };
+    process.env.ACTIVATION_M1_ENABLED = value;
+    await new MemberViewersEmailJob(runner as never).run();
+    expect(runner.run).toHaveBeenCalledTimes(1);
+    delete process.env.ACTIVATION_M1_ENABLED;
+  });
 });
