@@ -19,9 +19,9 @@ export const T3_OFFICE_HOURS_INTERACTION_TYPES: readonly string[] = ['SCHEDULE_M
 /** The T3 link carries this, on top of the shared activation parameters. */
 export const T3_UTM_CAMPAIGN = 'utm_campaign=t3';
 
-/** The weekly T3 cron runs only while this is `true`. */
+/** The weekly T3 cron runs only while this is `true`, in any letter case and spacing: SSM may hold `True`. */
 export function isT3Enabled(): boolean {
-  return process.env.ACTIVATION_T3_ENABLED === 'true';
+  return process.env.ACTIVATION_T3_ENABLED?.trim().toLowerCase() === 'true';
 }
 
 /**

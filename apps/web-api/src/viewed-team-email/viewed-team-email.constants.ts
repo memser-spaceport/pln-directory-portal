@@ -18,9 +18,9 @@ export const T2_QUIET_DAYS = 7;
 /** The T2 link carries this, on top of the shared activation parameters. */
 export const T2_UTM_CAMPAIGN = 'utm_campaign=t2';
 
-/** The weekly T2 cron runs only while this is exactly `true`. */
+/** The weekly T2 cron runs only while this is `true`, in any letter case and spacing: SSM may hold `True`. */
 export function isT2Enabled(): boolean {
-  return process.env.ACTIVATION_T2_ENABLED === 'true';
+  return process.env.ACTIVATION_T2_ENABLED?.trim().toLowerCase() === 'true';
 }
 
 /** Default: Thursday 09:00 UTC, after F1 or "update your team" (Mon), J3 (Tue) and M1 (Wed). */
