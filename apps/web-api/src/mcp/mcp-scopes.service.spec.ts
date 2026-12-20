@@ -114,6 +114,15 @@ describe('connectionStatus', () => {
       { connectedAt: new Date(now - 31 * DAY), lastUsedAt: new Date(now - DAY) },
       'signin_expired',
     ],
+    [
+      'service account past both limits',
+      {
+        connectedAt: new Date(now - 31 * DAY),
+        lastUsedAt: new Date(now - 8 * DAY),
+        isServiceAccount: true,
+      },
+      'active',
+    ],
   ])('%s', (_label, grant, status) => {
     expect(connectionStatus(grant, now)).toBe(status);
   });

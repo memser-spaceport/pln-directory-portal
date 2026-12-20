@@ -58,6 +58,7 @@ export const MemberForm = ({
     linkedin: '',
     officeHours: '',
     hasInactiveEmail: false,
+    isServiceAccount: false,
     telegram: '',
     twitter: '',
     bluesky: '',
@@ -161,7 +162,7 @@ export const MemberForm = ({
             ) : (
               <StatusSelector isAddNew={isAddNew} />
             )}
-            <ProfileDetails existingImageUrl={existingImageUrl} />
+            <ProfileDetails existingImageUrl={existingImageUrl} showServiceAccountOption={showRbacSection} />
             <hr className="border-gray-200 dark:border-gray-200" />
             <ProfileLocationInput />
             <hr className="border-gray-200 dark:border-gray-200" />

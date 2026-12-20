@@ -107,7 +107,7 @@ export async function loadProfileBatch(
   const [targetRows, targetRoles, newsRows, jobRows, eventLinks] = await Promise.all([
     prisma.member.findMany({
       where: { uid: { in: [...targetMembers] } },
-      select: { uid: true, signUpSource: true, email: true, deletedAt: true },
+      select: { uid: true, signUpSource: true, email: true, deletedAt: true, isServiceAccount: true },
     }),
     prisma.teamMemberRole.findMany({
       where: { memberUid: { in: [...targetMembers] } },

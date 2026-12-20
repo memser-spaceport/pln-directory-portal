@@ -1,5 +1,5 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
-import { FORUM_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
+import { ADMIN_PERMISSIONS, FORUM_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
 import { MemberProfileViewsService } from '../members/member-profile-views.service';
 import { MembersService } from '../members/members.service';
 import { TeamsService } from '../teams/teams.service';
@@ -125,6 +125,28 @@ describe('directoryTools get_member permission parity', () => {
 
     expect(result.jobSearchStatus).toBe('actively-looking');
     expect(members.findMemberByEmail).not.toHaveBeenCalled();
+  });
+
+  it('hides a service account from another member', async () => {
+    (members.findOne as jest.Mock).mockResolvedValue({ uid: 'bot-1', isServiceAccount: true, name: 'Bot' });
+
+    await expect(tool(catalog, 'get_member').execute(ctxFor('actor-1'), { uid: 'bot-1' })).rejects.toBeInstanceOf(
+      NotFoundException
+    );
+  });
+
+  it('returns a service account to itself and to a directory admin', async () => {
+    (members.findOne as jest.Mock).mockResolvedValue({ uid: 'bot-1', isServiceAccount: true, name: 'Bot' });
+
+    await expect(tool(catalog, 'get_member').execute(ctxFor('bot-1'), { uid: 'bot-1' })).resolves.toMatchObject({
+      uid: 'bot-1',
+    });
+    await expect(
+      tool(catalog, 'get_member').execute(
+        { ...ctxFor('admin-1'), permissions: new Set([ADMIN_PERMISSIONS.DIRECTORY_FULL]) },
+        { uid: 'bot-1' }
+      )
+    ).resolves.toMatchObject({ uid: 'bot-1' });
   });
 
   it('includes jobSearchStatus when actor is a directory admin viewing another member', async () => {

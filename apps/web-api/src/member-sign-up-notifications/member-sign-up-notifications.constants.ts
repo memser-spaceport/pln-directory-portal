@@ -5,6 +5,7 @@ export const SIGN_UP_MEMBER_SELECT = Prisma.validator<Prisma.MemberSelect>()({
   uid: true,
   name: true,
   email: true,
+  isServiceAccount: true,
   role: true,
   linkedinHandler: true,
   signUpSource: true,

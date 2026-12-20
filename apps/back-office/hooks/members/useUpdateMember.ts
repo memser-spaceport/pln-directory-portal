@@ -30,6 +30,7 @@ interface MutationParams {
     officeHours: string;
     githubHandler: string;
     hasInactiveEmail?: boolean;
+    isServiceAccount?: boolean;
     memberState?: string;
     roleCodes?: string[];
     policyCodes?: string[];

@@ -1,4 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
+import { ADMIN_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
 import { z } from 'zod';
 import { MembersService } from '../members/members.service';
 import { TeamsService } from '../teams/teams.service';
@@ -104,6 +105,13 @@ export function directoryTools(
       execute: async (ctx, args = {}) => {
         const uid = stringArg(args.uid) ?? '';
         const member = await members.findOne(uid, {});
+        if (
+          member.isServiceAccount &&
+          ctx.memberUid !== member.uid &&
+          !ctx.permissions.has(ADMIN_PERMISSIONS.DIRECTORY_FULL)
+        ) {
+          throw new NotFoundException('Member not found');
+        }
         await recordLookup(memberViews, ctx.email, [member.uid]);
         const canSeeJobSearchStatus = await canViewJobSearchStatus(members, ctx, member.uid);
         return formatMemberForViewer(

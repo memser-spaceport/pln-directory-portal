@@ -15,7 +15,7 @@ describe('teamCollectionTeamWhere', () => {
     expect(teams).toEqual(await teamSearchWhere({ prisma, logger, filters: { startups: 'true' } }));
   });
 
-  it('uses the Research teams set', async () => {
+  it('uses the R&D focused set', async () => {
     const teams = await teamCollectionTeamWhere(prisma, 'research');
     expect(teams).toEqual(await teamSearchWhere({ prisma, logger, filters: { tags: 'DeSci|BCI' } }));
   });

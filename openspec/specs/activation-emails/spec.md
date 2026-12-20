@@ -8,7 +8,7 @@ TBD - created by archiving change lab-3506-activation-email-rules. Update Purpos
 
 ### Requirement: Activation emails share one send path
 
-Every activation email (LAB-3399: F1, J3 and any later one) SHALL be sent through `ActivationEmailService.send`, which applies the send rules below, renders the shared footer and adds the stop headers (LAB-3506). The service SHALL return `sent`, `skipped` with a reason (`no-email`, `opted-out`, `came-back`, `profile-updated`, `cap`), `failed`, or the dry-run / preview result. With `ACTIVATION_EMAIL_DRY_RUN` on (the default; off only for `false` in any letter case) or `IS_EMAIL_ENABLED` off, nothing SHALL be sent or recorded. A real send without `ACTIVATION_EMAIL_TOKEN_SECRET` SHALL throw before any email goes out.
+Every activation email (LAB-3399: F1, J3 and any later one) SHALL be sent through `ActivationEmailService.send`, which applies the send rules below, renders the shared footer and adds the stop headers (LAB-3506). The service SHALL return `sent`, `skipped` with a reason (`no-email`, `opted-out`, `came-back`, `profile-updated`, `cap`, `service-account`), `failed`, or the dry-run / preview result. A member with `isServiceAccount` true SHALL be skipped with reason `service-account`. With `ACTIVATION_EMAIL_DRY_RUN` on (the default; off only for `false` in any letter case) or `IS_EMAIL_ENABLED` off, nothing SHALL be sent or recorded. A real send without `ACTIVATION_EMAIL_TOKEN_SECRET` SHALL throw before any email goes out.
 
 #### Scenario: Dry run by default
 

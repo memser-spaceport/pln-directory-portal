@@ -22,9 +22,9 @@ const hasProfileVisiblePermission: Prisma.MemberWhereInput = {
   ],
 };
 
-/** Members that appear on directory list/search. Approved only. */
+/** Members that appear on directory list/search. Approved people only. */
 export function directoryListedMemberWhere(): Prisma.MemberWhereInput {
-  return { memberApproval: { state: { in: ['APPROVED'] } } };
+  return { isServiceAccount: false, memberApproval: { state: { in: ['APPROVED'] } } };
 }
 
 /**
@@ -39,6 +39,7 @@ export function directoryListedMemberWhere(): Prisma.MemberWhereInput {
  */
 export function directoryVisibleMemberWhere(): Prisma.MemberWhereInput {
   return {
+    isServiceAccount: false,
     OR: [
       directoryListedMemberWhere(),
       {

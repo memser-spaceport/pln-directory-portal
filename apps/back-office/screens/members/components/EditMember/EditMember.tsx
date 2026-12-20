@@ -92,6 +92,7 @@ export const EditMember = ({ className, member, authToken, showRbacSection = fal
           officeHours: string;
           githubHandler: string;
           hasInactiveEmail: boolean;
+          isServiceAccount?: boolean;
           memberState?: string;
           roleCodes?: string[];
           policyCodes?: string[];
@@ -129,6 +130,7 @@ export const EditMember = ({ className, member, authToken, showRbacSection = fal
           officeHours: formData.officeHours,
           githubHandler: formData.github,
           hasInactiveEmail: formData.hasInactiveEmail,
+          ...(showRbacSection ? { isServiceAccount: formData.isServiceAccount } : {}),
         };
 
         // if (formData.investorProfile) {
@@ -190,7 +192,7 @@ export const EditMember = ({ className, member, authToken, showRbacSection = fal
         toast.error(e?.response?.data?.message ?? 'Failed to update member. Please try again.');
       }
     },
-    [mutateAsync, rbacRolesData, policiesData, uid, authToken, data?.image?.uid]
+    [mutateAsync, rbacRolesData, policiesData, uid, authToken, data?.image?.uid, showRbacSection]
   );
 
   const initialData = useMemo(() => {
@@ -244,6 +246,7 @@ export const EditMember = ({ className, member, authToken, showRbacSection = fal
       linkedin: data.linkedinHandler ?? '',
       officeHours: data.officeHours ?? '',
       hasInactiveEmail: data.hasInactiveEmail ?? false,
+      isServiceAccount: data.isServiceAccount ?? false,
       telegram: data.telegramHandler ?? '',
       twitter: data.twitterHandler ?? '',
       bluesky: data.blueskyHandler ?? '',

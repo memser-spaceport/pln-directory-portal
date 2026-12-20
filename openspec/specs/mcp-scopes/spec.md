@@ -108,7 +108,7 @@ Each member-fixable refusal SHALL create an `McpAccessRequest` (authorization, s
 - **THEN** the request becomes `resolved` and the next forum write call is allowed
 
 ### Requirement: The connection list carries status and scopes
-`GET /v1/mcp/authorizations` SHALL return, for each active connection: `uid`, `clientName`, `connectedAt`, `lastUsedAt`, `status`, and `scopes` in registry order, each `{ key, label, level, maxLevel, registryMax, lock }`. `level` SHALL be the effective level. `maxLevel` SHALL be the highest level the member may set. `registryMax` SHALL be what the scope's tools allow before admin caps. `lock` SHALL be `admin` when the admin maximum is lower than the registry maximum, otherwise `null`. Status SHALL be `signin_expired` when a refresh would be refused, otherwise `not_used` when never used, `active` when used within 14 days, else `idle`. Scopes with no tools SHALL be omitted.
+`GET /v1/mcp/authorizations` SHALL return, for each active connection: `uid`, `clientName`, `connectedAt`, `lastUsedAt`, `status`, and `scopes` in registry order, each `{ key, label, level, maxLevel, registryMax, lock }`. `level` SHALL be the effective level. `maxLevel` SHALL be the highest level the member may set. `registryMax` SHALL be what the scope's tools allow before admin caps. `lock` SHALL be `admin` when the admin maximum is lower than the registry maximum, otherwise `null`. Status SHALL be `signin_expired` when a refresh would be refused, otherwise `not_used` when never used, `active` when used within 14 days, else `idle`. A service account connection SHALL NOT be `signin_expired` because of the 7-day idle limit or the 30-day maximum. Scopes with no tools SHALL be omitted.
 
 #### Scenario: Admin-locked scope in the list
 - **WHEN** admins cap `forum` at `read`
@@ -117,6 +117,10 @@ Each member-fixable refusal SHALL create an `McpAccessRequest` (authorization, s
 #### Scenario: Expired sign-in
 - **WHEN** a connection was last used 8 days ago
 - **THEN** its status is `signin_expired`
+
+#### Scenario: Service account past the idle limit
+- **WHEN** a service account connection was last used 8 days ago
+- **THEN** its status is not `signin_expired`
 
 ### Requirement: Members save a connection's levels in one call
 `PATCH /v1/mcp/authorizations/:uid/scopes` with `{ levels: { [scope]: level }, requestUid? }` SHALL save all given levels atomically for the caller's own active connection and return the updated connection item. It SHALL emit `mcp-scope-levels-updated` with the changed scopes and whether a request was resolved.

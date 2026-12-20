@@ -3,7 +3,10 @@ import { directoryListedMemberWhere, directoryVisibleMemberWhere } from './membe
 
 describe('directoryListedMemberWhere', () => {
   it('includes only APPROVED members', () => {
-    expect(directoryListedMemberWhere()).toEqual({ memberApproval: { state: { in: ['APPROVED'] } } });
+    expect(directoryListedMemberWhere()).toEqual({
+      isServiceAccount: false,
+      memberApproval: { state: { in: ['APPROVED'] } },
+    });
   });
 
   it('does not include members via member.profile.visible', () => {
@@ -18,7 +21,11 @@ describe('directoryVisibleMemberWhere', () => {
   const permissionBranch = branches[1];
 
   it('includes APPROVED members regardless of permission', () => {
-    expect(approvedBranch).toEqual({ memberApproval: { state: { in: ['APPROVED'] } } });
+    expect(approvedBranch).toEqual(directoryListedMemberWhere());
+  });
+
+  it('excludes service accounts from every branch', () => {
+    expect(where.isServiceAccount).toBe(false);
   });
 
   it('includes PENDING members who hold member.profile.visible', () => {

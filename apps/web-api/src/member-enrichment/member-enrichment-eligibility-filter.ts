@@ -48,5 +48,5 @@ export function buildMemberEnrichmentEligibilityFilter(): Prisma.MemberWhereInpu
     clauses.push({ teamMemberRoles: { some: { team: { priority: { in: priorities } } } } });
   }
 
-  return { AND: [{ deletedAt: null }, { OR: clauses }] };
+  return { AND: [{ deletedAt: null }, { isServiceAccount: false }, { OR: clauses }] };
 }

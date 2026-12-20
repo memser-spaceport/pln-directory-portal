@@ -3,7 +3,6 @@ import { Prisma } from '@prisma/client';
 import { PROTOCOL_LABS_TEAM_UID } from '../team-news/team-news-public-list.config';
 import { currentTeamRoleWhere } from './current-team-role-where';
 import { investorMemberWhere } from './member-investor-where';
-import { researchTeamWhere } from './research-team-where';
 
 export const MEMBER_COLLECTIONS = ['founders', 'researchers', 'investors', 'plStaff'] as const;
 
@@ -36,15 +35,7 @@ export function memberCollectionWhere(collection: string | undefined, now: Date)
     return { AND: [currentRoleMatching(now, ROLE_WORDS.founders), { NOT: protocolLabsStaffWhere(now) }] };
   }
   return {
-    AND: [
-      {
-        OR: [
-          currentRoleMatching(now, ROLE_WORDS.researchers, [MARKET_ROLE_WORD]),
-          currentRoleOnTeam(now, researchTeamWhere()),
-        ],
-      },
-      { NOT: protocolLabsStaffWhere(now) },
-    ],
+    AND: [currentRoleMatching(now, ROLE_WORDS.researchers, [MARKET_ROLE_WORD]), { NOT: protocolLabsStaffWhere(now) }],
   };
 }
 
@@ -69,10 +60,6 @@ function currentRoleMatching(
       },
     },
   };
-}
-
-function currentRoleOnTeam(now: Date, team: Prisma.TeamWhereInput): Prisma.MemberWhereInput {
-  return { teamMemberRoles: { some: { AND: [currentTeamRoleWhere(now), { team }] } } };
 }
 
 function protocolLabsStaffWhere(now: Date): Prisma.MemberWhereInput {

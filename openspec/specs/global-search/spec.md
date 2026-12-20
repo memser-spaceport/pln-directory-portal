@@ -6,6 +6,16 @@ The header Search full-text endpoint (`GET /v1/global-search/all`) returns teams
 
 ## Requirements
 
+### Requirement: Service accounts are not searchable
+
+Global search member results come from the OpenSearch member index. That index SHALL include a member only when `directoryVisibleMemberWhere()` matches, including `isServiceAccount` false. A service account SHALL NOT appear in member results.
+
+#### Scenario: Search matches a service account name
+
+- **GIVEN** a service account whose name matches the query and a member whose name matches the query
+- **WHEN** a caller searches
+- **THEN** the member results include the member and not the service account
+
 ### Requirement: Admin search results carry access fields
 
 When the caller has the `directory.admin.full` permission, each team result SHALL carry `accessLevel` (`L0`, `L1` or `null`). Each member result SHALL carry `memberState` and `isJobAspirant`. A member with no approval record SHALL have `memberState` `PENDING`. The fields SHALL also apply to the `top` results.

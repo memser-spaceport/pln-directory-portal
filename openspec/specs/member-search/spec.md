@@ -2,9 +2,19 @@
 
 ## Purpose
 
-`GET /v1/members-search`, the filtered and paginated member list behind the directory's Members page, and `GET /v1/members-search/stats`, the counts strip above it. The list shows only members the directory shows (`directoryListedMemberWhere()`); every filter narrows that list. This spec covers the "New this month" quick filter (`isRecent`), the member group collections, the Researchers team focus area filter and its options, the stats and the order so far; the list's other filters are not described here yet.
+`GET /v1/members-search`, the filtered and paginated member list behind the directory's Members page, and `GET /v1/members-search/stats`, the counts strip above it. The list shows only members the directory shows (`directoryListedMemberWhere()`); every filter narrows that list. Service accounts (`isServiceAccount` true) are not listed. This spec covers the "New this month" quick filter (`isRecent`), the member group collections, the Researchers team focus area filter and its options, the stats and the order so far; the list's other filters are not described here yet.
 
 ## Requirements
+
+### Requirement: Service accounts stay off the member list
+
+`directoryListedMemberWhere()` SHALL require `isServiceAccount` false and an `APPROVED` approval. `GET /v1/members-search` and `GET /v1/members-search/stats` SHALL use that filter, so a service account SHALL NOT appear in the list or its counts.
+
+#### Scenario: A service account is approved
+
+- **GIVEN** an approved service account and an approved member
+- **WHEN** `GET /v1/members-search` is called
+- **THEN** the response lists the member and not the service account
 
 ### Requirement: `isRecent` lists only members who joined recently
 
@@ -47,7 +57,7 @@
 A current role is a `TeamMemberRole` whose `endDate` is null or not before now. A current Protocol Labs role is a current role on the team with uid `cldvnyxaf01ynu21k62uopjvg` or the name `Protocol Labs` (any case).
 
 - **founders**: a current role whose text contains `founder` (so `Founder` and `Co-Founder` match). Experience titles and project roles SHALL NOT count. A member with a current Protocol Labs role SHALL NOT match.
-- **researchers**: a current role whose text contains `researcher`, `scientist` or `professor` (the substring `research` alone SHALL NOT match), or a current role on a Research team: a team whose industry tag is `DeSci` or `BCI` (any case; `Frontier Tech` alone SHALL NOT qualify). Experience titles and project roles SHALL NOT count. A member with a current Protocol Labs role SHALL NOT match.
+- **researchers**: a current role whose text contains `researcher`, `scientist` or `professor` (the substring `research` alone SHALL NOT match), excluding roles whose text contains `market` (such as market or marketing research). Team industry tags (including `DeSci` and `BCI`), experience titles and project roles SHALL NOT count. A member with a current Protocol Labs role SHALL NOT match.
 - **investors**: the same investor-profile rule as `isInvestor=true` (`investorMemberWhere`), and not a current Protocol Labs role. `isInvestor` without `collection` SHALL still include Protocol Labs investors.
 - **plStaff**: a current Protocol Labs role.
 
@@ -59,9 +69,9 @@ A current role is a `TeamMemberRole` whose `endDate` is null or not before now. 
 
 #### Scenario: Researchers
 
-- **GIVEN** a listed member with a current `Research Scientist` role, a listed member with a current `Engineer` role on a team tagged `DeSci`, a listed member with a current `Marketing Research` role and no research-team tag, and a listed member with a current `Researcher` role on Protocol Labs
+- **GIVEN** a listed member with a current `Research Scientist` role, a listed member with a current `Engineer` role on a team tagged `DeSci`, a listed member with a current `Market Researcher` role, and a listed member with a current `Researcher` role on Protocol Labs
 - **WHEN** `GET /v1/members-search?collection=researchers` is called
-- **THEN** the response lists the scientist and the DeSci engineer, and not the marketing member or the Protocol Labs researcher
+- **THEN** the response lists only the scientist, and not the DeSci engineer, the market researcher, or the Protocol Labs researcher
 
 #### Scenario: Investors leave out Protocol Labs staff
 
@@ -128,20 +138,20 @@ The system SHALL serve `GET /v1/members-search/stats` with the same query params
 - **WHEN** the stats are requested with filters no listed member matches
 - **THEN** the response is `{ members: 0, teams: 0, officeHoursHeld: 0, projects: 0 }`
 
-### Requirement: `researchFocusAreas` narrows to members of Research teams in a focus area
+### Requirement: `researchFocusAreas` narrows to members of listed teams in a focus area
 
-`GET /v1/members-search` and `GET /v1/members-search/stats` SHALL accept `researchFocusAreas`, a list of top-level focus area titles sent as a repeated query param (`researchFocusAreas=A&researchFocusAreas=B`; a single value is a one-element list). Both SHALL apply it in `memberSearchWhere`, AND-ed with every other filter, `collection` included. A member SHALL match when one of their current roles is on a team that, on that same role, is a Research team (the `researchers` collection definition), is publicly visible and not deleted (access level not `L0`, or none, and status not `INACTIVE`, the rule the stats `teams` count uses), and has a focus area whose top-level ancestor title is one of the given titles (any case; any of the titles). No value, or only blank values, SHALL add no filter. A title that names no focus area SHALL match nothing.
+`GET /v1/members-search` and `GET /v1/members-search/stats` SHALL accept `researchFocusAreas`, a list of top-level focus area titles sent as a repeated query param (`researchFocusAreas=A&researchFocusAreas=B`; a single value is a one-element list). Both SHALL apply it in `memberSearchWhere`, AND-ed with every other filter, `collection` included. A member SHALL match when one of their current roles is on a team that, on that same role, is publicly visible and not deleted (access level not `L0`, or none, and status not `INACTIVE`, the rule the stats `teams` count uses) and has a focus area whose top-level ancestor title is one of the given titles (any case; any of the titles). No team industry tag (such as `DeSci` or `BCI`) SHALL be required. No value, or only blank values, SHALL add no filter. A title that names no focus area SHALL match nothing.
 
 #### Scenario: One focus area
 
-- **GIVEN** a listed researcher with a current role on a listed `DeSci` team in `Public Goods`, a listed researcher whose only `Public Goods` research team role has ended, one whose `Public Goods` `DeSci` team is `L0`, and a listed `Researcher` on a team with no research tag in `Public Goods`
+- **GIVEN** a listed researcher with a current role on a listed team in `Public Goods` (with no `DeSci` or `BCI` tag), a listed researcher whose only `Public Goods` team role has ended, one whose `Public Goods` team is `L0`, and a listed `Engineer` on a listed `DeSci` team in `Public Goods`
 - **WHEN** `GET /v1/members-search?collection=researchers&researchFocusAreas=Public%20Goods` is called
 - **THEN** the response lists only the first researcher
 
 #### Scenario: No focus area selected
 
 - **WHEN** `GET /v1/members-search?collection=researchers` is called
-- **THEN** the member set is the full Researchers collection, members without a Research team included
+- **THEN** the member set is the full Researchers collection, members without a listed team focus area included
 
 #### Scenario: Unknown title
 
