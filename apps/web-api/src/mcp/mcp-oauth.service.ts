@@ -151,7 +151,18 @@ export class McpOAuthService {
       throw new BadRequestException('redirect_uris must be loopback, https, or a private-use URI scheme');
     }
 
-    const clientCount = await this.prisma.mcpOAuthClient.count();
+    let clientCount = await this.prisma.mcpOAuthClient.count();
+    if (clientCount >= MCP_CLIENT_REGISTER_TOTAL_CAP) {
+      // Free the cap by dropping clients that were never authorized and are older than a day.
+      const used = await this.prisma.mcpAuthorization.findMany({ select: { clientId: true }, distinct: ['clientId'] });
+      await this.prisma.mcpOAuthClient.deleteMany({
+        where: {
+          createdAt: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+          clientId: { notIn: used.map((a) => a.clientId) },
+        },
+      });
+      clientCount = await this.prisma.mcpOAuthClient.count();
+    }
     if (clientCount >= MCP_CLIENT_REGISTER_TOTAL_CAP) {
       throw new HttpException('Client registration limit reached', HttpStatus.TOO_MANY_REQUESTS);
     }

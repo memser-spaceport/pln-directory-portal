@@ -49,7 +49,15 @@ export class TeamsTool {
         { name: { contains: args.search, mode: 'insensitive' } },
         { shortDescription: { contains: args.search, mode: 'insensitive' } },
         { longDescription: { contains: args.search, mode: 'insensitive' } },
-        { teamMemberRoles: { some: { member: { name: { contains: args.search, mode: 'insensitive' } } } } },
+        ...(isLoggedIn
+          ? [
+              {
+                teamMemberRoles: {
+                  some: { member: { name: { contains: args.search, mode: 'insensitive' as const } } },
+                },
+              },
+            ]
+          : []),
         { maintainingProjects: { some: { name: { contains: args.search, mode: 'insensitive' } } } },
         { contributingProjects: { some: { name: { contains: args.search, mode: 'insensitive' } } } },
         { asks: { some: { title: { contains: args.search, mode: 'insensitive' } } } },
@@ -105,9 +113,11 @@ export class TeamsTool {
           .filter(Boolean)
           .join('\n');
 
-        const members = team.teamMemberRoles
-          .map((role) => `${role.member.name} (${role.role}) [MemberLink](/members/${role.member.uid})`)
-          .join(', ');
+        const members = !isLoggedIn
+          ? ''
+          : team.teamMemberRoles
+              .map((role) => `${role.member.name} (${role.role}) [MemberLink](/members/${role.member.uid})`)
+              .join(', ');
 
         const projects = [
           ...team.maintainingProjects.map((p) => `${p.name} (Maintaining) [ProjectLink](/projects/${p.uid})`),
@@ -142,7 +152,7 @@ export class TeamsTool {
                 ${socialLinks}
                 Industry Tags: ${team.industryTags.map((tag) => tag.title).join(', ')}
                 Technologies: ${team.technologies.map((tech) => tech.title).join(', ')}
-                Members: ${members || 'None'}
+                ${isLoggedIn ? `Members: ${members || 'None'}` : ''}
                 Projects: ${projects || 'None'}
                 Asks: ${asks || 'None'}
                 Events: ${events || 'None'}

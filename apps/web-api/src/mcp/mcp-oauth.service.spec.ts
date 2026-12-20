@@ -43,6 +43,7 @@ function buildService(
       create: jest.fn().mockImplementation(async ({ data }) => data),
       findUnique: jest.fn().mockResolvedValue(CLIENT),
       count: jest.fn().mockResolvedValue(0),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     mcpAuthorization: {
       upsert: jest.fn().mockResolvedValue({ uid: 'auth-1', memberUid: MEMBER.uid, clientId: CLIENT.clientId }),
@@ -134,6 +135,7 @@ describe('McpOAuthService', () => {
   it('rejects registration when the client table is at the cap', async () => {
     const { service, prisma } = buildService();
     prisma.mcpOAuthClient.count.mockResolvedValue(MCP_CLIENT_REGISTER_TOTAL_CAP);
+    prisma.mcpAuthorization.findMany.mockResolvedValue([]);
     await expect(
       service.registerClient({ client_name: 'One more', redirect_uris: ['http://127.0.0.1:9/cb'] })
     ).rejects.toBeInstanceOf(HttpException);
@@ -141,6 +143,20 @@ describe('McpOAuthService', () => {
       service.registerClient({ client_name: 'One more', redirect_uris: ['http://127.0.0.1:9/cb'] })
     ).rejects.toMatchObject({ status: HttpStatus.TOO_MANY_REQUESTS });
     expect(prisma.mcpOAuthClient.create).not.toHaveBeenCalled();
+  });
+
+  it('prunes stale unauthorized clients when the cap is hit, then registers', async () => {
+    const { service, prisma } = buildService();
+    prisma.mcpOAuthClient.count
+      .mockResolvedValueOnce(MCP_CLIENT_REGISTER_TOTAL_CAP)
+      .mockResolvedValueOnce(MCP_CLIENT_REGISTER_TOTAL_CAP - 10);
+    prisma.mcpAuthorization.findMany.mockResolvedValue([{ clientId: 'in-use' }]);
+    await expect(
+      service.registerClient({ client_name: 'Ok', redirect_uris: ['http://127.0.0.1:9/cb'] })
+    ).resolves.toMatchObject({ client_name: 'Ok' });
+    expect(prisma.mcpOAuthClient.deleteMany).toHaveBeenCalledWith({
+      where: { createdAt: { lt: expect.any(Date) }, clientId: { notIn: ['in-use'] } },
+    });
   });
 
   it('registers when the client table is under the cap', async () => {

@@ -330,7 +330,11 @@ export class MemberController {
   @Patch(':uid/roles')
   @UseGuards(DemoDayAdminAuthGuard)
   async updateMemberRoles(@Req() req: any, @Param('uid') uid: string, @Body() body: UpdateMemberRolesDto) {
-    return await this.memberService.updateMemberRolesByUid(uid, await this.scopeRolesToRequester(req, uid, body.roles));
+    return await this.memberService.updateMemberRolesByUid(
+      uid,
+      await this.scopeRolesToRequester(req, uid, body.roles),
+      req.user?.memberUid
+    );
   }
 
   /**
@@ -348,7 +352,8 @@ export class MemberController {
     return await this.memberService.updateMemberRolesAndHosts(
       uid,
       await this.scopeRolesToRequester(req, uid, body.roles),
-      body.hosts
+      body.hosts,
+      req.user?.memberUid
     );
   }
 }
