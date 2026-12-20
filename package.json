@@ -231,6 +231,7 @@
     "eslint-plugin-react-hooks": "4.3.0",
     "fishery": "^2.2.2",
     "framer-motion": "^14.7.1",
+    "htmlparser2": "^10.1.0",
     "husky": "^8.0.0",
     "install": "^0.13.0",
     "jest": "27.2.3",

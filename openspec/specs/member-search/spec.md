@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`GET /v1/members-search`, the filtered and paginated member list behind the directory's Members page, and `GET /v1/members-search/stats`, the counts strip above it. The list shows only members the directory shows (`directoryListedMemberWhere()`); every filter narrows that list. Service accounts (`isServiceAccount` true) are not listed. This spec covers the "New this month" quick filter (`isRecent`), the member group collections, the stats and the order so far; the list's other filters are not described here yet.
+`GET /v1/members-search`, the filtered and paginated member list behind the directory's Members page, and `GET /v1/members-search/stats`, the counts strip above it. The list shows only members the directory shows (`directoryListedMemberWhere()`); every filter narrows that list. Service accounts (`isServiceAccount` true) are not listed. This spec covers the "New this month" quick filter (`isRecent`), the member group collections, the Researchers team focus area filter and its options, the stats and the order so far; the list's other filters are not described here yet.
 
 ## Requirements
 
@@ -18,7 +18,7 @@
 
 ### Requirement: `isRecent` lists only members who joined recently
 
-`GET /v1/members-search` SHALL accept `isRecent`. When it is the query string `true` or the boolean `true`, the results SHALL contain only members whose `createdAt` is within the last `RECENT_RECORD_DURATION_IN_DAYS` days (30 when unset), the same window `GET /v1/members?isRecent=true` uses. Any other value, or no value, SHALL NOT change the results. The window SHALL narrow the other filters and the base directory visibility, never replace them, and `total` and `hasMore` SHALL count only the narrowed results.
+`GET /v1/members-search` SHALL accept `isRecent`. When it is the query string `true` or the boolean `true`, the results SHALL contain only members whose `createdAt` is within the last `RECENT_RECORD_DURATION_IN_DAYS` days (30 when unset), the same window `GET /v1/members?isRecent=true` uses, and SHALL leave out Job Aspirants (members with the `job_aspirant` policy), approved or not. The New this month set behind the stats and `memberCollection=recent` (`memberSetWhere('recent')`) uses the same rule. Any other value, or no value, SHALL NOT change the results. The window SHALL narrow the other filters and the base directory visibility, never replace them, and `total` and `hasMore` SHALL count only the narrowed results.
 
 #### Scenario: Joined this month
 
@@ -43,6 +43,12 @@
 - **GIVEN** `RECENT_RECORD_DURATION_IN_DAYS=7` and a listed member created 10 days ago
 - **WHEN** `GET /v1/members-search?isRecent=true` is called
 - **THEN** that member is not listed
+
+#### Scenario: A Job Aspirant who joined recently
+
+- **GIVEN** an approved member with the `job_aspirant` policy, created 3 days ago
+- **WHEN** `GET /v1/members-search?isRecent=true` is called
+- **THEN** that member is not in the results, and not in the New this month count
 
 ### Requirement: `collection` selects a member group
 
@@ -131,6 +137,46 @@ The system SHALL serve `GET /v1/members-search/stats` with the same query params
 
 - **WHEN** the stats are requested with filters no listed member matches
 - **THEN** the response is `{ members: 0, teams: 0, officeHoursHeld: 0, projects: 0 }`
+
+### Requirement: `researchFocusAreas` narrows to members of listed teams in a focus area
+
+`GET /v1/members-search` and `GET /v1/members-search/stats` SHALL accept `researchFocusAreas`, a list of top-level focus area titles sent as a repeated query param (`researchFocusAreas=A&researchFocusAreas=B`; a single value is a one-element list). Both SHALL apply it in `memberSearchWhere`, AND-ed with every other filter, `collection` included. A member SHALL match when one of their current roles is on a team that, on that same role, is publicly visible and not deleted (access level not `L0`, or none, and status not `INACTIVE`, the rule the stats `teams` count uses) and has a focus area whose top-level ancestor title is one of the given titles (any case; any of the titles). No team industry tag (such as `DeSci` or `BCI`) SHALL be required. No value, or only blank values, SHALL add no filter. A title that names no focus area SHALL match nothing.
+
+#### Scenario: One focus area
+
+- **GIVEN** a listed researcher with a current role on a listed team in `Public Goods` (with no `DeSci` or `BCI` tag), a listed researcher whose only `Public Goods` team role has ended, one whose `Public Goods` team is `L0`, and a listed `Engineer` on a listed `DeSci` team in `Public Goods`
+- **WHEN** `GET /v1/members-search?collection=researchers&researchFocusAreas=Public%20Goods` is called
+- **THEN** the response lists only the first researcher
+
+#### Scenario: No focus area selected
+
+- **WHEN** `GET /v1/members-search?collection=researchers` is called
+- **THEN** the member set is the full Researchers collection, members without a listed team focus area included
+
+#### Scenario: Unknown title
+
+- **WHEN** `GET /v1/members-search?collection=researchers&researchFocusAreas=No%20Such%20Area` is called
+- **THEN** the response lists no members
+
+### Requirement: Research focus area options count the Researchers the list would show
+
+The system SHALL serve `GET /v1/members-search/research-focus-areas` with the same query params, guards, interceptors and no-cache rule as `GET /v1/members-search`, ignoring `page`, `limit`, `sort` and `researchFocusAreas`, and always using `collection=researchers`. It SHALL return `200 { items: [{ title, count }] }`: for each top-level focus area (no parent), `count` is the number of members `GET /v1/members-search` would list for the same params with `collection=researchers` and `researchFocusAreas` set to that one title. Items with `count` 0 SHALL be left out. Items SHALL be ordered by `count` descending, then `title` ascending.
+
+#### Scenario: Options with results only
+
+- **GIVEN** three Researchers in `Public Goods`, two in `Digital Human Rights`, two in `Advanced Technologies` and none in a fourth top-level area
+- **WHEN** `GET /v1/members-search/research-focus-areas` is called
+- **THEN** the response is `{ items: [{ title: 'Public Goods', count: 3 }, { title: 'Advanced Technologies', count: 2 }, { title: 'Digital Human Rights', count: 2 }] }`
+
+#### Scenario: The selection does not shrink the options
+
+- **WHEN** `GET /v1/members-search/research-focus-areas?researchFocusAreas=Public%20Goods` is called
+- **THEN** the response equals the one without `researchFocusAreas`
+
+#### Scenario: Other filters apply
+
+- **WHEN** `GET /v1/members-search/research-focus-areas?search=ra` is called
+- **THEN** each `count` equals the `total` of `GET /v1/members-search?collection=researchers&search=ra&researchFocusAreas=<title>`, capped at 500 like that `total`
 
 ### Requirement: `sort=priority:asc` orders the list by main team priority
 

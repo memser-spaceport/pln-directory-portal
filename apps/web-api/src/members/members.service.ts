@@ -31,6 +31,7 @@ import { recentMemberWhere } from './member-recent-where';
 import { MemberSearchFilters } from './member-search-filters';
 import { memberSearchWhere } from './member-search-where';
 import { memberSearchStats } from './member-search-stats';
+import { memberResearchFocusAreaCounts } from './member-research-focus-area-counts';
 import { MEMBER_PRIORITY_SORT, MEMBER_SEARCH_MAX_RESULTS } from './member-search.constants';
 import { memberPriorityPage } from './member-priority-page';
 import { NewsTagVocabularyService } from '../team-news/news-tag-vocabulary.service';
@@ -2401,6 +2402,14 @@ export class MembersService {
         page: Number(page),
         hasMore: page * limit < total,
       };
+    } catch (error) {
+      return this.handleErrors(error);
+    }
+  }
+
+  async searchMembersResearchFocusAreas(filters: MemberSearchFilters) {
+    try {
+      return await memberResearchFocusAreaCounts({ prisma: this.prisma, filters });
     } catch (error) {
       return this.handleErrors(error);
     }

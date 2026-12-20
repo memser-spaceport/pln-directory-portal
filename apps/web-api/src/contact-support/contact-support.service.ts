@@ -5,6 +5,7 @@ import { PrismaService } from '../shared/prisma.service';
 import { LogService } from '../shared/log.service';
 import { isEmails } from '../utils/helper/helper';
 import { AwsService } from '../utils/aws/aws.service';
+import { memberServicesFromAddress } from '../utils/email/member-services-from';
 import * as path from 'path';
 import { NotificationServiceClient } from '../notifications/notification-service.client';
 import { escapeTelegramHtml } from '../utils/telegram/escape-telegram-html';
@@ -104,7 +105,7 @@ export class ContactSupportService {
 
   private async notifyAdmins(supportRequest) {
     if (this.isSupportEmailsValid) {
-      const from = process.env.SES_SOURCE_EMAIL;
+      const from = memberServicesFromAddress(process.env.SES_SOURCE_EMAIL);
       if (!from) {
         this.logger.error('An email address is not configured.');
         return;

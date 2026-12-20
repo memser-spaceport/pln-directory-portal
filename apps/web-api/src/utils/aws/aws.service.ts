@@ -4,6 +4,7 @@ import AWS from 'aws-sdk';
 import MailComposer from 'nodemailer/lib/mail-composer';
 import * as fs from 'fs';
 import Handlebars from 'handlebars';
+import { ensureMemberServicesFrom, memberServicesFromAddress } from '../email/member-services-from';
 
 const CONFIG = {
   region: process.env.AWS_REGION,
@@ -21,8 +22,9 @@ export class AwsService {
       const adminEmailIdsFromEnv = process.env.SES_ADMIN_EMAIL_IDS;
       const adminEmailIds = adminEmailIdsFromEnv?.split('|') ?? [];
       const additionalEmailIds = includeAdmins ? [...adminEmailIds] : [];
+      const sourceEmail = process.env.SES_SOURCE_EMAIL?.trim();
       const params: any = {
-        Source: process.env.SES_SOURCE_EMAIL,
+        Source: sourceEmail ? memberServicesFromAddress(sourceEmail) : process.env.SES_SOURCE_EMAIL,
         Destination: {
           ToAddresses: [...toAddresses, ...additionalEmailIds],
         },
@@ -59,7 +61,7 @@ export class AwsService {
     const renderedHtml = template(data);
     const AWS_SES = new AWS.SES(CONFIG);
     const mailOptions = {
-      from: fromAddress,
+      from: ensureMemberServicesFrom(fromAddress),
       to: toAddresses,
       cc: ccAddresses,
       subject: subject,
@@ -111,7 +113,7 @@ export class AwsService {
     const bcc = args.bcc ?? [];
     // BCC stays off the MIME headers. SES delivers it through Destinations, so To and Cc do not see it.
     const mail = new MailComposer({
-      from: args.from,
+      from: ensureMemberServicesFrom(args.from),
       to: args.to,
       cc,
       subject: args.subject,

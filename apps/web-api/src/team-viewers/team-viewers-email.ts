@@ -166,7 +166,7 @@ export function f1Email(args: F1EmailArgs): F1EmailContent {
   return { subject, preheader, html, text };
 }
 
-/** A grey card: a title and one line under it (20px padding; 16px on a phone). */
+/** A grey card: a title (medium) and one line under it (20px padding; 16px on a phone). */
 export function card(title: string, line: string): string {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%;">
   <tr>

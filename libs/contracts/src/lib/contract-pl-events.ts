@@ -25,6 +25,8 @@ import {
   ResponsePLEventAgendaParseSchema,
   ResponsePLEventPlaceSuggestionsSchema,
   ResponsePLEventPlaceSchema,
+  ResponsePLEventHostSuggestionsSchema,
+  ResponsePLEventContributorsSchema,
 } from '../schema';
 import { SyncPLEventsBodySchema } from '../schema';
 import { getAPIVersionAsPath } from '../utils/versioned-path';
@@ -175,6 +177,15 @@ export const apiEvents = contract.router({
       200: ResponsePLEventLocationWithRelationsSchema.array(),
     },
   },
+  getPLEventContributorsList: {
+    method: 'GET',
+    // Not under /irl/events, so `/irl/events/:uid` can never catch it.
+    path: `${getAPIVersionAsPath('1')}/irl/contributors`,
+    responses: {
+      200: ResponsePLEventContributorsSchema,
+    },
+    summary: 'People and teams with a host, speaker or sponsor mark on an event of any date (LAB-3645)',
+  },
   getAllAggregatedData: {
     method: 'GET',
     path: `${getAPIVersionAsPath('1')}/irl/aggregated-data`,
@@ -244,6 +255,15 @@ export const apiEvents = contract.router({
       200: ResponsePLEventPlaceSchema,
     },
     summary: 'One place by `placeId` or `address`: address parts, position, map link and time zone',
+  },
+  searchPLEventHosts: {
+    method: 'GET',
+    path: `${getAPIVersionAsPath('1')}/irl/events/hosts`,
+    query: contract.query,
+    responses: {
+      200: ResponsePLEventHostSuggestionsSchema,
+    },
+    summary: 'Up to 8 members and teams whose name contains `?query=`, for the host and co-host fields of the submit form',
   },
   parsePLEventAgenda: {
     method: 'POST',

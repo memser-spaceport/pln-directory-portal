@@ -153,6 +153,7 @@
 - Relationships:
   - Has one PLEventLocation (optional)
   - Has many PLEventGuests (one-to-many)
+  - Has many PLEventAssociations and PLEventGuestOptOuts (one-to-many)
   - Has many DiscoveryQuestions (many-to-many)
   - Has two Image relations (logo and banner)
   - Belongs to one Member as submitter (optional) and one Team as source team (optional)
@@ -181,6 +182,30 @@
   - Deletes when associated Member is deleted
   - Deletes when associated Team is deleted
   - Deletes when associated Event is deleted
+
+#### PLEventAssociation
+- Purpose: Links an event to the members and teams it names (host, co-host, speaker, sponsor, attendee)
+- Key Fields:
+  - role: AssociationRole (HOST, CO_HOST, SPEAKER, SPONSOR, ATTENDEE)
+  - entityType: AssociationEntityType (MEMBER or TEAM), with memberUid or teamUid
+  - fromHostName: Boolean, default false (LAB-3638). True for a link the event write path derived from the host or co-host name (a name that matches exactly one visible member); false for a link that was sent. An edit that sends `associations` replaces only the sent links
+  - externalEventId, externalAssociationId: Ids of the events service (unique together)
+- Relationships:
+  - Belongs to one PLEvent, and to one Member or one Team
+  - Has many PLEventGuests (`associationUid`): the guest rows of named members while the event is approved
+- Cascade Deletion:
+  - Deletes when the event, member or team is deleted; its guest rows go with it
+
+#### PLEventGuestOptOut
+- Purpose: A member said "not going" to an event (LAB-3638). The named-member sync of the event write path does not add them back while they have no guest row
+- Key Fields:
+  - eventUid, memberUid: Unique together; index on memberUid
+  - createdAt: When the member said "not going"
+- Written when a member's event rows are removed ("not going", leaving the gathering, dropping the event in the plans form, or a directory admin removing them); cleared when they say "going" again
+- Relationships:
+  - Belongs to one PLEvent and one Member
+- Cascade Deletion:
+  - Deletes when the event or the member is deleted
 
 #### Event Participation Flow
 1. Event Creation:

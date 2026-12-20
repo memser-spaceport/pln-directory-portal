@@ -19,5 +19,6 @@ import { MemberViewersService } from './member-viewers.service';
   imports: [SharedModule, ActivationEmailsModule, AccessControlV2Module],
   controllers: [MemberViewersController, MemberViewersServiceController],
   providers: [MemberViewersService, MemberViewersEmailRunner, MemberViewersEmailJob, LabosAgentAccessService],
+  exports: [MemberViewersService],
 })
 export class MemberViewersModule {}
