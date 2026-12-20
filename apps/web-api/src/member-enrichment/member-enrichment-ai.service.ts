@@ -155,7 +155,10 @@ Respond with ONLY the JSON object specified in the system prompt.
       const raw = parsed[field];
       if (!raw || parsed.confidence?.[field] !== 'high') continue;
       const normalized = this.normalizeHandle(field, raw);
-      if (normalized) result[field] = normalized;
+      // Handles are stored bare; drop anything else (URLs, paths, spaces, markup) from the model output.
+      if (normalized && normalized !== '.' && normalized !== '..' && /^[\p{L}\p{N}_.%~-]{1,100}$/u.test(normalized)) {
+        result[field] = normalized;
+      }
     }
     return result;
   }

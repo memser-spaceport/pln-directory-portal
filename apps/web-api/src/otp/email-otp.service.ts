@@ -3,6 +3,8 @@ import {
     BadRequestException,
     CACHE_MANAGER,
     ForbiddenException,
+    HttpException,
+    HttpStatus,
     Inject,
     Injectable,
     InternalServerErrorException,
@@ -12,6 +14,9 @@ import axios from 'axios';
 import { Cache } from 'cache-manager';
 import { LogService } from '../shared/log.service';
 
+const OTP_MAX_PER_EMAIL = 5;
+const OTP_WINDOW_SECONDS = 15 * 60;
+
 @Injectable()
 export class EmailOtpService {
     constructor(
@@ -19,7 +24,19 @@ export class EmailOtpService {
         private logger: LogService
         ) { }
 
+    // Per-target-email cap shared by every send/resend path (cache store, so it holds across instances).
+    // ponytail: get/set is not atomic; concurrent bursts can overshoot slightly, use INCR if that matters.
+    private async enforceEmailCap(email: string) {
+        const key = `otp-send-cap:${email.toLowerCase().trim()}:${Math.floor(Date.now() / (OTP_WINDOW_SECONDS * 1000))}`;
+        const count = Number((await this.cacheService.store.get(key)) ?? 0);
+        if (count >= OTP_MAX_PER_EMAIL) {
+            throw new HttpException('Too many requests. Please try again later.', HttpStatus.TOO_MANY_REQUESTS);
+        }
+        await this.cacheService.store.set(key, count + 1, { ttl: OTP_WINDOW_SECONDS });
+    }
+
     async sendEmailOtp(email) {
+        await this.enforceEmailCap(email);
         const clientToken = await this.getAuthClientToken();
         const payload = { recipientAddress: email.toLowerCase().trim(), notificationType: 'EMAIL', }
         const header = { headers: { Authorization: `Bearer ${clientToken}` } }
@@ -29,11 +46,16 @@ export class EmailOtpService {
         } catch (error) {
             this.handleAuthErrors(error)
         }
+        if (otpResult?.data?.token) {
+            await this.cacheService.store.set(`otp-token-email:${otpResult.data.token}`, email, { ttl: OTP_WINDOW_SECONDS });
+        }
         this.logger.info(`Successfully sent email otp for emailid - ${email}`)
         return otpResult.data;
     }
 
     async resendEmailOtp(otpToken) {
+        const email = await this.cacheService.store.get(`otp-token-email:${otpToken}`);
+        if (email) await this.enforceEmailCap(email);
         const clientToken = await this.getAuthClientToken();
         const payload = { token: otpToken }
         const header = { headers: { Authorization: `Bearer ${clientToken}` } }

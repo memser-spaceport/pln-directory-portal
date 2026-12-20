@@ -758,8 +758,8 @@ export class AuthService implements OnModuleInit {
       },
       deliveryPayload: {
         body: {
-          name: name || 'Unknown Name',
-          email: email || 'Unknown Email',
+          name: `${name || 'Unknown Name'} (unverified, entered by the sender)`,
+          email: `${email || 'Unknown Email'} (unverified, entered by the sender)`,
         },
       },
       entityType: 'AUTH',

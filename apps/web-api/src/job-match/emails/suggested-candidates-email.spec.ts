@@ -136,7 +136,7 @@ describe('renderSuggestedCandidatesEmail', () => {
 
     it('draws each card: name, Strong match, role · company and location, the Why line, View profile', () => {
       expect(visible).toContain(
-        'Inês Carvalho Strong match Senior Engineer · Saturn, Porto, Portugal Runs Saturn’s retrieval path; four years on Cloudflare’s edge cache. View profile'
+        'Inês Carvalho Strong match Senior Engineer · Saturn, Porto, Portugal AI-generated: Runs Saturn’s retrieval path; four years on Cloudflare’s edge cache. View profile'
       );
       expect(visible).toContain('Kofi Mensah Strong match Infrastructure Engineer · Filebase, Toronto, Canada');
     });
@@ -184,7 +184,7 @@ describe('renderSuggestedCandidatesEmail', () => {
       );
       expect(text).toContain('Senior Engineer\nView role: ');
       expect(text).toContain(
-        'Inês Carvalho · Strong match\nSenior Engineer · Saturn, Porto, Portugal\nRuns Saturn’s retrieval path; four years on Cloudflare’s edge cache.\nView profile: '
+        'Inês Carvalho · Strong match\nSenior Engineer · Saturn, Porto, Portugal\nAI-generated: Runs Saturn’s retrieval path; four years on Cloudflare’s edge cache.\nView profile: '
       );
       expect(text).toContain('Tomás Rivera · Good match\n');
       expect(text).toContain(
@@ -438,7 +438,7 @@ describe('renderSuggestedCandidatesEmail', () => {
       );
       expect(subject).toBe('1 member matches your Rust & Go role');
       expect(text).toContain('Grace Hopper · Strong match');
-      expect(text).toContain('\na b\n');
+      expect(text).toContain('\nAI-generated: a b\n');
     });
   });
 

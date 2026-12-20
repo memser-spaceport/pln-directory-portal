@@ -33,6 +33,8 @@ describe('job openings list and filters query validation', () => {
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
+      {} as never,
       {} as never
     );
   });

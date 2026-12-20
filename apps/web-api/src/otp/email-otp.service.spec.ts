@@ -35,3 +35,23 @@ describe('EmailOtpService logging', () => {
     expect(loggedText()).not.toContain(OTP_CODE);
   });
 });
+
+describe('EmailOtpService per-email cap', () => {
+  it('throws 429 on the 6th send for one email, case-insensitively', async () => {
+    const mem = new Map<string, any>();
+    const cache = {
+      store: {
+        get: jest.fn(async (k: string) => mem.get(k) ?? (k === 'authserviceClientToken' ? 'client-token' : undefined)),
+        set: jest.fn(async (k: string, v: any) => void mem.set(k, v)),
+      },
+    };
+    (axios.create as jest.Mock).mockReturnValue({
+      post: jest.fn().mockResolvedValue({ data: { token: 't' } }),
+      interceptors: { response: { use: jest.fn() } },
+    });
+    const service = new EmailOtpService(cache as any, { info: jest.fn(), error: jest.fn() } as any);
+    for (let i = 0; i < 5; i++) await service.sendEmailOtp(i % 2 ? 'Jane@Example.com' : 'jane@example.com');
+    await expect(service.sendEmailOtp('JANE@example.com')).rejects.toMatchObject({ status: 429 });
+    await expect(service.resendEmailOtp('t')).rejects.toMatchObject({ status: 429 });
+  });
+});
