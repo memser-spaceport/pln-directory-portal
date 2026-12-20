@@ -51,7 +51,7 @@
 A current role is a `TeamMemberRole` whose `endDate` is null or not before now. A current Protocol Labs role is a current role on the team with uid `cldvnyxaf01ynu21k62uopjvg` or the name `Protocol Labs` (any case).
 
 - **founders**: a current role whose text contains `founder` (so `Founder` and `Co-Founder` match). Experience titles and project roles SHALL NOT count. A member with a current Protocol Labs role SHALL NOT match.
-- **researchers**: a current role whose text contains `researcher`, `scientist` or `professor` (the substring `research` alone SHALL NOT match), or a current role on a team whose industry tag is `DeSci`, `Frontier Tech` or `BCI`. Experience titles and project roles SHALL NOT count. A member with a current Protocol Labs role SHALL NOT match.
+- **researchers**: a current role whose text contains `researcher`, `scientist` or `professor` (the substring `research` alone SHALL NOT match), excluding roles whose text contains `market` (such as market or marketing research). Team industry tags (including `DeSci` and `BCI`), experience titles and project roles SHALL NOT count. A member with a current Protocol Labs role SHALL NOT match.
 - **investors**: the same investor-profile rule as `isInvestor=true` (`investorMemberWhere`), and not a current Protocol Labs role. `isInvestor` without `collection` SHALL still include Protocol Labs investors.
 - **plStaff**: a current Protocol Labs role.
 
@@ -63,9 +63,9 @@ A current role is a `TeamMemberRole` whose `endDate` is null or not before now. 
 
 #### Scenario: Researchers
 
-- **GIVEN** a listed member with a current `Research Scientist` role, a listed member with a current `Engineer` role on a team tagged `DeSci`, a listed member with a current `Marketing Research` role and no research-team tag, and a listed member with a current `Researcher` role on Protocol Labs
+- **GIVEN** a listed member with a current `Research Scientist` role, a listed member with a current `Engineer` role on a team tagged `DeSci`, a listed member with a current `Market Researcher` role, and a listed member with a current `Researcher` role on Protocol Labs
 - **WHEN** `GET /v1/members-search?collection=researchers` is called
-- **THEN** the response lists the scientist and the DeSci engineer, and not the marketing member or the Protocol Labs researcher
+- **THEN** the response lists only the scientist, and not the DeSci engineer, the market researcher, or the Protocol Labs researcher
 
 #### Scenario: Investors leave out Protocol Labs staff
 

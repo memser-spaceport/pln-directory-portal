@@ -7,9 +7,6 @@ export const MEMBER_COLLECTIONS = ['founders', 'researchers', 'investors', 'plSt
 
 export type MemberCollection = typeof MEMBER_COLLECTIONS[number];
 
-/** The same tags as the Teams "Research teams" collection. Frontier Tech alone does not qualify. */
-const RESEARCH_TEAM_TAGS = ['DeSci', 'BCI'];
-
 const ROLE_WORDS = {
   founders: ['founder'],
   researchers: ['researcher', 'scientist', 'professor'],
@@ -37,15 +34,7 @@ export function memberCollectionWhere(collection: string | undefined, now: Date)
     return { AND: [currentRoleMatching(now, ROLE_WORDS.founders), { NOT: protocolLabsStaffWhere(now) }] };
   }
   return {
-    AND: [
-      {
-        OR: [
-          currentRoleMatching(now, ROLE_WORDS.researchers, [MARKET_ROLE_WORD]),
-          currentTeamTagged(now, RESEARCH_TEAM_TAGS),
-        ],
-      },
-      { NOT: protocolLabsStaffWhere(now) },
-    ],
+    AND: [currentRoleMatching(now, ROLE_WORDS.researchers, [MARKET_ROLE_WORD]), { NOT: protocolLabsStaffWhere(now) }],
   };
 }
 
@@ -70,19 +59,6 @@ function currentRoleMatching(
           currentRole(now),
           { OR: words.map((word) => ({ role: { contains: word, mode: 'insensitive' as const } })) },
           ...(exclusions.length > 0 ? [{ NOT: { OR: exclusions } }] : []),
-        ],
-      },
-    },
-  };
-}
-
-function currentTeamTagged(now: Date, tags: readonly string[]): Prisma.MemberWhereInput {
-  return {
-    teamMemberRoles: {
-      some: {
-        AND: [
-          currentRole(now),
-          { team: { industryTags: { some: { title: { in: [...tags], mode: 'insensitive' } } } } },
         ],
       },
     },
