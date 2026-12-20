@@ -286,6 +286,7 @@ export class PLEventsController {
 
   @Api(server.route.getPLEventGuestByUidAndLocation)
   @UseGuards(UserTokenValidation)
+  @NoCache()
   async getPLEventGuestByUidAndLocation(
     @Req() request,
     @Param('uid') locationUid: string,
