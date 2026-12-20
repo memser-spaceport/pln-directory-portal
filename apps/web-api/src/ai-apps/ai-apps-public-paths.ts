@@ -113,12 +113,32 @@ export function normalizeRequestPath(raw: string | undefined | null): string | n
   return path;
 }
 
-function patternToRegExp(pattern: string): RegExp {
-  const source = pattern
-    .split('*')
-    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
-    .join('.*');
-  return new RegExp(`^${source}$`);
+/**
+ * Linear-time glob match (`*` = any run of characters, including `/`). A regex
+ * built from several `*` backtracks polynomially, and this runs unauthenticated
+ * for every stored pattern, so match iteratively with one backtrack point.
+ */
+function globMatches(pattern: string, path: string): boolean {
+  let p = 0;
+  let s = 0;
+  let star = -1;
+  let resume = 0;
+  while (s < path.length) {
+    if (p < pattern.length && pattern[p] === '*') {
+      star = p++;
+      resume = s;
+    } else if (p < pattern.length && pattern[p] === path[s]) {
+      p++;
+      s++;
+    } else if (star >= 0) {
+      p = star + 1;
+      s = ++resume;
+    } else {
+      return false;
+    }
+  }
+  while (pattern[p] === '*') p++;
+  return p === pattern.length;
 }
 
 /** True when the raw request path matches one of the app's valid public patterns. */
@@ -135,5 +155,5 @@ export function matchesPublicPath(
   }
   // Stored patterns were validated on save; re-checking keeps a hand-edited
   // row from ever opening the whole app.
-  return patterns.some((pattern) => publicPathPatternError(pattern) === null && patternToRegExp(pattern).test(path));
+  return patterns.some((pattern) => publicPathPatternError(pattern) === null && globMatches(pattern, path));
 }

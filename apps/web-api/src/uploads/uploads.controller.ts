@@ -54,11 +54,27 @@ export class UploadsController {
 
     const member: any = await this.memberService.findMemberByEmail(request['userEmail']);
     const uploaderUid: string | null = member?.uid ?? null;
+    const isAdmin = Boolean(member && this.memberService.checkIfAdminUser(member));
+    const normalizedScopeUid = scopeUid?.trim() || null;
 
-    if (scopeType === 'TEAM' && scopeUid) {
+    if (normalizedScopeUid && !/^[A-Za-z0-9_-]{1,64}$/.test(normalizedScopeUid)) {
+      throw new BadRequestException('Invalid scopeUid');
+    }
+
+    if (!isAdmin && scopeType === 'MEMBER' && normalizedScopeUid && normalizedScopeUid !== uploaderUid) {
+      throw new BadRequestException('Not allowed to upload for another member');
+    }
+
+    if (!isAdmin && scopeType === 'PROJECT' && normalizedScopeUid) {
+      if (!uploaderUid) throw new BadRequestException('Unauthorized to upload for PROJECT');
+      const allowed = await this.isProjectAuthorized(normalizedScopeUid, uploaderUid);
+      if (!allowed) throw new BadRequestException('Not a project contributor');
+    }
+
+    if (!isAdmin && scopeType === 'TEAM' && normalizedScopeUid) {
       if (!uploaderUid) throw new BadRequestException('Unauthorized to upload for TEAM');
       const isMember = await this.prisma.teamMemberRole.count({
-        where: { teamUid: scopeUid, memberUid: uploaderUid },
+        where: { teamUid: normalizedScopeUid, memberUid: uploaderUid },
       });
       if (!isMember) throw new BadRequestException('Not a team member');
     }
@@ -67,7 +83,7 @@ export class UploadsController {
       file,
       kind,
       scopeType,
-      scopeUid: scopeUid ?? null,
+      scopeUid: normalizedScopeUid,
       uploaderUid,
     });
 
@@ -103,18 +119,30 @@ export class UploadsController {
       }
       case 'PROJECT': {
         if (!upload.scopeUid) return false;
-        const project = await this.prisma.project.findUnique({
-          where: { uid: upload.scopeUid },
-          select: { createdBy: true },
-        });
-        if (project?.createdBy === member.uid) return true;
-        const isContributor = await this.prisma.projectContribution.count({
-          where: { projectUid: upload.scopeUid, memberUid: member.uid },
-        });
-        return Boolean(isContributor);
+        return this.isProjectAuthorized(upload.scopeUid, member.uid);
       }
       default:
         return false;
     }
+  }
+
+  private async isProjectAuthorized(projectUid: string, memberUid: string): Promise<boolean> {
+    const project = await this.prisma.project.findUnique({
+      where: { uid: projectUid },
+      select: { createdBy: true, maintainingTeamUid: true },
+    });
+    if (!project) return false;
+    if (project.createdBy === memberUid) return true;
+    const isContributor = await this.prisma.projectContribution.count({
+      where: { projectUid, memberUid },
+    });
+    if (isContributor) return true;
+    if (project.maintainingTeamUid) {
+      const isMaintainingTeamMember = await this.prisma.teamMemberRole.count({
+        where: { teamUid: project.maintainingTeamUid, memberUid },
+      });
+      if (isMaintainingTeamMember) return true;
+    }
+    return false;
   }
 }

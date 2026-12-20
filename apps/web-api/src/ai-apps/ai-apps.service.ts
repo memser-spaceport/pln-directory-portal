@@ -2983,6 +2983,20 @@ export class AiAppsService {
     }
   }
 
+  /** A concurrent claim of the same appId loses on the global unique index: report it like the check above. */
+  private async claimingAppId<T>(appId: string, write: Promise<T>): Promise<T> {
+    try {
+      return await write;
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException(
+          `The appId "${appId}" is already in use by another member's app — pick a different appId`
+        );
+      }
+      throw error;
+    }
+  }
+
   /**
    * Reserved appIds (see AI_APPS_RESERVED_APP_IDS) can't be claimed. The member's own existing, non-DELETED row keeps
    * working (none existed when the list was introduced), so only a new claim is refused. `existing` skips the lookup
@@ -3093,7 +3107,9 @@ export class AiAppsService {
     const url = buildAppUrl(dto.appId);
     const httpUrl = buildAppHttpUrl(dto.appId);
 
-    const app = await this.prisma.aiApp.upsert({
+    const app = await this.claimingAppId(
+      dto.appId,
+      this.prisma.aiApp.upsert({
       where: { memberUid_appId: { memberUid, appId: dto.appId } },
       create: {
         memberUid,
@@ -3139,7 +3155,7 @@ export class AiAppsService {
         database: dto.database ? { enabled: true, type: dto.database.type } : Prisma.DbNull,
         notes: null,
       },
-    });
+    }));
 
     await this.auditUploadedPublicPaths(memberUid, existing, app);
     const eventContext = { appUid: app.uid, appId: dto.appId, deploymentId: dto.deploymentId };
@@ -3231,7 +3247,9 @@ export class AiAppsService {
 
     // `providedEnvVars` is intentionally left untouched on update: values the
     // member already stored on the runner stay valid across draft re-registrations.
-    const app = await this.prisma.aiApp.upsert({
+    const app = await this.claimingAppId(
+      dto.appId,
+      this.prisma.aiApp.upsert({
       where: { memberUid_appId: { memberUid, appId: dto.appId } },
       create: {
         memberUid,
@@ -3269,7 +3287,7 @@ export class AiAppsService {
         database: dto.database ? { enabled: true, type: dto.database.type } : Prisma.DbNull,
         notes: null,
       },
-    });
+    }));
 
     await this.auditUploadedPublicPaths(memberUid, existing, app);
     await this.recordEvent('DRAFT_CREATED', memberUid, {
@@ -3312,21 +3330,24 @@ export class AiAppsService {
         },
       });
     }
-    return this.prisma.aiApp.create({
-      data: {
-        memberUid,
-        appId: dto.appId,
-        name: dto.name,
-        description: dto.description,
-        status: 'IN_DEVELOPMENT',
-        tags: dto.tags ?? [],
-        publicPaths: fileFields.publicPaths ?? [],
-        access: dto.access ?? 'OPEN',
-        kitVersion: dto.kitVersion ?? null,
-        agentClient: agentClient ?? null,
-        agentModel: dto.agentModel ?? null,
-      },
-    });
+    return this.claimingAppId(
+      dto.appId,
+      this.prisma.aiApp.create({
+        data: {
+          memberUid,
+          appId: dto.appId,
+          name: dto.name,
+          description: dto.description,
+          status: 'IN_DEVELOPMENT',
+          tags: dto.tags ?? [],
+          publicPaths: fileFields.publicPaths ?? [],
+          access: dto.access ?? 'OPEN',
+          kitVersion: dto.kitVersion ?? null,
+          agentClient: agentClient ?? null,
+          agentModel: dto.agentModel ?? null,
+        },
+      })
+    );
   }
 
   private async deployDev(

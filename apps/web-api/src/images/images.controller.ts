@@ -4,7 +4,11 @@ import { ApiBody, ApiConsumes, ApiParam } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Api, ApiDecorator, initNestServer } from '@ts-rest/nest';
 import { apiImages } from '../../../../libs/contracts/src/lib/contract-images';
-import { ANONYMOUS_IMAGE_UPLOAD_LIMIT, ANONYMOUS_IMAGE_UPLOAD_TTL_SECONDS } from './images.constants';
+import {
+  ANONYMOUS_IMAGE_UPLOAD_LIMIT,
+  ANONYMOUS_IMAGE_UPLOAD_MAX_BYTES,
+  ANONYMOUS_IMAGE_UPLOAD_TTL_SECONDS,
+} from './images.constants';
 import { ImagesService } from './images.service';
 
 const server = initNestServer(apiImages);
@@ -45,7 +49,7 @@ export class ImagesController {
     },
   })
   @Throttle(ANONYMOUS_IMAGE_UPLOAD_LIMIT, ANONYMOUS_IMAGE_UPLOAD_TTL_SECONDS)
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: ANONYMOUS_IMAGE_UPLOAD_MAX_BYTES } }))
   uploadImage(@UploadedFile() file: Express.Multer.File, { needsToHashFilename } = { needsToHashFilename: true }) {
     return this.imagesService.upload(file, { needsToHashFilename });
   }
