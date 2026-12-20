@@ -59,6 +59,7 @@ import {
 } from './dto/app-session.dto';
 import { AiAppsAuthGateService } from './ai-apps-auth-gate.service';
 import { PollConnectDto } from './dto/poll-connect.dto';
+import { ApproveConnectDto } from './dto/approve-connect.dto';
 import { SubmitFeedbackDto } from './dto/submit-feedback.dto';
 import { CreateFeedbackCommentDto, EditFeedbackCommentDto, EditFeedbackNoteDto } from './dto/feedback-comment.dto';
 import { AgentUpdateFeedbackStatusDto, UpdateFeedbackStatusDto } from './dto/update-feedback-status.dto';
@@ -162,9 +163,10 @@ export class AiAppsController {
   @NoCache()
   @Post('connect/:uid/approve')
   @UseGuards(UserTokenCheckGuard)
-  async approveConnectSession(@Param('uid') uid: string, @Req() req: any) {
+  @UsePipes(ZodValidationPipe)
+  async approveConnectSession(@Param('uid') uid: string, @Body() body: ApproveConnectDto, @Req() req: any) {
     const memberUid = await this.resolveMemberUid(req);
-    return this.connectService.approve(uid, memberUid);
+    return this.connectService.approve(uid, memberUid, body.userCode);
   }
 
   /**

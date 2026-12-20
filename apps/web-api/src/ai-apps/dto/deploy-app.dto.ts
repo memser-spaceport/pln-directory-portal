@@ -65,8 +65,12 @@ export const DeployAppSchema = z.object({
   appId: z
     .string()
     .min(1)
-    .max(100)
-    .regex(/^[a-z0-9][a-z0-9-]*$/, 'appId must be lowercase letters, numbers and hyphens'),
+    .max(55)
+    .regex(/^[a-z0-9][a-z0-9-]*$/, 'appId must be lowercase letters, numbers and hyphens')
+    // The app host label is the appId (+ "-preview"), cut to 63 characters with trailing hyphens stripped. These
+    // rules keep the label equal to the appId, so two appIds can never share a host or release.
+    .regex(/[a-z0-9]$/, 'appId must not end with a hyphen')
+    .refine((value) => !value.endsWith('-preview'), 'appId must not end with -preview'),
   name: z.string().min(1).max(200),
   description: z.string().max(2000).optional(),
   deploymentId: z
