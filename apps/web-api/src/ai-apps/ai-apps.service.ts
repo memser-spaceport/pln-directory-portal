@@ -1870,6 +1870,11 @@ export class AiAppsService {
    * Append an event to the audit log. Never throws — event logging must not
    * break the primary flow (download/deploy).
    */
+  /** Audits a change of the app's access mode or whitelist (from LabOS). */
+  async recordAccessUpdated(memberUid: string, app: Pick<AiApp, 'uid' | 'appId'>, message: string): Promise<void> {
+    await this.recordEvent('ACCESS_UPDATED', memberUid, { appUid: app.uid, appId: app.appId, message });
+  }
+
   /** Audits a change of the app's public path list (from LabOS or an agent upload). */
   async recordPublicPathsUpdated(memberUid: string, app: Pick<AiApp, 'uid' | 'appId' | 'publicPaths'>): Promise<void> {
     await this.recordEvent('PUBLIC_PATHS_UPDATED', memberUid, {
@@ -4639,6 +4644,11 @@ export class AiAppsService {
         createdByUid: memberUid,
       },
     });
+    await this.recordEvent('DEPLOY_KEY_CREATED', memberUid, {
+      appUid: app.uid,
+      appId: app.appId,
+      message: `Deploy key ${created.uid} (${created.tokenPrefix}) for ${environment}`,
+    });
     return {
       uid: created.uid,
       environment,
@@ -4682,6 +4692,11 @@ export class AiAppsService {
       throw new NotFoundException('Deployment key not found');
     }
     await table!.update({ where: { uid: keyUid }, data: { revokedAt: new Date() } });
+    await this.recordEvent('DEPLOY_KEY_REVOKED', memberUid, {
+      appUid: app.uid,
+      appId: app.appId,
+      message: `Deploy key ${keyUid} (${key.tokenPrefix})`,
+    });
     return { uid: keyUid, revoked: true };
   }
 

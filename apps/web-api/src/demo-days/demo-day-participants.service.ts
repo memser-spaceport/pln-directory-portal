@@ -469,7 +469,10 @@ export class DemoDayParticipantsService {
       search?: string;
       sortBy?: string;
       sortOrder?: 'asc' | 'desc';
-    }
+    },
+    actorEmail?: string,
+    adminJwt?: { memberUid?: string; uid?: string },
+    jwtPermissionCodes?: string[]
   ): Promise<{
     participants: any[];
     total: number;
@@ -477,7 +480,7 @@ export class DemoDayParticipantsService {
     limit: number;
     totalPages: number;
   }> {
-    await this.demoDaysService.getDemoDayByUidOrSlug(demoDayUid);
+    await this.demoDaysService.assertActorCanReadDemoDayOrThrow(jwtPermissionCodes, actorEmail, adminJwt, demoDayUid);
 
     const page = params.page || 1;
     const limit = params.limit || 10;

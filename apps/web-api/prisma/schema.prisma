@@ -4655,6 +4655,9 @@ enum AiAppEventType {
   DELETE_FAILED
   PUBLIC_PATHS_UPDATED
   AUDIENCE_UPDATED
+  ACCESS_UPDATED
+  DEPLOY_KEY_CREATED
+  DEPLOY_KEY_REVOKED
 }
 
 /// Append-only audit log of AI Apps activity: who downloaded the kit and every

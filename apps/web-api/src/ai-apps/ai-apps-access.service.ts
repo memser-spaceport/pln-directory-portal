@@ -127,6 +127,11 @@ export class AiAppsAccessService {
       }),
     ]);
 
+    await this.aiAppsService.recordAccessUpdated(
+      requesterUid,
+      updated,
+      `Access (${environment}): ${dto.access}; added ${JSON.stringify(added)}; removed ${JSON.stringify(removed)}`
+    );
     if (environment === 'prod') {
       await this.aiAppsService.announceIfEligible(updated);
     }
