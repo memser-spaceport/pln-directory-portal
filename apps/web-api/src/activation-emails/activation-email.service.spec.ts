@@ -12,6 +12,7 @@ const daysAgo = (days: number) => new Date(NOW.getTime() - days * DAY);
 type FakeMember = {
   email: string | null;
   hasInactiveEmail: boolean;
+  isServiceAccount: boolean;
   deletedAt: Date | null;
   lastSeenAt: Date | null;
   profileUpdatedAt: Date | null;
@@ -110,6 +111,7 @@ function fakePrisma() {
     members.set(uid, {
       email: `${uid}@example.com`,
       hasInactiveEmail: false,
+      isServiceAccount: false,
       deletedAt: null,
       lastSeenAt: null,
       profileUpdatedAt: null,
@@ -372,6 +374,13 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       const { service, aws, addMember } = setup();
       addMember('m1', over as Partial<FakeMember>);
       await expect(service.send(input(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'no-email' });
+      expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
+    });
+
+    it('skips a service account', async () => {
+      const { service, aws, addMember } = setup();
+      addMember('m1', { isServiceAccount: true });
+      await expect(service.send(input(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'service-account' });
       expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
     });
 

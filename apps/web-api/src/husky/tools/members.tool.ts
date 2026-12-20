@@ -88,6 +88,7 @@ export class MembersTool {
     const members = await this.prisma.member.findMany({
       where: {
         ...where,
+        isServiceAccount: false,
         memberApproval: { state: { in: ['APPROVED'] } },
       },
       include: {

@@ -33,6 +33,7 @@ export type Member = {
   }[];
   memberState?: 'PENDING' | 'VERIFIED' | 'APPROVED' | 'REJECTED';
   hasInactiveEmail?: boolean;
+  isServiceAccount?: boolean;
 };
 
 export type TMemberForm = {
@@ -59,6 +60,7 @@ export type TMemberForm = {
   telegram: string;
   officeHours: string;
   hasInactiveEmail: boolean;
+  isServiceAccount: boolean;
   investorProfile?: {
     investmentFocus: { label: string; value: string }[];
     typicalCheckSize: number;

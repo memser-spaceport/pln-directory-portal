@@ -586,6 +586,7 @@ export class RecommendationsService {
       const members = await this.prisma.member.findMany({
         where: {
           ...where,
+          isServiceAccount: false,
           memberApproval: { state: { in: ['APPROVED'] } },
         },
         skip,
@@ -640,6 +641,7 @@ export class RecommendationsService {
   async getMembersWithEnabledRecommendations() {
     return this.prisma.member.findMany({
       where: {
+        isServiceAccount: false,
         memberApproval: { state: { in: ['APPROVED'] } },
         notificationSetting: {
           subscribed: true,

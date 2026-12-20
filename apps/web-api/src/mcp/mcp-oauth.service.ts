@@ -417,12 +417,13 @@ export class McpOAuthService {
     const presentedHash = hashSecret(input.refresh_token);
     const authorization = await this.prisma.mcpAuthorization.findUnique({
       where: { refreshTokenHash: presentedHash },
+      include: { member: { select: { isServiceAccount: true } } },
     });
     if (!authorization || authorization.revokedAt) {
       await this.revokeOnReuse(presentedHash);
       throw new UnauthorizedException('Invalid refresh_token');
     }
-    if (refreshGrantExpired(authorization)) {
+    if (refreshGrantExpired({ ...authorization, isServiceAccount: authorization.member?.isServiceAccount === true })) {
       await this.revokeAuthorization(authorization.uid);
       throw new UnauthorizedException('Invalid refresh_token');
     }

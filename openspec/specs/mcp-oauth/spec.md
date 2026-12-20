@@ -8,7 +8,7 @@ MCP OAuth refresh grants expire by age and by idle time. A refresh past either l
 
 ### Requirement: Refresh grants expire
 
-The system SHALL reject a refresh token when the grant's consent is 30 days old or older. The system SHALL reject a refresh token when the grant's last use is 7 days old or older. When the grant has no last use, the idle age SHALL be measured from consent. The response SHALL be HTTP 401 with the message `Invalid refresh_token`. The system SHALL issue no new tokens.
+The system SHALL reject a refresh token when the grant's consent is 30 days old or older. The system SHALL reject a refresh token when the grant's last use is 7 days old or older. When the grant has no last use, the idle age SHALL be measured from consent. The response SHALL be HTTP 401 with the message `Invalid refresh_token`. The system SHALL issue no new tokens. These age and idle limits SHALL NOT apply when the grant's member has `isServiceAccount` true. A revoked grant SHALL still be rejected, including for a service account.
 
 #### Scenario: A grant inside both limits
 
@@ -30,6 +30,18 @@ The system SHALL reject a refresh token when the grant's consent is 30 days old 
 - **WHEN** the client refreshes
 - **THEN** the response is HTTP 401 `Invalid refresh_token`
 - **AND** the system issues no new tokens
+
+#### Scenario: A service account grant past both limits
+
+- **GIVEN** a service account grant whose consent is 30 days old or older and whose last use is 7 days old or older
+- **WHEN** the client refreshes
+- **THEN** the system returns a new access token and a new refresh token
+
+#### Scenario: A revoked service account grant
+
+- **GIVEN** a service account grant that was revoked
+- **WHEN** the client refreshes
+- **THEN** the response is HTTP 401 `Invalid refresh_token`
 
 ### Requirement: An expired refresh revokes the grant
 

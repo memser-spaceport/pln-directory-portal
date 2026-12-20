@@ -63,7 +63,7 @@ export class MemberSignalsService {
 
     const member = await this.prisma.member.findUnique({
       where: { uid: memberUid },
-      select: { signUpSource: true, email: true },
+      select: { signUpSource: true, email: true, isServiceAccount: true },
     });
     if (isExcludedMember(member)) return false;
 

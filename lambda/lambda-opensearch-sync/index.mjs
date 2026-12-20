@@ -262,22 +262,25 @@ const MEMBER_BULK_CHUNK = 1000;
  * out of the delete pass's result set instead of being deleted.
  */
 const DIRECTORY_VISIBLE_MEMBER_SQL = `(
-  COALESCE(la.state, 'PENDING') = 'APPROVED'
-  OR (
-    COALESCE(la.state, 'PENDING') <> 'REJECTED'
-    AND (
-      EXISTS (
-        SELECT 1
-        FROM "PolicyAssignment" vpa
-        JOIN "PolicyPermission" vpp ON vpp."policyUid" = vpa."policyUid"
-        JOIN "Permission" vperm ON vperm.uid = vpp."permissionUid"
-        WHERE vpa."memberUid" = m.uid AND vperm.code = 'member.profile.visible'
-      )
-      OR EXISTS (
-        SELECT 1
-        FROM "MemberPermissionV2" vmp
-        JOIN "Permission" vperm2 ON vperm2.uid = vmp."permissionUid"
-        WHERE vmp."memberUid" = m.uid AND vperm2.code = 'member.profile.visible'
+  m."isServiceAccount" = false
+  AND (
+    COALESCE(la.state, 'PENDING') = 'APPROVED'
+    OR (
+      COALESCE(la.state, 'PENDING') <> 'REJECTED'
+      AND (
+        EXISTS (
+          SELECT 1
+          FROM "PolicyAssignment" vpa
+          JOIN "PolicyPermission" vpp ON vpp."policyUid" = vpa."policyUid"
+          JOIN "Permission" vperm ON vperm.uid = vpp."permissionUid"
+          WHERE vpa."memberUid" = m.uid AND vperm.code = 'member.profile.visible'
+        )
+        OR EXISTS (
+          SELECT 1
+          FROM "MemberPermissionV2" vmp
+          JOIN "Permission" vperm2 ON vperm2.uid = vmp."permissionUid"
+          WHERE vmp."memberUid" = m.uid AND vperm2.code = 'member.profile.visible'
+        )
       )
     )
   )

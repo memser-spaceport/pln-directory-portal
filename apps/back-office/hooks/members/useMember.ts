@@ -39,6 +39,8 @@ interface IMemberResponse {
   githubHandler?: string;
   linkedinHandler?: string;
   officeHours?: string;
+  hasInactiveEmail?: boolean;
+  isServiceAccount?: boolean;
 }
 
 export const getMemberInfo = async (memberUid: string, authToken?: string) => {

@@ -31,9 +31,17 @@ type ConnectionRow = {
   connectedAt: Date;
   lastUsedAt: Date | null;
   scopeLevels: unknown;
+  member?: { isServiceAccount: boolean } | null;
 };
 
-const CONNECTION_SELECT = { uid: true, clientName: true, connectedAt: true, lastUsedAt: true, scopeLevels: true };
+const CONNECTION_SELECT = {
+  uid: true,
+  clientName: true,
+  connectedAt: true,
+  lastUsedAt: true,
+  scopeLevels: true,
+  member: { select: { isServiceAccount: true } },
+};
 
 function isLevel(value: unknown): value is McpLevel {
   return typeof value === 'string' && (MCP_LEVELS as readonly string[]).includes(value);
@@ -123,7 +131,7 @@ export class McpScopesService {
       clientName: row.clientName,
       connectedAt: row.connectedAt.toISOString(),
       lastUsedAt: row.lastUsedAt ? row.lastUsedAt.toISOString() : null,
-      status: connectionStatus(row, now),
+      status: connectionStatus({ ...row, isServiceAccount: row.member?.isServiceAccount === true }, now),
       scopes,
     };
   }

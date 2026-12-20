@@ -181,6 +181,7 @@ export class MemberController {
         this.membersService.buildRecentMembersFilter(queryParams),
         ,
         this.membersService.buildParticipationTypeFilter(queryParams),
+        { isServiceAccount: false },
       ],
     };
     return await this.membersService.getRolesWithCount(builtQuery, queryParams);
@@ -219,6 +220,7 @@ export class MemberController {
         this.membersService.buildRecentMembersFilter(queryParams),
         ,
         this.membersService.buildParticipationTypeFilter(queryParams),
+        { isServiceAccount: false },
       ],
     };
     return await this.membersService.getMemberFilters(builtQuery);
@@ -747,6 +749,10 @@ export class MemberController {
     const email = request.userEmail;
     const requestor = email ? await this.membersService.findMemberByEmail(email) : null;
     const canSee = !!requestor && (requestor.uid === memberUid || requestor.isDirectoryAdmin === true);
+    const isServiceAccount = (member as { isServiceAccount?: boolean }).isServiceAccount === true;
+    if (isServiceAccount && !canSee) {
+      throw new NotFoundException('Member not found');
+    }
     // Hidden event rows are for the member only, not for admins (LAB-3215).
     const isOwner = !!requestor && requestor.uid === memberUid;
     return presentEventGuestsForViewer(

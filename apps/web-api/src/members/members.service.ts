@@ -232,6 +232,7 @@ export class MembersService {
           uid: {
             in: memberIds,
           },
+          isServiceAccount: false,
           OR: [{ memberApproval: null }, { memberApproval: { state: { in: ['APPROVED'] } } }],
           email: {
             not: null,

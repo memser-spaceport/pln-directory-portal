@@ -106,6 +106,7 @@ export const AddMember = ({ className, authToken, onClick, showRbacSection = fal
           telegramHandler: formData.telegram,
           officeHours: formData.officeHours,
           githubHandler: formData.github,
+          ...(showRbacSection ? { isServiceAccount: formData.isServiceAccount } : {}),
           investorProfile: {
             investmentFocus: formData.investorProfile.investmentFocus.map(
               (item: { label: string; value: string }) => item.value
@@ -138,7 +139,7 @@ export const AddMember = ({ className, authToken, onClick, showRbacSection = fal
         toast.error(e?.response?.data?.message ?? 'Failed to add new member. Please try again.');
       }
     },
-    [mutateAsync, rbacRolesData, policiesData, authToken]
+    [mutateAsync, rbacRolesData, policiesData, authToken, showRbacSection]
   );
 
   return (

@@ -2,9 +2,19 @@
 
 ## Purpose
 
-`GET /v1/members-search`, the filtered and paginated member list behind the directory's Members page, and `GET /v1/members-search/stats`, the counts strip above it. The list shows only members the directory shows (`directoryListedMemberWhere()`); every filter narrows that list. This spec covers the "New this month" quick filter (`isRecent`), the member group collections, the stats and the order so far; the list's other filters are not described here yet.
+`GET /v1/members-search`, the filtered and paginated member list behind the directory's Members page, and `GET /v1/members-search/stats`, the counts strip above it. The list shows only members the directory shows (`directoryListedMemberWhere()`); every filter narrows that list. Service accounts (`isServiceAccount` true) are not listed. This spec covers the "New this month" quick filter (`isRecent`), the member group collections, the stats and the order so far; the list's other filters are not described here yet.
 
 ## Requirements
+
+### Requirement: Service accounts stay off the member list
+
+`directoryListedMemberWhere()` SHALL require `isServiceAccount` false and an `APPROVED` approval. `GET /v1/members-search` and `GET /v1/members-search/stats` SHALL use that filter, so a service account SHALL NOT appear in the list or its counts.
+
+#### Scenario: A service account is approved
+
+- **GIVEN** an approved service account and an approved member
+- **WHEN** `GET /v1/members-search` is called
+- **THEN** the response lists the member and not the service account
 
 ### Requirement: `isRecent` lists only members who joined recently
 
