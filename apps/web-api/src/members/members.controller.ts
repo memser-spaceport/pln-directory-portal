@@ -12,6 +12,7 @@ import {
   CacheTTL,
   Patch,
 } from '@nestjs/common';
+import { presentAdminOnlyMemberFieldsForViewer } from './member-visibility';
 import { ApiNotFoundResponse, ApiParam } from '@nestjs/swagger';
 import { Api, ApiDecorator, initNestServer } from '@ts-rest/nest';
 import { Request } from 'express';
@@ -765,8 +766,12 @@ export class MemberController {
     }
     // Hidden event rows are for the member only, not for admins (LAB-3215).
     const isOwner = !!requestor && requestor.uid === memberUid;
+    const visible = presentAdminOnlyMemberFieldsForViewer(member, canSee);
+    if (!visible) {
+      throw new NotFoundException('Member not found');
+    }
     return presentEventGuestsForViewer(
-      presentEmailForViewer(presentJobSearchStatusForViewer({ ...member }, canSee), canSee),
+      presentEmailForViewer(presentJobSearchStatusForViewer({ ...visible }, canSee), canSee),
       isOwner
     );
   }
