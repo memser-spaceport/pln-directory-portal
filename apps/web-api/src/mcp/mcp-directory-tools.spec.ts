@@ -157,6 +157,56 @@ describe('directoryTools get_member permission parity', () => {
 
     expect(result.jobSearchStatus).toBe('not-looking');
   });
+
+  it('hides soft-deleted and non-visible pending members from other viewers', async () => {
+    (members.findMemberByEmail as jest.Mock).mockResolvedValue({ uid: 'actor-1', isDirectoryAdmin: false });
+    (members.findOne as jest.Mock).mockResolvedValue({
+      uid: 'deleted-1',
+      deletedAt: new Date(),
+      memberState: 'APPROVED',
+    });
+
+    await expect(tool(catalog, 'get_member').execute(ctxFor('actor-1'), { uid: 'deleted-1' })).rejects.toBeInstanceOf(
+      NotFoundException
+    );
+
+    (members.findOne as jest.Mock).mockResolvedValue({
+      uid: 'pending-1',
+      deletedAt: null,
+      memberState: 'PENDING',
+      effectivePermissions: [],
+    });
+
+    await expect(tool(catalog, 'get_member').execute(ctxFor('actor-1'), { uid: 'pending-1' })).rejects.toBeInstanceOf(
+      NotFoundException
+    );
+  });
+
+  it('strips admin-only fields for approved members viewed by others', async () => {
+    (members.findMemberByEmail as jest.Mock).mockResolvedValue({ uid: 'actor-1', isDirectoryAdmin: false });
+    (members.findOne as jest.Mock).mockResolvedValue({
+      uid: 'approved-1',
+      name: 'Approved Member',
+      deletedAt: null,
+      deletionReason: null,
+      memberState: 'APPROVED',
+      roles: [{ code: 'MEMBER' }],
+      policies: [{ code: 'P1' }],
+      permissions: [{ code: 'perm' }],
+      effectivePermissions: [{ code: 'perm' }],
+    });
+
+    const result = await tool(catalog, 'get_member').execute(ctxFor('actor-1'), { uid: 'approved-1' });
+
+    expect(result).toMatchObject({ uid: 'approved-1', name: 'Approved Member', isDirectoryVisible: true });
+    expect(result).not.toHaveProperty('memberState');
+    expect(result).not.toHaveProperty('roles');
+    expect(result).not.toHaveProperty('policies');
+    expect(result).not.toHaveProperty('permissions');
+    expect(result).not.toHaveProperty('effectivePermissions');
+    expect(result).not.toHaveProperty('deletedAt');
+    expect(result).not.toHaveProperty('deletionReason');
+  });
 });
 
 describe('directoryTools get_member contact visibility (LAB-3477)', () => {

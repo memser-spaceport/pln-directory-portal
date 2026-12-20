@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { ADMIN_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
 import { z } from 'zod';
+import { presentAdminOnlyMemberFieldsForViewer } from '../members/member-visibility';
 import { MembersService } from '../members/members.service';
 import { TeamsService } from '../teams/teams.service';
 import { ProjectsService } from '../projects/projects.service';
@@ -112,10 +113,19 @@ export function directoryTools(
         ) {
           throw new NotFoundException('Member not found');
         }
-        await recordLookup(memberViews, ctx.email, [member.uid]);
         const canSeeJobSearchStatus = await canViewJobSearchStatus(members, ctx, member.uid);
-        return formatMemberForViewer(
+        const canSeeAdminFields =
+          canSeeJobSearchStatus ||
+          ctx.memberUid === member.uid ||
+          ctx.permissions.has(ADMIN_PERMISSIONS.DIRECTORY_FULL);
+        const visible = presentAdminOnlyMemberFieldsForViewer(
           member as unknown as Record<string, unknown>,
+          canSeeAdminFields
+        );
+        if (!visible) throw new NotFoundException('Member not found');
+        await recordLookup(memberViews, ctx.email, [member.uid]);
+        return formatMemberForViewer(
+          visible,
           canSeeJobSearchStatus,
           contactViewerFromPermissions(ctx.memberUid, ctx.permissions)
         );
