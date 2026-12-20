@@ -62,9 +62,21 @@ export const PLEventBodyAddressSchema = z.object({
   locationInstructions: text(2000).nullish(),
 });
 
+/**
+ * LAB-3655: the member or team picked from the host suggestions (`GET /v1/irl/events/hosts`). Saved only when that
+ * member or team is visible and its directory name is the sent name (trimmed, ignoring case), or the event already
+ * has this name with this link; otherwise it is dropped and the name alone is saved. `null` clears it.
+ */
+export const PLEventBodyHostLinkSchema = z.object({
+  kind: z.enum(['member', 'team']),
+  uid: z.string().trim().min(1).max(100),
+});
+
 export const PLEventBodyCoHostSchema = z.object({
   name: text(200).min(1, 'a co-host needs a name'),
   email: email.nullish(),
+  /** LAB-3655: missing keeps the link this event already has for a co-host of the same name. */
+  link: PLEventBodyHostLinkSchema.nullish(),
 });
 
 /** One agenda session, in the shape the submit form and the agenda parser produce. Extra keys are kept. */
@@ -113,6 +125,8 @@ export const PLEventBodyFieldsSchema = z.object({
   accessOption: PLEventAccessSchema.nullish(),
   tags: z.array(text(80).min(1)).max(30).nullish(),
   hostName: text(200).nullish(),
+  /** LAB-3655: missing keeps the saved link while the host name stays the same (trimmed, ignoring case). */
+  hostLink: PLEventBodyHostLinkSchema.nullish(),
   hostEmail: email.nullish(),
   coHosts: z.array(PLEventBodyCoHostSchema).max(30).nullish(),
   websiteUrl: httpUrl.nullish(),
@@ -132,6 +146,7 @@ export const PLEventBodyFieldsSchema = z.object({
 export type PLEventBodyFields = z.infer<typeof PLEventBodyFieldsSchema>;
 export type PLEventBodyAddress = z.infer<typeof PLEventBodyAddressSchema>;
 export type PLEventBodyAssociation = z.infer<typeof PLEventBodyAssociationSchema>;
+export type PLEventBodyHostLink = z.infer<typeof PLEventBodyHostLinkSchema>;
 
 type DateFields = { startDate?: string | null; endDate?: string | null; allDay?: boolean | null };
 
@@ -287,6 +302,27 @@ export const ResponsePLEventAgendaParseSchema = z.object({
 });
 
 export const ResponsePLEventPlaceSuggestionsSchema = z.array(z.object({ text: z.string(), placeId: z.string() }));
+
+/**
+ * LAB-3655: a member or team the submit form suggests while a host or co-host name is typed. On a pick the form puts
+ * `name` in the field as it is and sends `{ kind, uid }` as that row's link (`hostLink`, `coHosts[].link`), so the
+ * event stays linked to this member or team. Namesakes are all suggested; `team` tells members apart.
+ */
+export const PLEventHostSuggestionSchema = z.object({
+  kind: z.enum(['member', 'team']),
+  uid: z.string(),
+  /** The directory name, as stored. */
+  name: z.string(),
+  /** The member's photo URL or the team's logo URL. */
+  image: z.string().nullable(),
+  /** The member's main team name; null when they have none, and always null for a team. */
+  team: z.string().nullable(),
+});
+
+export const ResponsePLEventHostSuggestionsSchema = z.object({ items: z.array(PLEventHostSuggestionSchema).max(8) });
+
+export type PLEventHostSuggestion = z.infer<typeof PLEventHostSuggestionSchema>;
+export type ResponsePLEventHostSuggestions = z.infer<typeof ResponsePLEventHostSuggestionsSchema>;
 
 export const ResponsePLEventPlaceSchema = z.object({
   placeId: z.string().nullable(),

@@ -54,6 +54,7 @@ import { SpvSpotlightsService } from '../spv-spotlights/spv-spotlights.service';
 import { JobOpeningsApplicationService } from '../job-openings/job-openings-application.service';
 import { JobOpeningsInterestService } from '../job-openings/job-openings-interest.service';
 import { JobOpeningsReferralService } from '../job-openings/job-openings-referral.service';
+import { JobOpeningSubmissionsService } from '../job-openings/job-opening-submissions.service';
 import { JobMatchService } from '../job-match/job-match.service';
 import { TeamHiringService } from '../team-hiring/team-hiring.service';
 import { TeamNewsUpvotesService } from '../team-news/team-news-upvotes.service';
@@ -165,7 +166,8 @@ export class McpToolCatalog {
     private readonly memberViews: MemberProfileViewsService,
     private readonly teamViews: TeamPageViewsService,
     private readonly appSessions: McpAppSessionService,
-    private readonly analytics: AnalyticsService
+    private readonly analytics: AnalyticsService,
+    private readonly jobSubmissions: JobOpeningSubmissionsService
   ) {}
 
   /** Every tool, before RBAC. A new list each call: the tool objects hold no request state. */
@@ -226,6 +228,8 @@ export class McpToolCatalog {
         applications: this.jobApplications,
         interests: this.jobInterests,
         referrals: this.jobReferrals,
+        submissions: this.jobSubmissions,
+        images: this.images,
         jobMatch: this.jobMatch,
         hiring: this.hiring,
         upvotes: this.newsUpvotes,

@@ -9,6 +9,7 @@ jest.mock('@ai-sdk/anthropic', () => ({ anthropic: jest.fn(), createAnthropic: j
 jest.mock('cheerio', () => ({}));
 jest.mock('open-graph-scraper', () => jest.fn());
 
+import { JOB_ASPIRANT_POLICY_CODE } from '../access-control-v2/access-control-v2.constants';
 import { MembersService } from './members.service';
 import { recentMemberWhere } from './member-recent-where';
 import { investorMemberWhere } from './member-investor-where';
@@ -30,7 +31,8 @@ describe('MembersService.searchMembers isRecent', () => {
     await service.searchMembers(filters as Parameters<MembersService['searchMembers']>[0]);
     return (count.mock.calls[0] as any)[0].where.AND as object[];
   };
-  const recentWindow = (days: number) => ({ createdAt: { gte: new Date(NOW - days * DAY_IN_MS) } });
+  const notJobAspirant = { NOT: { policyAssignmentsV2: { some: { policy: { code: JOB_ASPIRANT_POLICY_CODE } } } } };
+  const recentWindow = (days: number) => ({ createdAt: { gte: new Date(NOW - days * DAY_IN_MS) }, ...notJobAspirant });
 
   beforeEach(() => {
     jest.spyOn(Date, 'now').mockReturnValue(NOW);
@@ -42,9 +44,12 @@ describe('MembersService.searchMembers isRecent', () => {
     delete process.env.RECENT_RECORD_DURATION_IN_DAYS;
   });
 
-  it.each(['true', true])('adds the 30-day createdAt window for isRecent=%p', async (isRecent) => {
-    expect(await whereConditions({ isRecent })).toEqual([directoryListedMemberWhere(), recentWindow(30)]);
-  });
+  it.each(['true', true])(
+    'adds the 30-day createdAt window without Job Aspirants for isRecent=%p',
+    async (isRecent) => {
+      expect(await whereConditions({ isRecent })).toEqual([directoryListedMemberWhere(), recentWindow(30)]);
+    }
+  );
 
   it.each([undefined, 'false', false])('adds nothing for isRecent=%p', async (isRecent) => {
     expect(await whereConditions({ isRecent })).toEqual([directoryListedMemberWhere()]);

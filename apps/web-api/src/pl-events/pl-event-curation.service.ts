@@ -24,6 +24,7 @@ import {
 } from 'libs/contracts/src/schema/pl-event-curation';
 import { decodeCursor, encodeCursor } from '../integration-keys/integration-candidates.service';
 import { PrismaService } from '../shared/prisma.service';
+import { SENT_ASSOCIATIONS_SELECT } from './pl-event-detail';
 import { assembleEventDetails } from './pl-event-details.mapper';
 import { EventActor, readEventContacts } from './pl-event-write';
 import { PLEventWriteService } from './pl-event-write.service';
@@ -60,7 +61,7 @@ const CURATION_SELECT = {
   logoUid: true,
   logo: { select: { url: true } },
   location: { select: { uid: true, location: true, timezone: true } },
-  eventAssociations: { select: { role: true, memberUid: true, teamUid: true } },
+  eventAssociations: SENT_ASSOCIATIONS_SELECT,
   createdAt: true,
   updatedAt: true,
 };
@@ -316,8 +317,9 @@ export class PLEventCurationService {
 export function toCurationItem(row: CurationRow, teamUid: string): PLEventCurationItem {
   const details = assembleEventDetails(row.additionalInfo, row);
   const contacts = readEventContacts(row.privateDetails);
+  // Name and email only: a stored row also has its saved link (LAB-3655), which can name a hidden member.
   const coHosts = contacts.coHosts.length
-    ? contacts.coHosts
+    ? contacts.coHosts.map((coHost) => ({ name: coHost.name, email: coHost.email }))
     : details.coHosts.map((coHost) => ({ name: coHost.name, email: null }));
 
   return {

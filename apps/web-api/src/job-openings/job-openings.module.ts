@@ -54,6 +54,7 @@ import { MemberSignUpNotificationsModule } from '../member-sign-up-notifications
     JobOpeningsApplicationService,
     JobOpeningsInterestService,
     JobOpeningsReferralService,
+    JobOpeningSubmissionsService,
   ],
 })
 export class JobOpeningsModule {}

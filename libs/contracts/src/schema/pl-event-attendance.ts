@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PLEventDetailsSchema } from './pl-event-details';
+import { PLEventHostLinkSchema, PLEventReadDetailsSchema } from './pl-event-details';
 
 /**
  * Per-event attendance on the wire (LAB-3211 / LAB-3213).
@@ -123,7 +123,8 @@ export const ResponsePLEventDetailSchema = z.object({
     .nullable(),
   registrationUrl: z.string().nullable(),
   meetingUrl: z.string().nullable(),
-  details: PLEventDetailsSchema,
+  /** LAB-3637: `host` and `coHosts` carry their directory `match`. */
+  details: PLEventReadDetailsSchema,
   hosts: z.array(PLEventPersonSchema),
   goingCount: z.number().int(),
   faces: z.array(PLEventPersonSchema),
@@ -141,8 +142,12 @@ export const ResponsePLEventDetailSchema = z.object({
   accessOption: z.string().nullable().optional(),
   tags: z.array(z.string()).optional(),
   hostName: z.string().nullable().optional(),
+  /** LAB-3655: the host's saved link while that member or team is visible, else null. The edit form sends it back. */
+  hostLink: PLEventHostLinkSchema.nullable().optional(),
   hostEmail: z.string().nullable().optional(),
-  coHosts: z.array(z.object({ name: z.string(), email: z.string().nullable() })).optional(),
+  coHosts: z
+    .array(z.object({ name: z.string(), email: z.string().nullable(), link: PLEventHostLinkSchema.nullable() }))
+    .optional(),
   contactInfos: z.record(z.array(z.string())).nullable().optional(),
   agenda: z.any().optional(),
   address: z

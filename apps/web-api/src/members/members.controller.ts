@@ -526,6 +526,16 @@ export class MemberController {
     return this.membersService.searchMembersStats(params || {});
   }
 
+  @Api(server.route.searchMembersResearchFocusAreas)
+  @ApiQueryFromZod(MemberFilterQueryParams.optional())
+  @UseGuards(OptionalUserTokenCheckGuard)
+  @UseInterceptors(IsVerifiedMemberInterceptor)
+  @NoCache()
+  async searchMembersResearchFocusAreas(@Req() request: Request) {
+    const params = request.query as unknown as z.infer<typeof MemberFilterQueryParams>;
+    return this.membersService.searchMembersResearchFocusAreas(params || {});
+  }
+
   /**
    * Autocomplete topics from skills, experiences, office hours interests and help.
    *

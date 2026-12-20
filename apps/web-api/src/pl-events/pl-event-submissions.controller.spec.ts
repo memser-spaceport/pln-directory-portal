@@ -523,10 +523,67 @@ describe('event submission routes', () => {
         coHosts: [{ name: 'Ann', email: 'ann@example.org' }],
       });
       const res = await http().get(`/v1/irl/events/${body.uid}`).set(as('other@pl.xyz')).expect(200);
-      expect(res.body.details.host).toEqual({ name: 'Protocol Labs', logo: null });
-      expect(res.body.details.coHosts).toEqual([{ name: 'Ann', logo: null }]);
+      // LAB-3637: no member or team in this spec has these names, so neither matches.
+      expect(res.body.details.host).toEqual({ name: 'Protocol Labs', logo: null, match: null, link: null });
+      expect(res.body.details.coHosts).toEqual([{ name: 'Ann', logo: null, match: null, link: null }]);
       expect(res.body).not.toHaveProperty('status');
       expect(JSON.stringify(res.body)).not.toContain('@');
+    });
+  });
+
+  describe('host links through the routes (LAB-3655)', () => {
+    const APPROVED = { deletedAt: null, memberApproval: { state: 'APPROVED' } };
+    const ANN = { kind: 'member', uid: 'm-ann-1' };
+    beforeEach(() => {
+      db.all('member').push(
+        { uid: 'm-ann-1', name: 'Ann Host', image: null, ...APPROVED },
+        { uid: 'm-ann-2', name: 'Ann Host', image: null, ...APPROVED }
+      );
+    });
+
+    it('a pick sent on submit comes back on the read, and an admin edit with no link keeps it', async () => {
+      const { body } = await submit('forum@pl.xyz', {
+        hostName: 'Ann Host',
+        hostLink: ANN,
+        coHosts: [{ name: 'Ann Host', email: 'ann@example.org', link: { kind: 'member', uid: 'm-ann-2' } }],
+      });
+      const read = async (email: string) =>
+        (await http().get(`/v1/irl/events/${body.uid}`).set(as(email)).expect(200)).body;
+
+      const own = await read('forum@pl.xyz');
+      expect(own.hostLink).toEqual(ANN);
+      expect(own.coHosts).toEqual([
+        { name: 'Ann Host', email: 'ann@example.org', link: { kind: 'member', uid: 'm-ann-2' } },
+      ]);
+      expect(own.details.host).toEqual({
+        name: 'Ann Host',
+        logo: null,
+        match: { kind: 'member', uid: 'm-ann-1', image: null },
+        link: ANN,
+      });
+
+      await http()
+        .patch(`/v1/irl/events/${body.uid}`)
+        .set(as('admin@pl.xyz'))
+        .send({ hostName: 'ann host', coHosts: [{ name: 'Ann Host', email: 'ann@example.org' }] })
+        .expect(200);
+      const after = await read('forum@pl.xyz');
+      expect(after.hostLink).toEqual(ANN);
+      expect(after.coHosts[0].link).toEqual({ kind: 'member', uid: 'm-ann-2' });
+
+      // Another member sees the link on details, never the private fields.
+      const other = await read('other@pl.xyz');
+      expect(other.details.host.link).toEqual(ANN);
+      expect(other).not.toHaveProperty('hostLink');
+    });
+
+    it('a link of another kind is a 400; a link to someone else on the name is dropped', async () => {
+      const bad = await submit('forum@pl.xyz', { hostName: 'Ann Host', hostLink: { kind: 'person', uid: 'm-ann-1' } });
+      expect(bad.status).toBe(400);
+      expect(bad.body.message).toContain('hostLink');
+
+      const { body } = await submit('forum@pl.xyz', { hostName: 'Protocol Labs', hostLink: ANN });
+      expect((stored(body.uid).privateDetails as Record<string, unknown>).hostLink).toBeNull();
     });
   });
 });

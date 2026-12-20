@@ -16,27 +16,15 @@ Every activation email (LAB-3399: F1, J3 and any later one) SHALL be sent throug
 - **WHEN** an activation email is sent for an eligible member
 - **THEN** the email is logged, SES is not called and no send is recorded
 
-### Requirement: F1 and M1 copy LabOS
+### Requirement: Activation emails use the member-services display name
 
-A real send of F1 (`team-viewers`) or M1 (`member-viewers`) SHALL BCC `LABOS_EMAIL` when that variable is set and, after trim, it is not the recipient address. J3 SHALL have no BCC. When `LABOS_EMAIL` is empty or unset, F1 and M1 SHALL have no BCC.
+The From header of an activation email SHALL be `"Protocol Labs - Member Services" <mailbox>`. The display name SHALL match the digest sender name. The mailbox SHALL be `SES_SOURCE_EMAIL` when that variable is set, and `no-reply@plnetwork.io` when it is not. The display name SHALL NOT come from an environment variable.
 
-#### Scenario: M1 copies LabOS
+#### Scenario: SES source is set
 
-- **GIVEN** `LABOS_EMAIL` is `labos@example.com`
-- **WHEN** M1 is sent to a member whose email is not that address
-- **THEN** the email BCCs `labos@example.com`
-
-#### Scenario: The recipient is LabOS
-
-- **GIVEN** `LABOS_EMAIL` is the recipient's email
-- **WHEN** F1 or M1 is sent to that member
-- **THEN** the email has no BCC
-
-#### Scenario: J3
-
-- **GIVEN** `LABOS_EMAIL` is set
-- **WHEN** J3 is sent
-- **THEN** the email has no BCC
+- **GIVEN** `SES_SOURCE_EMAIL` is `labos@example.com`
+- **WHEN** an activation email is sent
+- **THEN** the From header is `"Protocol Labs - Member Services" <labos@example.com>`
 
 ### Requirement: 90-day pause after a profile update
 
@@ -143,7 +131,7 @@ Every activation email SHALL end with the footer "Cheers, The LabOS Team", "You 
 
 ### Requirement: A sent activation email is tracked
 
-After SES accepts an activation email, PostHog SHALL get `activation-email-sent` with the recipient's member uid as the distinct id and the properties `kind`, `teamUid` and the caller's `trackProperties` (for F1: `viewerCount`, `outsideNetworkCount` (the part of `viewerCount` that was not signed in, LAB-3556), `investorCount`, `missing`; for J3, `kind: new-roles`: `roleCount`, the count of all new matching roles, `shownCount`, the role cards in the email, and `locationFilterApplied`, whether the J3 location filter was on; for M1, `kind: member-viewers`: `viewerCount`, `investorCount`, `missing`). A dry run, a preview, a skip or an SES failure SHALL track nothing. A tracking failure SHALL be logged and SHALL not change the send result.
+After SES accepts an activation email, PostHog SHALL get `activation-email-sent` with the recipient's member uid as the distinct id and the properties `kind`, `teamUid` and the caller's `trackProperties` (for F1: `viewerCount`, `outsideNetworkCount` (the part of `viewerCount` that was not signed in, LAB-3556), `investorCount`, `missing`; for J3, `kind: new-roles`: `roleCount`, the count of all new matching roles, `shownCount`, the role cards in the email, and `locationFilterApplied`, whether the J3 location filter was on; for M1, `kind: member-viewers`: `viewerCount`, `investorCount`, `missing`; for T3, `kind: viewed-member`: `viewedMemberUid` and `action`, always `book-office-hours`). A dry run, a preview, a skip or an SES failure SHALL track nothing. A tracking failure SHALL be logged and SHALL not change the send result.
 
 #### Scenario: F1 sent
 
@@ -245,9 +233,37 @@ J3 SHALL run from a cron (`ACTIVATION_J3_CRON`, default Tuesday 09:00 UTC) only 
 - **WHEN** the cron fires
 - **THEN** no member is read and no email is sent
 
-### Requirement: Seven days between activation emails, and a repeat window per email
+### Requirement: LabOS gets a copy of F1, M1 and "Update your team" only
 
-A member SHALL get no activation email, of any kind (F1, J3, M1 and any later one), when an activation email was sent to them on today's UTC date or on one of the 6 UTC dates before it (`ACTIVATION_EMAIL_GAP_DAYS`, LAB-3566). The gap SHALL be counted in UTC dates, not as 7 x 24 hours: the weekly runs start at 09:00 UTC and each send is recorded a few seconds or minutes later, so a rolling 7 x 24 hours would block the next week's run and move every weekly email to every other week. On top of the gap, each email SHALL have its own repeat window: F1 for the same member and the same team only after 14 days (`F1_REPEAT_DAYS`, counted from `sentAt`; a send about another team SHALL NOT block it); J3 (`J3_REPEAT_DAYS`) and M1 (`M1_REPEAT_DAYS`, equal to the M1 viewers window, so each M1 covers new views) for the same member only when no email of that kind went out on today's UTC date or the 29 UTC dates before it. There SHALL be no 90-day cap across kinds. An email skipped by the gap or its repeat window SHALL return skipped with reason `cap`, and the next weekly run SHALL send it when the member still qualifies. Which email goes first when several are due is left to the cron days (F1 Monday, J3 Tuesday, M1 Wednesday, 09:00 UTC). Each sent email SHALL be recorded as an `ActivationEmailSend` row (`memberUid`, `kind`, optional `teamUid`, `sentAt`). The check and the record SHALL happen in one transaction under a per-member lock, before SES is called, so two senders cannot both send. If SES fails, the row SHALL be deleted. An F1 send SHALL BCC `LABOS_EMAIL` when that value is set and it is not the recipient address; no other kind is copied.
+A real send of F1 (`team-viewers`), M1 (`member-viewers`) or "Update your team" (`team-update`, LAB-3606) SHALL BCC `LABOS_EMAIL` when that variable is set and, after trim, it is not the recipient address. J3, T2 and T3 SHALL have no BCC. When `LABOS_EMAIL` is empty or unset, no email SHALL have a BCC.
+
+#### Scenario: M1 copies LabOS
+
+- **GIVEN** `LABOS_EMAIL` is `labos@example.com`
+- **WHEN** M1 is sent to a member whose email is not that address
+- **THEN** the email BCCs `labos@example.com`
+
+#### Scenario: The recipient is LabOS
+
+- **GIVEN** `LABOS_EMAIL` is the recipient's email
+- **WHEN** F1 or M1 is sent to that member
+- **THEN** the email has no BCC
+
+#### Scenario: J3
+
+- **GIVEN** `LABOS_EMAIL` is set
+- **WHEN** J3, T2 or T3 is sent
+- **THEN** the email has no BCC
+
+#### Scenario: Update your team
+
+- **GIVEN** `LABOS_EMAIL` is `labos@example.com`
+- **WHEN** "Update your team" is sent to a lead whose email is not that address
+- **THEN** the email BCCs `labos@example.com`
+
+### Requirement: Seven-day gap between activation emails, and a repeat window per email
+
+A member SHALL get no activation email, of any kind (F1, J3, M1, "Update your team", T2, T3 and any later one), when an activation email was sent to them on today's UTC date or on one of the 6 UTC dates before it (`ACTIVATION_EMAIL_GAP_DAYS`, LAB-3566). The gap SHALL be counted in UTC dates, not as 7 x 24 hours: the weekly runs start at 09:00 UTC and each send is recorded a few seconds or minutes later, so a rolling 7 x 24 hours would block the next week's run and move every weekly email to every other week. On top of the gap, each email SHALL have its own repeat window: F1 for the same member and the same team only after 14 days (`F1_REPEAT_DAYS`, counted from `sentAt`; a send about another team SHALL NOT block it); "Update your team" (LAB-3606) for the same member, whatever the team, only when none went out on today's UTC date or the 13 UTC dates before it (`TEAM_UPDATE_REPEAT_DAYS`); J3 (`J3_REPEAT_DAYS`) and M1 (`M1_REPEAT_DAYS`, equal to the M1 viewers window, so each M1 covers new views) for the same member only when no email of that kind went out on today's UTC date or the 29 UTC dates before it. T2 (LAB-3625) SHALL go to the same member about the same team only once, ever (`teamUid` on the send row); a T2 about another team SHALL NOT block it. T3 (LAB-3626) SHALL go to the same member about the same viewed member only once, ever (`aboutMemberUid` on the send row); a T3 about another member SHALL NOT block it, and a T3 with no viewed member is blocked by any earlier T3. T2 and T3 together SHALL go to a member at most once in 30 UTC dates (`TEAM_MEMBER_FALLBACK_REPEAT_DAYS`, LAB-3624): neither when a T2 or a T3, about anything, went out to them on today's UTC date or the 29 UTC dates before it. Without it the 7-day gap alone would let a member who browses every week get T2 or T3 every Thursday or Friday, and F1, "Update your team", J3 and M1 would never reach them. Other kinds SHALL NOT count toward it, and it SHALL NOT block them. There SHALL be no 90-day cap across kinds. An email skipped by the gap or its repeat window SHALL return skipped with reason `cap`, and the next weekly run SHALL send it when the member still qualifies. Which email goes first when several are due is left to the cron days (F1 Monday, J3 Tuesday, M1 Wednesday, T2 Thursday, T3 Friday, 09:00 UTC). Each sent email SHALL be recorded as an `ActivationEmailSend` row (`memberUid`, `kind`, optional `teamUid`, optional `aboutMemberUid` (the viewed member of a T3), `sentAt`). The check and the record SHALL happen in one transaction under a per-member lock, before SES is called, so two senders cannot both send. If SES fails, the row SHALL be deleted.
 
 #### Scenario: F1 yesterday, M1 today
 
@@ -301,3 +317,576 @@ A member SHALL get no activation email, of any kind (F1, J3, M1 and any later on
 
 - **WHEN** SES rejects an activation email
 - **THEN** the result is `failed` and no send row is left for it
+
+#### Scenario: T3 about the same member
+
+- **GIVEN** a member got T3 about Maya 400 days ago
+- **WHEN** T3 about Maya is sent for that member
+- **THEN** it is skipped with reason `cap`; T3 about Sam, or T3 about Maya to another member, is sent
+
+#### Scenario: T2 then T3
+
+- **GIVEN** a member got T2 about Beta 20 UTC dates ago
+- **WHEN** T3 or T2 about another team is sent for that member today
+- **THEN** it is skipped with reason `cap`
+
+#### Scenario: T3 then T2
+
+- **GIVEN** a member got T3 about Sam 10 UTC dates ago
+- **WHEN** T2 or T3 about another member is sent for that member today
+- **THEN** it is skipped with reason `cap`
+
+#### Scenario: Thirty UTC dates
+
+- **GIVEN** a member's last T2 or T3 went out at 00:00 UTC 29 UTC dates before today
+- **WHEN** T2 or T3 is sent for that member
+- **THEN** it is skipped with reason `cap`; one sent a millisecond earlier, 30 UTC dates before today, does not block it
+
+#### Scenario: Other kinds
+
+- **GIVEN** a member got T2 or T3 8 days ago
+- **WHEN** F1, J3, M1 or "Update your team" is sent for that member
+- **THEN** it is sent; and F1, J3, M1 or "Update your team" 8 days ago does not block T2 or T3
+
+### Requirement: F2 is a rule, not an email
+
+The "Add a deal" rule (F2) SHALL only read: it says whether the item applies to a team, else the first check that failed. It SHALL have no send kind, cron or service route of its own (LAB-3561, LAB-3605). "Update your team" SHALL use it for its deal row and pick the team leads with the F1 lead rule. The F3 ("Add events you're going to") and F4 ("Set up Office Hours") rules SHALL NOT exist (LAB-3640): "Update your team" shows its events row in every email and has no Office Hours row.
+
+#### Scenario: No separate sends
+
+- **WHEN** the registered crons and service routes are listed
+- **THEN** none is for F2, and F1, M1 and J3 each have one cron and one run route
+
+### Requirement: Add a deal rule (F2)
+
+The rule (LAB-3598) SHALL apply to a team that is not `INACTIVE` and passes these checks, in this order: its access level is not `L0` (else `not-network-team`); it maintains at least one project that is not deleted (else `no-product`); it has no listed deal (else `deal-listed`); it has no submission waiting for review (else `deal-submitted`). An `INACTIVE` or unknown team SHALL be left out.
+
+#### Scenario: Team with a product and no deal
+
+- **GIVEN** an `L1` team, or one with no access level, that maintains a project and has no deal and no submission
+- **WHEN** the rule is read
+- **THEN** it applies
+
+#### Scenario: Not a network team, or no product
+
+- **GIVEN** an `L0` team with a product, and an `L1` team whose only project is deleted
+- **WHEN** the rule is read for both
+- **THEN** it applies to neither (`not-network-team`, `no-product`)
+
+### Requirement: What counts as a deal of the team (F2)
+
+A listed deal SHALL be a `Deal` in `DRAFT` or `ACTIVE` with the team as vendor, or an `APPROVED` `DealSubmission` with the team as author. A submission waiting for review SHALL be an `OPEN` `DealSubmission` with the team as author or vendor. A listed `Deal` or an `OPEN` submission with no vendor team SHALL count for the team whose name equals its vendor name, both trimmed and without letter case.
+
+#### Scenario: Team with a deal
+
+- **GIVEN** a team with a product and a deal in `DRAFT` or `ACTIVE`
+- **WHEN** the rule is read
+- **THEN** it does not apply (`deal-listed`); with only a `DEACTIVATED` deal it applies
+
+#### Scenario: Submission waiting for review
+
+- **GIVEN** a team with a product and an `OPEN` deal submission
+- **WHEN** the rule is read
+- **THEN** it does not apply (`deal-submitted`); with only a `REJECTED` submission it applies
+
+#### Scenario: Deal linked to no team
+
+- **GIVEN** a team "Acme" with a product, and an `ACTIVE` deal with the vendor name " acme" and no vendor team
+- **WHEN** the rule is read
+- **THEN** it does not apply to Acme (`deal-listed`); an `OPEN` submission with only that vendor name gives `deal-submitted`
+
+#### Scenario: Approved submission
+
+- **GIVEN** a team with a product whose own submission is `APPROVED`
+- **WHEN** the rule is read
+- **THEN** it does not apply (`deal-listed`)
+
+### Requirement: Update your team, who gets it
+
+The "update your team" email (LAB-3606) SHALL go, through `ActivationEmailService.send` with kind `team-update`, the team's uid, `profilePrompt: false` and `notSeenSince: null`, to the approved current leads of a live team that is not hidden and that `TEAM_UPDATE_MIN_SIGNED_IN_VIEWERS` (2) or more different signed-in members viewed in F1's window. The viewers SHALL be F1's (`TeamViewersService.viewerRows`, the last `TEAM_VIEWERS_WINDOW_DAYS`, 60 days): the team's own members, directory admins and deleted or rejected members do not count. Visitors who were not signed in SHALL NOT count toward the 2, and F1's minimum (`meetsF1Minimum`) SHALL NOT apply. A team below it SHALL get no email for any lead and the status `too-few-viewers`, checked after `hidden-team` and before the leads.
+
+A team hidden from the public (`isTeamHiddenFromPublic`, access level `L0`) SHALL get no email at all, whatever it could show, and the status `hidden-team`: its page answers signed-out visitors with a 404. The leads SHALL be F1's (current lead role; not deleted, not rejected) whose member approval is `APPROVED` or `VERIFIED`, as for M1 (`M1_APPROVED_STATES`, LAB-3565). A lead who is `PENDING` or has no approval row SHALL be reported as `not-approved`.
+
+Every email SHALL have the views block and the card with the rows. The rows SHALL be, in this order (LAB-3640): `focus-areas` when the team has no focus area; `deal` when the F2 rule applies to the team, with its product check (`ADD_DEAL_REQUIRES_PRODUCT`; whether this email drops it is open); `events` and `post-news` in every email. The rows SHALL depend only on the team, so every lead of a team gets the same rows. There SHALL be no Office Hours row.
+
+A lead SHALL get at most one email per run: about the team with the most rows that apply (`focus-areas` and `deal`; the views block, `events` and `post-news` are in every email); then the team with the most viewers, visitors who were not signed in counted up to `F1_MAX_VISITORS_TOWARD_MIN` as in F1's ranking; then by team name. The same lead SHALL get it, about any team, only when none went out to them on today's UTC date or the 13 UTC dates before it (`TEAM_UPDATE_REPEAT_DAYS`, 14). The window is per lead so that two teams cannot take turns every week and keep M1 and J3 behind the 7-day gap. After a skip no other team SHALL be tried. A real send SHALL BCC `LABOS_EMAIL` as F1 does.
+
+#### Scenario: Viewers and every row
+
+- **GIVEN** a team with 5 viewers, 3 of them signed in, a project, no deal and no focus area
+- **WHEN** the run renders
+- **THEN** each lead's email has the views block and the rows `focus-areas`, `deal`, `events` and `post-news`, in that order
+
+#### Scenario: Two signed-in viewers and no rule that applies
+
+- **GIVEN** a team with exactly 2 signed-in viewers, no visitors, a focus area and no project
+- **WHEN** the run starts
+- **THEN** each lead gets the email with the views block and the rows `events` and `post-news`
+
+#### Scenario: A team without a product
+
+- **GIVEN** a team with enough signed-in viewers, no deal and no project that is not deleted
+- **WHEN** the run renders
+- **THEN** the email has no `deal` row
+
+#### Scenario: Three signed-in viewers
+
+- **GIVEN** a team with 3 signed-in viewers and no visitors, under F1's minimum of 4
+- **WHEN** the run starts
+- **THEN** each lead gets the email
+
+#### Scenario: One signed-in viewer and many visitors
+
+- **GIVEN** a team with 1 signed-in viewer, 50 visitors who were not signed in, a project, no deal and no focus area
+- **WHEN** the run starts or renders
+- **THEN** its status is `too-few-viewers`, no lead gets an email and no lead is listed
+
+#### Scenario: No Office Hours row
+
+- **GIVEN** two leads of one team, and only one has no Office Hours, 2 signed-in profile viewers and `oh.supply.write`
+- **WHEN** the run renders
+- **THEN** both emails have the same rows, and neither has an Office Hours row
+
+#### Scenario: A lead of two teams
+
+- **GIVEN** a lead of two teams with enough signed-in viewers, one with 9 viewers and no rule that applies, the other with 2 viewers and the `focus-areas` and `deal` rows
+- **WHEN** the run starts
+- **THEN** the lead gets one email, about the team with the `focus-areas` and `deal` rows
+
+#### Scenario: A lead of two teams, one under the viewer rule
+
+- **GIVEN** a lead of two teams, one with 2 signed-in viewers and no rule that applies, the other with 1 signed-in viewer, 50 visitors and the `focus-areas` and `deal` rows
+- **WHEN** the run starts
+- **THEN** the lead gets one email, about the first team, and the other one is `too-few-viewers`
+
+#### Scenario: Mailed 10 days ago about another team
+
+- **GIVEN** a lead of two qualifying teams who got this email about the first one 10 days ago
+- **WHEN** the run starts
+- **THEN** the lead is skipped with `cap` and gets no email about either team
+
+#### Scenario: A lead of two teams over 10 weeks
+
+- **GIVEN** a lead of two teams that qualify every week
+- **WHEN** the run starts on 10 Mondays in a row and no other activation email is due
+- **THEN** the lead gets the email in weeks 1, 3, 5, 7 and 9
+
+#### Scenario: M1 in a week between
+
+- **GIVEN** the same lead, also due for M1 on Wednesdays
+- **WHEN** both run for 10 weeks
+- **THEN** M1 goes out in weeks 2 and 7, and the 7-day gap after it moves this email by one week, to weeks 1, 4, 6 and 9
+
+#### Scenario: A hidden team
+
+- **GIVEN** a team with access level `L0`, 9 signed-in viewers and no focus area
+- **WHEN** the run starts or renders
+- **THEN** its status is `hidden-team` and no lead gets an email about it
+
+#### Scenario: A lead who is not approved
+
+- **GIVEN** a team with enough signed-in viewers and a lead whose approval is `PENDING`
+- **WHEN** the run starts
+- **THEN** that lead is reported as `not-approved` and gets no email, and the approved leads still get theirs
+
+### Requirement: Update your team, the email
+
+The subject SHALL be F1's: "{N} people viewed {Team} in the last 2 weeks", and the preheader F1's. "The last 2 weeks" SHALL be F1's fixed `TEAM_VIEWERS_WINDOW_PHRASE`: the email SHALL NOT name the 60-day window (`TEAM_VIEWERS_WINDOW_DAYS`) that the viewers are counted in. N SHALL be F1's count: signed-in viewers and visitors who were not signed in. In every "{Team}’s" a name ending in "s" SHALL take only the apostrophe ("Protocol Labs’").
+
+The layout SHALL be Polina's (LAB-3661), all left-aligned on the 640px column with 60px sides (24px on a phone), the body 16px under the logo: the logo at the left (`emailShell`'s `logoAlign: 'left'`, cell padding 30px 24px 13px 58px, so the mark lines up with the text; every other email keeps its centred logo, byte for byte); the heading "{N} people viewed {Team}’s profile" in Inter 28/36 semibold, tracking −0.8px, with a non-breaking space before "profile" so it never sits alone on a phone's second line; 12px below it "Hi {first name}, that’s in the last 2 weeks. Reach more of the network: add what’s missing to {Team}’s profile." ("Hi there," without a name; the same line in the text version) in Inter 16/24; 24px below it the primary button "Keep your team profile up to date" to the team page, at the left (full width on a phone), with this email's own padding 9px 19px and tracking −0.2px (about 256x40, as the mockup; every other button keeps 10px 20px); 24px below it the cards, 12px apart; then the shared activation footer. The email SHALL have no second button, no separate "Reach more of the network" heading and no "{N} viewers in the last 2 weeks" card, and no text in weight 700 (it loads no Inter 700).
+
+Each card SHALL be its own grey (`#f9fafb`) table with a 10px radius and 20px 24px padding (16px on a phone): its icon, 40x40, in the middle of the card's height, from `{WEB_UI}/images/email/<file>` (`TEAM_UPDATE_ICONS` holds the whole file name; 120x120 PNGs, a black outline with the link colour at 25% inside; email clients draw no SVG), then 16px on the title in Inter 16/24 semibold in the link colour with no underline or rule, and 4px below it one line in Inter 14/22 `#455468`. A card with a link SHALL be one link to its URL: for every client but classic Outlook for Windows one block `<a>` wraps the whole card table (padding, icon, title and line); in Outlook for Windows (the Word engine, `<!--[if mso]>` parts), which does not keep a link around a table, the icon, the title and the line are each a link to that URL instead. No `<a>` SHALL sit inside another, and every text run inside a link SHALL have its own colour (the title in the link colour, the line in `#455468`) and no underline, so the card looks the same as with no link. The "Who viewed {Team}" card (viewers page off) SHALL have no `<a>`. The cards, in this order:
+
+1. `email-icon-eye-duo@3x.png`, "See who viewed {Team}", with F1's role mix ("1 investor · 1 founder · 2 outside the network"; in the HTML each item's words are joined by non-breaking spaces, so a line breaks only at " · "), to the viewers page. When `TEAM_VIEWERS_PAGE_ENABLED` is `false` the card stays, titled "Who viewed {Team}" in plain text in the text colour, with no link.
+2. `email-icon-target-duo@3x.png`, "Add focus areas", with "Show what your team works on.", to the team profile; only when the team has no focus area.
+3. `email-icon-seal-percent-duo@3x.png`, "Add a deal for network teams", with "Increase your product’s reach with a deal, like 10% off.", to the Deals page; only when the F2 rule applies.
+4. `email-icon-calendar-dots@3x.png`, "Add events you’re going to", with the events line (next requirements).
+5. `email-icon-megaphone-duo@3x.png`, "Post team news", with "Share a launch, hire or milestone with the network.", to the team page with `?post=news`, which opens the team's Post news form, as F1's link does.
+
+Every link of the body SHALL carry `utm_source=activation_email&utm_medium=email&utm_campaign=team_update`, after any other query and before any hash. The text version SHALL have the same order and copy: the heading, the line, the button with its link, then per card its title, its line and its link (no link line for a title with no link). The email SHALL name no viewer.
+
+#### Scenario: The viewers page is off
+
+- **GIVEN** `TEAM_VIEWERS_PAGE_ENABLED` is `false`
+- **WHEN** the email is rendered
+- **THEN** it has the "Who viewed {Team}" card with the role mix, its title is not a link, no link goes to the viewers page, and the email has no "See who viewed"
+
+#### Scenario: A card is one link
+
+- **GIVEN** the team "Acme" with the viewers page on
+- **WHEN** its email is rendered
+- **THEN** outside Outlook for Windows each card is inside exactly one `<a>` to its URL with no `<a>` inside it; in Outlook for Windows each card has three links to that URL, around its icon, its title and its line; and with the viewers page off the "Who viewed Acme" card has no `<a>` in either
+
+#### Scenario: The line under the heading
+
+- **GIVEN** the team "Acme" and the lead "Maria Silva"
+- **WHEN** the email is rendered
+- **THEN** the line under the heading is "Hi Maria, that’s in the last 2 weeks. Reach more of the network: add what’s missing to Acme’s profile."
+
+#### Scenario: The heading
+
+- **GIVEN** the teams "Acme" and "Protocol Labs", each with 5 viewers
+- **WHEN** their emails are rendered
+- **THEN** the headings are "5 people viewed Acme’s profile" and "5 people viewed Protocol Labs’ profile"
+
+#### Scenario: No rule that applies
+
+- **GIVEN** the team "Acme" with 2 signed-in viewers, a focus area and no deal row
+- **WHEN** its email is rendered
+- **THEN** the subject is "2 people viewed Acme in the last 2 weeks", and the email has the button and three cards: "See who viewed Acme", "Add events you’re going to" and "Post team news"
+
+#### Scenario: Post team news link
+
+- **GIVEN** the team with uid `t1`
+- **WHEN** its email is rendered
+- **THEN** "Post team news" links to `{WEB_UI}/teams/t1?post=news&utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+#### Scenario: Card icons
+
+- **GIVEN** a team with all five cards
+- **WHEN** the email is rendered
+- **THEN** the cards start with the eye, target, seal-percent, calendar and megaphone icons, in that order, each 40x40 with an empty alt text
+
+### Requirement: Update your team, the events card by the lead's city
+
+The events card SHALL depend on the lead's city (LAB-3670): with one qualifying event there, that event's line, linking `{WEB_UI}/events/all?event={uid}&{UTM}`; with two or more, "{N} upcoming events in {City}." linking `{WEB_UI}/events/all?city={City}&{UTM}`; with none, or when the lead has no place, "Add an event your team hosts, speaks at or joins." linking `{WEB_UI}/events/all?{UTM}`. N SHALL count every qualifying event in that city, with no cap.
+
+#### Scenario: One event in the lead's city
+
+- **GIVEN** a lead whose profile city is Lisbon, the approved, in-person event "FIL Dev Summit" in the gathering "Lisbon, Portugal" from Dec 21 to Dec 23 (Europe/Lisbon), and an earlier event in Tokyo
+- **WHEN** the lead's email is rendered
+- **THEN** the events card reads "FIL Dev Summit is in Lisbon on Dec 21–23." and links to `{WEB_UI}/events/all?event={its uid}&utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+#### Scenario: Two or more events in the lead's city
+
+- **GIVEN** a lead whose profile city is San Francisco and 3 qualifying events in the gathering "San Francisco, CA"
+- **WHEN** the lead's email is rendered
+- **THEN** the events card reads "3 upcoming events in San Francisco." and links to `{WEB_UI}/events/all?city=San%20Francisco&utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+#### Scenario: No event in the lead's city
+
+- **GIVEN** a lead whose profile city is Paris, no qualifying event in Paris and one in Tokyo
+- **WHEN** the lead's email is rendered
+- **THEN** the events card reads "Add an event your team hosts, speaks at or joins." and links to `{WEB_UI}/events/all?utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+#### Scenario: A lead with no place
+
+- **GIVEN** a lead with no profile location, and qualifying events
+- **WHEN** the lead's email is rendered
+- **THEN** the events card has the static line and links to `{WEB_UI}/events/all?utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+#### Scenario: No upcoming event
+
+- **GIVEN** no approved upcoming event in a city
+- **WHEN** the email is rendered
+- **THEN** the events card reads "Add an event your team hosts, speaks at or joins." and links to `{WEB_UI}/events/all?utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+### Requirement: Update your team, the events that count
+
+An event SHALL count when the All Events page shows it and it is in a city: `status` `APPROVED`, not deleted (`VISIBLE_PL_EVENT_WHERE`), starting after the run's time, `format` not `VIRTUAL` (no format counts as in person), not in the "Online" or "Others" gathering. The run SHALL read them in one query, soonest first, ties by the lower uid, and not at all when nobody gets an email.
+
+#### Scenario: One events read per run
+
+- **GIVEN** a run with five leads in different cities
+- **WHEN** it runs
+- **THEN** it reads the events once and the leads' places once, and an earlier event in the "Online" gathering is in no card
+
+### Requirement: Update your team, matching the lead's city
+
+An event's city SHALL be its gathering's name up to the first comma, trimmed, title-cased per word when stored all in lower case (the frontend's `toDisplayCity`); "Online" and "Others" in any case are no city. The lead's place SHALL be the most specific non-empty of `location.city`, `metroArea`, `region` and `country` (the frontend's `getMemberProfileCity`). They SHALL match when their first comma parts are equal in lower case.
+
+#### Scenario: A metro area and another spelling
+
+- **GIVEN** a lead whose location has no city and the metro area "San Francisco", and one event in the gathering "san francisco, CA"
+- **WHEN** the lead's email is rendered
+- **THEN** the events card names that event, in "San Francisco"
+
+### Requirement: Update your team, the city link
+
+For two or more events the city SHALL be the soonest event's spelling (as Near you on All Events names it), HTML-escaped in the line. The link's `city` value SHALL be what the frontend's `encodeFilterValues([city])` writes, "|" as the text `%7C`, then URL-encoded, so `decodeFilterValues(params.get('city'))` reads the city back.
+
+#### Scenario: A city with a "|"
+
+- **GIVEN** a lead in the city "A|B City", which has 2 qualifying events
+- **WHEN** the lead's email is rendered
+- **THEN** the events card links to `{WEB_UI}/events/all?city=A%257CB%20City&utm_source=activation_email&utm_medium=email&utm_campaign=team_update`
+
+### Requirement: Update your team, the event line
+
+The one-event line SHALL read "{event name} is in {city} on {dates}.", the name and the city HTML-escaped and the dates kept on one line: the event's days in its own time zone (`PLEvent.timezone`, else the gathering's, else UTC; an unknown zone reads as UTC): "Dec 21" for one day, "Dec 21–23" (en dash) in one month, "Dec 30 – Jan 2" across months. A timed event (not `isAllDay`) that ends exactly at midnight SHALL end on the day before.
+
+#### Scenario: Across months, one day, midnight end
+
+- **GIVEN** events from Dec 30 to Jan 2, on Dec 21 only, and from Jun 2 00:00 to Jun 3 00:00 Paris time (not all day)
+- **WHEN** their dates are written
+- **THEN** they read "Dec 30 – Jan 2", "Dec 21" and "Jun 2"
+
+### Requirement: Update your team, the events card defaults
+
+Vova decided both on 2026-12-17: `TEAM_UPDATE_EVENT_CITY_MISS` SHALL be `'static'` (the static line when the lead's city has no event or the lead has no place; `'soonest-anywhere'` would give the soonest qualifying event's line) and `TEAM_UPDATE_EVENT_WINDOW_DAYS` SHALL be `null`, no time limit (next requirement). Each stays one constant in `team-update-email.constants.ts`, so a change is one line.
+
+#### Scenario: The soonest event anywhere
+
+- **GIVEN** `TEAM_UPDATE_EVENT_CITY_MISS` set to `'soonest-anywhere'`, a lead in Paris with no event there, and the soonest qualifying event in Tokyo
+- **WHEN** the lead's email is rendered
+- **THEN** the events card names the Tokyo event
+
+### Requirement: Update your team, the events window
+
+With `TEAM_UPDATE_EVENT_WINDOW_DAYS` set to N, only events that start within N days of the run SHALL decide the card's case and fill its line: none in the lead's city gives the miss rule (the soonest event anywhere only if it starts in the window), one gives its line, two or more the count line. That count SHALL still be every upcoming event in the city, as the linked page lists them. The run SHALL still read the events once, with no window in the query.
+
+#### Scenario: A 60-day window with two events in it
+
+- **GIVEN** `TEAM_UPDATE_EVENT_WINDOW_DAYS` set to 60 and Lisbon events starting in 1, 60 and 61 days
+- **WHEN** the lead in Lisbon gets the email
+- **THEN** the events card reads "3 upcoming events in Lisbon."
+
+#### Scenario: A 60-day window with one event in it
+
+- **GIVEN** `TEAM_UPDATE_EVENT_WINDOW_DAYS` set to 60 and Lisbon events starting in 1, 61 and 90 days
+- **WHEN** the lead in Lisbon gets the email
+- **THEN** the events card has the line of the event that starts in 1 day
+
+### Requirement: Update your team, schedule and on-demand run
+
+The email SHALL run from a cron (`ACTIVATION_TEAM_UPDATE_CRON`, default Monday 09:00 `America/New_York`, F1's slot) only when `ACTIVATION_TEAM_UPDATE_ENABLED` is `true` in any letter case, for every live team or only for those in `ACTIVATION_TEAM_UPDATE_TEAM_UIDS` (comma list) when it is set. The run SHALL log, for each lead it tries, the team, its viewer count, the rows and the result, also in a dry run.
+
+`POST v1/service/activation-emails/team-update/run` (service auth) SHALL run it for 1 to 20 given teams, ignoring `ACTIVATION_TEAM_UPDATE_ENABLED` and `ACTIVATION_TEAM_UPDATE_TEAM_UIDS` and keeping every rule. It SHALL report each team's status (`unknown-team`, `hidden-team`, `too-few-viewers`, `no-leads` or `ran`, the first that applies), viewer count, signed-in viewer count and whether the team has enough signed-in viewers (`viewsBlock`), and each lead's rows (the same for every lead of a team, LAB-3640) and result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each approved lead of a team with enough signed-in viewers, with a real stop token for that lead, also inside a repeat window and for each of a lead's teams. A bad body, one without teams, or one with an unknown key SHALL get 400.
+
+A sent email SHALL be tracked with `viewerCount` and `rows`.
+
+#### Scenario: Cron off by default
+
+- **GIVEN** `ACTIVATION_TEAM_UPDATE_ENABLED` is unset
+- **WHEN** the cron fires
+- **THEN** no team is read and no email is sent
+
+#### Scenario: Dry run by default
+
+- **GIVEN** `ACTIVATION_EMAIL_DRY_RUN` is unset
+- **WHEN** the run starts for a team with enough signed-in viewers
+- **THEN** the log names the lead, the team and the rows, and nothing is sent or recorded
+
+#### Scenario: A misspelled key
+
+- **WHEN** the route gets `{ "teamUids": ["t1"], "renderonly": true }`
+- **THEN** it answers 400 and runs nothing
+
+### Requirement: T2 Viewed a team, who gets it
+
+T2 "Viewed a team" (LAB-3625, kind `viewed-team`) SHALL go to a member (the viewer) about a team when all of these hold at the run's time:
+
+- the viewer opened that team's page (`TeamPageViewDay`) on at least 2 different UTC dates (`T2_MIN_VIEW_DAYS`) from the 30th UTC date before the run's date on (`T2_VIEW_WINDOW_DAYS`);
+- the viewer did not open that team's page on the run's UTC date or the 6 UTC dates before it (`T2_QUIET_DAYS`);
+- the viewer never sent an intro request to that team (`IntroRequest` with type `TEAM` and `targetUid` the team), at any time;
+- the viewer has no current role on that team (no end date, or an end date after the run);
+- the team is live (not `INACTIVE`) and not `L0` (a team with no access level counts as public);
+- the viewer is not deleted, not rejected (`accessLevel` `Rejected` or approval `REJECTED`) and approved (`M1_APPROVED_STATES`; `PENDING` or no approval row is `not-approved`);
+- the viewer does not hold the PL Infra policy (`pl-infra`);
+- the viewer can send an intro request, that is has a current role on a PL Portfolio team (the rule of `IntroRequestsService.findEligibleRequester`, shared through `intro-requester-where.ts`); the team page shows "Request an intro" only to such members, so others SHALL get status `cannot-request-intro`;
+- no T2 about that team went to the viewer before, ever.
+
+A viewer SHALL get at most one T2 per run: of the teams that pass, the one with the most view days, then the latest view, then the lowest team uid. When the first team fails a check, the next one that passes SHALL be used. The send SHALL go through `ActivationEmailService.send` with `notSeenSince: null` and `profilePrompt: false`, so the 7-day gap after any activation email, the opt-out and the once-per-team rule also apply there.
+
+#### Scenario: Two view days last month
+
+- **GIVEN** a member viewed Acme on 2 UTC dates in the last 30, none in the last 7, and never asked for an intro to Acme
+- **WHEN** T2 runs
+- **THEN** they get "Want an intro to Acme?" once
+
+#### Scenario: Intro already requested
+
+- **GIVEN** the member sent an intro request to Acme at any time
+- **WHEN** T2 runs
+- **THEN** there is no T2 about Acme (status `requested-intro`)
+
+#### Scenario: T2 about the team before
+
+- **GIVEN** the member got T2 about Acme before
+- **WHEN** T2 runs again on any later week
+- **THEN** there is no T2 about Acme (status `already-sent`, and the send is skipped with `cap`)
+
+#### Scenario: Any activation email this week
+
+- **GIVEN** the member got any activation email on today's UTC date or the 6 before it
+- **WHEN** T2 runs
+- **THEN** the send is skipped with reason `cap`
+
+#### Scenario: Still looking
+
+- **GIVEN** the member viewed Acme on 2 UTC dates 3 weeks ago and again yesterday
+- **WHEN** T2 runs
+- **THEN** there is no T2 about Acme (status `viewed-recently`)
+
+#### Scenario: Two teams
+
+- **GIVEN** a member qualifies for Acme with 3 view days and for Beta with 2
+- **WHEN** T2 runs
+- **THEN** they get T2 about Acme only, and Beta has status `not-picked`
+
+#### Scenario: No Request an intro button
+
+- **GIVEN** a member who qualifies has no current role on a PL Portfolio team
+- **WHEN** T2 runs
+- **THEN** there is no T2 (status `cannot-request-intro`)
+
+### Requirement: T2 Viewed a team, the email
+
+The T2 email SHALL have the subject "Want an intro to {Team}?", the preheader "We can help you get in touch with them.", then "Hi {first name}," ("Hi there," without a name), "You viewed {Team}’s profile last month. We can help you get in touch with them." ("{Team}’" for a name ending in s), a card with the team logo (its initials when there is none, and as the logo's alt text), the team name and its short description (left out when blank), and one button "Request an intro" that opens the team page `{WEB_UI_BASE_URL}/teams/{teamUid}` with the shared activation UTM parameters and `utm_campaign=t2`. It SHALL end with "Cheers," "The LabOS Team" and the shared activation footer. It SHALL NOT be copied to `LABOS_EMAIL`. A sent T2 SHALL be tracked with `teamUid` and `viewDays`.
+
+#### Scenario: A team without a logo
+
+- **GIVEN** the team has no logo
+- **WHEN** T2 is built
+- **THEN** the card shows the team's initials
+
+### Requirement: T2 Viewed a team, schedule and on-demand run
+
+T2 SHALL run from a cron (`ACTIVATION_T2_CRON`, default Thursday 09:00 UTC, after F1 or "Update your team" on Monday, J3 on Tuesday and M1 on Wednesday) only when `ACTIVATION_T2_ENABLED` is `true` in any letter case (SSM may hold `True`), for every member or only those in `ACTIVATION_T2_MEMBER_UIDS` (comma list) when it is set. `ACTIVATION_EMAIL_DRY_RUN` and `IS_EMAIL_ENABLED` SHALL apply as for every activation email.
+
+`POST v1/service/activation-emails/viewed-team/run` (service auth) SHALL run T2 for 1 to 20 given viewers (`memberUids` is required, LAB-3624: only the cron runs every member), ignoring `ACTIVATION_T2_ENABLED` and keeping every rule. It SHALL report one entry per viewer and team with the status (the first failing check: `unknown-member`, `rejected`, `not-approved`, `pl-infra`, `cannot-request-intro`, `no-view`, `team-member`, `requested-intro`, `viewed-recently`, `already-sent`, `not-picked`, or `ran`), the view days and the last view, and the send result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of every pair. A bad body or one with an unknown key SHALL get 400.
+
+#### Scenario: Cron off by default
+
+- **GIVEN** `ACTIVATION_T2_ENABLED` is unset or `false`
+- **WHEN** the cron fires
+- **THEN** nothing is read and no email is sent
+
+#### Scenario: A misspelled key
+
+- **WHEN** the route gets `{ "memberUid": ["m1"] }`
+- **THEN** it answers 400 and runs nothing
+
+#### Scenario: No member list
+
+- **WHEN** the route gets no body, `{}` or `{ "renderOnly": true }`
+- **THEN** it answers 400 and runs nothing
+
+### Requirement: T3 Viewed a member
+
+T3 (LAB-3626; built as T2 in LAB-3600 and removed in LAB-3605, renamed because T2 is now "Viewed a team") SHALL go, through `ActivationEmailService.send` with kind `viewed-member`, `aboutMemberUid` the viewed member, `profilePrompt: false`, no team and `notSeenSince: null`, to a member (the viewer) who opened another member from a team page 30 to 36 UTC dates before the run (`T3_MIN_VIEW_AGE_DAYS`, `T3_MAX_VIEW_AGE_DAYS`) and has no later view of them, no Office Hours request and no intro request to them since.
+
+Profile views do not record where they came from, so "from a team page" SHALL be inferred: on the same UTC day the viewer opened the page (`TeamPageViewDay`) of a team that is not `INACTIVE` and not `L0` (hidden from the public) and the profile (`MemberProfileViewDay`) of a current member of that team, a role with no end date or one in the future. The window is 7 UTC dates wide, so with the weekly run each view date falls into one run. With several such days in the window the last one SHALL count. With several teams on that day the email SHALL name the viewed member's main team, else the team the viewer opened last.
+
+The viewer and the viewed member SHALL pass these checks, in this order: the viewer exists and is not deleted (else `unknown-member`); is not `Rejected` (access level) or `REJECTED` (approval) (else `rejected`); is approved, `APPROVED` or `VERIFIED` (else `not-approved`); has such a view (else `no-view`, only for members given to the service route); the viewed member is not deleted, not rejected and shown in the directory (else `viewed-member-hidden`); the two share no team where both have a current role (else `same-team`); the viewer has no view of that member on a later UTC day (else `viewed-again`); the viewer made no Office Hours request to that member since 00:00 UTC of the view's day, a `TimeRequest`, or a `MemberInteraction` of type `SCHEDULE_MEETING` or `BROKEN_OH_BOOKING_ATTEMPT` (else `requested-office-hours`); the viewer made no intro request for that member since then, an `IntroRequest` of type `MEMBER` (else `requested-intro`); no T3 about that member went to the viewer before (else `already-sent`); the viewed member has Office Hours, `officeHours` is not blank (else `no-office-hours`); the viewer can book them, the effective `oh.demand.read` permission, without which the profile shows no "Schedule Meeting" (else `cannot-book`; a failed lookup SHALL count as no and be logged, and the permission SHALL be looked up at most once per viewer and run). A viewer SHALL get at most one T3 per run, about the member they viewed last among those that pass every check above; the others are `not-picked`.
+
+T3 is about a view of one week, so a T3 that the 7-day gap skips SHALL NOT be sent by a later run.
+
+The viewed member SHALL NOT be told: no email, copy or notification goes to them.
+
+The subject SHALL be "Still want to connect with {name}?" and the preheader "{first name} holds office hours. Book a slot from the profile.". The body SHALL have, in order: "Hi {viewer's first name}," ("Hi there," without a name); "Last month you opened {name}'s profile from the {team} team page. {first name} holds office hours, so you can book time directly."; a card with the member's photo or initials, name, "{role} · {team}" and "Holds office hours · {city}, {country}"; the one button "Book office hours" and no other link; then "Cheers," / "The LabOS Team" and the shared activation footer. Unknown parts SHALL be left out. The button SHALL open the viewed member's profile `/members/<uid>` with `utm_source=activation_email&utm_medium=email&utm_campaign=t3`.
+
+There SHALL be no T3 without bookable Office Hours (LAB-3626 decision, 2026-12-15): no version of the email offers the profile instead.
+
+T3 SHALL run from a cron (`ACTIVATION_T3_CRON`, default Friday 09:00 UTC, the last activation email of the week) only when `ACTIVATION_T3_ENABLED` is `true` in any letter case (SSM may hold `True`), for every viewer, or only the viewers in `ACTIVATION_T3_MEMBER_UIDS` (comma list) when it is set. The run SHALL log how many views it checked, how many are eligible, the count of each other status, and the count of each send result. `POST v1/service/activation-emails/viewed-member/run` (service auth) SHALL run T3 for 1 to 20 given viewers (`memberUids` is required, LAB-3624: only the cron runs every viewer), ignoring `ACTIVATION_T3_ENABLED` and keeping every T3 check and send rule. It SHALL report each viewer and viewed member with the status, the team, the day, the button and the recipient result. With `renderOnly: true` it SHALL send and record nothing and return the rendered email of each known pair whose viewed member has Office Hours that the viewer can book, whatever the status; other pairs (among them `no-office-hours` and `cannot-book`) SHALL have no email, no button and a null recipient. A bad body, one with an unknown key, or one with no `memberUids` SHALL get 400.
+
+#### Scenario: Viewed a member with Office Hours
+
+- **GIVEN** an approved member with `oh.demand.read` who opened Lattice Compute's page and, the same UTC day, the profile of its current member Maya, who has Office Hours, 32 UTC dates ago, and did nothing about Maya since
+- **WHEN** T3 runs
+- **THEN** they get "Still want to connect with Maya Okonkwo?" with the one button "Book office hours", and Maya gets nothing
+
+#### Scenario: No Office Hours, or the viewer cannot book
+
+- **GIVEN** the same view, and Maya has no Office Hours, or the viewer does not hold `oh.demand.read`
+- **WHEN** T3 runs
+- **THEN** no T3 about Maya is sent (`no-office-hours` or `cannot-book`)
+
+#### Scenario: The last member viewed has no Office Hours
+
+- **GIVEN** a viewer with qualifying views of Maya, who has no Office Hours, and, earlier in the window, Sam, who has
+- **WHEN** T3 runs
+- **THEN** they get one T3, about Sam; Maya is `no-office-hours`
+
+#### Scenario: No member viewed has Office Hours
+
+- **GIVEN** a viewer whose qualifying views are all of members without Office Hours
+- **WHEN** T3 runs
+- **THEN** every view is `no-office-hours` and nothing is sent
+
+#### Scenario: Team page on another day
+
+- **GIVEN** a member who opened Maya's profile 32 UTC dates ago and her team's page the day after
+- **WHEN** T3 runs
+- **THEN** they get no T3
+
+#### Scenario: Outside the window
+
+- **GIVEN** a qualifying view 29 or 37 UTC dates ago
+- **WHEN** T3 runs
+- **THEN** no T3 is sent about it
+
+#### Scenario: Came back to the member
+
+- **GIVEN** a qualifying view, and the viewer opened Maya's profile again 10 days later, from anywhere
+- **WHEN** T3 runs
+- **THEN** no email is sent (`viewed-again`)
+
+#### Scenario: Asked for Office Hours
+
+- **GIVEN** a qualifying view, and the viewer booked Maya's Office Hours, tried a broken booking link or sent a time request on that day or later
+- **WHEN** T3 runs
+- **THEN** no email is sent (`requested-office-hours`)
+
+#### Scenario: Asked for an intro
+
+- **GIVEN** a qualifying view, and the viewer requested an intro to Maya on that day or later
+- **WHEN** T3 runs
+- **THEN** no email is sent (`requested-intro`); an intro request to Maya's team, or one before that day, does not count
+
+#### Scenario: L0 team
+
+- **GIVEN** a view of Maya on the day the viewer opened the page of her only team, which is `L0` now
+- **WHEN** T3 runs
+- **THEN** they get no T3 about her
+
+#### Scenario: Teammates
+
+- **GIVEN** a qualifying view between two members who both have a current role on one team, the viewed team or another
+- **WHEN** T3 runs
+- **THEN** no email is sent (`same-team`)
+
+#### Scenario: Two members in one week
+
+- **GIVEN** a viewer with qualifying views of two members
+- **WHEN** T3 runs
+- **THEN** they get one T3, about the member they viewed last (both have Office Hours the viewer can book), and the other is `not-picked`
+
+#### Scenario: Another activation email within 7 days
+
+- **GIVEN** a qualifying viewer who got M1 on Wednesday
+- **WHEN** T3 runs on Friday
+- **THEN** they are skipped with reason `cap`
+
+#### Scenario: Dry run
+
+- **GIVEN** `ACTIVATION_EMAIL_DRY_RUN` is unset
+- **WHEN** T3 runs
+- **THEN** each viewer who would get it is logged, with the total, and nothing is sent or recorded
+
+#### Scenario: Cron off by default
+
+- **GIVEN** `ACTIVATION_T3_ENABLED` is unset
+- **WHEN** the cron fires
+- **THEN** no view is read and no email is sent
+
+#### Scenario: No member list
+
+- **WHEN** the route gets no body, `{}` or `{ "renderOnly": true }`
+- **THEN** it answers 400 and runs nothing
+
+### Requirement: Email masthead logo in dark mode
+
+The masthead of every email on the shared layout (`emailShell`: the activation emails F1, M1, J3, "Update your team", T2 "Viewed a team" and T3 "Viewed a member", and the job-match suggested-candidates, candidate-intro and time-request emails) SHALL show the black Protocol Labs logo with a white outline, `{WEB_UI}/images/email/digest-logo-protocol-labs.png` (the digest's file), at 198x49 so that the logo itself stays about 193px wide, centred; only "Update your team" puts it at the left, over its left-aligned text (LAB-3661). The outline SHALL keep the logo visible when Gmail's forced dark mode darkens the header, which it does to backgrounds and text but never to images.
+
+#### Scenario: Gmail dark mode
+
+- **GIVEN** a Gmail app in dark mode, which darkens the white header
+- **WHEN** an email on the shared layout is opened
+- **THEN** the logo stays visible through its white outline
+
+#### Scenario: Light mode
+
+- **GIVEN** a mail app in light mode
+- **WHEN** the email is opened
+- **THEN** the outline does not show on the white header and the logo looks as before

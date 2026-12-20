@@ -27,6 +27,16 @@ When a job-match run finishes with no team failures, the run status SHALL be `CO
 - **THEN** the run status is `FAILED`
 - **AND** the suggested-candidates email does not start
 
+### Requirement: Member-services display name
+
+The From header of a suggested-candidates email SHALL be `"Protocol Labs - Member Services" <mailbox>`. The mailbox SHALL be `SES_SOURCE_EMAIL` when that variable is set, and `no-reply@plnetwork.io` when it is not.
+
+#### Scenario: SES source is set
+
+- **GIVEN** `SES_SOURCE_EMAIL` is `directory@example.com`
+- **WHEN** a suggested-candidates email is sent
+- **THEN** the From header is `"Protocol Labs - Member Services" <directory@example.com>`
+
 ### Requirement: BCC LabOS on the team-lead email
 
 When `LABOS_EMAIL` is set, each suggested-candidates email to a team lead SHALL also go to that address as BCC. The BCC address SHALL NOT appear in the message headers. When `LABOS_EMAIL` is empty or unset, the email SHALL have no BCC.
