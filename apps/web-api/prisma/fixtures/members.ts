@@ -72,6 +72,7 @@ const membersFactory = Factory.define<Omit<Member, 'id'>>(({ sequence, onCreate 
     referralLinkType: null,
     isVerified: faker.datatype.boolean(),
     hasInactiveEmail: false,
+    isServiceAccount: false,
     isUserConsent: faker.datatype.boolean(),
     isSubscribedToNewsletter: faker.datatype.boolean(),
     teamOrProjectURL: faker.internet.url(),
