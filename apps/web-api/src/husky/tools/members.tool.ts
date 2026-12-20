@@ -34,8 +34,7 @@ export class MembersTool {
 
   getTool(auth: HuskyAuthContext): CoreTool {
     return tool({
-      description:
-        'Search for members with detailed information including teams, projects, asks, experiences, and interactions',
+      description: 'Search for members with detailed information including teams, projects, asks, and experiences',
       parameters: z.object({
         search: z.string().describe('Search term to look for in member name or bio').optional(),
         isVerified: z.boolean().describe('Filter by verified status').optional(),
@@ -107,16 +106,6 @@ export class MembersTool {
           },
         },
         closedAsks: true,
-        interactions: {
-          include: {
-            targetMember: true,
-          },
-        },
-        targetInteractions: {
-          include: {
-            sourceMember: true,
-          },
-        },
         experiences: true,
       },
       orderBy: args.orderBy
@@ -148,15 +137,6 @@ export class MembersTool {
 
         const asks = member.closedAsks.map((ask) => ask.title).join(', ');
 
-        const interactions = [
-          ...member.interactions
-            .map((i) => (i.targetMember ? `To: ${i.targetMember.name} (${i.type})` : ''))
-            .filter(Boolean),
-          ...member.targetInteractions
-            .map((i) => (i.sourceMember ? `From: ${i.sourceMember.name} (${i.type})` : ''))
-            .filter(Boolean),
-        ].join(', ');
-
         const experiences = member.experiences
           .map(
             (exp) =>
@@ -185,7 +165,6 @@ export class MembersTool {
                 ${isLoggedIn ? `Social Links: ${socialLinks || 'None'}` : ''}
                 ${isLoggedIn ? `Projects: ${projects || 'None'}` : ''}
                 ${isLoggedIn ? `Asks: ${asks || 'None'}` : ''}
-                ${isLoggedIn ? `Interactions: ${interactions || 'None'}` : ''}
                 ${isLoggedIn ? `Experiences: ${experiences || 'None'}` : ''}`;
       })
       .join('\n\n');

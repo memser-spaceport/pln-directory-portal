@@ -86,7 +86,8 @@ describe('HuskyAiToolsService.getTools', () => {
       ].sort()
     );
     expect(irlEvents.getTool).toHaveBeenCalledWith(auth);
-    expect(members.getTool).toHaveBeenCalledWith(true);
+    expect(members.getTool).toHaveBeenCalledWith(auth);
+    expect(teams.getTool).toHaveBeenCalledWith(true);
     expect(forum.getTool).toHaveBeenCalledWith(true);
     expect(investors.getTool).toHaveBeenCalledWith(auth);
     expect(investorDb.getTool).toHaveBeenCalledWith(auth);

@@ -51,7 +51,7 @@ export class HuskyAiToolsService implements OnModuleInit {
     const tools: Record<string, CoreTool> = {
       getIrlEvents: this.irlEventsTool.getTool(auth),
       getMembers: this.membersTool.getTool(auth),
-      getTeams: this.teamsTool.getTool(),
+      getTeams: this.teamsTool.getTool(isLoggedIn),
       getProjects: this.projectsTool.getTool(),
       getFocusAreas: this.focusAreasTool.getTool(),
       getAsks: this.asksTool.getTool(),
