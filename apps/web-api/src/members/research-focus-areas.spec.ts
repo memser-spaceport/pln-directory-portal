@@ -36,6 +36,7 @@ interface TeamFixture {
 interface MemberFixture {
   id: number;
   name: string;
+  isServiceAccount: boolean;
   memberApproval: { state: string };
   teamMemberRoles: { role: string; endDate: Date | null; team: TeamFixture }[];
 }
@@ -53,11 +54,12 @@ const team = (uid: string, overrides: Partial<TeamFixture> & { areas?: string[] 
 const member = (id: number, roles: MemberFixture['teamMemberRoles'], name = `Member ${id}`): MemberFixture => ({
   id,
   name,
+  isServiceAccount: false,
   memberApproval: { state: 'APPROVED' },
   teamMemberRoles: roles,
 });
 
-const role = (onTeam: TeamFixture, endDate: Date | null = null, title = 'Engineer') => ({
+const role = (onTeam: TeamFixture, endDate: Date | null = null, title = 'Researcher') => ({
   role: title,
   endDate,
   team: onTeam,
@@ -78,15 +80,15 @@ describe('researchFocusAreasWhere', () => {
   });
 
   it.each([
-    ['a current role on a listed research team in the area', role(team('desci')), true],
+    ['a current role on a listed team in the area', role(team('desci')), true],
     ['a role ending in the future', role(team('desci'), FUTURE), true],
     ['an ended role', role(team('desci'), PAST), false],
     ['a BCI team', role(team('bci', { industryTags: [{ title: 'bci' }] })), true],
-    ['a team that is not a research team', role(team('ft', { industryTags: [{ title: 'Frontier Tech' }] })), false],
+    ['a listed team without DeSci or BCI tags', role(team('ft', { industryTags: [{ title: 'Frontier Tech' }] })), true],
     ['a team with a null access level', role(team('null-level', { accessLevel: null })), true],
     ['an L0 team', role(team('hidden', { accessLevel: 'L0' })), false],
     ['a deleted team', role(team('deleted', { status: TeamStatus.INACTIVE })), false],
-    ['a research team in another area', role(team('other', { areas: ['Digital Human Rights'] })), false],
+    ['a team in another area', role(team('other', { areas: ['Digital Human Rights'] })), false],
   ])('%s: %p', (_label, teamRole, expected) => {
     const where = researchFocusAreasWhere(['Public Goods'], NOW);
     expect(matches(member(1, [teamRole]), where)).toBe(expected);
@@ -94,8 +96,8 @@ describe('researchFocusAreasWhere', () => {
 
   it('needs all rules on the same role, not spread over two roles', () => {
     const ended = role(team('desci'), PAST);
-    const notResearch = role(team('ft', { industryTags: [{ title: 'Frontier Tech' }] }));
-    expect(matches(member(1, [ended, notResearch]), researchFocusAreasWhere(['Public Goods'], NOW))).toBe(false);
+    const hidden = role(team('hidden', { accessLevel: 'L0' }));
+    expect(matches(member(1, [ended, hidden]), researchFocusAreasWhere(['Public Goods'], NOW))).toBe(false);
   });
 
   it('matches any of several titles, and an unknown title matches nothing', () => {
@@ -105,11 +107,11 @@ describe('researchFocusAreasWhere', () => {
   });
 
   it('is part of the members-search where, AND-ed with the collection', async () => {
-    const desciEngineer = member(1, [role(team('desci'))]);
+    const desciEngineer = member(1, [role(team('desci'), null, 'Engineer')]);
     const ftResearcher = member(2, [role(team('ft', { industryTags: [] }), null, 'Researcher')]);
     const plStaffOnDesci = member(3, [
-      role(team('desci')),
-      role(team('pl', { name: 'Protocol Labs', industryTags: [] })),
+      role(team('desci'), null, 'Researcher'),
+      role(team('pl', { name: 'Protocol Labs', industryTags: [] }), null, 'Researcher'),
     ]);
     const pending = { ...member(4, [role(team('desci'))]), memberApproval: { state: 'PENDING' } };
     const members = [desciEngineer, ftResearcher, plStaffOnDesci, pending];
@@ -119,9 +121,9 @@ describe('researchFocusAreasWhere', () => {
       return members.filter((subject) => matches(subject, where)).map((subject) => subject.id);
     };
 
-    expect(await listed({ collection: 'researchers' })).toEqual([1, 2]);
-    expect(await listed({ collection: 'researchers', researchFocusAreas: ['Public Goods'] })).toEqual([1]);
-    expect(await listed({ researchFocusAreas: ['Public Goods'] })).toEqual([1, 3]);
+    expect(await listed({ collection: 'researchers' })).toEqual([2]);
+    expect(await listed({ collection: 'researchers', researchFocusAreas: ['Public Goods'] })).toEqual([2]);
+    expect(await listed({ researchFocusAreas: ['Public Goods'] })).toEqual([1, 2, 3]);
     expect(await listed({ collection: 'researchers', researchFocusAreas: ['Nope'] })).toEqual([]);
   });
 
@@ -137,14 +139,15 @@ describe('MembersService.searchMembersResearchFocusAreas', () => {
 
   const MEMBERS = [
     member(1, [role(team('pg-1'))], 'Ada'),
-    member(2, [role(team('pg-2'))], 'Grace'),
+    member(2, [role(team('pg-2', { industryTags: [] }), null, 'Research Scientist')], 'Grace'),
     member(3, [role(team('dhr', { areas: ['Digital Human Rights'] }))], 'Alan'),
     member(4, [role(team('both', { areas: ['Digital Human Rights', 'Advanced Technologies'] }))], 'Barbara'),
-    member(5, [role(team('at', { areas: ['Advanced Technologies'] }))], 'Edsger'),
+    member(5, [role(team('at', { areas: ['Advanced Technologies'] }), null, 'Professor')], 'Edsger'),
     member(6, [role(team('pg-ended'), PAST)], 'Ken'),
     member(7, [role(team('pg-hidden', { accessLevel: 'L0' }))], 'Dennis'),
     member(8, [role(team('pl', { name: 'Protocol Labs', areas: ['Public Goods'] }))], 'Juan'),
     member(9, [role(team('pg-3'))], 'Linus'),
+    member(10, [role(team('pg-desci-eng'), null, 'Engineer')], 'Brian'),
   ];
 
   const build = () => {

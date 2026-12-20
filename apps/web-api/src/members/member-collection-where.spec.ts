@@ -44,43 +44,23 @@ describe('memberCollectionWhere', () => {
     });
   });
 
-  it('matches researcher, scientist or professor, or a DeSci or BCI team, and leaves out market roles and Protocol Labs staff', () => {
+  it('matches a current role that contains researcher, scientist or professor, and leaves out market roles and Protocol Labs staff', () => {
     expect(memberCollectionWhere('researchers', NOW)).toEqual({
       AND: [
         {
-          OR: [
-            {
-              teamMemberRoles: {
-                some: {
-                  AND: [
-                    current,
-                    {
-                      OR: ['researcher', 'scientist', 'professor'].map((word) => ({
-                        role: { contains: word, mode: 'insensitive' },
-                      })),
-                    },
-                    { NOT: { OR: [{ role: { contains: 'market', mode: 'insensitive' } }] } },
-                  ],
+          teamMemberRoles: {
+            some: {
+              AND: [
+                current,
+                {
+                  OR: ['researcher', 'scientist', 'professor'].map((word) => ({
+                    role: { contains: word, mode: 'insensitive' },
+                  })),
                 },
-              },
+                { NOT: { OR: [{ role: { contains: 'market', mode: 'insensitive' } }] } },
+              ],
             },
-            {
-              teamMemberRoles: {
-                some: {
-                  AND: [
-                    current,
-                    {
-                      team: {
-                        industryTags: {
-                          some: { title: { in: ['DeSci', 'BCI'], mode: 'insensitive' } },
-                        },
-                      },
-                    },
-                  ],
-                },
-              },
-            },
-          ],
+          },
         },
         { NOT: protocolLabs },
       ],

@@ -9,7 +9,7 @@ export const TEAM_COLLECTIONS = ['startups', 'funds', 'research', 'recent'] as c
 
 export type TeamCollection = (typeof TEAM_COLLECTIONS)[number];
 
-/** The same tags as the Teams "Research teams" pill. */
+/** The same tags as the Teams "R&D focused" pill. */
 const RESEARCH_TAGS = 'DeSci|BCI';
 
 const TEAM_COLLECTION_FILTERS: Record<TeamCollection, TeamSearchFilters> = {
