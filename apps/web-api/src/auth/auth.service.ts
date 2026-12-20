@@ -91,7 +91,7 @@ export class AuthService implements OnModuleInit {
   async deleteUserAccount(externalAuthToken: string, externalAuthId: string) {
     const clientToken = await this.getAuthClientToken();
     await this.authCall('delete_external_account', () =>
-      axios.delete(`${process.env.AUTH_API_URL}/accounts/external/${externalAuthId}`, {
+      axios.delete(`${process.env.AUTH_API_URL}/accounts/external/${encodeURIComponent(externalAuthId)}`, {
         headers: { Authorization: `Bearer ${clientToken}` },
         data: { token: externalAuthToken },
         timeout: AUTH_HTTP_TIMEOUT_MS,

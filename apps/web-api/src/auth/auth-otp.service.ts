@@ -1,15 +1,21 @@
 import {
+  CACHE_MANAGER,
   HttpException,
   HttpStatus,
+  Inject,
   Injectable,
   UnauthorizedException,
   ForbiddenException,
   Logger,
 } from '@nestjs/common';
+import { Cache } from 'cache-manager';
 import axios from 'axios';
 import { PrismaService } from '../shared/prisma.service';
 import { JwtService } from '../utils/jwt/jwt.service';
 import { ADMIN_PERMISSIONS, DEMODAY_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
+
+const OTP_SEND_MAX = 5;
+const OTP_SEND_WINDOW_SEC = 15 * 60;
 
 @Injectable()
 export class AuthOtpService {
@@ -20,7 +26,8 @@ export class AuthOtpService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly jwtService: JwtService
+    private readonly jwtService: JwtService,
+    @Inject(CACHE_MANAGER) private readonly cacheService: Cache
   ) {}
 
   private async getEffectivePermissionCodes(memberUid: string): Promise<string[]> {
@@ -87,6 +94,15 @@ export class AuthOtpService {
   async sendOtp(email: string): Promise<{ token: string }> {
     const normalizedEmail = email.trim().toLowerCase();
 
+    // Per-email send limit, counted before any lookup so a limited reply matches the neutral one.
+    // ponytail: get+set is not atomic; concurrent bursts can exceed the cap slightly, use INCR if that matters.
+    const key = `adminOtpSend:${normalizedEmail}`;
+    const sent = Number((await this.cacheService.store.get(key)) ?? 0);
+    if (sent >= OTP_SEND_MAX) {
+      throw new ForbiddenException('Back-office access is not available for this email');
+    }
+    await this.cacheService.store.set(key, sent + 1, { ttl: OTP_SEND_WINDOW_SEC });
+
     // Check if member exists and has back-office access before sending OTP
     const member = await this.prisma.member.findFirst({
       where: {
@@ -102,7 +118,7 @@ export class AuthOtpService {
 
     if (!member) {
       this.logger.warn(`Member not found for email ${normalizedEmail} during OTP request`);
-      throw new ForbiddenException('Member not found for this email');
+      throw new ForbiddenException('Back-office access is not available for this email');
     }
 
     // Check that Member has back-office access via RBAC v2.1 permissions only.
@@ -119,7 +135,7 @@ export class AuthOtpService {
 
     if (!hasBackofficeAccess) {
       this.logger.warn(`Member ${member.uid} (${normalizedEmail}) does not have back-office admin role`);
-      throw new ForbiddenException('Member does not have back-office admin access');
+      throw new ForbiddenException('Back-office access is not available for this email');
     }
 
     const clientToken = await this.getClientToken();
@@ -234,7 +250,7 @@ export class AuthOtpService {
       this.logger.warn(
         `Member not found for email ${email} during OTP login`,
       );
-      throw new ForbiddenException('Member not found for this email');
+      throw new ForbiddenException('Back-office access is not available for this email');
     }
 
     // 3) Check that Member has back-office access via RBAC v2.1 permissions only.
@@ -251,7 +267,7 @@ export class AuthOtpService {
 
     if (!hasBackofficeAccess) {
       this.logger.warn(`Member ${member.uid} (${email}) does not have back-office admin role`);
-      throw new ForbiddenException('Member does not have back-office admin access');
+      throw new ForbiddenException('Back-office access is not available for this email');
     }
 
     // 4) Issue a LOCAL admin JWT with permissions as the authorization source.

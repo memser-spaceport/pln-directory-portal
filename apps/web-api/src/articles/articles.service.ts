@@ -443,7 +443,7 @@ export class ArticlesService {
     };
   }
 
-  private async assertArticlePermissionAccess(articleUid: string, userEmail: string): Promise<void> {
+  async assertArticlePermissionAccess(articleUid: string, userEmail?: string): Promise<void> {
     const article = await this.prisma.article.findFirst({
       where: { uid: articleUid, isDeleted: false },
       select: { requiredPermissionCode: true },
@@ -451,6 +451,10 @@ export class ArticlesService {
 
     if (!article?.requiredPermissionCode) {
       return;
+    }
+
+    if (!userEmail) {
+      throw new ForbiddenException('You do not have access to this article');
     }
 
     const { memberUid } = await this.resolveMemberByEmail(userEmail);

@@ -5,7 +5,7 @@ import { PrismaService } from '../../shared/prisma.service';
 /**
  * Database analytics provider (Postgres via Prisma)
  * Stores events into the "Event" table (jsonb).
- * Idempotency supported via properties.eventId (optional).
+ * Idempotency via properties.eventId (optional): a duplicate eventId is ignored, never overwritten.
  */
 @Injectable()
 export class DbProvider implements IAnalyticsProvider {
@@ -30,7 +30,7 @@ export class DbProvider implements IAnalyticsProvider {
     const row = {
       eventId: eventId ?? null,
       eventType: event.name,
-      userId: userId ?? event.distinctId ?? null,
+      userId: userId !== undefined ? userId : event.distinctId ?? null,
       userEmail: userEmail ?? null,
       anonymousId: anonymousId ?? null,
       sessionId: sessionId ?? null,
@@ -48,15 +48,8 @@ export class DbProvider implements IAnalyticsProvider {
       return;
     }
 
-    if (row.eventId) {
-      await this.prisma.event.upsert({
-        where: { eventId: row.eventId },
-        update: row,
-        create: row,
-      });
-    } else {
-      await this.prisma.event.create({ data: row });
-    }
+    // Insert-only: a client-chosen eventId must never overwrite an existing row.
+    await this.prisma.event.createMany({ data: [row], skipDuplicates: true });
   }
 
   async shutdown(): Promise<void> {

@@ -1,19 +1,30 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Post, Query, Req, UseGuards, UsePipes } from '@nestjs/common';
 
 import { Request } from 'express';
 import { AnalyticsService } from './service/analytics.service';
 import {AnalyticsReadService} from "./service/analytics.read.service";
-import { SkipThrottle } from '@nestjs/throttler';
+import { Throttle } from '@nestjs/throttler';
+import { z } from 'zod';
+import { createZodDto, ZodValidationPipe } from '@abitia/zod-dto';
+import { OptionalUserTokenCheckGuard } from '../guards/user-token-check.guard';
 import { AdminAuthGuard } from '../guards/admin-auth.guard';
 
-class TrackEventDto {
-  name!: string;
-  distinctId!: string;
-  properties?: Record<string, any>;
-}
+const MAX_BATCH_EVENTS = 100;
 
-class BatchTrackDto {
-  events!: TrackEventDto[];
+const TrackEventSchema = z.object({
+  name: z.string().min(1).max(200),
+  distinctId: z.string().min(1).max(200),
+  properties: z.record(z.any()).optional(),
+});
+const BatchTrackSchema = z.object({ events: z.array(TrackEventSchema).max(MAX_BATCH_EVENTS) });
+
+class TrackEventDto extends createZodDto(TrackEventSchema) {}
+class BatchTrackDto extends createZodDto(BatchTrackSchema) {}
+
+/** Anonymous callers cannot claim an identity: drop client-supplied userId/userEmail. */
+function clientProperties(props: Record<string, any> | undefined, req: Request) {
+  const { userId, userEmail: _ignoredUserEmail, ...rest } = props || {};
+  return (req as any).userEmail ? { ...rest, userId, userEmail: (req as any).userEmail } : { ...rest, userId: null };
 }
 
 class GetEventsQueryDto {
@@ -40,7 +51,9 @@ export class AnalyticsController {
   ) {}
 
   @Post('track')
-  @SkipThrottle()
+  @Throttle(120, 60)
+  @UseGuards(OptionalUserTokenCheckGuard)
+  @UsePipes(ZodValidationPipe)
   @HttpCode(HttpStatus.OK)
   async track(@Body() dto: TrackEventDto, @Req() req: Request) {
     const ip =
@@ -50,7 +63,7 @@ export class AnalyticsController {
     const ua = req.headers['user-agent'] || '';
 
     const properties = {
-      ...(dto.properties || {}),
+      ...clientProperties(dto.properties, req),
       requestIp: ip,
       userAgent: ua,
     };
@@ -65,7 +78,9 @@ export class AnalyticsController {
   }
 
   @Post('batch')
-  @SkipThrottle()
+  @Throttle(30, 60)
+  @UseGuards(OptionalUserTokenCheckGuard)
+  @UsePipes(ZodValidationPipe)
   @HttpCode(HttpStatus.OK)
   async batch(@Body() dto: BatchTrackDto, @Req() req: Request) {
     const ip =
@@ -75,12 +90,12 @@ export class AnalyticsController {
     const ua = req.headers['user-agent'] || '';
 
     await Promise.all(
-      (dto.events || []).map((e) =>
+      dto.events.map((e) =>
         this.analyticsService.trackEvent({
           name: e.name,
           distinctId: e.distinctId,
           properties: {
-            ...(e.properties || {}),
+            ...clientProperties(e.properties, req),
             requestIp: ip,
             userAgent: ua,
           },
@@ -88,7 +103,7 @@ export class AnalyticsController {
       ),
     );
 
-    return { ok: true, count: (dto.events || []).length };
+    return { ok: true, count: dto.events.length };
   }
 
   /**
