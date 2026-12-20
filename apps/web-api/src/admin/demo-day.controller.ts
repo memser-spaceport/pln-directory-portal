@@ -267,18 +267,25 @@ export class AdminDemoDaysController {
   @UsePipes(ZodValidationPipe)
   @NoCache()
   async getParticipants(
+    @Req() req,
     @Param('uid') demoDayUid: string,
     @Query() query: GetParticipantsQueryDto
   ): Promise<ResponseParticipantsListDto> {
-    return this.demoDayParticipantsService.getParticipants(demoDayUid, {
-      page: query.page,
-      limit: query.limit,
-      status: query.status,
-      type: query.type,
-      search: query.search,
-      sortBy: query.sortBy,
-      sortOrder: query.sortOrder,
-    });
+    return this.demoDayParticipantsService.getParticipants(
+      demoDayUid,
+      {
+        page: query.page,
+        limit: query.limit,
+        status: query.status,
+        type: query.type,
+        search: query.search,
+        sortBy: query.sortBy,
+        sortOrder: query.sortOrder,
+      },
+      req.userEmail,
+      this.adminJwt(req),
+      this.jwtPermissionCodes(req)
+    );
   }
 
   @Patch(':demoDayUid/participants/:participantUid')

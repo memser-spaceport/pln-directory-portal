@@ -704,26 +704,36 @@ export class TeamNewsService {
   async createForumLink(
     newsItemUid: string,
     body: CreateTeamNewsDiscussionRequest,
-    actorUid: string | null
+    actorUid: string | null,
+    requestor: { isDirectoryAdmin: boolean; teamMemberRoles?: Array<{ teamUid: string }> }
   ): Promise<CreateTeamNewsDiscussionResponse> {
     const item = await this.prisma.teamNewsItem.findUnique({
       where: { uid: newsItemUid },
-      select: { uid: true },
+      select: { uid: true, teamUid: true },
     });
     if (!item) {
       throw new NotFoundException(`TeamNewsItem ${newsItemUid} not found`);
     }
 
-    // Upsert keeps the call idempotent under concurrent submits (two clients
-    // racing to link the same news item to the same topic would otherwise
-    // produce a 500 from the unique-constraint violation on the second
-    // caller). `created` is inferred from whether the existing row's
-    // createdAt was just stamped — we treat any pre-existing link as "not
-    // created by this call".
     const before = await this.prisma.teamNewsForumLink.findUnique({
       where: { newsItemUid_forumTopicId: { newsItemUid, forumTopicId: body.forumTopicId } },
       select: { id: true },
     });
+    // Any authenticated forum.write member may create the initial discussion link
+    // ("Discuss on Forum" flow), but attaching additional topics to an already-linked
+    // item is restricted to the item's team members and directory admins.
+    if (!before) {
+      const existingAny = await this.prisma.teamNewsForumLink.findFirst({
+        where: { newsItemUid },
+        select: { id: true },
+      });
+      const isMember = requestor.teamMemberRoles?.some((role) => role.teamUid === item.teamUid) ?? false;
+      if (existingAny && !requestor.isDirectoryAdmin && !isMember) {
+        throw new ForbiddenException(
+          'Only team members and directory admins can attach additional forum topics to a news item'
+        );
+      }
+    }
     const row = await this.prisma.teamNewsForumLink.upsert({
       where: { newsItemUid_forumTopicId: { newsItemUid, forumTopicId: body.forumTopicId } },
       create: {

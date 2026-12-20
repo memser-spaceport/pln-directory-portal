@@ -252,7 +252,7 @@ export class TeamNewsController {
     @Body() body: unknown,
     @Req() req: Request & { userEmail?: string }
   ) {
-    const validated = CreateTeamNewsDiscussionRequestSchema.parse(body);
+    const validated = this.parse(CreateTeamNewsDiscussionRequestSchema, body);
 
     if (!req.userEmail) {
       throw new ForbiddenException('Authenticated user required to create a news-discussion link');
@@ -272,7 +272,10 @@ export class TeamNewsController {
       throw new ForbiddenException(`forum.write permission required to link a news item to a forum topic`);
     }
 
-    return this.teamNewsService.createForumLink(newsItemUid, validated, member.uid);
+    return this.teamNewsService.createForumLink(newsItemUid, validated, member.uid, {
+      isDirectoryAdmin: member.isDirectoryAdmin,
+      teamMemberRoles: member.teamMemberRoles,
+    });
   }
 
   // Intentionally unauthenticated — anonymous feed-card impressions must
