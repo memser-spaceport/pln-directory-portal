@@ -1,5 +1,16 @@
-import { Body, Controller, ForbiddenException, Get, Post, Req, UnauthorizedException, UseGuards, UsePipes } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Post,
+  Req,
+  UnauthorizedException,
+  UseGuards,
+  UsePipes,
+} from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { ZodValidationPipe } from '@abitia/zod-dto';
 import { StrictOptionalUserTokenCheckGuard, UserTokenCheckGuard } from '../guards/user-token-check.guard';
 import { NoCache } from '../decorators/no-cache.decorator';
@@ -18,6 +29,7 @@ export class DemoDaySubscriptionsController {
   ) {}
 
   @Post('subscribe')
+  @Throttle(5, 60)
   @UseGuards(StrictOptionalUserTokenCheckGuard)
   @UsePipes(ZodValidationPipe)
   @NoCache()
@@ -53,7 +65,7 @@ export class DemoDaySubscriptionsController {
         `Email: ${body.email}`,
         `Name: ${body.name ?? '-'}`,
         `MemberId: ${memberId ?? '-'}`,
-         adminUrl ? `Admin panel: ${adminUrl}` : '-',
+        adminUrl ? `Admin panel: ${adminUrl}` : '-',
       ].join('\n'),
       meta: {
         email: body.email,

@@ -14,6 +14,7 @@ import { PrismaQueryBuilder } from '../utils/prisma-query-builder';
 import { Request } from 'express';
 import { prismaQueryableFieldsFromZod } from '../utils/prisma-queryable-fields-from-zod';
 import { ZodValidationPipe } from 'nestjs-zod';
+import { Throttle } from '@nestjs/throttler';
 
 const server = initNestServer(apiLocations);
 
@@ -33,6 +34,7 @@ export class LocationsController {
 
   @Api(server.route.validateLocation)
   // @UseGuards(GoogleRecaptchaGuard)
+  @Throttle(30, 60)
   @UsePipes(ZodValidationPipe)
   async create(@Body() body: ValidateLocationDto): Promise<any> {
     const result = await this.locationsService.validateLocation(body);

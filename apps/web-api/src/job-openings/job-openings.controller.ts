@@ -1,6 +1,18 @@
-import { BadRequestException, Controller, Req, UnprocessableEntityException, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  CACHE_MANAGER,
+  Controller,
+  HttpException,
+  HttpStatus,
+  Inject,
+  Req,
+  UnprocessableEntityException,
+  UseGuards,
+} from '@nestjs/common';
+import { Cache } from 'cache-manager';
 import { Api, initNestServer } from '@ts-rest/nest';
 import { Request } from 'express';
+import { Throttle } from '@nestjs/throttler';
 import { ZodError, ZodType } from 'zod';
 import { apiJobOpenings } from 'libs/contracts/src/lib/contract-job-openings';
 import { CreateJobApplicationSchema, JobBoardSignUpSchema } from 'libs/contracts/src/schema/job-application';
@@ -39,7 +51,8 @@ export class JobOpeningsController {
     private readonly jobOpeningsInterestService: JobOpeningsInterestService,
     private readonly jobOpeningsSavedService: JobOpeningsSavedService,
     private readonly jobOpeningsForYouService: JobOpeningsForYouService,
-    private readonly jobOpeningSubmissionsService: JobOpeningSubmissionsService
+    private readonly jobOpeningSubmissionsService: JobOpeningSubmissionsService,
+    @Inject(CACHE_MANAGER) private readonly cache: Cache
   ) {}
 
   @Api(server.route.getJobs)
@@ -105,9 +118,18 @@ export class JobOpeningsController {
 
   @Api(server.route.referJob)
   @UseGuards(UserAuthValidateGuard)
+  @Throttle(30, 3600)
   @NoCache()
   async referJob(@Req() request: Request & { userEmail?: string }) {
     const input = this.parse(CreateJobReferralSchema, request.body);
+    // Per-member cap on top of the per-IP throttle: 10 sends per member per fixed hour.
+    // ponytail: get/set is not atomic; concurrent bursts can overshoot slightly.
+    const key = `job-referral-cap:${request.userEmail?.toLowerCase()}:${Math.floor(Date.now() / 3600000)}`;
+    const count = Number((await this.cache.store.get(key)) ?? 0);
+    if (count >= 10) {
+      throw new HttpException('Too many requests. Please try again later.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    await this.cache.store.set(key, count + 1, { ttl: 3600 });
     return this.jobOpeningsReferralService.referJob(request.params.uid, request.userEmail, input);
   }
 

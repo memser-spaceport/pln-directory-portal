@@ -301,7 +301,7 @@ function roleText(role: Role, url: RoleUrls): string[] {
     '',
     ...role.candidates.flatMap((candidate) => {
       const line = personLine(candidate);
-      const why = oneLine(candidate.blurb);
+      const why = oneLine(candidate.blurb) && `AI-generated: ${oneLine(candidate.blurb)}`;
       return [
         `${oneLine(candidate.name)} · ${candidate.label}`,
         ...(line ? [line] : []),
@@ -376,7 +376,7 @@ function avatar(candidate: Candidate): string {
 function card(candidate: Candidate, profileUrl: string): string {
   const name = oneLine(candidate.name);
   const line = personLine(candidate);
-  const why = oneLine(candidate.blurb);
+  const why = oneLine(candidate.blurb) && `AI-generated: ${oneLine(candidate.blurb)}`;
 
   const pill = PILL[candidate.label];
   const badge = pill
