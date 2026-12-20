@@ -423,6 +423,41 @@ describe('McpOAuthService', () => {
     expect(prisma.mcpAuthorization.update).toHaveBeenCalled();
   });
 
+  it('refreshes a service-account grant past the absolute and idle limits', async () => {
+    const { service, prisma } = buildService();
+    prisma.mcpAuthorization.findUnique.mockResolvedValue({
+      uid: 'auth-1',
+      memberUid: MEMBER.uid,
+      revokedAt: null,
+      connectedAt: new Date(Date.now() - MCP_REFRESH_TOKEN_TTL_MS - 1_000),
+      lastUsedAt: new Date(Date.now() - MCP_REFRESH_TOKEN_IDLE_TTL_MS - 1_000),
+      refreshTokenHash: hashSecret('mcp_rt_bot'),
+      member: { isServiceAccount: true },
+    });
+
+    await expect(
+      service.exchangeToken({ grant_type: 'refresh_token', refresh_token: 'mcp_rt_bot' })
+    ).resolves.toMatchObject({ token_type: 'Bearer', expires_in: MCP_ACCESS_TOKEN_TTL_SEC });
+    expect(prisma.mcpAuthorization.update).not.toHaveBeenCalled();
+  });
+
+  it('still rejects a revoked service-account refresh token', async () => {
+    const { service, prisma } = buildService();
+    prisma.mcpAuthorization.findUnique.mockResolvedValue({
+      uid: 'auth-1',
+      memberUid: MEMBER.uid,
+      revokedAt: new Date(),
+      connectedAt: new Date(),
+      lastUsedAt: new Date(),
+      refreshTokenHash: hashSecret('mcp_rt_revoked'),
+      member: { isServiceAccount: true },
+    });
+
+    await expect(
+      service.exchangeToken({ grant_type: 'refresh_token', refresh_token: 'mcp_rt_revoked' })
+    ).rejects.toThrow('Invalid refresh_token');
+  });
+
   it('refreshes a grant that is inside the absolute and idle limits', async () => {
     const { service, prisma } = buildService();
     prisma.mcpAuthorization.findUnique.mockResolvedValue({

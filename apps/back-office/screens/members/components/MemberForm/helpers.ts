@@ -40,6 +40,7 @@ export const memberFormSchema = yup.object({
   telegram: yup.string().defined(),
   officeHours: yup.string().defined(),
   hasInactiveEmail: yup.boolean().defined(),
+  isServiceAccount: yup.boolean().defined(),
   memberStateStatus: yup
     .object({ label: yup.string().required(), value: yup.string().required() })
     .nullable()

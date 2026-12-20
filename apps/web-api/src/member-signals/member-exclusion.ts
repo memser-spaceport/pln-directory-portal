@@ -9,10 +9,15 @@ export const BOT_SIGN_UP_SOURCE = 'system-trending-seed';
 /** Email domains of test accounts. Reviewed by a human; extend here. */
 export const TEST_ACCOUNT_EMAIL_DOMAINS: readonly string[] = ['yopmail.com'];
 
-export type ExclusionFields = { signUpSource?: string | null; email?: string | null };
+export type ExclusionFields = {
+  signUpSource?: string | null;
+  email?: string | null;
+  isServiceAccount?: boolean | null;
+};
 
 export function isExcludedMember(member: ExclusionFields | null | undefined): boolean {
   if (!member) return true;
+  if (member.isServiceAccount) return true;
   if (member.signUpSource === BOT_SIGN_UP_SOURCE) return true;
   const domain = member.email?.split('@')[1]?.trim().toLowerCase();
   return !!domain && TEST_ACCOUNT_EMAIL_DOMAINS.includes(domain);
@@ -27,6 +32,7 @@ export function isExcludedMember(member: ExclusionFields | null | undefined): bo
 export function excludedMemberWhere() {
   return {
     OR: [
+      { isServiceAccount: true },
       { AND: [{ signUpSource: { not: null } }, { signUpSource: BOT_SIGN_UP_SOURCE }] },
       ...TEST_ACCOUNT_EMAIL_DOMAINS.map((domain) => ({
         AND: [{ email: { not: null } }, { email: { endsWith: `@${domain}`, mode: 'insensitive' as const } }],

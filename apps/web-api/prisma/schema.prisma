@@ -192,6 +192,8 @@ model Member {
   isTierViewer                       Boolean?                          @default(false)
   isVerified                         Boolean?                          @default(false)
   hasInactiveEmail                   Boolean                           @default(false)
+  /// LabOS bot identity. Same sign-in and access as a member, hidden from people lists.
+  isServiceAccount                   Boolean                           @default(false)
   signUpSource                       String?
   signUpMedium                       String?
   signUpCampaign                     String?

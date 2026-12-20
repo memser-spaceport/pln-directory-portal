@@ -114,6 +114,26 @@ describe('MemberController access-code and email changes', () => {
     );
   });
 
+  it('rejects a demo day admin marking a new member as a service account', async () => {
+    await expect(
+      controller.addNewMember(hostAdminReq, { name: 'Bot', email: 'bot@protocol.ai', isServiceAccount: true })
+    ).rejects.toThrow(ForbiddenException);
+    expect(memberService.createMemberByAdmin).not.toHaveBeenCalled();
+  });
+
+  it('lets a directory admin create a service account', async () => {
+    const body = { name: 'Bot', email: 'bot@protocol.ai', isServiceAccount: true };
+    await controller.addNewMember(directoryAdminReq, body);
+    expect(memberService.createMemberByAdmin).toHaveBeenCalledWith(body);
+  });
+
+  it('rejects a demo day admin turning on the service-account flag via PATCH /:uid', async () => {
+    memberService.findMemberByUid.mockResolvedValueOnce({ ...current, isServiceAccount: false });
+    const body = { newData: { ...current, isServiceAccount: true } };
+    await expect(controller.updateMemberAndVerify(hostAdminReq, 'u1', body)).rejects.toThrow(ForbiddenException);
+    expect(memberService.updateMemberFromParticipantsRequest).not.toHaveBeenCalled();
+  });
+
   it('rejects a demo day admin changing a member email via PATCH /:uid', async () => {
     const body = { newData: { ...current, email: 'attacker@example.com' } };
     await expect(controller.updateMemberAndVerify(hostAdminReq, 'u1', body)).rejects.toThrow(ForbiddenException);

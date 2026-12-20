@@ -763,6 +763,9 @@ export class MemberService {
     let existingMemberBeforeUpdate: any = null;
     await this.prisma.$transaction(async (tx) => {
       const memberData: any = (memberParticipantsRequest as any)?.newData ?? memberParticipantsRequest;
+      if (!isDirectoryAdmin) {
+        delete memberData.isServiceAccount;
+      }
       const existingMember = await this.findMemberByUid(memberUid, tx);
       existingMemberBeforeUpdate = existingMember;
       const isExternalIdAvailable = existingMember.externalId ? true : false;
@@ -826,7 +829,15 @@ export class MemberService {
       const newState = this.normalizeMemberStateFromPayload(memberStatePayload);
       const previousState = existingMemberBeforeUpdate?.memberState;
 
-      if (newState === MemberApprovalState.APPROVED && previousState !== MemberApprovalState.APPROVED) {
+      const isServiceAccount =
+        memberStatePayload?.isServiceAccount !== undefined
+          ? memberStatePayload.isServiceAccount === true
+          : existingMemberBeforeUpdate?.isServiceAccount === true;
+      if (
+        newState === MemberApprovalState.APPROVED &&
+        previousState !== MemberApprovalState.APPROVED &&
+        !isServiceAccount
+      ) {
         const memberEmail = existingMemberBeforeUpdate?.email ?? result?.email;
         const memberName = existingMemberBeforeUpdate?.name ?? result?.name;
 
@@ -897,6 +908,7 @@ export class MemberService {
       'openToWork',
       'isVerified',
       'hasInactiveEmail',
+      'isServiceAccount',
       'signUpSource',
       'signUpMedium',
       'signUpCampaign',
@@ -1898,6 +1910,7 @@ export class MemberService {
         ...(investorProfileId && { investorProfileId }),
         currentCompany: memberData.currentCompany ?? null,
         jobSearchStatus: toPrismaJobSearchStatus(memberData.jobSearchStatus),
+        isServiceAccount: memberData.isServiceAccount === true,
       };
 
       createdMember = await this.createMember(newMember, tx);
@@ -1920,7 +1933,7 @@ export class MemberService {
 
       hasForumAccess = await this.memberHasPermissionCode(tx, createdMember.uid, FORUM_PERMISSIONS.READ);
 
-      if ((memberData.memberState ?? MemberState.PENDING) === MemberState.APPROVED) {
+      if ((memberData.memberState ?? MemberState.PENDING) === MemberState.APPROVED && !createdMember.isServiceAccount) {
         // Check if member has onboarding permission for targeted onboarding flow
         const hasOnboardingPermission = await this.memberHasOnboardingPermission(tx, createdMember.uid);
         await this.notificationService.notifyForMemberCreationApproval(
@@ -1941,7 +1954,7 @@ export class MemberService {
     // Option A): only members granted forum.read are auto-subscribed. Runs
     // after the transaction so the access grants are committed and the HTTP
     // call to the notification service can't roll back with the member.
-    if (hasForumAccess) {
+    if (hasForumAccess && !createdMember.isServiceAccount) {
       await this.notificationSettingsService.createForumNotificationSetting(createdMember.uid).catch((error) => {
         this.logger.error(`Error creating forum notification setting for member ${createdMember.uid}: ${error}`);
       });

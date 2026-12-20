@@ -24,6 +24,7 @@ function row(uid: string, name: string, handles: Row, preferences: unknown): Row
     blueskyHandler: handles.bluesky ?? null,
     telegramHandler: handles.telegram ?? null,
     preferences,
+    isServiceAccount: false,
     openToWork: false,
     location: null,
     skills: [],
@@ -102,7 +103,7 @@ function matches(member: Row, where: Row | undefined): boolean {
 }
 
 function setup(permissions: string[] = [CONTACTS]) {
-  const members = [PRIVATE, PUBLIC];
+  const members = [PRIVATE, PUBLIC, { ...row('bot-1', 'Service Bot', {}, HIDES_ALL), isServiceAccount: true }];
   const findMany = jest.fn(async ({ where }: { where: Row }) => members.filter((m) => matches(m, where)));
   const getMemberAccess = jest.fn().mockResolvedValue({ effectivePermissions: permissions });
   const tool = new MembersTool(
@@ -134,6 +135,7 @@ describe('MembersTool contact visibility (LAB-3477)', () => {
     }
     expect(out).toContain('GitHub: paula-gh');
     expect(out).toContain('Telegram: paula_tg');
+    expect(out).not.toContain('Service Bot');
   });
 
   it('lists no handles at all to a viewer without member.contacts.read', async () => {

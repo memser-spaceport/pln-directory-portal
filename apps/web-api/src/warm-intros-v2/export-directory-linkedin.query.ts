@@ -37,6 +37,7 @@ async function loadMembers(prisma: PrismaClient): Promise<DirectoryMemberExport[
     where: {
       memberApproval: { state: 'APPROVED' },
       deletedAt: null,
+      isServiceAccount: false,
     },
     select: {
       uid: true,

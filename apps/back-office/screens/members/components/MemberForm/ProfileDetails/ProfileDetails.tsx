@@ -7,9 +7,10 @@ import { FormCheckboxField } from '../../../../../components/FormCheckboxField';
 
 interface Props {
   existingImageUrl?: string;
+  showServiceAccountOption?: boolean;
 }
 
-export const ProfileDetails = ({ existingImageUrl }: Props) => {
+export const ProfileDetails = ({ existingImageUrl, showServiceAccountOption = false }: Props) => {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-start justify-start gap-3">
@@ -25,6 +26,13 @@ export const ProfileDetails = ({ existingImageUrl }: Props) => {
         label="Email is inactive"
         description="Hides the email from members and excludes this member from job applications and referrals."
       />
+      {showServiceAccountOption ? (
+        <FormCheckboxField
+          name="isServiceAccount"
+          label="Service account"
+          description="Hides this account from the public directory, search, and automated emails. Sign-in and assigned access stay the same."
+        />
+      ) : null}
       <div className="items-startq flex gap-4">
         <FormAreaField name="bio" placeholder="Short description" label="Bio" />
       </div>

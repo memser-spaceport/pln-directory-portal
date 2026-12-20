@@ -89,6 +89,22 @@ export class MemberController {
     }
   }
 
+  /** Only directory admins may set or change the service-account flag. */
+  private async assertServiceAccountChangeAllowed(req: any, uid: string | null, incoming: unknown): Promise<void> {
+    if (incoming === undefined || this.isDirectoryAdmin(req)) return;
+    if (typeof incoming !== 'boolean') {
+      throw new ForbiddenException('Only directory admins can change service account status');
+    }
+    if (!uid) {
+      if (incoming) throw new ForbiddenException('Only directory admins can change service account status');
+      return;
+    }
+    const member = await this.memberService.findMemberByUid(uid);
+    if (Boolean(member.isServiceAccount) !== incoming) {
+      throw new ForbiddenException('Only directory admins can change service account status');
+    }
+  }
+
   @Get()
   @UseGuards(DemoDayAdminAuthGuard)
   @UsePipes(ZodValidationPipe)
@@ -237,6 +253,7 @@ export class MemberController {
     if (accessCodes.length > 0 && !this.isDirectoryAdmin(req)) {
       throw new ForbiddenException('Only directory admins can assign access codes');
     }
+    await this.assertServiceAccountChangeAllowed(req, null, body?.isServiceAccount);
     return this.memberService.createMemberByAdmin(
       body as CreateMemberDto & {
         roleCodes?: string[];
@@ -251,6 +268,7 @@ export class MemberController {
   @UsePipes(ZodValidationPipe)
   async editMember(@Req() req: any, @Param('uid') uid: string, @Body() body: UpdateMemberDto): Promise<string> {
     await this.assertEmailUnchanged(req, uid, body.email);
+    await this.assertServiceAccountChangeAllowed(req, uid, body.isServiceAccount);
     return this.memberService.updateMemberByAdmin(uid, body);
   }
 
@@ -280,7 +298,9 @@ export class MemberController {
   @Patch('/:uid')
   @UseGuards(DemoDayAdminAuthGuard)
   async updateMemberAndVerify(@Req() req: any, @Param('uid') uid, @Body() participantsRequest) {
-    await this.assertEmailUnchanged(req, uid, (participantsRequest?.newData ?? participantsRequest)?.email);
+    const memberPayload = participantsRequest?.newData ?? participantsRequest;
+    await this.assertEmailUnchanged(req, uid, memberPayload?.email);
+    await this.assertServiceAccountChangeAllowed(req, uid, memberPayload?.isServiceAccount);
     const requestor = await this.memberService.findMemberByRole();
     const requestorEmail = requestor?.email ?? '';
     return await this.memberService.updateMemberFromParticipantsRequest(

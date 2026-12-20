@@ -14,7 +14,7 @@ The system SHALL return the same JSON the local export CLIs write, from these se
 - `GET /v1/service/warm-intros-v2/exports/affinity-founders`
 - `GET /v1/service/warm-intros-v2/exports/directory-linkedin`
 
-Each route SHALL require the internal service secret. The founder export SHALL include Affinity lists 155463 and 281646.
+Each route SHALL require the internal service secret. The founder export SHALL include Affinity lists 155463 and 281646. The directory LinkedIn export SHALL include approved members and SHALL exclude service accounts (`isServiceAccount` true) and deleted members.
 
 #### Scenario: A service caller reads portfolio overlaps
 

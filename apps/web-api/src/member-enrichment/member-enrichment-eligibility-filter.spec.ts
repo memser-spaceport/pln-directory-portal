@@ -16,6 +16,7 @@ describe('buildMemberEnrichmentEligibilityFilter', () => {
     expect(filter).toEqual({
       AND: [
         { deletedAt: null },
+        { isServiceAccount: false },
         {
           OR: [
             { isInvestor: true },
@@ -36,6 +37,7 @@ describe('buildMemberEnrichmentEligibilityFilter', () => {
     expect(filter).toEqual({
       AND: [
         { deletedAt: null },
+        { isServiceAccount: false },
         { OR: [{ isInvestor: true }, { teamMemberRoles: { some: { team: { priority: { in: [1, 2, 3] } } } } }] },
       ],
     });
@@ -50,6 +52,7 @@ describe('buildMemberEnrichmentEligibilityFilter', () => {
     expect(filter).toEqual({
       AND: [
         { deletedAt: null },
+        { isServiceAccount: false },
         { OR: [{ isInvestor: true }, { teamMemberRoles: { some: { team: { isFund: true } } } }] },
       ],
     });
@@ -64,6 +67,7 @@ describe('buildMemberEnrichmentEligibilityFilter', () => {
     expect(filter).toEqual({
       AND: [
         { deletedAt: null },
+        { isServiceAccount: false },
         { OR: [{ isInvestor: true }, { teamMemberRoles: { some: { team: { priority: { in: [1] } } } } }] },
       ],
     });
@@ -78,6 +82,7 @@ describe('buildMemberEnrichmentEligibilityFilter', () => {
     expect(filter).toEqual({
       AND: [
         { deletedAt: null },
+        { isServiceAccount: false },
         {
           OR: [
             { isInvestor: true },
@@ -95,7 +100,9 @@ describe('buildMemberEnrichmentEligibilityFilter', () => {
 
     const filter = buildMemberEnrichmentEligibilityFilter();
 
-    expect(filter).toEqual({ AND: [{ deletedAt: null }, { OR: [{ isInvestor: true }] }] });
+    expect(filter).toEqual({
+      AND: [{ deletedAt: null }, { isServiceAccount: false }, { OR: [{ isInvestor: true }] }],
+    });
   });
 
   it('excludes rejected (soft-deleted) members regardless of which env vars are set', () => {

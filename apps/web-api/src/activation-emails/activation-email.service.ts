@@ -38,7 +38,13 @@ function labosBcc(to: string, kind: ActivationEmailKind): string[] {
   return [email];
 }
 
-export type ActivationEmailSkipReason = 'no-email' | 'opted-out' | 'came-back' | 'profile-updated' | 'cap';
+export type ActivationEmailSkipReason =
+  | 'no-email'
+  | 'opted-out'
+  | 'came-back'
+  | 'profile-updated'
+  | 'cap'
+  | 'service-account';
 
 export type ActivationEmailResult =
   | { status: 'sent' }
@@ -207,12 +213,14 @@ export class ActivationEmailService {
       select: {
         email: true,
         hasInactiveEmail: true,
+        isServiceAccount: true,
         deletedAt: true,
         activity: { select: { lastSeenAt: true, profileUpdatedAt: true } },
         notificationSetting: { select: { activationEmailsEnabled: true } },
       },
     });
     if (!member || !member.email || member.hasInactiveEmail || member.deletedAt) return { skip: 'no-email' };
+    if (member.isServiceAccount) return { skip: 'service-account' };
     if (member.notificationSetting?.activationEmailsEnabled === false) return { skip: 'opted-out' };
     const lastSeenAt = member.activity?.lastSeenAt;
     if (input.notSeenSince && lastSeenAt && lastSeenAt.getTime() >= input.notSeenSince.getTime()) {
