@@ -2243,7 +2243,7 @@ export class MemberService {
    *
    * Only directory-level admins should be allowed to call this from controller.
    */
-  async updateMemberRolesByUid(memberUid: string, roleNames: string[]) {
+  async updateMemberRolesByUid(memberUid: string, roleNames: string[], actorUid?: string) {
     const member = await this.prisma.member.findUnique({
       where: { uid: memberUid },
       include: { memberRoles: true },
@@ -2294,6 +2294,12 @@ export class MemberService {
       },
     });
 
+    this.logger.info(
+      `Member roles audit - actor=${actorUid ?? 'unknown'} target=${memberUid} before=[${member.memberRoles
+        .map((r) => r.name)
+        .join(',')}] after=[${roles.map((r) => r.name).join(',')}]`
+    );
+
     return await this.findMemberByUid(memberUid);
   }
 
@@ -2303,7 +2309,12 @@ export class MemberService {
    *
    * Only directory-level admins should be allowed to call this from controller.
    */
-  async updateMemberRolesAndHosts(memberUid: string, roleNames?: string[], hosts?: string[]): Promise<Member> {
+  async updateMemberRolesAndHosts(
+    memberUid: string,
+    roleNames?: string[],
+    hosts?: string[],
+    actorUid?: string
+  ): Promise<Member> {
     await this.prisma.$transaction(async (tx) => {
       const member = await tx.member.findUnique({
         where: { uid: memberUid },
@@ -2392,6 +2403,12 @@ export class MemberService {
         }
       }
     });
+
+    this.logger.info(
+      `Member roles audit - actor=${actorUid ?? 'unknown'} target=${memberUid} roles=${
+        roleNames === undefined ? 'unchanged' : `[${(Array.isArray(roleNames) ? roleNames : []).join(',')}]`
+      } hosts=${hosts === undefined ? 'unchanged' : `[${(Array.isArray(hosts) ? hosts : []).join(',')}]`}`
+    );
 
     return await this.findMemberByUid(memberUid);
   }
