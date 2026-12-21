@@ -17,6 +17,11 @@ export const ACTIVATION_EMAIL_KINDS = [
   'viewed-team',
   /** T3 "Viewed a member", to the viewer (LAB-3626, built as LAB-3600). The gap, then once per viewer and viewed member, ever. */
   'viewed-member',
+  /**
+   * "Find candidates for your roles", the Candidates page launch, to people with the team lead mark on the selected teams (LAB-3728).
+   * A one-time run: once per member, ever, and not held back by the gap (`GAP_EXEMPT_KINDS`).
+   */
+  'candidates-launch',
 ] as const;
 export type ActivationEmailKind = typeof ACTIVATION_EMAIL_KINDS[number];
 
@@ -27,6 +32,12 @@ export type ActivationEmailKind = typeof ACTIVATION_EMAIL_KINDS[number];
  * to every other week.
  */
 export const ACTIVATION_EMAIL_GAP_DAYS = 7;
+
+/**
+ * Kinds that go out whatever activation email the member got in the gap (LAB-3728: everyone in the audience gets the
+ * launch email on launch day). Their own sends still count for the gap of every other kind.
+ */
+export const GAP_EXEMPT_KINDS: readonly ActivationEmailKind[] = ['candidates-launch'];
 
 /** The same team gets F1 again only after this many days (rolling, from `sentAt`). Other teams are not blocked. */
 export const F1_REPEAT_DAYS = 14;

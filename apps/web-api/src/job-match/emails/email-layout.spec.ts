@@ -33,6 +33,19 @@ describe('email layout opt-ins (LAB-3661)', () => {
     expect(shell('left').replace(logoCell, '')).toBe(shell().replace(logoCell, ''));
   });
 
+  it('adds the phone swap CSS only for an email that asks, and changes nothing else (LAB-3728)', () => {
+    const args = { title: 'T', preheader: 'P', rawRows: [], preferencesUrl: 'https://ui.example.com/prefs' };
+    const css = `
+        .email-desktop-only { display: none !important; }
+        .email-phone-only { display: block !important; max-height: none !important; }`;
+    const swapped = emailShell({ ...args, phoneSwap: true });
+    expect(swapped.split(css)).toHaveLength(2);
+    // Inside the phone media query, right after its last rule.
+    expect(swapped).toContain(`.email-button-full a { display: block !important; }${css}\n      }\n    </style>`);
+    expect(emailShell(args)).toBe(swapped.replace(css, ''));
+    expect(emailShell(args)).not.toMatch(/email-(desktop|phone)-only/);
+  });
+
   it('centres a button unless it asks for the left; the left one has no align attribute', () => {
     expect(button('https://x.test/a', 'Go', { fullOnPhone: true })).toMatch(
       /^<table role="presentation" class="email-button-full" align="center" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">/
