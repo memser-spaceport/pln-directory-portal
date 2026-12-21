@@ -1,6 +1,7 @@
 jest.mock('fs', () => ({ ...jest.requireActual('fs'), writeFileSync: jest.fn() }));
 
 import { BadRequestException, Logger } from '@nestjs/common';
+import { HIDDEN_JOB_OPENING_STATUSES } from '../job-openings/job-openings-query.service';
 import { CandidatesLaunchEmailRunResponseSchema } from 'libs/contracts/src/schema/candidates-launch-email';
 import { ActivationEmailService } from '../activation-emails/activation-email.service';
 import { CandidatesLaunchAudienceService } from '../candidate-pool/candidates-launch-audience.service';
@@ -24,7 +25,18 @@ const TEAMS = [
   { uid: 't-gone-out', name: 'Gone outside', status: 'INACTIVE', communityAffiliations: [] },
 ];
 
-function setup(people: Person[], opts: { emailEnabled?: boolean } = {}) {
+type Opening = { teamUid: string | null } & Record<string, unknown>;
+/** An open role of a team; `fields` break one condition at a time. */
+const opening = (teamUid: string | null, fields: Record<string, unknown> = {}): Opening => ({
+  teamUid,
+  status: 'NEW',
+  publishedAt: ago(3),
+  inactiveAt: null,
+  boardGroup: null,
+  ...fields,
+});
+
+function setup(people: Person[], opts: { emailEnabled?: boolean; openings?: Opening[] } = {}) {
   const db = new InMemoryPrisma({
     member: people.map(({ roles: _roles, ...person }) => ({
       name: person.uid,
@@ -47,6 +59,7 @@ function setup(people: Person[], opts: { emailEnabled?: boolean } = {}) {
       }))
     ),
     activationEmailSend: [],
+    jobOpening: (opts.openings ?? []).map((row, i) => ({ uid: `job-${i}`, ...row })),
   });
   const client = db.client();
   // The advisory lock of the real database: one transaction per member at a time.
@@ -84,6 +97,9 @@ function setup(people: Person[], opts: { emailEnabled?: boolean } = {}) {
     const response = await runner.run(options);
     expect(CandidatesLaunchEmailRunResponseSchema.strict().parse(response)).toEqual(response);
     expect(JSON.stringify(response)).not.toContain('@');
+    // The variants add up in every run of this file.
+    const { variants, wouldSend, sent } = response;
+    expect(variants['one-team'] + variants['several-teams'] + variants['no-open-roles']).toBe(wouldSend + sent);
     return response;
   };
   return {
@@ -155,6 +171,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       skipped: {},
       failed: 0,
       sendUnconfirmed: 0,
+      variants: { 'one-team': 0, 'several-teams': 0, 'no-open-roles': 1 },
       notInAudience: [],
       recipients: [
         {
@@ -165,6 +182,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
             { uid: 't-beta', name: 'Beta', reasons: ['lead', 'founder'], role: 'Co-founder' },
           ],
           founderOnly: false,
+          variant: 'no-open-roles',
           status: 'sent',
           reason: null,
         },
@@ -589,6 +607,155 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
     });
   });
 
+  describe('why the reader gets it (LAB-3738)', () => {
+    const ACME = 'your team, Acme (https://ui.example.com/teams/t-acme), has open roles on the PL job board.';
+    const TEAMS_LINE = 'your teams have open roles (https://ui.example.com/jobs) on the PL job board.';
+    const NONE = 'you lead a team in the PL Portfolio. See the PL job board (https://ui.example.com/jobs).';
+    /** The variant and the sentence of the email that a real run sends to one person. */
+    const sentTo = async (roles: Role[], openings: Opening[]) => {
+      const { run, aws } = setup([{ uid: 'ann', roles }], { openings });
+      const response = await run(ALL);
+      const { text, html } = aws.sendHtmlEmail.mock.calls[0][0] as unknown as { text: string; html: string };
+      return {
+        variant: response.recipients[0].variant,
+        reason: text
+          .split('\n')
+          .find((line) => line.startsWith('You get this email because '))
+          ?.slice(27),
+        html,
+      };
+    };
+    const BOTH: Role[] = [{ teamLead: true }, { team: 't-beta', teamLead: true }];
+
+    it('names the team of a lead of one team with an open role, once for several roles', async () => {
+      const email = await sentTo([{ teamLead: true }], [opening('t-acme'), opening('t-acme')]);
+      expect(email).toMatchObject({ variant: 'one-team', reason: ACME });
+      expect(email.html).toMatch(/your team, <a href="https:\/\/ui\.example\.com\/teams\/t-acme" [^>]*>Acme<\/a>, has/);
+    });
+
+    it('says "your teams" when two teams they lead have open roles', async () => {
+      const email = await sentTo(BOTH, [opening('t-acme'), opening('t-beta')]);
+      expect(email).toMatchObject({ variant: 'several-teams', reason: TEAMS_LINE });
+    });
+
+    it.each([
+      ['t-acme', ACME],
+      ['t-beta', ACME.replace('Acme', 'Beta').replace('t-acme', 't-beta')],
+    ])('names the one of two led teams that has an open role: %s', async (teamUid, reason) => {
+      expect(await sentTo(BOTH, [opening(teamUid)])).toMatchObject({ variant: 'one-team', reason });
+    });
+
+    it('counts two lead roles on one team as one team', async () => {
+      const roles = [
+        { teamLead: true, role: 'CEO' },
+        { teamLead: true, role: 'Founder' },
+      ];
+      expect(await sentTo(roles, [opening('t-acme')])).toMatchObject({ variant: 'one-team', reason: ACME });
+    });
+
+    it('does not count a team where they only have a founder title', async () => {
+      const roles = [{ teamLead: true }, { team: 't-beta', role: 'Founder' }];
+      expect(await sentTo(roles, [opening('t-beta')])).toMatchObject({ variant: 'no-open-roles', reason: NONE });
+      expect(await sentTo(roles, [opening('t-acme'), opening('t-beta')])).toMatchObject({ variant: 'one-team' });
+    });
+
+    it.each<[string, Opening]>([
+      ['a role that was taken down', opening('t-acme', { inactiveAt: ago(1) })],
+      ['an unpublished role', opening('t-acme', { publishedAt: null })],
+      ...HIDDEN_JOB_OPENING_STATUSES.map((status): [string, Opening] => [
+        `a role in status ${status}`,
+        opening('t-acme', { status }),
+      ]),
+      ['a role of another team', opening('t-beta')],
+      ['a role of no team', opening(null)],
+      ['a board-group role', opening('t-acme', { boardGroup: 'MetaMask' })],
+    ])('does not count %s', async (_label, row) => {
+      expect(await sentTo([{ teamLead: true }], [row])).toMatchObject({ variant: 'no-open-roles', reason: NONE });
+    });
+
+    it("counts a team's own role next to a board-group role", async () => {
+      const openings = [opening('t-acme', { boardGroup: 'MetaMask' }), opening('t-acme')];
+      expect(await sentTo([{ teamLead: true }], openings)).toMatchObject({ variant: 'one-team', reason: ACME });
+    });
+
+    it('counts the variants of those who get the email only, in the response and in the log', async () => {
+      const people: Person[] = [
+        lead('ann'),
+        lead('bob', { roles: BOTH }),
+        lead('cy', { roles: [{ team: 't-beta', teamLead: true }] }),
+        lead('dee', { email: null }),
+        lead('eve', { roles: BOTH, notificationSetting: { activationEmailsEnabled: false } }),
+        lead('gil'),
+        founder('fox'),
+      ];
+      const { run, db, aws } = setup(people, { openings: [opening('t-acme')] });
+      const byUid = (response: Awaited<ReturnType<typeof run>>) =>
+        Object.fromEntries(response.recipients.map(({ memberUid, variant }) => [memberUid, variant]));
+      const all = {
+        fox: null,
+        ann: 'one-team',
+        bob: 'one-team',
+        cy: 'no-open-roles',
+        dee: 'one-team',
+        eve: 'one-team',
+        gil: 'one-team',
+      };
+      const dry = await run({ dryRun: true });
+      expect(byUid(dry)).toEqual(all);
+      expect(dry).toMatchObject({
+        wouldSend: 4,
+        variants: { 'one-team': 3, 'several-teams': 0, 'no-open-roles': 1 },
+      });
+
+      db.all('jobOpening').push(opening('t-beta'));
+      aws.sendHtmlEmail.mockImplementation(async ({ to }) => {
+        if (to[0] === 'gil@example.com') throw new Error('boom');
+        return { MessageId: 'x' };
+      });
+      const real = await run(ALL);
+      expect(byUid(real)).toEqual({ ...all, bob: 'several-teams', cy: 'one-team', eve: 'several-teams' });
+      expect(real).toMatchObject({
+        sent: 3,
+        failed: 1,
+        variants: { 'one-team': 2, 'several-teams': 1, 'no-open-roles': 0 },
+      });
+      expect(logs[logs.length - 1]).toContain(' variants={"one-team":2,"several-teams":1,"no-open-roles":0} ');
+      expect(logs.join('\n')).not.toMatch(/Acme|Beta/);
+    });
+
+    it('gives a founder who was marked as lead during the run the variant they got', async () => {
+      const { run, audience, db } = setup([founder('ann')]);
+      const list = audience.list.bind(audience);
+      jest.spyOn(audience, 'list').mockImplementation(async (...args) => {
+        const members = await list(...args);
+        db.all('teamMemberRole')[0].teamLead = true;
+        return members;
+      });
+      const response = await run(ALL);
+      expect(response).toMatchObject({ sent: 1, variants: { 'no-open-roles': 1 } });
+      expect(response.recipients[0]).toMatchObject({ founderOnly: true, variant: 'no-open-roles' });
+    });
+
+    it('reads the openings once for the whole run', async () => {
+      const { run, db } = setup([lead('ann'), lead('bob', { roles: BOTH }), lead('cy')], {
+        openings: [opening('t-acme')],
+      });
+      await run(ALL);
+      expect(db.findManyCalls('jobOpening')).toBe(1);
+    });
+
+    it.each([ALL, { dryRun: true }])(
+      'fails before any email when the read of the openings fails (%j)',
+      async (options) => {
+        const { run, audience, aws, sends } = setup([lead('ann'), lead('bob')]);
+        jest.spyOn(audience, 'teamsWithOpenRoles').mockRejectedValue(new Error('db down'));
+        await expect(run(options)).rejects.toThrow('db down');
+        expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
+        expect(sends()).toEqual([]);
+      }
+    );
+  });
+
   it('logs each result as it happens and a summary with the founderOnly total, without addresses', async () => {
     const { run, aws } = setup([founder('ann'), lead('bob'), lead('cy')]);
     aws.sendHtmlEmail.mockImplementation(async ({ to }) => {
@@ -600,7 +767,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
     expect(logs).toContain('candidates-launch (send) member ann: skipped:not-lead');
     expect(logs).toContain('candidates-launch (send) member cy: sent');
     expect(logs[logs.length - 1]).toBe(
-      'candidates-launch run mode=send audience=2 founderOnly=1 wouldSend=0 sent=2 skipped={"not-lead":1} failed=0 sendUnconfirmed=0 notInAudience=0'
+      'candidates-launch run mode=send audience=2 founderOnly=1 wouldSend=0 sent=2 skipped={"not-lead":1} failed=0 sendUnconfirmed=0 variants={"one-team":0,"several-teams":0,"no-open-roles":2} notInAudience=0'
     );
     expect(logs.join('\n')).not.toContain('@');
   });

@@ -6,7 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { JobOpeningStatus, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import {
   CANDIDATES_ANNOUNCEMENT_UI_FLAG,
   CandidatePoolAccessResponse,
@@ -16,7 +16,6 @@ import {
   CandidatePoolResponse,
 } from 'libs/contracts/src/schema/candidate-pool';
 import { portfolioTeamRoleWhere } from '../intro-requests/intro-requester-where';
-import { HIDDEN_JOB_OPENING_STATUSES } from '../job-openings/job-openings-query.service';
 import { toWireJobSearchStatus } from '../members/job-search-status';
 import { MembersService } from '../members/members.service';
 import { PrismaService } from '../shared/prisma.service';
@@ -35,6 +34,7 @@ import {
   stripToText,
   yearsOfWork,
 } from './candidate-pool.logic';
+import { openRolesWhere } from './open-roles-where';
 
 const POOL_FORBIDDEN = 'You cannot open the candidate pool';
 
@@ -208,12 +208,7 @@ export class CandidatePoolService {
     }
     if (teams.size === 0) return [];
     const openings = await this.prisma.jobOpening.findMany({
-      where: {
-        teamUid: { in: [...teams.keys()] },
-        inactiveAt: null,
-        publishedAt: { not: null },
-        status: { notIn: HIDDEN_JOB_OPENING_STATUSES as JobOpeningStatus[] },
-      },
+      where: openRolesWhere([...teams.keys()]),
       select: { uid: true, roleTitle: true, teamUid: true },
       orderBy: { publishedAt: 'desc' },
     });
