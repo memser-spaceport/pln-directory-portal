@@ -103,12 +103,16 @@ function setup() {
     endDate: null,
     isCurrent: true,
   };
+  // The host lookups send `{ uid: { in } }`, alone or inside `AND` with the visibility rules (LAB-3655).
+  const uidsIn = (where: any): string[] => where.uid?.in ?? where.AND?.find((part: any) => part.uid)?.uid.in ?? [];
   const prisma = {
+    // LAB-3687: the earlier same submission; none here.
+    pLEvent: { findMany: jest.fn(async (): Promise<any[]> => []) },
     member: {
       findUnique: jest.fn(async () => ({ uid: callerUid, deletedAt: null })),
       // LAB-3620: the event host lookup by uid.
       findMany: jest.fn(async ({ where }) =>
-        [{ uid: 'member-2', name: 'Grace Hopper' }].filter((row) => where.uid.in.includes(row.uid))
+        [{ uid: 'member-2', name: 'Grace Hopper' }].filter((row) => uidsIn(where).includes(row.uid))
       ),
     },
     teamMemberRole: {
@@ -119,7 +123,7 @@ function setup() {
     team: {
       findFirst: jest.fn(async ({ where }) => (where.uid === team.uid ? team : null)),
       findMany: jest.fn(async ({ where }) =>
-        [{ uid: 'team-led', name: 'Team Led' }].filter((row) => where.uid.in.includes(row.uid))
+        [{ uid: 'team-led', name: 'Team Led' }].filter((row) => uidsIn(where).includes(row.uid))
       ),
     },
     memberExperience: { findFirst: jest.fn(async ({ where }) => (where.uid === 'exp-1' ? experience : null)) },
@@ -155,6 +159,8 @@ function setup() {
       refuse(String(body.teamUid));
       return { uid: 'sub-1', status: 'IN_REVIEW', ...body };
     }),
+    // LAB-3697: no earlier same submission here.
+    findSameInReview: jest.fn(async (): Promise<any> => null),
   };
   // LAB-3620: the event write path. `forum` says whether the member's event is published at once.
   const eventRules = { forum: false };
@@ -674,6 +680,25 @@ describe('LabOS agent job submission (LAB-3615 R5)', () => {
     expect(h.writes()).toBe(0);
   });
 
+  it('LAB-3697: says nothing new was saved when the same job is in review already', async () => {
+    const h = setup();
+    const { proposal } = await h.propose('submit_job', JOB);
+    h.submissions.findSameInReview.mockResolvedValueOnce({ uid: 'sub-0', status: 'IN_REVIEW' });
+    const done = await h.confirm(proposal.proposalId);
+    expect(done.summary).toBe(
+      'Protocol Engineer at Team Other was already submitted and is in review. Nothing new was saved.'
+    );
+    expect(h.submissions.create).not.toHaveBeenCalled();
+  });
+
+  it('LAB-3699: shows the work mode as the board names it', async () => {
+    const h = setup();
+    const { proposal } = await h.propose('submit_job', { ...JOB, workMode: 'hybrid' });
+    expect(proposal.changes.find((change: any) => change.field === 'workMode')).toEqual(
+      expect.objectContaining({ label: 'Work mode', newValue: 'Hybrid' })
+    );
+  });
+
   it('adds seniority, work mode, location and the apply link only when the member gave them (R5a)', async () => {
     const h = setup();
     const { proposal } = await h.propose('submit_job', {
@@ -784,8 +809,8 @@ describe('LabOS agent event submission (LAB-3620)', () => {
 
   const EVENT = {
     event_name: 'Lisbon Builders Night',
-    start_date: '2026-07-24T18:00:00+01:00',
-    end_date: '2026-07-24T21:00:00+01:00',
+    start_date: '2027-07-24T18:00:00+01:00',
+    end_date: '2027-07-24T21:00:00+01:00',
     timezone: 'Europe/Lisbon',
     format: 'IN_PERSON',
     tags: ['Networking Event'],
@@ -811,8 +836,8 @@ describe('LabOS agent event submission (LAB-3620)', () => {
     );
     expect(proposal.changes.map((change: any) => [change.label, change.newValue])).toEqual([
       ['Name', 'Lisbon Builders Night'],
-      ['Start', '2026-07-24T18:00:00+01:00'],
-      ['End', '2026-07-24T21:00:00+01:00'],
+      ['Start', '2027-07-24T18:00:00+01:00'],
+      ['End', '2027-07-24T21:00:00+01:00'],
       ['Time zone', 'Europe/Lisbon'],
       ['Format', 'In person'],
       ['Tags', ['Networking Event']],
@@ -841,7 +866,7 @@ describe('LabOS agent event submission (LAB-3620)', () => {
       expect.objectContaining({
         name: 'Lisbon Builders Night',
         hostName: 'Team Led',
-        associations: [{ role: 'HOST', teamUid: 'team-led' }],
+        hostLink: { kind: 'team', uid: 'team-led' },
       }),
       expect.objectContaining({ memberUid: 'member-1' })
     );
@@ -861,11 +886,22 @@ describe('LabOS agent event submission (LAB-3620)', () => {
     expect(done.summary).toBe('Lisbon Builders Night is submitted and published on LabOS.');
   });
 
+  it('LAB-3687: says nothing new was saved when the same event is there already', async () => {
+    const h = setup();
+    const { proposal } = await h.propose('submit_event', EVENT);
+    h.prisma.pLEvent.findMany.mockResolvedValueOnce([
+      { uid: 'ev-0', status: 'PENDING', name: EVENT.event_name, hostName: 'Team Led', privateDetails: null },
+    ]);
+    const done = await h.confirm(proposal.proposalId);
+    expect(done.summary).toBe('Lisbon Builders Night was already submitted. Nothing new was saved.');
+    expect(h.eventWrite.createEvent).not.toHaveBeenCalled();
+  });
+
   it('names a missing host and makes no card', async () => {
     const h = setup();
     const { host_team_uid, ...noHost } = EVENT;
     const { text, proposal } = await h.propose('submit_event', { ...noHost });
-    expect(text).toContain('hostName: hostName is required');
+    expect(text).toContain('host_name: host_name is required');
     expect(text).toContain('(Host)');
     expect(proposal).toBeUndefined();
     expect(h.writes()).toBe(0);
@@ -873,8 +909,8 @@ describe('LabOS agent event submission (LAB-3620)', () => {
 
   it('names an end before the start with the form error and makes no card', async () => {
     const h = setup();
-    const { text, proposal } = await h.propose('submit_event', { ...EVENT, end_date: '2026-07-24T17:00:00+01:00' });
-    expect(text).toContain('endDate: endDate is before startDate');
+    const { text, proposal } = await h.propose('submit_event', { ...EVENT, end_date: '2027-07-24T17:00:00+01:00' });
+    expect(text).toContain('end_date: end_date is before start_date');
     expect(proposal).toBeUndefined();
   });
 

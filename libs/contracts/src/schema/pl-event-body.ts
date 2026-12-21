@@ -48,7 +48,26 @@ const eventDate = z
 
 const httpUrl = z.string().trim().max(2048).refine(isHttpUrl, 'expected an http or https URL');
 const email = z.string().trim().max(320).email();
-const text = (max: number) => z.string().trim().max(max);
+
+/** A tag, a comment or a processing instruction ("<b", "</", "<!--", "<?"). A lone "<" ("<3") and an
+ * address in brackets ("<ana@example.com>", "<https://lu.ma/x>") are text. */
+const MARKUP = /<(?:\/?[a-z][a-z0-9-]*(?=[\s/>]|$)|[!?])/i;
+
+/** LAB-3691: true when a plain-text value holds markup. Only the description takes HTML (it is sanitized). */
+export function hasMarkup(value: string): boolean {
+  return MARKUP.test(value);
+}
+
+export const NO_MARKUP_MESSAGE = 'HTML is not allowed here';
+
+/** A plain-text field: trimmed, at most `max` characters, no markup. */
+const text = (max: number, min = 0, minMessage?: string) =>
+  z
+    .string()
+    .trim()
+    .min(min, minMessage)
+    .max(max)
+    .refine((value) => !hasMarkup(value), NO_MARKUP_MESSAGE);
 
 export const PLEventBodyAddressSchema = z.object({
   /** The venue line as the person sees it ("Avenida da Liberdade 10, Lisbon"). */
@@ -73,7 +92,7 @@ export const PLEventBodyHostLinkSchema = z.object({
 });
 
 export const PLEventBodyCoHostSchema = z.object({
-  name: text(200).min(1, 'a co-host needs a name'),
+  name: text(200, 1, 'a co-host needs a name'),
   email: email.nullish(),
   /** LAB-3655: missing keeps the link this event already has for a co-host of the same name. */
   link: PLEventBodyHostLinkSchema.nullish(),
@@ -82,7 +101,7 @@ export const PLEventBodyCoHostSchema = z.object({
 /** One agenda session, in the shape the submit form and the agenda parser produce. Extra keys are kept. */
 export const PLEventBodyAgendaSessionSchema = z
   .object({
-    name: text(300).min(1),
+    name: text(300, 1),
     description: text(5000).nullish(),
     start_date: z.string(),
     end_date: z.string(),
@@ -97,7 +116,10 @@ export const PLEventBodyAgendaSchema = z.object({
 });
 
 /** Addresses by platform, for example `{ twitter: ['https://x.com/pl'], email: ['events@pl.xyz'] }`. */
-export const PLEventBodyContactInfosSchema = z.record(z.array(text(500)).max(10));
+export const PLEventBodyContactInfosSchema = z.record(
+  z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/i, 'expected a platform name, for example twitter'),
+  z.array(text(500)).max(10)
+);
 
 export const PLEventBodyAssociationRoleSchema = z.enum(['HOST', 'CO_HOST', 'SPEAKER', 'SPONSOR']);
 
@@ -112,7 +134,7 @@ export const PLEventBodyAssociationSchema = z
 
 /** Every field of an event write. The rule sets below say which are required for which caller. */
 export const PLEventBodyFieldsSchema = z.object({
-  name: text(200).min(1),
+  name: text(200, 1),
   /** Plain text or HTML. It is sanitized on every write. */
   description: z.string().max(50000).nullish(),
   startDate: eventDate,
@@ -123,7 +145,7 @@ export const PLEventBodyFieldsSchema = z.object({
   allDay: z.boolean().nullish(),
   format: PLEventFormatSchema.nullish(),
   accessOption: PLEventAccessSchema.nullish(),
-  tags: z.array(text(80).min(1)).max(30).nullish(),
+  tags: z.array(text(80, 1)).max(30).nullish(),
   hostName: text(200).nullish(),
   /** LAB-3655: missing keeps the saved link while the host name stays the same (trimmed, ignoring case). */
   hostLink: PLEventBodyHostLinkSchema.nullish(),
@@ -206,6 +228,59 @@ export function eventSubmissionIssues(
   return issues;
 }
 
+type NewEventFields = DateFields & {
+  agenda?: { sessions?: Array<{ name?: string; start_date?: unknown; end_date?: unknown }> } | null;
+};
+
+/** The widest UTC offset (+14:00), so an all-day window holds every time zone's day without knowing the zone. */
+const DAY_SLACK_MS = 14 * 60 * 60 * 1000;
+
+/** The first and last instant an event covers. An all-day event spans whole days in any time zone. */
+function eventWindow(value: DateFields): { start: number; end: number } | null {
+  const { startDate, endDate } = value;
+  if (!startDate || !endDate) return null;
+  if (isDateOnly(startDate) && isDateOnly(endDate)) {
+    return {
+      start: Date.parse(`${startDate}T00:00:00Z`) - DAY_SLACK_MS,
+      end: Date.parse(`${endDate}T23:59:59Z`) + DAY_SLACK_MS,
+    };
+  }
+  if (isDateTime(startDate) && isDateTime(endDate)) return { start: Date.parse(startDate), end: Date.parse(endDate) };
+  return null;
+}
+
+/**
+ * LAB-3686, LAB-3688: what the submit form already checks in the browser, checked again on a new event so that a
+ * caller with no form (MCP, the LabOS Agent) follows it too: a timed event ends after it starts, and each agenda
+ * session has ISO date-times, ends after it starts and falls inside the event.
+ */
+export function newEventIssues(value: NewEventFields): Array<{ path: string; message: string }> {
+  const issues: Array<{ path: string; message: string }> = [];
+  const { startDate, endDate } = value;
+  if (startDate && endDate && isDateTime(startDate) && isDateTime(endDate)) {
+    if (Date.parse(endDate) === Date.parse(startDate)) {
+      issues.push({ path: 'endDate', message: 'the event must end after it starts' });
+    }
+  }
+  const window = eventWindow(value);
+  (value.agenda?.sessions ?? []).forEach((session, index) => {
+    const path = `agenda.sessions.${index}`;
+    const start = typeof session.start_date === 'string' ? session.start_date.trim() : '';
+    const end = typeof session.end_date === 'string' ? session.end_date.trim() : '';
+    if (!isDateTime(start))
+      issues.push({ path: `${path}.start_date`, message: 'expected an ISO date-time with an offset' });
+    if (!isDateTime(end))
+      issues.push({ path: `${path}.end_date`, message: 'expected an ISO date-time with an offset' });
+    if (!isDateTime(start) || !isDateTime(end)) return;
+    if (Date.parse(end) <= Date.parse(start)) {
+      issues.push({ path: `${path}.end_date`, message: 'a session must end after it starts' });
+    } else if (window && (Date.parse(start) < window.start || Date.parse(end) > window.end)) {
+      issues.push({ path, message: "a session must be inside the event's start and end" });
+    }
+  });
+  return issues;
+}
+
 function addIssues(ctx: z.RefinementCtx, issues: Array<{ path: string; message: string }>) {
   for (const issue of issues) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: [issue.path], message: issue.message });
@@ -221,6 +296,7 @@ export const PLEventSubmitBodySchema = PLEventBodyFieldsSchema.extend({
 }).superRefine((value, ctx) => {
   addIssues(ctx, eventDateIssues(value));
   addIssues(ctx, eventSubmissionIssues(value, { draft: value.draft === true }));
+  addIssues(ctx, newEventIssues(value));
 });
 
 /**
