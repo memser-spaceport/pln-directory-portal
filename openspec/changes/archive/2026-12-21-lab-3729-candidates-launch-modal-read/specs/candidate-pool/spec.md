@@ -26,4 +26,4 @@
 
 - **GIVEN** `CANDIDATES_LAUNCH_MODAL_ENABLED` is unset, empty, `false` or `1`, and a member in the launch audience has not seen the modal
 - **WHEN** the member reads the route
-- **THEN** `show` is false, with status 200, and no database read is made; with the value `true`, ` true ` or `True` the route answers as in the other scenarios
+- **THEN** `show` is false, with status 200, and no database read is made; with the value `true`, `true` with spaces around it or `True` the route answers as in the other scenarios

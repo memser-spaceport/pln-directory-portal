@@ -7,4 +7,4 @@
 ## 2. Tests
 
 - [x] 2.1 Specs for each case, and a mutation check of each condition
-- [x] 2.2 Switch cases (unset, empty, `false`, `True`, ` true `, `1`), no database call while off, the email run independent of it, and a mutation check of each
+- [x] 2.2 Switch cases (unset, empty, `false`, `True`, `true` with spaces around it, `1`), no database call while off, the email run independent of it, and a mutation check of each
