@@ -5,6 +5,11 @@ export function maskEmail(email: string): string {
   return `${maskedUsername}@${maskedDomain}`;
 }
 
+/** A text for the logs with every email address in it replaced, e.g. an SES error that names the recipient (LAB-3728). */
+export function redactEmails(text: string): string {
+  return text.replace(/[^\s<>"',;:()]+@[^\s<>"',;:()]+/g, '[email]');
+}
+
 export function maskText(text) {
   return text.replace(
     /(.{2})(.*)(.{2})/,

@@ -10,11 +10,12 @@ import { PrismaService } from '../shared/prisma.service';
 import { ANALYTICS_EVENTS } from '../utils/constants';
 import { AwsService } from '../utils/aws/aws.service';
 import { DEFAULT_MEMBER_SERVICES_EMAIL, defaultMemberServicesFrom } from '../utils/email/member-services-from';
-import { maskEmail } from '../utils/mask-email';
+import { maskEmail, redactEmails } from '../utils/mask-email';
 import { hasActivationEmailTokenSecret, issueActivationEmailStopToken } from './activation-email-token.util';
 import {
   ACTIVATION_EMAIL_GAP_DAYS,
   F1_REPEAT_DAYS,
+  GAP_EXEMPT_KINDS,
   J3_REPEAT_DAYS,
   M1_REPEAT_DAYS,
   TEAM_UPDATE_REPEAT_DAYS,
@@ -82,6 +83,8 @@ export interface ActivationEmailInput {
   interBold?: boolean;
   /** The logo at the left, over left-aligned text (`emailShell`'s `logoAlign`; "update your team" only, LAB-3661). */
   logoAlign?: 'left';
+  /** The rows show another picture on a phone (`emailShell`'s `phoneSwap`; the Candidates launch only, LAB-3728). */
+  phoneSwap?: boolean;
   /** Extra PostHog properties for `activation-email-sent` (F1: viewerCount, investorCount, missing). */
   trackProperties?: Record<string, string | number | boolean | string[] | null>;
 }
@@ -93,8 +96,9 @@ type Recipient = { uid: string; email: string };
 /**
  * The one way to send an activation email (LAB-3399, rules from LAB-3506). Checks, in order, right before the
  * send: an email to send to, the member's preference, came back since `notSeenSince`, the 90-day pause after a
- * profile update (profile prompts only), then the cap (LAB-3566): the 7-day gap across every kind and the email's
- * own repeat window, claimed under a per-member lock before SES is called and released again when SES fails.
+ * profile update (profile prompts only), then the cap (LAB-3566): the 7-day gap across every kind (not for
+ * `GAP_EXEMPT_KINDS`) and the email's own repeat window, claimed under a per-member lock before SES is called and
+ * released again when SES fails.
  *
  * `ACTIVATION_EMAIL_DRY_RUN` (on unless `false`) only logs; `IS_EMAIL_ENABLED` off only writes a preview. Neither
  * claims the slot. Without `ACTIVATION_EMAIL_TOKEN_SECRET` anything but a dry run throws: no email goes out
@@ -243,11 +247,13 @@ export class ActivationEmailService {
 
   /**
    * Capped by either rule (LAB-3566):
-   * - the gap: any activation email to this member, of any kind, on today's UTC date or the 6 before it;
+   * - the gap: any activation email to this member, of any kind, on today's UTC date or the 6 before it; not checked for
+   *   `GAP_EXEMPT_KINDS`;
    * - the email's own repeat window: M1 and J3 to this member in the last 30 UTC dates, "update your team" in the last 14
    *   UTC dates, whatever the team; F1 about the same team to this member in the last 14 days (a send about another team
    *   does not block F1); T2 about the same team, or T3 about the same viewed member, to this member, ever; and any T2
-   *   or T3 to this member in the last 30 UTC dates (`TEAM_MEMBER_FALLBACK_REPEAT_DAYS`, LAB-3624).
+   *   or T3 to this member in the last 30 UTC dates (`TEAM_MEMBER_FALLBACK_REPEAT_DAYS`, LAB-3624); the Candidates launch
+   *   to this member, ever (LAB-3728).
    */
   private async capped(
     db: Pick<PrismaService, 'activationEmailSend'>,
@@ -255,10 +261,13 @@ export class ActivationEmailService {
     now: Date
   ): Promise<boolean> {
     const repeat = repeatWhere(input, now);
+    const gap = GAP_EXEMPT_KINDS.includes(input.kind)
+      ? null
+      : { sentAt: { gte: utcDateWindowStart(now, ACTIVATION_EMAIL_GAP_DAYS) } };
     const recent = await db.activationEmailSend.findFirst({
       where: {
         memberUid: input.memberUid,
-        OR: [{ sentAt: { gte: utcDateWindowStart(now, ACTIVATION_EMAIL_GAP_DAYS) } }, ...(repeat ? [repeat] : [])],
+        OR: [...(gap ? [gap] : []), ...(repeat ? [repeat] : [])],
       },
       select: { uid: true },
     });
@@ -337,6 +346,7 @@ export function renderActivationEmail(input: ActivationEmailInput, stopUrl: stri
       rawRows: [input.html(stopUrl)],
       interBold: input.interBold,
       logoAlign: input.logoAlign,
+      phoneSwap: input.phoneSwap,
       stopUrl,
       activationPreferencesUrl: activationPreferencesUrl(),
     }),
@@ -378,6 +388,9 @@ function repeatWhere(input: ActivationEmailInput, now: Date): Prisma.ActivationE
       return {
         OR: [{ kind: 'viewed-member', aboutMemberUid: input.aboutMemberUid ?? undefined }, ...fallbackWindow(now)],
       };
+    case 'candidates-launch':
+      // Once per member, ever (LAB-3728): the row of the first send is the record, whatever the run.
+      return { kind: 'candidates-launch' };
   }
 }
 
@@ -391,6 +404,7 @@ function apiBase(): string {
   return (process.env.WEB_API_BASE_URL || '').replace(/\/+$/, '');
 }
 
+/** Without email addresses: SES names the recipient in some of its errors, and no address belongs in the logs. */
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return redactEmails(error instanceof Error ? error.message : String(error));
 }

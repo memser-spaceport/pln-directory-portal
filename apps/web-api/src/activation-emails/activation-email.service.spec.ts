@@ -1,6 +1,7 @@
 jest.mock('fs', () => ({ ...jest.requireActual('fs'), writeFileSync: jest.fn() }));
 
 import { ActivationEmailService, type ActivationEmailInput } from './activation-email.service';
+import { ACTIVATION_EMAIL_KINDS } from './activation-emails.constants';
 import { activationEmailHash, verifyActivationEmailStopToken } from './activation-email-token.util';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -785,6 +786,58 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
             status: 'sent',
           });
         }
+      });
+    });
+
+    describe('the Candidates launch (LAB-3728)', () => {
+      const launch = () => input({ kind: 'candidates-launch', notSeenSince: null });
+
+      it('goes out the day after any other activation email', async () => {
+        for (const kind of ACTIVATION_EMAIL_KINDS.filter((other) => other !== 'candidates-launch')) {
+          const { service, sends, addMember } = setup();
+          addMember('m1');
+          sends.push(sent('s0', kind, daysAgo(1)), sent('s1', kind, NOW));
+          await expect(service.skipReason(launch(), NOW)).resolves.toBeNull();
+          await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'sent' });
+        }
+      });
+
+      it('goes to a member once, ever', async () => {
+        const { service, aws, sends, addMember } = setup();
+        addMember('m1');
+        sends.push(sent('s0', 'candidates-launch', daysAgo(900)));
+        await expect(service.skipReason(launch(), NOW)).resolves.toBe('cap');
+        await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+        expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
+      });
+
+      it('counts for the gap of every other kind, and not past it', async () => {
+        for (const kind of ACTIVATION_EMAIL_KINDS.filter((other) => other !== 'candidates-launch')) {
+          const { service, sends, addMember } = setup();
+          addMember('m1');
+          const other = input({ kind, teamUid: 't1', aboutMemberUid: 'maya', notSeenSince: null });
+          sends.push(sent('s0', 'candidates-launch', daysAgo(1)));
+          await expect(service.skipReason(other, NOW)).resolves.toBe('cap');
+          sends[0].sentAt = daysAgo(8);
+          await expect(service.skipReason(other, NOW)).resolves.toBeNull();
+        }
+      });
+
+      it('is claimed by only one of two overlapping senders', async () => {
+        const { service, aws, sends, addMember } = setup();
+        addMember('m1');
+        const results = await Promise.all([service.send(launch(), NOW), service.send(launch(), NOW)]);
+        expect(results).toEqual(expect.arrayContaining([{ status: 'sent' }, { status: 'skipped', reason: 'cap' }]));
+        expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(1);
+        expect(sends).toHaveLength(1);
+      });
+
+      it('has no LABOS_EMAIL copy', async () => {
+        process.env.LABOS_EMAIL = 'labos-copy@example.com';
+        const { service, aws, addMember } = setup();
+        addMember('m1');
+        await service.send(launch(), NOW);
+        expect(aws.sendHtmlEmail).toHaveBeenCalledWith(expect.objectContaining({ bcc: [] }));
       });
     });
 
