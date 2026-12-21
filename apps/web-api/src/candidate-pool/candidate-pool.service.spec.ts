@@ -106,6 +106,29 @@ describe('CandidatePoolService', () => {
     });
     expect(teamMemberRoleFindMany.mock.calls[0][0].where.teamLead).toBe(true);
     expect(JSON.stringify(teamMemberRoleFindMany.mock.calls[0][0].where)).toContain('PL Portfolio');
+    // Written out, not read from `openRolesWhere`: the launch email shares it (LAB-3738) and must not change the page.
+    expect(jobOpeningFindMany.mock.calls).toEqual([
+      [
+        {
+          where: {
+            teamUid: { in: ['team-1'] },
+            inactiveAt: null,
+            publishedAt: { not: null },
+            status: {
+              notIn: [
+                'STALE',
+                'CLOSED_DUPLICATE',
+                'CLOSED_INCORRECT_SIGNAL',
+                'CLOSED_NOT_HIRING_SIGNAL',
+                'CLOSED_ROLE_FILLED',
+              ],
+            },
+          },
+          select: { uid: true, roleTitle: true, teamUid: true },
+          orderBy: { publishedAt: 'desc' },
+        },
+      ],
+    ]);
   });
 
   it('refuses the list to a member without access', async () => {

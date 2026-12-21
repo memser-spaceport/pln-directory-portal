@@ -7,6 +7,7 @@ import {
   candidatesLaunchRoleWhere,
   type CandidatesLaunchReason,
 } from './candidates-launch-audience';
+import { openRolesWhere } from './open-roles-where';
 
 export type CandidatesLaunchMember = {
   uid: string;
@@ -27,6 +28,18 @@ export class CandidatesLaunchAudienceService {
       select: { uid: true },
     });
     return Boolean(member);
+  }
+
+  /** Which of these teams have an open role of their own (LAB-3738), by the Candidates page's rule. One query. */
+  async teamsWithOpenRoles(teamUids: string[]): Promise<Set<string>> {
+    if (teamUids.length === 0) return new Set();
+    const openings = await this.prisma.jobOpening.findMany({
+      // A board-group role (MetaMask under Consensys) is its own group on the board, not the host team's role.
+      where: { ...openRolesWhere(teamUids), boardGroup: null },
+      select: { teamUid: true },
+      distinct: ['teamUid'],
+    });
+    return new Set(openings.flatMap(({ teamUid }) => teamUid ?? []));
   }
 
   /** The whole audience, or only the given members of it, once per person and by name. */

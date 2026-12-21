@@ -55,6 +55,7 @@ export type InMemoryTables = {
   deal?: Row[];
   dealSubmission?: Row[];
   activationEmailSend?: Row[];
+  jobOpening?: Row[];
   location?: Row[];
   memberApproval?: Row[];
   policyAssignment?: Row[];
@@ -527,6 +528,7 @@ export class InMemoryPrisma {
       teamMemberRole: this.delegate('teamMemberRole'),
       demoDay: this.delegate('demoDay'),
       activationEmailSend: this.delegate('activationEmailSend'),
+      jobOpening: this.delegate('jobOpening'),
       deal: this.delegate('deal'),
       dealSubmission: this.delegate('dealSubmission'),
       pLEventCalendar: this.delegate('pLEventCalendar'),

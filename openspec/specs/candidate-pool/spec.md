@@ -146,7 +146,7 @@ Members can type their own role title, so a title with "founder" SHALL be treate
 
 ### Requirement: CP-7. The launch email run
 
-`POST v1/service/candidates-launch-email/run` (service auth) SHALL run the launch email for everyone with the lead mark (`allMembers: true`), or for 1 to 200 given `memberUids`, and report those that are neither in the audience nor `founderOnly` in `notInAudience`. Only `dryRun: false` SHALL send. A real run (`dryRun: false`, also when `ACTIVATION_EMAIL_DRY_RUN` makes it `env-dry-run`) SHALL name its scope with exactly one of `memberUids` or `allMembers: true`, else 400: a `memberUids` that is `undefined` is dropped from the JSON, and the run would go to everyone. A dry run needs neither; `memberUids` together with `allMembers` SHALL get 400. The response SHALL give the mode, `audience` (the people with the lead mark), `founderOnly` (the listed people without it, not part of `audience`), `wouldSend`, `sent`, `skipped` by reason, `failed`, `sendUnconfirmed` (of `failed`) and every listed recipient, skipped ones too, with no email address. A bad body or an unknown key SHALL get 400.
+`POST v1/service/candidates-launch-email/run` (service auth) SHALL run the launch email for everyone with the lead mark (`allMembers: true`), or for 1 to 200 given `memberUids`, and report those that are neither in the audience nor `founderOnly` in `notInAudience`. Only `dryRun: false` SHALL send. A real run (`dryRun: false`, also when `ACTIVATION_EMAIL_DRY_RUN` makes it `env-dry-run`) SHALL name its scope with exactly one of `memberUids` or `allMembers: true`, else 400: a `memberUids` that is `undefined` is dropped from the JSON, and the run would go to everyone. A dry run needs neither; `memberUids` together with `allMembers` SHALL get 400. The response SHALL give the mode, `audience` (the people with the lead mark), `founderOnly` (the listed people without it, not part of `audience`), `wouldSend`, `sent`, `skipped` by reason, `failed`, `sendUnconfirmed` (of `failed`) and every listed recipient, skipped ones too, with no email address. Each recipient SHALL have `variant`, the "why you get this" sentence of their email (LAB-3738): `one-team`, `several-teams` or `no-open-roles`, and null for `founderOnly` people, who get no email. `variants` SHALL count them over the recipients that are `would-send` or `sent`, so the three numbers add up to `wouldSend` + `sent`; the summary log line has them too, without names. The open roles SHALL be read once per run, for all led teams, before the first email. A bad body or an unknown key SHALL get 400.
 
 #### Scenario: Dry run by default
 
@@ -169,6 +169,17 @@ Members can type their own role title, so a title with "founder" SHALL be treate
 
 - **WHEN** the route gets `{ "dryRun": false }`, or `{ "dryRun": false, "memberUids": undefined }` as JSON
 - **THEN** it answers 400 saying it needs `memberUids` or `allMembers: true`, and sends nothing
+
+#### Scenario: Variants with a skipped person
+
+- **GIVEN** a lead of one team with an open role, a lead with no open role, and an opted-out lead of one team with an open role
+- **WHEN** the dry run goes
+- **THEN** `variants` is one `one-team`, none `several-teams` and one `no-open-roles`, `wouldSend` is 2, and the opted-out lead still has the `variant` `one-team`
+
+#### Scenario: The open roles cannot be read
+
+- **WHEN** the read of the open roles fails
+- **THEN** the run fails and no email goes out
 
 #### Scenario: SES does not answer
 

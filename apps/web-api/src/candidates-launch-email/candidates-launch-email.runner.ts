@@ -17,10 +17,12 @@ import {
 } from '../candidate-pool/candidates-launch-audience.service';
 import { AwsService } from '../utils/aws/aws.service';
 import { redactEmails } from '../utils/mask-email';
-import { candidatesLaunchEmail } from './candidates-launch-email';
+import { candidatesLaunchEmail, candidatesLaunchVariant, type CandidatesLaunchTeam } from './candidates-launch-email';
 
 type Mode = CandidatesLaunchEmailRunResponse['mode'];
 type Outcome = Pick<CandidatesLaunchEmailRecipient, 'status' | 'reason'>;
+/** `openRoleTeams`: the teams they lead that have an open role, each once. */
+type LaunchRecipient = CandidatesLaunchMember & { openRoleTeams: CandidatesLaunchTeam[] };
 
 export type CandidatesLaunchEmailRunOptions = {
   /** `false` only when the caller asked to send. */
@@ -55,9 +57,17 @@ export class CandidatesLaunchEmailRunner {
     }
     const mode = this.mode(options.dryRun);
     const requested = options.memberUids ? [...new Set(options.memberUids)] : undefined;
-    const members = (await this.audience.list(now, requested)).map((member) => ({
+    const listed = (await this.audience.list(now, requested)).map((member) => ({ member, led: ledTeams(member) }));
+    // Read once, for every lead's teams, and before the first email: a failed read then stops the run with nothing sent.
+    // Not again per person: a role that opens or closes during the run only makes the sentence a few minutes old, while a
+    // read per person would add a query to each email and could fail halfway.
+    const openRoleTeamUids = await this.audience.teamsWithOpenRoles([
+      ...new Set(listed.flatMap(({ led }) => led.map((team) => team.uid))),
+    ]);
+    const members = listed.map(({ member, led }) => ({
       ...member,
-      founderOnly: !member.teams.some((team) => team.reasons.includes('lead')),
+      founderOnly: led.length === 0,
+      openRoleTeams: led.filter((team) => openRoleTeamUids.has(team.uid)),
     }));
     // The people an admin has to check come first; the sort keeps the order by name inside each group.
     members.sort((a, b) => Number(b.founderOnly) - Number(a.founderOnly));
@@ -73,13 +83,22 @@ export class CandidatesLaunchEmailRunner {
         }`
       );
       const { uid, name, teams, founderOnly } = member;
-      recipients.push({ memberUid: uid, name, teams, founderOnly, ...outcome });
+      const variant = founderOnly && !getsEmail(outcome) ? null : candidatesLaunchVariant(member.openRoleTeams);
+      recipients.push({ memberUid: uid, name, teams, founderOnly, variant, ...outcome });
     }
 
     const count = (status: Outcome['status']) => recipients.filter((recipient) => recipient.status === status).length;
     const skipped: CandidatesLaunchEmailRunResponse['skipped'] = {};
     for (const { status, reason } of recipients) {
       if (status === 'skipped' && reason && reason !== 'error') skipped[reason] = (skipped[reason] ?? 0) + 1;
+    }
+    const variants: CandidatesLaunchEmailRunResponse['variants'] = {
+      'one-team': 0,
+      'several-teams': 0,
+      'no-open-roles': 0,
+    };
+    for (const recipient of recipients) {
+      if (recipient.variant && getsEmail(recipient)) variants[recipient.variant] += 1;
     }
     const response: CandidatesLaunchEmailRunResponse = {
       mode,
@@ -90,6 +109,7 @@ export class CandidatesLaunchEmailRunner {
       skipped,
       failed: count('failed'),
       sendUnconfirmed: recipients.filter((recipient) => recipient.reason === 'send-unconfirmed').length,
+      variants,
       notInAudience: (requested ?? []).filter((uid) => !found.has(uid)),
       recipients,
     };
@@ -103,6 +123,7 @@ export class CandidatesLaunchEmailRunner {
         `skipped=${JSON.stringify(skipped)}`,
         `failed=${response.failed}`,
         `sendUnconfirmed=${response.sendUnconfirmed}`,
+        `variants=${JSON.stringify(variants)}`,
         `notInAudience=${response.notInAudience.length}`,
       ].join(' ')
     );
@@ -110,7 +131,7 @@ export class CandidatesLaunchEmailRunner {
   }
 
   /** One member's result; an error is logged and never stops the run. */
-  private async runOne(member: CandidatesLaunchMember, mode: Mode, now: Date): Promise<Outcome> {
+  private async runOne(member: LaunchRecipient, mode: Mode, now: Date): Promise<Outcome> {
     try {
       // For every mode and for `memberUids` too: a founder title alone, or a lead mark removed since the list was read.
       if (!(await this.audience.includes(member.uid))) return { status: 'skipped', reason: 'not-lead' };
@@ -141,7 +162,7 @@ export class CandidatesLaunchEmailRunner {
     }
   }
 
-  private input(member: CandidatesLaunchMember): ActivationEmailInput {
+  private input(member: LaunchRecipient): ActivationEmailInput {
     const email = candidatesLaunchEmail(member);
     return {
       memberUid: member.uid,
@@ -162,6 +183,19 @@ export class CandidatesLaunchEmailRunner {
     if (isActivationEmailDryRun(process.env.ACTIVATION_EMAIL_DRY_RUN)) return 'env-dry-run';
     return this.awsService.isEmailServiceEnabled() ? 'send' : 'preview';
   }
+}
+
+/** The teams they have the lead mark on, each once. A team with only a founder title does not count. */
+function ledTeams(member: CandidatesLaunchMember): CandidatesLaunchTeam[] {
+  const led = new Map<string, CandidatesLaunchTeam>();
+  for (const { uid, name, reasons } of member.teams) {
+    if (reasons.includes('lead')) led.set(uid, { uid, name });
+  }
+  return [...led.values()];
+}
+
+function getsEmail({ status }: Outcome): boolean {
+  return status === 'would-send' || status === 'sent';
 }
 
 /** This kind has no gap, so its cap means one thing: the email already went to them. */

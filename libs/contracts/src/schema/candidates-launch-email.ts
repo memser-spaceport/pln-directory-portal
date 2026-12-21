@@ -52,6 +52,13 @@ export const CandidatesLaunchEmailSkipReasonSchema = z.enum([
 ]);
 export type CandidatesLaunchEmailSkipReason = z.infer<typeof CandidatesLaunchEmailSkipReasonSchema>;
 
+/**
+ * Which "why you get this" sentence the email has (LAB-3738), by the open roles of the teams the person leads: one team
+ * with an open role, several, or none. A team where they only have a founder title does not count.
+ */
+export const CandidatesLaunchEmailVariantSchema = z.enum(['one-team', 'several-teams', 'no-open-roles']);
+export type CandidatesLaunchEmailVariant = z.infer<typeof CandidatesLaunchEmailVariantSchema>;
+
 const CandidatesLaunchEmailRecipientSchema = z.object({
   memberUid: z.string(),
   name: z.string(),
@@ -71,6 +78,11 @@ const CandidatesLaunchEmailRecipientSchema = z.object({
    * launch an admin sets the mark on the real founders, on the team in `teams`; they are in the next run then.
    */
   founderOnly: z.boolean(),
+  /**
+   * The email's sentence, for skipped and failed people too. Null for `founderOnly`, who get no email (unless an admin
+   * set their lead mark while the run was going: then it is the one they got).
+   */
+  variant: CandidatesLaunchEmailVariantSchema.nullable(),
   /** `would-send`: every mode but `send`. */
   status: z.enum(['would-send', 'sent', 'skipped', 'failed']),
   /**
@@ -106,6 +118,12 @@ export const CandidatesLaunchEmailRunResponseSchema = z.object({
    * recipient's `memberUid`) before deleting that member's `ActivationEmailSend` row to let a rerun send again.
    */
   sendUnconfirmed: z.number().int(),
+  /** How many get each sentence: only `would-send` and `sent` recipients, so they add up to `wouldSend` + `sent`. */
+  variants: z.object({
+    'one-team': z.number().int(),
+    'several-teams': z.number().int(),
+    'no-open-roles': z.number().int(),
+  }),
   /** The sent `memberUids` that are neither in the audience nor `founderOnly`; empty for a run over everyone. */
   notInAudience: z.array(z.string()),
   /** Everyone listed, skipped ones too: `founderOnly` people first, then the audience, by name. No addresses. */
