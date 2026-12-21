@@ -51,14 +51,16 @@ export class ProjectsController {
   @UsePipes(ZodValidationPipe)
   @UseGuards(UserTokenValidation)
   async create(@Body() body: CreateProjectDto, @Req() request): Promise<any> {
-    return await this.projectsService.createProject(body as any, request.userEmail);
+    const { uid, ...data } = body;
+    return await this.projectsService.createProject(data as any, request.userEmail);
   }
 
   @Api(server.route.modifyProject)
   @UsePipes(ZodValidationPipe)
   @UseGuards(UserTokenValidation)
   update(@Param('uid') uid: string, @Body() body: UpdateProjectDto, @Req() request) {
-    return this.projectsService.updateProjectByUid(uid, body as any, request.userEmail);
+    const { uid: _uid, ...data } = body;
+    return this.projectsService.updateProjectByUid(uid, data as any, request.userEmail);
   }
 
   @Api(server.route.getProjects)

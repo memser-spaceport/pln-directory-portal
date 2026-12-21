@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../shared/prisma.service';
 import { CreateArticleCommentDto, UpdateArticleCommentDto } from './article-comments.dto';
+import { ArticlesService } from './articles.service';
 import { PushNotificationsService } from '../push-notifications/push-notifications.service';
 
 type ArticleCommentResponse = {
@@ -34,7 +35,8 @@ export class ArticleCommentsService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly pushNotificationsService: PushNotificationsService
+    private readonly pushNotificationsService: PushNotificationsService,
+    private readonly articlesService: ArticlesService
   ) {}
 
   private async resolveMemberByEmail(userEmail: string) {
@@ -112,6 +114,7 @@ export class ArticleCommentsService {
   async createComment(userEmail: string, articleUid: string, body: CreateArticleCommentDto) {
     const member = await this.resolveMemberByEmail(userEmail);
     await this.ensurePublishedArticle(articleUid);
+    await this.articlesService.assertArticlePermissionAccess(articleUid, userEmail);
 
     const content = (body.content || '').trim();
     if (!content) {
@@ -165,6 +168,7 @@ export class ArticleCommentsService {
 
   async listComments(userEmail: string | undefined, articleUid: string) {
     await this.ensurePublishedArticle(articleUid);
+    await this.articlesService.assertArticlePermissionAccess(articleUid, userEmail as string);
 
     const member = userEmail ? await this.resolveMemberByEmail(userEmail).catch(() => null) : null;
 
@@ -229,6 +233,7 @@ export class ArticleCommentsService {
     }
 
     await this.ensurePublishedArticle(comment.articleUid);
+    await this.articlesService.assertArticlePermissionAccess(comment.articleUid, userEmail);
 
     const updated = await this.prisma.articleComment.update({
       where: { uid: commentUid },
@@ -261,6 +266,8 @@ export class ArticleCommentsService {
       throw new ForbiddenException('You can delete only your own comment');
     }
 
+    await this.articlesService.assertArticlePermissionAccess(comment.articleUid, userEmail);
+
     await this.prisma.articleComment.delete({
       where: { uid: commentUid },
     });
@@ -276,12 +283,14 @@ export class ArticleCommentsService {
 
     const comment = await this.prisma.articleComment.findUnique({
       where: { uid: commentUid },
-      select: { uid: true },
+      select: { uid: true, articleUid: true },
     });
 
     if (!comment) {
       throw new NotFoundException('Comment not found');
     }
+
+    await this.articlesService.assertArticlePermissionAccess(comment.articleUid, userEmail);
 
     const existing = await this.prisma.articleCommentLike.findUnique({
       where: {
@@ -335,12 +344,14 @@ export class ArticleCommentsService {
 
     const comment = await this.prisma.articleComment.findUnique({
       where: { uid: commentUid },
-      select: { uid: true, likesCount: true },
+      select: { uid: true, articleUid: true, likesCount: true },
     });
 
     if (!comment) {
       throw new NotFoundException('Comment not found');
     }
+
+    await this.articlesService.assertArticlePermissionAccess(comment.articleUid, userEmail);
 
     if (existing) {
       await this.prisma.$transaction([

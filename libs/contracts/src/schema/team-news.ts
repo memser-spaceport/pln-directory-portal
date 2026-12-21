@@ -195,7 +195,13 @@ export const TeamNewsPopularResponseSchema = z.object({
 export const CreateTeamNewsDiscussionRequestSchema = z.object({
   forumTopicId: z.number().int().positive(),
   forumTopicSlug: z.string().min(1),
-  forumTopicUrl: z.string().min(1),
+  forumTopicUrl: z
+    .string()
+    .min(1)
+    .refine(
+      (url) => /^\/forum\/[^\s\\]+$/.test(url) && !url.split('/').includes('..'),
+      'forumTopicUrl must be a relative /forum/ path'
+    ),
 });
 
 export const TeamNewsForumLinkSchema = z.object({

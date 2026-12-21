@@ -356,6 +356,7 @@ export class DemoDaysController {
   @UseGuards(UserTokenValidation)
   @UsePipes(ZodValidationPipe)
   @CacheTTL(3600) // 1 hour
+  @NoCache() // per-team data; the cache key is the URL only
   async getFounderEngagementStats(
     @Param('demoDayUidOrSlug') demoDayUidOrSlug: string,
     @Req() req,
@@ -374,6 +375,7 @@ export class DemoDaysController {
   @UseGuards(UserTokenValidation)
   @UsePipes(ZodValidationPipe)
   @CacheTTL(3600) // 1 hour
+  @NoCache() // per-team data; the cache key is the URL only
   async getFounderEngagementTimeline(
     @Param('demoDayUidOrSlug') demoDayUidOrSlug: string,
     @Req() req,
@@ -393,6 +395,7 @@ export class DemoDaysController {
   @UseGuards(UserTokenValidation)
   @UsePipes(ZodValidationPipe)
   @CacheTTL(3600) // 1 hour
+  @NoCache() // per-team data; the cache key is the URL only
   async getFounderInvestorActivity(
     @Param('demoDayUidOrSlug') demoDayUidOrSlug: string,
     @Req() req,

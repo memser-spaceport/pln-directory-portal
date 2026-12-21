@@ -152,6 +152,29 @@ export class DemoDaysService {
     return demoDayRow;
   }
 
+  async assertActorCanReadDemoDayOrThrow(
+    jwtCodes: string[] | undefined,
+    actorEmail: string | undefined,
+    adminJwt: { memberUid?: string; uid?: string } | undefined,
+    demoDayUidOrSlug: string
+  ): Promise<void> {
+    const demoDay = await this.getDemoDayByUidOrSlug(demoDayUidOrSlug);
+    const codes = jwtCodes ?? [];
+    if (hasDirectoryFullOrDemoDayAll(codes)) {
+      return;
+    }
+    if (
+      !hasHostScopedDemoDayAdminCode(codes) &&
+      (codes.includes(DEMODAY_PERMISSIONS.STATS_READ) || codes.includes(DEMODAY_PERMISSIONS.REPORT_LINK_READ))
+    ) {
+      return;
+    }
+    const actor = await this.findEnrichedAdminActor(actorEmail, adminJwt);
+    if (!actor || !hasDemoDayAdminPermissionForHost(actor, demoDay.host)) {
+      throw new ForbiddenException('No demo day admin access');
+    }
+  }
+
   async assertActorCanManageDemoDayOrThrow(
     actorEmail: string | undefined,
     adminJwt: { memberUid?: string; uid?: string } | undefined,

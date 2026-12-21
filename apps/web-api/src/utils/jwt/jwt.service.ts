@@ -4,7 +4,7 @@ import * as jwt from 'jsonwebtoken';
 @Injectable()
 export class JwtService {
   /**
-   * <p> Returns a signed jwt token for given roles valid for 30 days </p>
+   * <p> Returns a signed jwt token for given roles valid for 12 hours </p>
    * @returns the signed jwt token as string
    */
   async getSignedToken(roles: string[], memberUid?: string, permissions: string[] = []) {
@@ -14,7 +14,7 @@ export class JwtService {
         memberUid,
         permissions,
         effectivePermissionCodes: permissions,
-        exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30,
+        exp: Math.floor(Date.now() / 1000) + 60 * 60 * 12,
       },
       process.env.ADMIN_TOKEN_SECRET
     );

@@ -48,3 +48,50 @@ export function directoryVisibleMemberWhere(): Prisma.MemberWhereInput {
     ],
   };
 }
+
+const ADMIN_ONLY_MEMBER_FIELDS = [
+  'deletedAt',
+  'deletionReason',
+  'memberState',
+  'roles',
+  'policies',
+  'permissions',
+  'effectivePermissions',
+] as const;
+
+function getNormalizedMemberState(member: Record<string, unknown>): string {
+  return typeof member.memberState === 'string' ? member.memberState.trim().toUpperCase() : '';
+}
+
+function isMemberDirectoryVisible(member: Record<string, unknown>, state: string): boolean {
+  if (!state) return true;
+  if (state === 'APPROVED') return true;
+  if (state === 'REJECTED') return false;
+  const effectivePermissions = member.effectivePermissions;
+  if (!Array.isArray(effectivePermissions)) return false;
+  return effectivePermissions.some((permission) => {
+    const code = typeof permission === 'string' ? permission : (permission as { code?: string })?.code;
+    return code === MEMBER_PERMISSIONS.PROFILE_VISIBLE;
+  });
+}
+
+/**
+ * Presents a full member row to a viewer. Self/admin viewers (`canSee`) get the row unchanged.
+ * Everyone else gets `null` for a soft-deleted or non-directory-visible member (callers answer 404)
+ * and otherwise the row without deletion and access-control fields. Pure; never mutates `member`.
+ */
+export function presentAdminOnlyMemberFieldsForViewer<T extends Record<string, unknown>>(
+  member: T,
+  canSee: boolean
+): T | null {
+  if (canSee) return member;
+  if (member.deletedAt) return null;
+  const state = getNormalizedMemberState(member);
+  if (!isMemberDirectoryVisible(member, state)) return null;
+  const copy: Record<string, unknown> = { ...member };
+  for (const field of ADMIN_ONLY_MEMBER_FIELDS) delete copy[field];
+  if (state) {
+    copy.isDirectoryVisible = true;
+  }
+  return copy as T;
+}

@@ -4,12 +4,13 @@ import { LogService } from '../../shared/log.service';
 import { PrismaService } from '../../shared/prisma.service';
 import { tool, CoreTool } from 'ai';
 import { z } from 'zod';
+import { PUBLICLY_VISIBLE_TEAM_WHERE } from '../../teams/team-public-visibility';
 
 @Injectable()
 export class TeamsTool {
   constructor(private logger: LogService, private prisma: PrismaService) {}
 
-  getTool(): CoreTool {
+  getTool(isLoggedIn = false): CoreTool {
     return tool({
       description:
         'Search for teams with detailed information including members, projects, technologies, asks, and events',
@@ -25,16 +26,19 @@ export class TeamsTool {
           .describe('Sort teams by creation date, member count, or project count')
           .optional(),
       }),
-      execute: (args) => this.execute(args),
+      execute: (args) => this.execute(args, isLoggedIn),
     });
   }
 
-  private async execute(args: {
-    search?: string;
-    isFeatured?: boolean;
-    createdDate?: string;
-    orderBy?: 'date' | 'members' | 'projects';
-  }) {
+  private async execute(
+    args: {
+      search?: string;
+      isFeatured?: boolean;
+      createdDate?: string;
+      orderBy?: 'date' | 'members' | 'projects';
+    },
+    isLoggedIn: boolean
+  ) {
     this.logger.info(`Getting teams for args: ${JSON.stringify(args)}`);
 
     // Deleted or closed teams (INACTIVE) stay out of AI Search for every caller.
@@ -45,7 +49,15 @@ export class TeamsTool {
         { name: { contains: args.search, mode: 'insensitive' } },
         { shortDescription: { contains: args.search, mode: 'insensitive' } },
         { longDescription: { contains: args.search, mode: 'insensitive' } },
-        { teamMemberRoles: { some: { member: { name: { contains: args.search, mode: 'insensitive' } } } } },
+        ...(isLoggedIn
+          ? [
+              {
+                teamMemberRoles: {
+                  some: { member: { name: { contains: args.search, mode: 'insensitive' as const } } },
+                },
+              },
+            ]
+          : []),
         { maintainingProjects: { some: { name: { contains: args.search, mode: 'insensitive' } } } },
         { contributingProjects: { some: { name: { contains: args.search, mode: 'insensitive' } } } },
         { asks: { some: { title: { contains: args.search, mode: 'insensitive' } } } },
@@ -60,7 +72,8 @@ export class TeamsTool {
     }
 
     const teams = await this.prisma.team.findMany({
-      where,
+      // Signed-out callers must not see publicly hidden (L0) teams.
+      where: isLoggedIn ? where : { AND: [where, PUBLICLY_VISIBLE_TEAM_WHERE] },
       include: {
         logo: true,
         teamMemberRoles: {
@@ -100,9 +113,11 @@ export class TeamsTool {
           .filter(Boolean)
           .join('\n');
 
-        const members = team.teamMemberRoles
-          .map((role) => `${role.member.name} (${role.role}) [MemberLink](/members/${role.member.uid})`)
-          .join(', ');
+        const members = !isLoggedIn
+          ? ''
+          : team.teamMemberRoles
+              .map((role) => `${role.member.name} (${role.role}) [MemberLink](/members/${role.member.uid})`)
+              .join(', ');
 
         const projects = [
           ...team.maintainingProjects.map((p) => `${p.name} (Maintaining) [ProjectLink](/projects/${p.uid})`),
@@ -137,7 +152,7 @@ export class TeamsTool {
                 ${socialLinks}
                 Industry Tags: ${team.industryTags.map((tag) => tag.title).join(', ')}
                 Technologies: ${team.technologies.map((tech) => tech.title).join(', ')}
-                Members: ${members || 'None'}
+                ${isLoggedIn ? `Members: ${members || 'None'}` : ''}
                 Projects: ${projects || 'None'}
                 Asks: ${asks || 'None'}
                 Events: ${events || 'None'}

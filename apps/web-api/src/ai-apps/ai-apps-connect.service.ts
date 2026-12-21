@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { randomBytes, randomInt } from 'crypto';
 import { AiAppConnectSession, AiAppEventType } from '@prisma/client';
 import { PrismaService } from '../shared/prisma.service';
@@ -89,9 +89,10 @@ export class AiAppsConnectService {
   /**
    * Member approval from the LabOS connect page. Checks `ai_apps.write`: on
    * success mints a short-lived deploy token bound to the session; otherwise
-   * marks it DENIED. Both outcomes are audited.
+   * marks it DENIED. Both outcomes are audited. `userCode` is the code the agent shows its user; approving takes
+   * it, so a link forwarded to someone who never saw the agent's code cannot approve the session.
    */
-  async approve(uid: string, memberUid: string): Promise<{ status: ConnectOutcome }> {
+  async approve(uid: string, memberUid: string, userCode: string): Promise<{ status: ConnectOutcome }> {
     let session = await this.prisma.aiAppConnectSession.findUnique({ where: { uid } });
     if (!session) {
       throw new NotFoundException(`Connect session not found: ${uid}`);
@@ -102,6 +103,10 @@ export class AiAppsConnectService {
       // Idempotent for an already-approved session by the same member; otherwise
       // report the terminal state (denied/expired) back to the page.
       return { status: session.status.toLowerCase() as ConnectOutcome };
+    }
+
+    if (userCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase() !== session.userCode.replace(/-/g, '')) {
+      throw new BadRequestException('The code does not match the one your agent showed');
     }
 
     const { allowed } = await this.accessControl.hasPermission(memberUid, AI_APPS_PERMISSIONS.WRITE);

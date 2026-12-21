@@ -461,7 +461,7 @@ export class MemberEnrichmentService {
           await this.prisma.member.update({ where: { uid: memberUid }, data: found });
           for (const field of foundFields) {
             (member as any)[field] = found[field];
-            stamp(field, FieldEnrichmentStatus.Enriched, EnrichmentSource.AI);
+            stamp(field, FieldEnrichmentStatus.Enriched, EnrichmentSource.AI, 'AI-found via web search, unverified');
           }
         }
         for (const field of missingHandleFields) {

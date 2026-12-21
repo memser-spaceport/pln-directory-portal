@@ -10,6 +10,10 @@ const SLIDE_MIMES = new Set(['application/pdf', 'image/jpeg', 'image/png', 'imag
 const VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
 const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
+const ACTIVE_CONTENT_MIMES =
+  /^(text\/(html|xml|xsl|(x-)?(javascript|ecmascript))|image\/svg|application\/(xhtml|xml|(x-)?(javascript|ecmascript)))|\+xml\b/i;
+const ACTIVE_CONTENT_EXT = /\.(html?|shtml|phtml|mhtml|xhtml|svgz?|xml|xslt?|js|mjs)$/i;
+
 const LIMITS = {
   IMAGE: 25 * 1024 * 1024, // 25MB
   SLIDE: 25 * 1024 * 1024, // 25MB
@@ -32,7 +36,7 @@ export class UploadsService {
   ) {}
 
   // Basic mime validation by kind
-  private validateMimeByKind(kind: UploadKind, mime: string) {
+  private validateMimeByKind(kind: UploadKind, mime: string, filename = '') {
     if (kind === 'SLIDE' && !SLIDE_MIMES.has(mime)) {
       throw new BadRequestException('Invalid slide type. Allowed: pdf, jpg, png, webp');
     }
@@ -42,7 +46,10 @@ export class UploadsService {
     if (kind === 'IMAGE' && !IMAGE_MIMES.has(mime)) {
       throw new BadRequestException('Invalid image type. Allowed: jpg, png, webp');
     }
-    // OTHER — any type
+    // OTHER — any type except active content, which the public bucket would serve from our origin
+    if (kind === 'OTHER' && (ACTIVE_CONTENT_MIMES.test(mime) || ACTIVE_CONTENT_EXT.test(filename))) {
+      throw new BadRequestException('This file type is not allowed');
+    }
   }
 
   private validateSize(kind: UploadKind, size: number) {
@@ -105,7 +112,7 @@ export class UploadsService {
   }) {
     const { file, kind } = params;
     if (!file) throw new BadRequestException('file is required');
-    this.validateMimeByKind(kind, file.mimetype);
+    this.validateMimeByKind(kind, file.mimetype, file.originalname);
     this.validateSize(kind, file.size);
 
     const checksum = checksumSha256(file.buffer);

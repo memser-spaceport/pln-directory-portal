@@ -12,6 +12,7 @@ import {
   CacheTTL,
   Patch,
 } from '@nestjs/common';
+import { presentAdminOnlyMemberFieldsForViewer } from './member-visibility';
 import { ApiNotFoundResponse, ApiParam } from '@nestjs/swagger';
 import { Api, ApiDecorator, initNestServer } from '@ts-rest/nest';
 import { Request } from 'express';
@@ -51,6 +52,8 @@ import { IsVerifiedMemberInterceptor } from '../interceptors/verified-member.int
 import { QueryCache } from '../decorators/query-cache.decorator';
 import {
   isRequestAuthenticated,
+  MEMBER_CONTACT_FIELDS,
+  MEMBER_PRIVATE_FIELDS,
   sanitizeMemberContactsForViewer,
   sanitizeMembersContactsForViewer,
 } from './member-contact-sanitizer';
@@ -97,6 +100,13 @@ export class MemberController {
   async findAll(@Req() request: Request) {
     const queryableFields = prismaQueryableFieldsFromZod(ResponseMemberWithRelationsSchema);
     delete (queryableFields as { jobSearchStatus?: unknown }).jobSearchStatus;
+    const isAuthenticated = isRequestAuthenticated(request as any);
+    if (!isAuthenticated) {
+      // Output is sanitized for guests, so filtering on those fields would still leak them (match / no-match).
+      for (const field of [...MEMBER_CONTACT_FIELDS, ...MEMBER_PRIVATE_FIELDS, 'linkedinProfile']) {
+        delete (queryableFields as Record<string, unknown>)[field];
+      }
+    }
     const queryParams = request.query;
     const builder = new PrismaQueryBuilder(queryableFields);
     const builtQuery = builder.build(queryParams);
@@ -119,8 +129,14 @@ export class MemberController {
         this.membersService.buildParticipationTypeFilter(queryParams),
       ],
     };
-    // Check for the office hours blank when OH not null is passed
+    // Allow a boolean-only non-empty Office Hours filter for both guests and signed-in viewers
+    // without exposing substring/prefix filtering on the officeHours URL itself.
     if (request.query['officeHours__not'] === 'null') {
+      builtQuery.where.AND.push({
+        officeHours: {
+          not: null,
+        },
+      });
       builtQuery.where.AND.push({
         officeHours: {
           not: '',
@@ -128,7 +144,6 @@ export class MemberController {
       });
     }
     const result = await this.membersService.findAll(builtQuery);
-    const isAuthenticated = isRequestAuthenticated(request as any);
     const members = sanitizeMembersContactsForViewer(result.members, isAuthenticated);
     const viewerEmail = (request as Request & { userEmail?: string }).userEmail;
     return { ...result, members: await this.jobAspirantFlags.flagForViewer(members, viewerEmail) };
@@ -156,11 +171,17 @@ export class MemberController {
    * @returns Array of roles with member counts
    */
   @Api(server.route.getMemberRoles)
+  @UseGuards(OptionalUserTokenCheckGuard)
   @UseInterceptors(IsVerifiedMemberInterceptor)
   @NoCache()
   async getMemberRoleFilters(@Req() request: Request) {
     const queryableFields = prismaQueryableFieldsFromZod(ResponseMemberWithRelationsSchema);
     delete (queryableFields as { jobSearchStatus?: unknown }).jobSearchStatus;
+    if (!isRequestAuthenticated(request as any)) {
+      for (const field of [...MEMBER_CONTACT_FIELDS, ...MEMBER_PRIVATE_FIELDS, 'linkedinProfile']) {
+        delete (queryableFields as Record<string, unknown>)[field];
+      }
+    }
     const queryParams = request.query;
     const builder = new PrismaQueryBuilder(queryableFields);
     const builtQuery = builder.build(queryParams);
@@ -184,6 +205,9 @@ export class MemberController {
         { isServiceAccount: false },
       ],
     };
+    if (request.query['officeHours__not'] === 'null') {
+      builtQuery.where.AND.push({ officeHours: { not: null } }, { officeHours: { not: '' } });
+    }
     return await this.membersService.getRolesWithCount(builtQuery, queryParams);
   }
 
@@ -194,11 +218,17 @@ export class MemberController {
    * @returns return list of member filters.
    */
   @Api(server.route.getMemberFilters)
+  @UseGuards(OptionalUserTokenCheckGuard)
   @UseInterceptors(IsVerifiedMemberInterceptor)
   @NoCache()
   async getMembersFilter(@Req() request: Request) {
     const queryableFields = prismaQueryableFieldsFromZod(ResponseMemberWithRelationsSchema);
     delete (queryableFields as { jobSearchStatus?: unknown }).jobSearchStatus;
+    if (!isRequestAuthenticated(request as any)) {
+      for (const field of [...MEMBER_CONTACT_FIELDS, ...MEMBER_PRIVATE_FIELDS, 'linkedinProfile']) {
+        delete (queryableFields as Record<string, unknown>)[field];
+      }
+    }
     const queryParams = request.query;
     const builder = new PrismaQueryBuilder(queryableFields);
     const builtQuery = builder.build(queryParams);
@@ -223,6 +253,9 @@ export class MemberController {
         { isServiceAccount: false },
       ],
     };
+    if (request.query['officeHours__not'] === 'null') {
+      builtQuery.where.AND.push({ officeHours: { not: null } }, { officeHours: { not: '' } });
+    }
     return await this.membersService.getMemberFilters(builtQuery);
   }
 
@@ -765,8 +798,12 @@ export class MemberController {
     }
     // Hidden event rows are for the member only, not for admins (LAB-3215).
     const isOwner = !!requestor && requestor.uid === memberUid;
+    const visible = presentAdminOnlyMemberFieldsForViewer(member, canSee);
+    if (!visible) {
+      throw new NotFoundException('Member not found');
+    }
     return presentEventGuestsForViewer(
-      presentEmailForViewer(presentJobSearchStatusForViewer({ ...member }, canSee), canSee),
+      presentEmailForViewer(presentJobSearchStatusForViewer({ ...visible }, canSee), canSee),
       isOwner
     );
   }

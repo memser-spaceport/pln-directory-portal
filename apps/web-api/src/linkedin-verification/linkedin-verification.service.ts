@@ -10,6 +10,7 @@ import {
   LinkedInVerificationStatusDto,
 } from 'libs/contracts/src/schema/linkedin-verification';
 import path from 'path';
+import { randomBytes } from 'crypto';
 import { AwsService } from '../utils/aws/aws.service';
 import { defaultMemberServicesFrom } from '../utils/email/member-services-from';
 import { Member, MemberApprovalState } from '@prisma/client';
@@ -61,7 +62,7 @@ export class LinkedInVerificationService implements OnModuleDestroy {
     }
 
     const scope = 'openid profile email';
-    const state = Math.random().toString(36).substring(7);
+    const state = randomBytes(16).toString('hex');
 
     // Store auth data in Redis cache with state as key
     const authData = {
@@ -83,7 +84,7 @@ export class LinkedInVerificationService implements OnModuleDestroy {
   }
 
   async handleLinkedInCallback(request: LinkedInCallbackRequestDto): Promise<LinkedInVerificationResponseDto> {
-    this.logger.info(`LinkedIn callback received for member ${request.state}`, 'LinkedInVerification');
+    this.logger.info('LinkedIn callback received', 'LinkedInVerification');
 
     // Retrieve auth data from Redis cache
     const authDataString = await this.redis.get(`linkedin_auth:${request.state}`);
@@ -96,10 +97,7 @@ export class LinkedInVerificationService implements OnModuleDestroy {
     const { memberUid, redirectUrl = `${process.env.WEB_UI_BASE_URL}/profile` } = authData;
 
     // Log callback attempt for debugging mobile Safari issues
-    this.logger.info(
-      `LinkedIn callback received for member ${memberUid}, state: ${request.state}`,
-      'LinkedInVerification'
-    );
+    this.logger.info(`LinkedIn callback received for member ${memberUid}`, 'LinkedInVerification');
 
     try {
       if (!request.code) {

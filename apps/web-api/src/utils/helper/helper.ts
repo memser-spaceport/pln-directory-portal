@@ -5,8 +5,7 @@ export const getRandomId = () => {
 };
 
 export const generateOAuth2State = () => {
-  return Math.random().toString(36).substring(2, 15) +
-    Math.random().toString(36).substring(2, 15);
+  return crypto.randomBytes(16).toString('hex');
 };
 
 export const generateProfileURL = (value, type='uid') => {

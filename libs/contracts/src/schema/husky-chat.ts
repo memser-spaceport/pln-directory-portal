@@ -1,28 +1,41 @@
 import { createZodDto } from '@abitia/zod-dto';
 import { z } from 'zod';
 
+/** Caps bound the model spend one anonymous request can cause (the route is reachable without a login). */
 export const HuskyChatSchema = z.object({
-  question: z.string(),
-  name: z.string().optional(),
+  question: z.string().max(2000),
+  name: z.string().max(8000).optional(),
   chatSummary: z
     .object({
-      user: z.string(),
-      system: z.string(),
-      sources: z.array(z.string()),
-      followUpQuestions: z.array(z.string()),
-      actions: z.array(
-        z.object({
-          name: z.string(),
-          directoryLink: z.string(),
-          type: z.string(),
-        })
-      ),
-      threadId: z.string(),
-      chatId: z.string(),
+      user: z.string().max(8000),
+      system: z
+        .string()
+        .max(24000)
+        .nullable()
+        .optional()
+        .transform((value) => value ?? ''),
+      sources: z
+        .array(z.string().max(8000).nullable())
+        .max(20)
+        .transform((values) => values.filter((value): value is string => typeof value === 'string'))
+        .optional(),
+      followUpQuestions: z.array(z.string().max(8000)).max(20).optional(),
+      actions: z
+        .array(
+          z.object({
+            name: z.string().max(8000),
+            directoryLink: z.string().max(8000),
+            type: z.string().max(8000),
+          })
+        )
+        .max(20)
+        .optional(),
+      threadId: z.string().max(8000),
+      chatId: z.string().max(8000),
     })
     .optional(),
-  threadId: z.string(),
-  chatId: z.string(),
+  threadId: z.string().max(8000),
+  chatId: z.string().max(8000),
 });
 
 export const HuskyFeedbackSchema = z.object({

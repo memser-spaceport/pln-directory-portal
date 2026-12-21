@@ -64,7 +64,7 @@ export class ParticipantsRequestService {
    *  - attach member to team
    */
   async handleMemberRequest(body: any): Promise<any> {
-    this.logger.info('[ParticipantsRequestService.handleMemberRequest] Incoming body=' + JSON.stringify(body));
+    this.logger.info('[ParticipantsRequestService.handleMemberRequest] Incoming member request');
 
     this.validateMemberRequestBody(body);
 
@@ -165,7 +165,7 @@ export class ParticipantsRequestService {
    */
   async processImmediateRequest(requestData: any, requesterUser?: any): Promise<any> {
     this.logger.info(
-      '[ParticipantsRequestService.processImmediateRequest] Incoming body=' + JSON.stringify(requestData)
+      `[ParticipantsRequestService.processImmediateRequest] participantType=${requestData?.participantType} referenceUid=${requestData?.referenceUid}`
     );
 
     if (requestData.status && requestData.status !== 'PENDING') {

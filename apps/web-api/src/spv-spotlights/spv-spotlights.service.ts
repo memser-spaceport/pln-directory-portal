@@ -226,6 +226,10 @@ export class SpvSpotlightsService {
       throw new HttpException({ message: 'This spotlight is closed' }, HttpStatus.CONFLICT);
     }
 
+    if (!actorEmail?.trim()) {
+      throw new UnauthorizedException('Sign in to request access');
+    }
+
     // The request is always for the signed-in member; the email in the body is ignored.
     const email = normalizeEmail(actorEmail);
     let member = await this.prisma.member.findFirst({

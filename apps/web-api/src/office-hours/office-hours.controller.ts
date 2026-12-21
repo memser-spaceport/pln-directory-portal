@@ -72,6 +72,13 @@ export class OfficeHoursController {
     if (member.uid === body.targetMemberUid) {
       throw new ForbiddenException('Interaction with yourself is forbidden');
     }
+    // One scheduleMeetingCount bump per source/target pair per interval: replay returns the existing interaction.
+    if (body.type === 'SCHEDULE_MEETING' && body.targetMemberUid) {
+      const recentScheduleMeeting = result?.find((interaction: any) => interaction?.type === 'SCHEDULE_MEETING');
+      if (recentScheduleMeeting) {
+        return recentScheduleMeeting;
+      }
+    }
     return await this.interactionService.createInteraction(body as any, member);
   }
 
