@@ -415,15 +415,29 @@ function apiBase(): string {
   return (process.env.WEB_API_BASE_URL || '').replace(/\/+$/, '');
 }
 
-/** Without email addresses: SES names the recipient in some of its errors, and no address belongs in the logs. */
+/**
+ * Without email addresses: SES names the recipient in some of its errors, and no address belongs in the logs. Never
+ * throws, whatever was thrown: aws-sdk v2 gives `message: null` and a numeric `code` for a 4xx or 5xx with an empty or
+ * HTML body, and this runs in the catch before the claim is released or kept (LAB-3728).
+ */
 function errorText(error: unknown): string {
-  return redactEmails(error instanceof Error ? error.message : String(error));
+  try {
+    const { message, code } = (error ?? {}) as { message?: unknown; code?: unknown };
+    return redactEmails(String(message || code || error));
+  } catch {
+    return 'unreadable error';
+  }
 }
 
 /**
- * The request may have reached SES, and SES did not say no: a 5xx, a timeout or a lost connection. Not an error before a
- * connection exists (refused, unknown host, no route), and not a 4xx (throttling, bad credentials): SES refused those, so
- * the claim is released.
+ * Whether SES may have the email, so the Candidates launch keeps its claim: a missed email is better than two.
+ *
+ * Not sent, claim released: an error before SES was reached (no credentials, no connection, a refused certificate)
+ * and a 4xx (SES refused it: throttling, bad request). Maybe sent: a 2xx or 3xx (SES accepted it and the body was late
+ * or unreadable), a 5xx, a timeout or a lost connection, and anything not recognised.
+ *
+ * aws-sdk v2 overwrites the Node `code` of a socket error with `NetworkingError`, so a refused certificate is told by
+ * its message, and only when there is no HTTP status.
  */
 const NOT_CONNECTED_CODES = [
   'ECONNREFUSED',
@@ -431,19 +445,47 @@ const NOT_CONNECTED_CODES = [
   'EAI_AGAIN',
   'EHOSTUNREACH',
   'ENETUNREACH',
-  // The SDK's own code when the region has no endpoint.
+  // The SDK's own code when the region has no endpoint, and for any socket error with a numeric errno.
   'UnknownEndpoint',
+  // A certificate SES's host presented and Node refused, in the TLS handshake before the request was sent.
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
 ];
+const CERTIFICATE_REFUSED_MESSAGE =
+  /^(self[- ]signed certificate|certificate has expired|certificate is not yet valid|unable to verify the first certificate|unable to get (local )?issuer certificate|Hostname\/IP does not match certificate's altnames)/i;
+const CONNECT_TIMEOUT_MESSAGE = /without establishing a connection/i;
 
 function maybeSent(error: unknown): boolean {
-  const { statusCode, code, originalError } = (error ?? {}) as {
-    statusCode?: number;
-    code?: string;
-    originalError?: { code?: string };
+  try {
+    return readMaybeSent(error);
+  } catch {
+    // An error object that cannot be read (a throwing getter): not clear, so keep the claim.
+    return true;
+  }
+}
+
+function readMaybeSent(error: unknown): boolean {
+  const { statusCode, code, syscall, message, originalError } = (error ?? {}) as {
+    statusCode?: unknown;
+    code?: unknown;
+    syscall?: unknown;
+    message?: unknown;
+    originalError?: { code?: unknown };
   };
-  if (typeof statusCode === 'number') return statusCode >= 500;
-  if ([code, originalError?.code].some((value) => value !== undefined && NOT_CONNECTED_CODES.includes(value))) {
-    return false;
+  const codes = [code, originalError?.code];
+  // Before the status: a 500 on this error comes from the credentials endpoint, not from SES.
+  if (codes.includes('CredentialsError')) return false;
+  if (typeof statusCode === 'number') return statusCode < 400 || statusCode >= 500;
+  if (codes.some((value) => typeof value === 'string' && NOT_CONNECTED_CODES.includes(value))) return false;
+  if (syscall === 'connect') return false;
+  if (typeof message === 'string') {
+    if (CERTIFICATE_REFUSED_MESSAGE.test(message)) return false;
+    if (CONNECT_TIMEOUT_MESSAGE.test(message)) return false;
   }
   return code === 'TimeoutError' || code === 'NetworkingError' || code === 'ECONNRESET';
 }
