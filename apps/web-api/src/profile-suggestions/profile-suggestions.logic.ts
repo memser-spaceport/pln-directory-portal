@@ -1,9 +1,4 @@
 import { createHash } from 'crypto';
-import {
-  MemberWithRelations,
-  RecommendationConfig,
-  RecommendationsEngine,
-} from '../recommendations/recommendations.engine';
 import { isTeamHiddenFromPublic } from '../teams/team-public-visibility';
 import { stripHtmlToPlainText } from '../team-news/team-news-body-html.util';
 
@@ -12,60 +7,6 @@ export const SUGGESTIONS_SHOWN = 3;
 
 /** How many ranked uids we keep per profile, so that a few hidden since the ranking still leave 3 to show. */
 export const SUGGESTIONS_RANKED = 10;
-
-/**
- * What counts for a suggested member: a shared focus area, a shared industry tag and a matching role, 5 points each.
- * `minScore` 5 asks for at least one of them.
- *
- * Teammates never appear: the engine multiplies their score by `SCORES.SAME_TEAM` (0).
- */
-export const MEMBER_SUGGESTION_CONFIG: RecommendationConfig = {
-  includeFocusAreas: true,
-  includeIndustryTags: true,
-  includeFundingStages: false,
-  includeTechnologies: false,
-  includeKeywords: false,
-  includeSameEvent: false,
-  minScore: 5,
-};
-
-export type ScoringTeam = {
-  uid: string;
-  teamFocusAreas: { focusArea: { title: string } }[];
-  industryTags: { title: string }[];
-};
-
-export type ScoringMember = {
-  uid: string;
-  roles: { role: string | null; roleTags: string[]; team: ScoringTeam }[];
-};
-
-/**
- * The member as the engine reads it. Bookings (`interactions`) and event attendance (`eventGuests`) are private, so a
- * public list must not depend on them: they are always empty here, and the engine then neither excludes nor scores on
- * them. Office hours and the join date are left out too (Oleg, 2026-12-21): those points would sit above the ties and put
- * the same few members on very many profiles. The cast is safe while the engine reads only the fields below; the spec
- * runs the real engine on them.
- */
-export function toEngineMember(member: ScoringMember): MemberWithRelations {
-  return {
-    uid: member.uid,
-    name: '',
-    bio: null,
-    officeHours: null,
-    plnStartDate: null,
-    teamMemberRoles: member.roles.map(({ role, roleTags, team }) => ({
-      role,
-      roleTags,
-      teamUid: team.uid,
-      team: { ...team, technologies: [], asks: [] },
-    })),
-    interactions: [],
-    targetInteractions: [],
-    eventGuests: [],
-    experiences: [],
-  } as unknown as MemberWithRelations;
-}
 
 /**
  * Orders equal scores. Scores are coarse, so many candidates tie; ordering those by uid would link the same few people
@@ -86,19 +27,6 @@ export function rankCandidates(subjectUid: string, candidates: { uid: string; sc
     })
     .slice(0, SUGGESTIONS_RANKED)
     .map(({ uid }) => uid);
-}
-
-/** The best member uids for this profile, by the recommendations engine without any private signal. */
-export function rankMembers(subject: ScoringMember, candidates: MemberWithRelations[]): string[] {
-  const scored = new RecommendationsEngine().getRecommendations(
-    toEngineMember(subject),
-    candidates,
-    MEMBER_SUGGESTION_CONFIG
-  );
-  return rankCandidates(
-    subject.uid,
-    scored.map(({ member, score }) => ({ uid: member.uid, scores: [score] }))
-  );
 }
 
 export type TeamInterests = { teamFocusAreas: { focusAreaUid: string }[]; industryTags: { uid: string }[] };
