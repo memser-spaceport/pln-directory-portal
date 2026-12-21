@@ -89,6 +89,8 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     dealSubmissionsAsAuthor: { model: 'dealSubmission', local: 'uid', foreign: 'authorTeamUid', many: true },
     dealSubmissionsAsVendor: { model: 'dealSubmission', local: 'uid', foreign: 'vendorTeamUid', many: true },
     logo: { model: 'image', local: 'logoUid', foreign: 'uid' },
+    // Given inline on the team row (`[{ title }]`, LAB-3728).
+    communityAffiliations: { model: 'communityAffiliation', local: 'uid', foreign: 'teamUid', many: true },
   },
   member: {
     teamMemberRoles: { model: 'teamMemberRole', local: 'uid', foreign: 'memberUid', many: true },
