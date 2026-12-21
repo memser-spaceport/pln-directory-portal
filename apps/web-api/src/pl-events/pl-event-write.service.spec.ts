@@ -1171,6 +1171,7 @@ describe('saved host links (LAB-3655)', () => {
     uid,
     name,
     deletedAt: null,
+    isServiceAccount: false,
     ...APPROVED,
     ...extra,
   });

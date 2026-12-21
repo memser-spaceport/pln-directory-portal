@@ -47,6 +47,7 @@ const guest = (
 const member = (uid: string, extra: Record<string, unknown> = {}) => ({
   uid,
   name: `Member ${uid}`,
+  isServiceAccount: false,
   memberApproval: { state: 'APPROVED' },
   ...extra,
 });
