@@ -63,6 +63,26 @@ describe('eventFacets: cities', () => {
     expect(eventFacets([event(gathering)]).cities).toEqual([]);
   });
 
+  it.each(['Test gathering', ' test GATHERING ', 'Test gathering, Portugal'])(
+    'the test gathering "%s" is no city, and its hosts still count',
+    (gathering) => {
+      expect(eventFacets([event(gathering, { host: 'Test Host', coHosts: ['Test Co-host'] })])).toEqual({
+        cities: [],
+        hosts: [
+          { name: 'Test Co-host', count: 1 },
+          { name: 'Test Host', count: 1 },
+        ],
+      });
+    }
+  );
+
+  it('only the exact name is hidden: "Test gathering 2" and "Test City" are cities', () => {
+    expect(eventFacets([event('Test gathering 2'), event('Test City'), event('Test gathering')]).cities).toEqual([
+      { name: 'Test City', count: 1 },
+      { name: 'Test gathering 2', count: 1 },
+    ]);
+  });
+
   it('an event with no gathering has no city, and its host still counts', () => {
     expect(eventFacets([event(null, { host: 'Annex Labs' })])).toEqual({
       cities: [],

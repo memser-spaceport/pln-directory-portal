@@ -29,10 +29,14 @@ export type EventFacetsRow = {
   location: { location: string | null } | null;
 };
 
-/** The event's city, or none for the "Online" and "Others" gatherings and for an event with no gathering. */
+// A gathering that exists on prod for testing: hidden from this city list only, its events and hosts stay.
+const TEST_GATHERING_CITY = 'test gathering';
+
+/** The event's city, or none for the "Online", "Others" and test gatherings and for an event with no gathering. */
 function cityNames(event: EventFacetsRow): string[] {
   const city = cityOf(event.location?.location);
-  return city && !isOnlineGatheringName(city) && !isNoPlace(city) ? [city] : [];
+  if (!city || isOnlineGatheringName(city) || isNoPlace(city)) return [];
+  return city.toLowerCase() === TEST_GATHERING_CITY ? [] : [city];
 }
 
 function hostNames(event: EventFacetsRow): string[] {
