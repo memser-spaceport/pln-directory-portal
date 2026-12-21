@@ -58,7 +58,7 @@ Each filter list SHALL be trimmed, without empty values and without repeats igno
 
 ### Requirement: Facet names are the names the events list returns
 
-A city SHALL be the event's `gathering.city` in `GET /v1/irl/events`; the gatherings "Online" and "Others" and an event with no gathering give none. A host SHALL be the event's `host` or one of its `coHosts`, as that list names them; a stored comma list stays one name. A name over 120 characters SHALL be left out, as a calendar filter refuses it. The answer SHALL carry no uid, no host match and no private field.
+A city SHALL be the event's `gathering.city` in `GET /v1/irl/events`; the gatherings "Online", "Others" and "Test gathering" (a test gathering on prod, any case) and an event with no gathering give none; the hosts of a "Test gathering" event still count. A host SHALL be the event's `host` or one of its `coHosts`, as that list names them; a stored comma list stays one name. A name over 120 characters SHALL be left out, as a calendar filter refuses it. The answer SHALL carry no uid, no host match and no private field.
 
 #### Scenario: A co-host of a past event
 
@@ -68,9 +68,9 @@ A city SHALL be the event's `gathering.city` in `GET /v1/irl/events`; the gather
 
 #### Scenario: No place
 
-- **GIVEN** events in the gatherings `online` and `Others, United States`
+- **GIVEN** events in the gatherings `online`, `Others, United States` and `test GATHERING`
 - **WHEN** the facets are read
-- **THEN** `cities` has neither, and the events' hosts still count
+- **THEN** `cities` has none of them (`Test gathering 2` would stay), and the events' hosts still count
 
 ### Requirement: Facets merge spellings by case only
 
