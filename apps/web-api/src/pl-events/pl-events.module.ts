@@ -46,8 +46,8 @@ import { ActivationEmailsCoreModule } from '../activation-emails/activation-emai
 
 @Module({
   controllers: [
-    // Before PLEventsController: their static paths (/v1/irl/events/mine, /places, /hosts) must be matched before
-    // /v1/irl/events/:uid.
+    // Before PLEventsController: their static paths (/v1/irl/events/mine, /places, /hosts, /facets) must be matched
+    // before /v1/irl/events/:uid.
     PLEventSubmissionsController,
     PLEventFormHelpersController,
     PLEventCurationController,

@@ -40,7 +40,10 @@ const contributionFields = {
   sponsored: z.number().int(),
   /** Distinct events (or gatherings) with any mark. */
   events: z.number().int(),
-  /** Focus area codes (`FA1`..`FA4`) found in the tags of those events, sorted, without repeats. */
+  /**
+   * Focus area codes (`FA1`..`FA4`) of those events, sorted, without repeats: an event's FA tags, or when it has none,
+   * the codes of its topic tags (LAB-3711).
+   */
   focusAreas: z.array(z.string()),
   /** Regions of those events' countries, in `PL_EVENT_CONTRIBUTOR_REGIONS` order. Online events have none. */
   regions: z.array(PLEventContributorRegionSchema),

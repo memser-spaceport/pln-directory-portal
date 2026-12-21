@@ -8,6 +8,7 @@ import {
   ResponseMyPLEventCalendarsSchema,
   ResponsePLEventCalendarFollowSchema,
   ResponsePLEventCalendarSchema,
+  ResponsePLEventFacetsSchema,
 } from '../schema/pl-event-calendar';
 import { getAPIVersionAsPath } from '../utils/versioned-path';
 
@@ -18,9 +19,17 @@ const contract = initContract();
  * /irl/calendars/:uid` takes an optional session: PRIVATE is its owner's only, MEMBERS needs a signed-in member,
  * LINK opens for anyone. A calendar the caller may not see answers 404, or 401 for MEMBERS signed out, without its
  * name. POST and PATCH need `Content-Type: application/json`. Problems in a body or query answer 400 with every
- * problem in `message`, as one line of text.
+ * problem in `message`, as one line of text. `GET /irl/events/facets` (LAB-3712) needs a user token and takes no query.
  */
 export const apiEventCalendars = contract.router({
+  getPLEventFacets: {
+    method: 'GET',
+    path: `${getAPIVersionAsPath('1')}/irl/events/facets`,
+    responses: {
+      200: ResponsePLEventFacetsSchema,
+    },
+    summary: 'Every city and host name on visible events, past ones included, with the number of events (signed in)',
+  },
   getMyPLEventCalendars: {
     method: 'GET',
     path: `${getAPIVersionAsPath('1')}/irl/calendars/mine`,
