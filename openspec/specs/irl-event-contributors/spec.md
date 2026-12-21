@@ -89,13 +89,44 @@ For each contributor, `hosted`, `spoke` and `sponsored` SHALL be the number of d
 
 ### Requirement: Focus areas, regions and the last event come from the counted events
 
-The events of a contributor SHALL be the events of their counted event units plus the visible events of each gathering unit that counts for a role, except the catch-all gathering `Others` (name trimmed, any case). `focusAreas` SHALL be the codes `FA1` to `FA4` found in those events' tags (case and spaces ignored), sorted, without repeats. `lastEvent` SHALL be the one with the latest start that is not after now, else the earliest coming one.
+The events of a contributor SHALL be the events of their counted event units plus the visible events of each gathering unit that counts for a role, except the catch-all gathering `Others` (name trimmed, any case). `focusAreas` SHALL be the focus area codes of those events, sorted, without repeats. An event's codes SHALL be the codes `FA1` to `FA4` found in its tags (case and spaces ignored). Only when the event has none of them, its codes SHALL come from its topic tags through this table, and only for this list (the events lists, event cards, tools and calendars read the real `FA1` to `FA4` tags only). A topic tag SHALL match when the whole tag equals a keyword (case and spaces ignored), never a part of it. Every other tag SHALL give no code. `lastEvent` SHALL be the one with the latest start that is not after now, else the earliest coming one. The table is:
+
+| Code | Topic tags |
+| ---- | ---------- |
+| `FA1` | `privacy`, `digital identity` |
+| `FA2` | `governance`, `defi`, `public goods funding`, `capital` |
+| `FA3` | `ai`, `defai` |
+| `FA4` | `neurotech` |
 
 #### Scenario: Focus codes in mixed case
 
 - **GIVEN** an event tagged `fa4 `, `Fa1` and `AI`
 - **WHEN** its contributor is listed
 - **THEN** `focusAreas` is `["FA1", "FA4"]`
+
+#### Scenario: A topic tag on a past event with no focus code
+
+- **GIVEN** a past event tagged `AI` and `Crypto`, hosted by a member and by a team
+- **WHEN** the list is read
+- **THEN** `focusAreas` is `["FA3"]` for the member and for the team
+
+#### Scenario: Focus codes win over topic tags
+
+- **GIVEN** an event tagged `FA2` and `ai`
+- **WHEN** its contributor is listed
+- **THEN** `focusAreas` is `["FA2"]`
+
+#### Scenario: Topic tags from several areas
+
+- **GIVEN** an event with no focus code, tagged ` DeFi `, `privacy`, `neurotech` and `defai`
+- **WHEN** its contributor is listed
+- **THEN** `focusAreas` is `["FA1", "FA2", "FA3", "FA4"]`
+
+#### Scenario: A tag that is not in the table
+
+- **GIVEN** an event with no focus code, tagged `crypto`, `web3` and `ai agents`
+- **WHEN** its contributor is listed
+- **THEN** `focusAreas` is empty
 
 #### Scenario: A row on the catch-all gathering
 
