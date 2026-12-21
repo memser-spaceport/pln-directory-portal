@@ -121,19 +121,35 @@ describe('rankTeams', () => {
 });
 
 describe('memberSubtitle', () => {
-  const role = (over = {}) => ({ id: 1, mainTeam: false, role: 'CTO', team: { name: 'Acme' }, ...over });
+  const role = (over = {}) => ({
+    id: 1,
+    mainTeam: false,
+    role: 'CTO',
+    team: { name: 'Acme', accessLevel: 'L1' },
+    ...over,
+  });
 
   it('takes the main team, else the oldest role', () => {
-    const older = role({ id: 2, role: 'Advisor', team: { name: 'Old' } });
+    const older = role({ id: 2, role: 'Advisor', team: { name: 'Old', accessLevel: 'L2' } });
     const newer = role({ id: 3 });
     expect(memberSubtitle([newer, older])).toBe('Advisor · Old');
     expect(memberSubtitle([older, { ...newer, mainTeam: true }])).toBe('CTO · Acme');
   });
 
+  it('does not name an L0 team: takes the next one, else only the role', () => {
+    const hidden = role({ mainTeam: true, role: 'CEO', team: { name: 'Quiet', accessLevel: 'L0' } });
+    const older = role({ id: 2, role: 'Advisor', team: { name: 'Old', accessLevel: null } });
+    const newer = role({ id: 3, team: { name: 'Acme', accessLevel: 'L1' } });
+    expect(memberSubtitle([hidden, newer, older])).toBe('Advisor · Old');
+    expect(memberSubtitle([hidden])).toBe('CEO');
+    expect(memberSubtitle([role({ team: { name: 'Quiet 2', accessLevel: 'L0' } }), hidden])).toBe('CEO');
+    expect(memberSubtitle([{ ...hidden, role: null }])).toBe('');
+  });
+
   it('shows only the part that exists', () => {
     expect(memberSubtitle([role({ role: null })])).toBe('Acme');
     expect(memberSubtitle([role({ role: '  ' })])).toBe('Acme');
-    expect(memberSubtitle([role({ team: { name: '' } })])).toBe('CTO');
+    expect(memberSubtitle([role({ team: { name: '', accessLevel: 'L1' } })])).toBe('CTO');
     expect(memberSubtitle([])).toBe('');
   });
 });

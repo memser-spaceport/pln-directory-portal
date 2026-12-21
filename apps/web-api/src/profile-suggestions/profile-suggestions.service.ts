@@ -21,14 +21,19 @@ import {
 
 /**
  * How long a profile's ranking is kept: 6 hours. Its inputs (roles, focus areas, tags) change rarely, and what a
- * visitor sees is read live, so an old ranking can only be a little out of order. Member and team edits that call
- * `CacheService.reset` clear it earlier. Six hours lets a crawler's pass over all profiles reuse most rankings, and
- * shows new members and teams the same day.
+ * visitor sees is read live, so an old ranking can only be a little out of order. `CacheService.reset` (member and team
+ * edits) clears it earlier, but a member ranking made in the next minutes can still come from the candidates loaded
+ * before the edit (`MEMBER_POOL_TTL_MS`). So who may appear must be checked in the live read, never only in the
+ * ranking. Six hours lets a crawler's pass over all profiles reuse most rankings, and shows new members and teams the
+ * same day.
  */
 export const RANKING_TTL_SECONDS = 6 * 60 * 60;
 
 /** How long one process keeps the members it ranks from, so that a crawl does not reload them for every profile. */
 export const MEMBER_POOL_TTL_MS = 5 * 60 * 1000;
+
+/** How long a page waits for the cached ranking. The Redis client queues reads while disconnected and never fails them. */
+export const CACHE_READ_LIMIT_MS = 200;
 
 /** The teams `GET /v1/members/:uid` shows on a member's profile: all but deleted ones. L0 teams are shown there. */
 const TEAM_ON_MEMBER_PROFILE_WHERE: Prisma.TeamWhereInput = { status: { not: TeamStatus.INACTIVE } };
@@ -56,11 +61,14 @@ export class ProfileSuggestionsService {
   async forMember(uid: string): Promise<ProfileSuggestion[]> {
     const subject = await this.prisma.member.findFirst({
       where: { AND: [{ uid, deletedAt: null }, directoryVisibleMemberWhere()] },
-      select: { uid: true },
+      select: { teamMemberRoles: { where: { team: TEAM_ON_MEMBER_PROFILE_WHERE }, select: { teamUid: true } } },
     });
     if (!subject) return [];
     const ranked = await this.cachedRanking('member', uid, () => this.rankMembersFor(uid));
-    return this.showMembers(ranked);
+    return this.showMembers(
+      ranked,
+      subject.teamMemberRoles.map((role) => role.teamUid)
+    );
   }
 
   /** Up to 3 teams like this one. Empty when the team is unknown or not public. */
@@ -74,23 +82,31 @@ export class ProfileSuggestionsService {
     return this.showTeams(ranked);
   }
 
-  /** The ranked uids from the cache, or ranked now and stored. The page must render without Redis, so errors pass. */
+  /**
+   * The ranked uids from the cache, or ranked now and stored. The page must render without Redis, also when Redis does
+   * not answer at all: the read has a time limit, and nobody waits for the write.
+   */
   private async cachedRanking(kind: 'member' | 'team', uid: string, rank: () => Promise<string[]>): Promise<string[]> {
     // Raise the version when a ranking rule changes, so that no ranking by the old rule outlives a deploy.
     const key = `${process.env.ENVIRONMENT}:profile-suggestions:v2:${kind}:${uid}`;
     try {
-      const cached = await this.cache.get<string[]>(key);
+      const cached = await withTimeLimit(this.cache.get<string[]>(key), CACHE_READ_LIMIT_MS);
       if (Array.isArray(cached)) return cached;
     } catch (error) {
       this.logger.error(`Profile suggestions: cache read failed for ${key}: ${error?.message}`);
     }
     const ranked = await rank();
+    void this.storeRanking(key, ranked);
+    return ranked;
+  }
+
+  /** Never rejects, so it is safe not to wait for it. */
+  private async storeRanking(key: string, ranked: string[]): Promise<void> {
     try {
       await this.cache.set(key, ranked, { ttl: RANKING_TTL_SECONDS });
     } catch (error) {
       this.logger.error(`Profile suggestions: cache write failed for ${key}: ${error?.message}`);
     }
-    return ranked;
   }
 
   /** The profile's own data is read now; only the candidates come from the shared pool. */
@@ -188,11 +204,20 @@ export class ProfileSuggestionsService {
     return rankTeams(uid, subject, candidates);
   }
 
-  /** Reads the ranked members now, so one hidden or deleted since the ranking is never linked. */
-  private async showMembers(ranked: string[]): Promise<ProfileSuggestion[]> {
+  /**
+   * Reads the ranked members now, so one hidden or deleted since the ranking, or now in one of the profile's teams, is
+   * never linked.
+   */
+  private async showMembers(ranked: string[], ownTeamUids: string[]): Promise<ProfileSuggestion[]> {
     if (!ranked.length) return [];
     const rows = await this.prisma.member.findMany({
-      where: { AND: [suggestedMemberWhere(), { uid: { in: ranked } }] },
+      where: {
+        AND: [
+          suggestedMemberWhere(),
+          { uid: { in: ranked } },
+          { teamMemberRoles: { none: { teamUid: { in: ownTeamUids } } } },
+        ],
+      },
       select: {
         uid: true,
         name: true,
@@ -201,7 +226,7 @@ export class ProfileSuggestionsService {
         image: { select: { url: true } },
         teamMemberRoles: {
           where: { team: TEAM_ON_MEMBER_PROFILE_WHERE },
-          select: { id: true, mainTeam: true, role: true, team: { select: { name: true } } },
+          select: { id: true, mainTeam: true, role: true, team: { select: { name: true, accessLevel: true } } },
         },
       },
     });
@@ -232,4 +257,17 @@ export class ProfileSuggestionsService {
 function inRankOrder<T extends { uid: string }>(ranked: string[], rows: T[]): T[] {
   const byUid = new Map(rows.map((row) => [row.uid, row]));
   return ranked.flatMap((uid) => byUid.get(uid) ?? []).slice(0, SUGGESTIONS_SHOWN);
+}
+
+/** Rejects when `work` takes longer. `work` goes on; `Promise.race` also handles its rejection when that comes late. */
+async function withTimeLimit<T>(work: Promise<T>, limitMs: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer in ${limitMs} ms`)), limitMs);
+  });
+  try {
+    return await Promise.race([work, limit]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }

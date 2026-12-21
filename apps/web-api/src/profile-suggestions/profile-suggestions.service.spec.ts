@@ -65,6 +65,14 @@ function setup(tables: InMemoryTables) {
   return { db, client, store, cache, logger, create, service: create() };
 }
 
+/** The real one: some tests replace the timers. */
+const nextTurn = setImmediate;
+
+/** Lets everything that waits only for promises finish. */
+async function settle() {
+  for (let i = 0; i < 300; i++) await Promise.resolve();
+}
+
 const uids = (items: { uid: string }[]) => items.map((item) => item.uid);
 
 /** Everyone below is in a team that shares focus area `a` with the subject's team. */
@@ -138,6 +146,13 @@ describe('ProfileSuggestionsService.forMember', () => {
     expect(uids(await setup(tables).service.forMember('me'))).toEqual(['peer']);
   });
 
+  it('matches a role tag on its own', async () => {
+    const tables = memberTables([member('peer')], [role('peer', 'other', { role: 'Boss', roleTags: ['CTO'] })]);
+    tables.team = [team('mine'), team('other')];
+    tables.teamMemberRole?.splice(0, 1, role('me', 'mine', { role: 'Head', roleTags: ['CTO'] }));
+    expect(uids(await setup(tables).service.forMember('me'))).toEqual(['peer']);
+  });
+
   it('does not count funding stage, technologies or shared events', async () => {
     const extra = { fundingStage: { title: 'Seed' }, technologies: [{ title: 'IPFS' }] };
     const event = { eventGuests: [{ eventUid: 'e' }] };
@@ -155,7 +170,7 @@ describe('ProfileSuggestionsService.forMember', () => {
 
   it('never suggests a teammate, also one with matching tags, areas and role, here and in another team', async () => {
     const shares = { teamFocusAreas: [area('a')], industryTags: [tag('t')] };
-    const { service } = setup({
+    const { service, store } = setup({
       member: [member('me'), member('mate'), member('mate-elsewhere-too'), member('stranger')],
       team: [team('mine', shares), team('other', shares)],
       teamMemberRole: [
@@ -167,6 +182,8 @@ describe('ProfileSuggestionsService.forMember', () => {
       ],
     });
     expect(uids(await service.forMember('me'))).toEqual(['stranger']);
+    // Not in the ranking either, where they would take the places of others.
+    expect([...store.values()]).toEqual([['stranger']]);
   });
 
   it.each([
@@ -193,7 +210,7 @@ describe('ProfileSuggestionsService.forMember', () => {
     ]);
   });
 
-  it('ignores a deleted team in the match and in the subtitle, and keeps an L0 team, like the profile page', async () => {
+  it('ignores a deleted team, and matches through an L0 team without naming it', async () => {
     const gone = { status: 'INACTIVE', teamFocusAreas: [area('a')] };
     const { service } = setup({
       member: [member('me'), member('via-deleted'), member('via-l0'), member('moved')],
@@ -212,7 +229,27 @@ describe('ProfileSuggestionsService.forMember', () => {
     });
     const items = await service.forMember('me');
     expect(uids(items).sort()).toEqual(['moved', 'via-l0']);
-    expect(items.find((item) => item.uid === 'moved')?.subtitle).toBe('New role · Team quiet');
+    expect(items.find((item) => item.uid === 'moved')?.subtitle).toBe('New role');
+    expect(items.find((item) => item.uid === 'via-l0')?.subtitle).toBe('');
+  });
+
+  it('names the next team that is neither L0 nor deleted, also one with no access level', async () => {
+    const { service } = setup({
+      member: [member('me'), member('peer')],
+      team: [
+        team('mine', { teamFocusAreas: [area('a')] }),
+        team('quiet', { accessLevel: 'L0', teamFocusAreas: [area('a')] }),
+        team('gone', { status: 'INACTIVE' }),
+        team('open', { accessLevel: null }),
+      ],
+      teamMemberRole: [
+        role('me', 'mine'),
+        role('peer', 'quiet', { mainTeam: true, role: 'CEO' }),
+        role('peer', 'gone', { role: 'Old role' }),
+        role('peer', 'open', { role: 'Advisor' }),
+      ],
+    });
+    expect((await service.forMember('me'))[0].subtitle).toBe('Advisor · Team open');
   });
 
   it("does not match through the profile's own deleted team", async () => {
@@ -307,6 +344,97 @@ describe('ProfileSuggestionsService.forMember', () => {
       expect(after).toHaveLength(3);
       expect(after).not.toContain(first);
       expect(cache.set).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['with the cached ranking', false],
+      ['after the cache was cleared, from candidates loaded before', true],
+    ])('drops a member who joined a team of the profile since, %s', async (_name, cleared) => {
+      const { service, db, store } = setup(memberTables(['p1', 'p2', 'p3', 'p4'].map((uid) => member(uid))));
+      const [first, second, third] = uids(await service.forMember('me'));
+      db.all('teamMemberRole').push(role(first, 'mine'));
+      if (cleared) store.clear();
+      const after = uids(await service.forMember('me'));
+      expect(after.slice(0, 2)).toEqual([second, third]);
+      expect(after).toHaveLength(3);
+      expect(after).not.toContain(first);
+    });
+
+    it('drops a member who joined an L0 team of the profile', async () => {
+      const tables = memberTables([member('peer')]);
+      tables.team?.push(team('quiet', { accessLevel: 'L0' }));
+      tables.teamMemberRole?.push(role('me', 'quiet'));
+      const { service, db } = setup(tables);
+      expect(uids(await service.forMember('me'))).toEqual(['peer']);
+      db.all('teamMemberRole').push(role('peer', 'quiet'));
+      expect(await service.forMember('me')).toEqual([]);
+    });
+
+    it('keeps a member who shares only a deleted team with the profile', async () => {
+      const tables = memberTables([member('peer')]);
+      tables.team?.push(team('gone', { status: 'INACTIVE' }));
+      tables.teamMemberRole?.push(role('me', 'gone'), role('peer', 'gone'));
+      expect(uids(await setup(tables).service.forMember('me'))).toEqual(['peer']);
+    });
+
+    it('waits 200 ms for a cache read that never answers, then ranks', async () => {
+      const { service, cache, logger } = setup(memberTables([member('peer')]));
+      cache.get.mockReturnValue(new Promise(() => undefined));
+      const answered = jest.fn();
+      service.forMember('me').then((items) => answered(uids(items)));
+      await settle();
+      jest.advanceTimersByTime(199);
+      await settle();
+      expect(answered).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+      await settle();
+      expect(answered).toHaveBeenCalledWith(['peer']);
+      expect(logger.error).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not wait for a cache write that never answers', async () => {
+      const { service, cache } = setup(memberTables([member('peer')]));
+      cache.set.mockReturnValue(new Promise(() => undefined) as never);
+      const answered = jest.fn();
+      service.forMember('me').then((items) => answered(uids(items)));
+      await settle();
+      expect(cache.set).toHaveBeenCalledTimes(1);
+      expect(answered).toHaveBeenCalledWith(['peer']);
+    });
+
+    // An unhandled rejection fails this test: Jest reports it as an error of the running test.
+    it('has no unhandled rejection when the read or the write fails after the answer', async () => {
+      const { service, cache, logger } = setup(memberTables([member('peer')]));
+      const failures: ((error: Error) => void)[] = [];
+      const pending = () => new Promise<never>((_resolve, reject) => failures.push(reject));
+      cache.get.mockImplementation(pending);
+      cache.set.mockImplementation(pending);
+      const answered = jest.fn();
+      service.forMember('me').then((items) => answered(uids(items)));
+      await settle();
+      jest.advanceTimersByTime(200);
+      await settle();
+      expect(answered).toHaveBeenCalledWith(['peer']);
+      expect(failures).toHaveLength(2);
+      failures.forEach((fail) => fail(new Error('late')));
+      await new Promise((resolve) => nextTurn(resolve));
+      await new Promise((resolve) => nextTurn(resolve));
+      // The time limit, then the failed write.
+      expect(logger.error).toHaveBeenCalledTimes(2);
+    });
+
+    it('leaves no timer behind when the cache answers', async () => {
+      const { service } = setup(memberTables([member('peer')]));
+      await service.forMember('me');
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('does not mix a member and a team with the same uid', async () => {
+      const tables = memberTables([member('peer')]);
+      tables.team?.push(team('me', { teamFocusAreas: [area('a')] }));
+      const { service } = setup(tables);
+      expect(uids(await service.forMember('me'))).toEqual(['peer']);
+      expect(uids(await service.forTeam('me')).sort()).toEqual(['mine', 'other']);
     });
 
     it('still answers when the cache is down', async () => {

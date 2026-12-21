@@ -4,6 +4,7 @@ import {
   RecommendationConfig,
   RecommendationsEngine,
 } from '../recommendations/recommendations.engine';
+import { isTeamHiddenFromPublic } from '../teams/team-public-visibility';
 import { stripHtmlToPlainText } from '../team-news/team-news-body-html.util';
 
 /** How many profiles a page shows. */
@@ -137,12 +138,16 @@ export function overlap(a: string[], b: string[]): number {
   return all.size ? [...new Set(a)].filter((uid) => other.has(uid)).length / all.size : 0;
 }
 
-/** `<role> · <team name>`, main team first; only the part that exists, or `''`. */
+/**
+ * `<role> · <team name>` of the main team, else of the oldest role; only the part that exists, or `''`. An L0 team is
+ * not named, as in `GET /v1/members`: the next team is taken, and when all are L0, only the role.
+ */
 export function memberSubtitle(
-  roles: { id: number; mainTeam: boolean; role: string | null; team: { name: string } }[]
+  roles: { id: number; mainTeam: boolean; role: string | null; team: { name: string; accessLevel: string | null } }[]
 ): string {
-  const [first] = [...roles].sort((a, b) => Number(b.mainTeam) - Number(a.mainTeam) || a.id - b.id);
-  return [first?.role?.trim(), first?.team.name.trim()].filter(Boolean).join(' · ');
+  const sorted = [...roles].sort((a, b) => Number(b.mainTeam) - Number(a.mainTeam) || a.id - b.id);
+  const named = sorted.find(({ team }) => !isTeamHiddenFromPublic(team.accessLevel));
+  return [(named ?? sorted[0])?.role?.trim(), named?.team.name.trim()].filter(Boolean).join(' · ');
 }
 
 export function teamSubtitle(shortDescription: string | null): string {

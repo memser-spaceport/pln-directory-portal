@@ -19,12 +19,22 @@ The system SHALL serve `GET /v1/members/:uid/suggestions` and `GET /v1/teams/:ui
 
 ### Requirement: The subtitle is one line of plain text
 
-The member subtitle SHALL be `<role> · <team name>` of the main team, or of the oldest role when no visible team is the main one. When one part is missing it SHALL be the other part, and `""` when both are. The team subtitle SHALL be the short description as trimmed plain text, or `""`.
+The member subtitle SHALL be `<role> · <team name>` of the main team, or of the oldest role when no team that may be named is the main one. An `L0` or `INACTIVE` team SHALL NOT be named, as in `GET /v1/members`. When all of the member's teams that are not `INACTIVE` are `L0`, the subtitle SHALL be the role only. When one part is missing it SHALL be the other part, and `""` when both are. The team subtitle SHALL be the short description as trimmed plain text, or `""`.
 
 #### Scenario: A member with a role
 
 - **GIVEN** a suggested member whose main team is Acme, with the role CTO
 - **THEN** the item's `subtitle` is `CTO · Acme`
+
+#### Scenario: A main team that is L0
+
+- **GIVEN** a suggested member who is CEO of an `L0` main team and Advisor of Acme, which is public
+- **THEN** the item's `subtitle` is `Advisor · Acme`
+
+#### Scenario: Only an L0 team
+
+- **GIVEN** a suggested member whose only team is `L0`, with the role CEO
+- **THEN** the item's `subtitle` is `CEO`
 
 ### Requirement: A profile that is not public gets an empty list
 
@@ -60,16 +70,22 @@ Notification settings, office hours bookings and event attendance SHALL NOT be r
 
 ### Requirement: Teammates are not suggested
 
-A member who shares a team with the profile's member SHALL NOT be suggested, whatever else they share.
+A member who has a role in one of the current teams of the profile's member SHALL NOT be suggested, whatever else they share. Teams with status `INACTIVE` do not count here. The system SHALL check this on every request, not only when it ranks.
 
 #### Scenario: A teammate with matching tags
 
 - **GIVEN** a member in the profile member's team, with the same role, focus areas and industry tags
 - **THEN** that member is not in the list
 
+#### Scenario: A suggested member joins the team
+
+- **GIVEN** a suggested member who has joined a team of the profile's member since the ranking
+- **WHEN** the suggestions are read again
+- **THEN** that member is not in the list
+
 ### Requirement: Only teams shown on the member's profile count
 
-Teams with status `INACTIVE` SHALL NOT count and SHALL NOT appear in a subtitle. `L0` teams that are not `INACTIVE` count, because `GET /v1/members/:uid` shows them.
+Teams with status `INACTIVE` SHALL NOT count and SHALL NOT appear in a subtitle. `L0` teams that are not `INACTIVE` count for the score, because `GET /v1/members/:uid` shows them, but are not named in a subtitle.
 
 #### Scenario: A member of a deleted team
 
@@ -130,13 +146,19 @@ A suggested member SHALL be in the member crawl index (`member-crawl-index`: app
 
 ### Requirement: The ranking is cached, the profiles are read live
 
-The system SHALL cache the 10 best uids per profile for 6 hours, and SHALL read those profiles, with the rules above, on every request. The response itself SHALL NOT be cached. The candidate members SHALL be kept in the process for at most 5 minutes. When the cache cannot be read or written, the system SHALL still answer.
+The system SHALL cache the 10 best uids per profile for 6 hours, and SHALL read those profiles, with the rules above, on every request. The response itself SHALL NOT be cached. The candidate members SHALL be kept in the process for at most 5 minutes. When the cache fails or does not answer, the system SHALL still answer: it SHALL wait at most 200 ms for a cached ranking, and SHALL NOT wait for a ranking to be stored.
 
 #### Scenario: A suggested member is hidden after the ranking
 
 - **GIVEN** a cached ranking with a member who has been hidden or deleted since
 - **WHEN** the suggestions are read again
 - **THEN** that member is not in the list, and the next one in the ranking takes the place
+
+#### Scenario: The cache does not answer
+
+- **GIVEN** a cache that neither answers nor fails
+- **WHEN** suggestions are read
+- **THEN** the system ranks after 200 ms and answers
 
 #### Scenario: A deploy that changes a ranking rule
 
