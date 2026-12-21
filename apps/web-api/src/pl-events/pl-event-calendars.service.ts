@@ -12,10 +12,13 @@ import {
   ResponseMyPLEventCalendars,
   ResponsePLEventCalendar,
   ResponsePLEventCalendarFollow,
+  ResponsePLEventFacets,
   uniqueFilterValues,
 } from 'libs/contracts/src/schema/pl-event-calendar';
 import { directoryVisibleMemberWhere } from '../members/member-visibility';
 import { PrismaService } from '../shared/prisma.service';
+import { eventFacets, EVENT_FACETS_SELECT } from './pl-event-facets';
+import { VISIBLE_PL_EVENT_WHERE } from './pl-event-visibility';
 
 /** The signed-in member reading, or null signed out. */
 export type CalendarViewer = { uid: string } | null;
@@ -85,6 +88,15 @@ export function assertCanReadCalendar(
 @Injectable()
 export class PLEventCalendarsService {
   constructor(private readonly prisma: PrismaService) {}
+
+  /** The cities and hosts a calendar can filter by, from every visible event whatever its date (LAB-3712). */
+  async facets(): Promise<ResponsePLEventFacets> {
+    const events = await this.prisma.pLEvent.findMany({
+      where: { ...VISIBLE_PL_EVENT_WHERE },
+      select: EVENT_FACETS_SELECT,
+    });
+    return eventFacets(events);
+  }
 
   /** The "Your calendars" lists. A followed calendar that is private again, or gone, is left out. */
   async listMine(memberUid: string): Promise<ResponseMyPLEventCalendars> {

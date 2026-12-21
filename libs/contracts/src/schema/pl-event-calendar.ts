@@ -199,5 +199,19 @@ export const ResponsePLEventCalendarFollowSchema = z.object({
 });
 export type ResponsePLEventCalendarFollow = z.infer<typeof ResponsePLEventCalendarFollowSchema>;
 
+/** A city or a host name and the number of visible events that match it. */
+export const PLEventFacetSchema = z.object({ name: z.string(), count: z.number() });
+export type PLEventFacet = z.infer<typeof PLEventFacetSchema>;
+
+/**
+ * `GET /v1/irl/events/facets` (LAB-3712): every city and host name a calendar can filter by, from past, live and
+ * upcoming events. Spellings that differ only by case are one entry. Highest count first, then name A to Z. Not paged.
+ */
+export const ResponsePLEventFacetsSchema = z.object({
+  cities: z.array(PLEventFacetSchema),
+  hosts: z.array(PLEventFacetSchema),
+});
+export type ResponsePLEventFacets = z.infer<typeof ResponsePLEventFacetsSchema>;
+
 export const ResponseDeletePLEventCalendarSchema = z.object({ uid: z.string(), deleted: z.literal(true) });
 export type ResponseDeletePLEventCalendar = z.infer<typeof ResponseDeletePLEventCalendarSchema>;
