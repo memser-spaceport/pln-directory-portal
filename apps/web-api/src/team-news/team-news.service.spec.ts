@@ -19,12 +19,12 @@ import type { TeamNewsImageService } from './team-news-image.service';
 
 type PrismaMock = {
   teamNewsItem: { findUnique: jest.Mock };
-  teamNewsForumLink: { findUnique: jest.Mock; upsert: jest.Mock };
+  teamNewsForumLink: { findUnique: jest.Mock; findFirst: jest.Mock; upsert: jest.Mock };
 };
 
 const buildPrismaMock = (): PrismaMock => ({
   teamNewsItem: { findUnique: jest.fn() },
-  teamNewsForumLink: { findUnique: jest.fn(), upsert: jest.fn() },
+  teamNewsForumLink: { findUnique: jest.fn(), findFirst: jest.fn().mockResolvedValue(null), upsert: jest.fn() },
 });
 
 const buildImageMock = () => ({ fillImages: jest.fn().mockResolvedValue(undefined) });
@@ -64,7 +64,8 @@ describe('TeamNewsService.createForumLink', () => {
       service.createForumLink(
         'news-missing',
         { forumTopicId: 42, forumTopicSlug: '42/x', forumTopicUrl: '/forum/topics/1/42' },
-        'member-1'
+        'member-1',
+        { isDirectoryAdmin: true }
       )
     ).rejects.toBeInstanceOf(NotFoundException);
     expect(prisma.teamNewsForumLink.upsert).not.toHaveBeenCalled();
@@ -78,7 +79,8 @@ describe('TeamNewsService.createForumLink', () => {
     const result = await service.createForumLink(
       'news-1',
       { forumTopicId: 42, forumTopicSlug: '42/some-slug', forumTopicUrl: '/forum/topics/1/42' },
-      'member-1'
+      'member-1',
+      { isDirectoryAdmin: true }
     );
 
     expect(result.created).toBe(true);
@@ -95,7 +97,8 @@ describe('TeamNewsService.createForumLink', () => {
     const result = await service.createForumLink(
       'news-1',
       { forumTopicId: 42, forumTopicSlug: '42/x', forumTopicUrl: '/forum/topics/1/42' },
-      'member-1'
+      'member-1',
+      { isDirectoryAdmin: true }
     );
 
     expect(result.created).toBe(false);
@@ -110,7 +113,8 @@ describe('TeamNewsService.createForumLink', () => {
     await service.createForumLink(
       'news-1',
       { forumTopicId: 99, forumTopicSlug: '99/x', forumTopicUrl: '/forum/topics/1/99' },
-      'member-7'
+      'member-7',
+      { isDirectoryAdmin: true }
     );
 
     expect(prisma.teamNewsForumLink.upsert).toHaveBeenCalledWith(
@@ -133,7 +137,8 @@ describe('TeamNewsService.createForumLink', () => {
     const result = await service.createForumLink(
       'news-1',
       { forumTopicId: 42, forumTopicSlug: '42/x', forumTopicUrl: '/forum/topics/1/42' },
-      null
+      null,
+      { isDirectoryAdmin: true }
     );
 
     expect(result.link.createdByUid).toBeNull();

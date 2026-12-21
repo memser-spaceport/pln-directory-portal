@@ -2,13 +2,13 @@ import 'reflect-metadata';
 import cors from 'cors';
 import { mainConfig } from '../main.config';
 import { NotificationGateway } from '../websocket/websocket.gateway';
-import { ALLOWED_CORS_ORIGINS, APP_ENV, buildCorsOptions } from './constants';
+import { ALLOWED_CORS_ORIGINS, APP_ENV, buildCorsOptions, buildHttpCorsOptionsDelegate } from './constants';
 
 jest.mock('axios', () => ({ default: { get: jest.fn() } }));
 
 type HeaderMap = Record<string, string>;
 
-function applyCors(env: APP_ENV, method: string, origin?: string) {
+function applyCors(env: APP_ENV, method: string, origin?: string, url = '/v1/members', requestMethod?: string) {
   return new Promise<{ statusCode: number; headers: HeaderMap; proceeded: boolean }>((resolve, reject) => {
     const headers: HeaderMap = {};
     let settled = false;
@@ -17,7 +17,10 @@ function applyCors(env: APP_ENV, method: string, origin?: string) {
       settled = true;
       resolve({ statusCode, headers, proceeded });
     };
-    const req = { method, headers: origin === undefined ? {} : { origin } };
+    const reqHeaders: Record<string, string> = {};
+    if (origin !== undefined) reqHeaders.origin = origin;
+    if (requestMethod !== undefined) reqHeaders['access-control-request-method'] = requestMethod;
+    const req = { method, url, originalUrl: url, headers: reqHeaders };
     const res = {
       statusCode: 0,
       setHeader(name: string, value: string) {
@@ -30,7 +33,7 @@ function applyCors(env: APP_ENV, method: string, origin?: string) {
         finish(this.statusCode, false);
       },
     };
-    cors(buildCorsOptions(env))(req as any, res as any, (err?: Error) => {
+    cors(buildHttpCorsOptionsDelegate(env) as any)(req as any, res as any, (err?: Error) => {
       if (err) {
         reject(err);
         return;
@@ -74,11 +77,20 @@ describe('CORS origins', () => {
     [APP_ENV.PRODUCTION, 'https://www.plnetwork.io'],
     [APP_ENV.PRODUCTION, 'https://plnetwork.io'],
     [APP_ENV.PRODUCTION, 'https://admin.plnetwork.io'],
-    [APP_ENV.PRODUCTION, 'https://foo.bar.plnetwork.io'],
+    [APP_ENV.PRODUCTION, 'https://directory.plnetwork.io'],
+    [APP_ENV.PRODUCTION, 'https://events.plnetwork.io'],
+    [APP_ENV.PRODUCTION, 'https://irl.plnetwork.io'],
+    [APP_ENV.PRODUCTION, 'https://protosphere.plnetwork.io'],
+    [APP_ENV.PRODUCTION, 'https://intelligence-reports.plnetwork.io'],
     [APP_ENV.PRODUCTION, 'https://os.pl.xyz'],
+    [APP_ENV.PRODUCTION, 'https://www.os.pl.xyz'],
     [APP_ENV.PRODUCTION, 'https://directory.os.pl.xyz'],
+    [APP_ENV.PRODUCTION, 'https://irl.os.pl.xyz'],
+    [APP_ENV.PRODUCTION, 'https://ats.os.pl.xyz'],
+    [APP_ENV.PRODUCTION, 'https://admin.os.pl.xyz'],
     [APP_ENV.PRODUCTION, 'https://protocol.ai'],
     [APP_ENV.PRODUCTION, 'https://www.protocol.ai'],
+    [APP_ENV.PRODUCTION, 'https://directory.protocol.ai'],
     [APP_ENV.PRODUCTION, 'https://app.forestadmin.com'],
   ])('allows %s origin %s with credentials', async (env, origin) => {
     const response = await applyCors(env, 'GET', origin);
@@ -91,6 +103,9 @@ describe('CORS origins', () => {
     [APP_ENV.PRODUCTION, 'https://evil-plnetwork.io.example.com'],
     [APP_ENV.PRODUCTION, 'https://plnetwork.io.evil.example'],
     [APP_ENV.PRODUCTION, 'https://notplnetwork.io'],
+    [APP_ENV.PRODUCTION, 'https://foo.bar.plnetwork.io'],
+    [APP_ENV.PRODUCTION, 'https://random.os.pl.xyz'],
+    [APP_ENV.PRODUCTION, 'https://random.protocol.ai'],
     [APP_ENV.PRODUCTION, 'https://www.plnetwork.io.evil.example'],
     [APP_ENV.PRODUCTION, 'https://protocol.ai.evil.example'],
     [APP_ENV.PRODUCTION, 'https://notprotocol.ai'],
@@ -129,7 +144,48 @@ describe('CORS origins', () => {
     expect(response.headers['access-control-allow-origin']).toBeUndefined();
   });
 
-  it('gives the HTTP API and the notifications socket the same CORS options', () => {
+  it.each([
+    ['/v1/ai-apps/track', 'POST', 'https://my-app.os.pl.xyz', undefined],
+    ['/v1/ai-apps/track', 'OPTIONS', 'https://my-app-preview.os.pl.xyz', 'POST'],
+    ['/v1/ai-apps/track/', 'OPTIONS', 'https://my-app.os.pl.xyz', 'POST'],
+    ['/v1/ai-apps/me', 'GET', 'https://my-app.os.pl.xyz', undefined],
+    ['/v1/ai-apps/me', 'HEAD', 'https://my-app.os.pl.xyz', undefined],
+    ['/v1/ai-apps/me?appId=my-app', 'OPTIONS', 'https://my-app-preview.os.pl.xyz', 'GET'],
+    ['/v1/ai-apps/me', 'GET', 'https://os.pl.xyz', undefined],
+  ])('allows deployed AI app origin on production %s (%s %s)', async (url, method, origin, requestMethod) => {
+    const response = await applyCors(APP_ENV.PRODUCTION, method, origin, url, requestMethod);
+    expect(response.headers['access-control-allow-origin']).toBe(origin);
+    expect(response.headers['access-control-allow-credentials']).toBe('true');
+  });
+
+  it.each([
+    ['/v1/members', 'OPTIONS', 'https://my-app.os.pl.xyz', 'GET'],
+    ['/v1/ai-apps', 'OPTIONS', 'https://my-app.os.pl.xyz', 'GET'],
+    ['/v1/ai-apps/connect/session-1/approve', 'OPTIONS', 'https://my-app.os.pl.xyz', 'POST'],
+    ['/v1/ai-apps/track/../members', 'OPTIONS', 'https://my-app.os.pl.xyz', 'POST'],
+    ['/v1/ai-apps/track', 'GET', 'https://my-app.os.pl.xyz', undefined],
+    ['/v1/ai-apps/track', 'OPTIONS', 'https://my-app.os.pl.xyz', 'GET'],
+    ['/v1/ai-apps/track', 'OPTIONS', 'https://my-app.os.pl.xyz', 'DELETE'],
+    ['/v1/ai-apps/me', 'PATCH', 'https://my-app.os.pl.xyz', undefined],
+    ['/v1/ai-apps/me', 'DELETE', 'https://my-app.os.pl.xyz', undefined],
+    ['/v1/ai-apps/me', 'OPTIONS', 'https://my-app.os.pl.xyz', 'PATCH'],
+    ['/v1/ai-apps/me', 'OPTIONS', 'https://my-app.os.pl.xyz', 'POST'],
+    ['/v1/ai-apps/track', 'OPTIONS', 'https://forum.os.pl.xyz', 'POST'],
+    ['/v1/ai-apps/me', 'GET', 'https://forum.os.pl.xyz', undefined],
+    ['/v1/ai-apps/me', 'GET', 'https://auth.os.pl.xyz', undefined],
+    ['/v1/ai-apps/track', 'OPTIONS', 'https://-bad.os.pl.xyz', 'POST'],
+    ['/v1/ai-apps/track', 'OPTIONS', 'https://nested.sub.os.pl.xyz', 'POST'],
+    ['/v1/ai-apps/track', 'OPTIONS', 'http://my-app.os.pl.xyz', 'POST'],
+    ['/v1/ai-apps/track', 'OPTIONS', 'https://my-app.os.pl.xyz:8443', 'POST'],
+    ['/v1/ai-apps/track', 'OPTIONS', 'https://evil.example.com', 'POST'],
+    ['/v1/ai-apps/me', 'OPTIONS', 'https://nested.sub.os.pl.xyz', 'GET'],
+    ['/v1/ai-apps/me', 'OPTIONS', 'https://evil.example.com', 'GET'],
+  ])('rejects disallowed method or origin on production %s (%s %s)', async (url, method, origin, requestMethod) => {
+    const response = await applyCors(APP_ENV.PRODUCTION, method, origin, url, requestMethod);
+    expect(response.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('gives the HTTP API base routes and the notifications socket the same CORS options', async () => {
     const app = {
       enableVersioning: jest.fn(),
       useGlobalFilters: jest.fn(),
@@ -138,7 +194,12 @@ describe('CORS origins', () => {
       getHttpAdapter: () => ({ getInstance: () => ({ set: jest.fn() }) }),
     };
     mainConfig(app as any);
-    const httpCors = app.enableCors.mock.calls[0][0];
+    const httpCorsDelegate = app.enableCors.mock.calls[0][0];
+    const httpCors = await new Promise<ReturnType<typeof buildCorsOptions>>((resolve, reject) => {
+      httpCorsDelegate({ originalUrl: '/v1/members' }, (err: Error | null, options: any) =>
+        err ? reject(err) : resolve(options)
+      );
+    });
     const socketCors = Reflect.getMetadata('websockets:gateway_options', NotificationGateway).cors;
     expect(httpCors).toEqual(buildCorsOptions());
     expect(socketCors.origin).toBe(httpCors.origin);

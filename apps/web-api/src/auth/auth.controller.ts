@@ -14,6 +14,7 @@ import {
   Put,
   Param,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { NoCache } from '../decorators/no-cache.decorator';
 import { UserAccessTokenValidateGuard } from '../guards/user-access-token-validate.guard';
@@ -36,6 +37,7 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Post('/otp')
+  @Throttle(5, 60)
   @NoCache()
   @UseGuards(UserAuthTokenValidation)
   @UsePipes(ZodValidationPipe)
@@ -44,6 +46,7 @@ export class AuthController {
   }
 
   @Put('/otp')
+  @Throttle(5, 60)
   @NoCache()
   @UseGuards(UserAuthTokenValidation)
   @UsePipes(ZodValidationPipe)
@@ -93,6 +96,7 @@ export class AuthController {
   }
 
   @Post('/report-link-issue')
+  @Throttle(3, 60)
   @NoCache()
   @UsePipes(ZodValidationPipe)
   async reportAuthLinkIssue(@Body() reportRequest: AuthLinkIssueReportDto) {

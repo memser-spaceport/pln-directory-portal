@@ -77,6 +77,7 @@ export default async function login(req: NextApiRequest, res: NextApiResponse) {
       expires: expiry,
       path: '/',
       httpOnly: false,
+      secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
     });
 
@@ -86,6 +87,7 @@ export default async function login(req: NextApiRequest, res: NextApiResponse) {
         expires: expiry,
         path: '/',
         httpOnly: false,
+        secure: process.env.NODE_ENV === 'production',
         sameSite: 'lax',
       });
     }
@@ -96,6 +98,7 @@ export default async function login(req: NextApiRequest, res: NextApiResponse) {
         expires: expiry,
         path: '/',
         httpOnly: false,
+        secure: process.env.NODE_ENV === 'production',
         sameSite: 'lax',
       });
     }

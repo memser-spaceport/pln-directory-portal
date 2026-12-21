@@ -1,4 +1,6 @@
+import { CorsOptionsDelegate } from '@nestjs/common/interfaces/external/cors-options.interface';
 import { ADMIN_PERMISSIONS, DEMODAY_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
+import { AI_APPS_APP_DOMAIN, isReservedAppId } from '../ai-apps/ai-apps.constants';
 
 export enum APP_ENV {
   DEV = 'development',
@@ -76,17 +78,112 @@ export const ALLOWED_CORS_ORIGINS: Record<APP_ENV, Array<string | RegExp>> = {
     httpsOrigin('www.plnetwork.io'),
     httpsOrigin('app.forestadmin.com'),
     httpsOrigin('admin.plnetwork.io'),
-    httpsDomain('plnetwork.io'),
-    httpsDomain('protocol.ai'),
+    // Exact origins only: credentialed CORS must not reach arbitrary subdomains.
+    httpsOrigin('plnetwork.io'),
+    httpsOrigin('directory.plnetwork.io'),
+    httpsOrigin('events.plnetwork.io'),
+    httpsOrigin('irl.plnetwork.io'),
+    httpsOrigin('protosphere.plnetwork.io'),
+    httpsOrigin('intelligence-reports.plnetwork.io'),
+    httpsOrigin('protocol.ai'),
+    httpsOrigin('www.protocol.ai'),
+    httpsOrigin('directory.protocol.ai'),
     httpsOrigin('os.pl.xyz'),
-    httpsSubdomains('os.pl.xyz'),
+    httpsOrigin('www.os.pl.xyz'),
+    httpsOrigin('directory.os.pl.xyz'),
+    httpsOrigin('irl.os.pl.xyz'),
+    httpsOrigin('ats.os.pl.xyz'),
+    httpsOrigin('admin.os.pl.xyz'),
   ],
 };
+
+const AI_APP_BROWSER_CORS_ROUTES: Record<string, readonly string[]> = {
+  '/v1/ai-apps/track': ['POST'],
+  '/v1/ai-apps/me': ['GET', 'HEAD'],
+};
+
+const VALID_DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+interface CorsRequestLike {
+  method?: string;
+  originalUrl?: string;
+  url?: string;
+  headers?: Record<string, string | string[] | undefined>;
+}
+
+function isDeployedAiAppOrigin(origin: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' || parsed.port !== '' || parsed.origin !== origin) {
+    return false;
+  }
+  const domain = (process.env.AI_APPS_APP_DOMAIN || AI_APPS_APP_DOMAIN).trim().toLowerCase();
+  const suffix = `.${domain}`;
+  const hostname = parsed.hostname.toLowerCase();
+  if (!hostname.endsWith(suffix)) {
+    return false;
+  }
+  const label = hostname.slice(0, -suffix.length);
+  return VALID_DNS_LABEL.test(label) && !isReservedAppId(label);
+}
+
+function matchAiAppBrowserCorsMethods(req: CorsRequestLike | undefined): readonly string[] | null {
+  const raw = (req?.originalUrl || req?.url || '').split('?')[0];
+  const normalized = raw.length > 1 && raw.endsWith('/') ? raw.slice(0, -1) : raw;
+  const allowedMethods = AI_APP_BROWSER_CORS_ROUTES[normalized];
+  if (!allowedMethods) {
+    return null;
+  }
+
+  const method = (req?.method || '').toUpperCase();
+  if (method === 'OPTIONS') {
+    const rawRequested = req?.headers?.['access-control-request-method'];
+    const requested = (Array.isArray(rawRequested) ? rawRequested[0] : rawRequested || '').trim().toUpperCase();
+    return allowedMethods.includes(requested) ? allowedMethods : null;
+  }
+  return allowedMethods.includes(method) ? allowedMethods : null;
+}
+
+function matchesBaseOrigin(origin: string, list: Array<string | RegExp>): boolean {
+  return list.some((entry) => (entry instanceof RegExp ? entry.test(origin) : entry === origin));
+}
 
 export function buildCorsOptions(environment: string | undefined = process.env.ENVIRONMENT) {
   return {
     origin: ALLOWED_CORS_ORIGINS[(environment || APP_ENV.DEV) as APP_ENV],
     credentials: true as const,
+  };
+}
+
+export function buildHttpCorsOptionsDelegate(
+  environment: string | undefined = process.env.ENVIRONMENT
+): CorsOptionsDelegate<CorsRequestLike> {
+  const baseOptions = buildCorsOptions(environment);
+  const env = (environment || APP_ENV.DEV) as APP_ENV;
+  if (env !== APP_ENV.PRODUCTION) {
+    return (_req, cb) => cb(null as unknown as Error, baseOptions);
+  }
+  return (req, cb) => {
+    const aiAppMethods = matchAiAppBrowserCorsMethods(req);
+    if (!aiAppMethods) {
+      cb(null as unknown as Error, baseOptions);
+      return;
+    }
+    cb(null as unknown as Error, {
+      origin: (requestOrigin, originCb) => {
+        if (!requestOrigin) {
+          originCb(null, false);
+          return;
+        }
+        originCb(null, matchesBaseOrigin(requestOrigin, baseOptions.origin) || isDeployedAiAppOrigin(requestOrigin));
+      },
+      methods: [...aiAppMethods],
+      credentials: true as const,
+    });
   };
 }
 

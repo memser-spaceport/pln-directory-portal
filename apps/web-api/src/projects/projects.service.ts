@@ -31,6 +31,13 @@ export class ProjectsService {
   async createProject(project: Prisma.ProjectUncheckedCreateInput, userEmail: string) {
     try {
       const member: any = await this.getMemberInfo(userEmail);
+      delete (project as any).id;
+      delete (project as any).uid;
+      delete (project as any).score;
+      if (!this.memberService.checkIfAdminUser(member)) {
+        delete project.isFeatured;
+        delete project.isDeleted;
+      }
       const { contributingTeams, contributions, focusAreas }: any = project;
       project.createdBy = member.uid;
       project['projectFocusAreas'] = { ...(await this.createProjectWithFocusAreas(focusAreas, this.prisma)) };
@@ -60,6 +67,14 @@ export class ProjectsService {
   async updateProjectByUid(uid: string, project: Prisma.ProjectUncheckedUpdateInput, userEmail: string) {
     try {
       const member: any = await this.getMemberInfo(userEmail);
+      delete (project as any).id;
+      delete (project as any).uid;
+      delete (project as any).score;
+      delete (project as any).createdBy;
+      if (!this.memberService.checkIfAdminUser(member)) {
+        delete project.isFeatured;
+        delete project.isDeleted;
+      }
       const existingData: any = await this.getProjectByUid(uid);
       const contributingTeamsUid = existingData?.contributingTeams?.map((team) => team.uid) || [];
       await this.isMemberAllowedToEdit(

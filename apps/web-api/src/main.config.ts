@@ -5,7 +5,7 @@ import helmet from 'helmet';
 import { CsrfFilter, nestCsrf } from 'ncsrf';
 import { NotFoundExceptionFilter } from './filters/not-found-exception.filter';
 import { CSRFGuard } from './guards/csfr.guard';
-import { buildCorsOptions } from './utils/constants';
+import { buildHttpCorsOptionsDelegate } from './utils/constants';
 import { resolveTrustProxyHops } from './utils/trust-proxy';
 
 export function mainConfig(app: INestApplication) {
@@ -30,7 +30,7 @@ export function mainConfig(app: INestApplication) {
   // Apply automatic CSRF protection:
   // app.useGlobalGuards(new CSRFGuard());
   // Enable CORS for the web-app
-  app.enableCors(buildCorsOptions());
+  app.enableCors(buildHttpCorsOptionsDelegate());
   /* Default JSON parser. Raised from the body-parser default 100kb so the investor-outreach
    * ingest endpoint can accept batches with the script's per-row `evidence` objects (a single
    * batch of 25 enriched investors is ~150kb; 5mb leaves comfortable headroom for future growth). */

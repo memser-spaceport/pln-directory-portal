@@ -22,8 +22,8 @@ describe('MemberController role grants', () => {
     updateMemberRolesAndHosts: jest.fn(),
   };
   const controller = new MemberController(memberService as any, {} as any, {} as any, {} as any);
-  const demoDayAdminReq = { user: { effectivePermissionCodes: ['demoday.admin.all'] } };
-  const directoryAdminReq = { user: { effectivePermissionCodes: ['directory.admin.full'] } };
+  const demoDayAdminReq = { user: { memberUid: 'admin-dd', effectivePermissionCodes: ['demoday.admin.all'] } };
+  const directoryAdminReq = { user: { memberUid: 'admin-dir', effectivePermissionCodes: ['directory.admin.full'] } };
 
   beforeEach(() => jest.clearAllMocks());
 
@@ -43,12 +43,20 @@ describe('MemberController role grants', () => {
 
   it('lets a demo day admin grant DEMO_DAY_ADMIN while keeping other roles', async () => {
     await controller.updateMemberRoles(demoDayAdminReq, 'u1', { roles: ['demo_day_admin'] });
-    expect(memberService.updateMemberRolesByUid).toHaveBeenCalledWith('u1', ['EVENT_HOST', 'DEMO_DAY_ADMIN']);
+    expect(memberService.updateMemberRolesByUid).toHaveBeenCalledWith(
+      'u1',
+      ['EVENT_HOST', 'DEMO_DAY_ADMIN'],
+      'admin-dd'
+    );
   });
 
   it('lets a demo day admin resend roles the member already holds', async () => {
     await controller.updateMemberRoles(demoDayAdminReq, 'u1', { roles: ['EVENT_HOST', 'DEMO_DAY_ADMIN'] });
-    expect(memberService.updateMemberRolesByUid).toHaveBeenCalledWith('u1', ['EVENT_HOST', 'DEMO_DAY_ADMIN']);
+    expect(memberService.updateMemberRolesByUid).toHaveBeenCalledWith(
+      'u1',
+      ['EVENT_HOST', 'DEMO_DAY_ADMIN'],
+      'admin-dd'
+    );
   });
 
   it('rejects a demo day admin granting a padded, lower-case DIRECTORY_ADMIN', async () => {
@@ -66,7 +74,7 @@ describe('MemberController role grants', () => {
 
   it('lets a directory admin grant any role', async () => {
     await controller.updateMemberRoles(directoryAdminReq, 'u1', { roles: ['DIRECTORY_ADMIN'] });
-    expect(memberService.updateMemberRolesByUid).toHaveBeenCalledWith('u1', ['DIRECTORY_ADMIN']);
+    expect(memberService.updateMemberRolesByUid).toHaveBeenCalledWith('u1', ['DIRECTORY_ADMIN'], 'admin-dir');
   });
 });
 

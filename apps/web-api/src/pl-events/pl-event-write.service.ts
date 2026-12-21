@@ -544,6 +544,8 @@ export class PLEventWriteService {
    * A row the member made themselves (`associationUid` null) stays theirs: naming them sets only its role flags and
    * never links it, so a link that goes away cannot delete it (cascade). When an edit stops naming them
    * (`formerlyNamed`, read before the edit changed the links), its flags go back to false.
+   *
+   * A row that already has the right values is not written, so its `updatedAt` stays (LAB-3719).
    */
   private async syncNamedGuests(event: PLEvent, tx: Tx, formerlyNamed: string[] = []): Promise<void> {
     const visible = event.status === PLEventStatus.APPROVED && !event.isDeleted && !!event.locationUid;
@@ -610,15 +612,25 @@ export class PLEventWriteService {
     for (const [memberUid, entry] of byMember) {
       const existing = await tx.pLEventGuest.findFirst({
         where: { memberUid, eventUid: event.uid },
-        select: { uid: true, associationUid: true },
+        select: {
+          uid: true,
+          associationUid: true,
+          locationUid: true,
+          isHost: true,
+          isSpeaker: true,
+          isSponsor: true,
+        },
       });
       if (!existing && optedOut.has(memberUid)) continue;
       if (existing) {
         const { associationUid, ...flags } = entry;
-        await tx.pLEventGuest.update({
-          where: { uid: existing.uid },
-          data: { ...flags, ...(existing.associationUid ? { associationUid } : {}), locationUid: event.locationUid },
-        });
+        const next = {
+          ...flags,
+          associationUid: existing.associationUid ? associationUid : null,
+          locationUid: event.locationUid,
+        };
+        const changed = (Object.keys(next) as Array<keyof typeof next>).some((key) => existing[key] !== next[key]);
+        if (changed) await tx.pLEventGuest.update({ where: { uid: existing.uid }, data: next });
         continue;
       }
       // PLEventGuest holds one team per member; the main team, as the events sync chose it.

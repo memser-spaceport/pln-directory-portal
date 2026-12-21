@@ -36,6 +36,8 @@ describe('saved jobs routes', () => {
       {} as never,
       {} as never,
       saved as unknown as JobOpeningsSavedService,
+      {} as never,
+      {} as never,
       {} as never
     );
   });

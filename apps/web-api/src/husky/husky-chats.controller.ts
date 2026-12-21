@@ -1,3 +1,5 @@
+import { ZodValidationPipe } from '@abitia/zod-dto';
+import { Throttle } from '@nestjs/throttler';
 import { Body, Controller, Delete, Param, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { HuskyService } from './husky.service';
 import { HuskyChatDto, HuskyFeedbackDto } from '../../../../libs/contracts/src/schema/husky-chat';
@@ -10,9 +12,11 @@ import { UserAccessTokenValidateGuard } from '../guards/user-access-token-valida
 export class HuskyChatsController {
   constructor(private huskyService: HuskyService, private huskyAiService: HuskyAiService) {}
 
+  // 10 requests per 60 seconds per client; the global throttler guard enforces it.
+  @Throttle(10, 60)
   @UseGuards(OptionalUserTokenCheckGuard)
   @Post('v1/husky/chat/contextual-tools')
-  async huskyChatAssistantTools(@Body() body: HuskyChatDto, @Res() res: Response, @Req() req) {
+  async huskyChatAssistantTools(@Body(new ZodValidationPipe()) body: HuskyChatDto, @Res() res: Response, @Req() req) {
     const stream = await this.huskyAiService.createContextualToolsResponse({ ...body }, !!req.userEmail, req.userEmail);
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Transfer-Encoding', 'chunked');
