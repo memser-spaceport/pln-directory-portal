@@ -24,6 +24,7 @@ import { AwsService } from '../utils/aws/aws.service';
 import { defaultMemberServicesFrom } from '../utils/email/member-services-from';
 import { CandidatesLaunchAudienceService } from './candidates-launch-audience.service';
 import { renderPoolReachOutEmail } from './candidate-pool-reach-out-email';
+import { isCandidatesLaunchModalEnabled } from './candidates-launch-modal.constants';
 import {
   buildSearchText,
   completenessScore,
@@ -82,8 +83,12 @@ export class CandidatePoolService {
     return { canAccess: viewer.isDirectoryAdmin || leadTeams.length > 0, leadTeams };
   }
 
-  /** The Candidates launch modal (LAB-3729): in the launch audience and has not closed it yet. */
+  /**
+   * The Candidates launch modal (LAB-3729): the switch is on (`CANDIDATES_LAUNCH_MODAL_ENABLED`), the member is in the
+   * launch audience and has not closed it yet. While the switch is off nothing is read from the database.
+   */
   async announcement(userEmail: string | undefined): Promise<CandidatePoolAnnouncementResponse> {
+    if (!isCandidatesLaunchModalEnabled()) return { show: false };
     const viewer = await this.findViewer(userEmail);
     if (!viewer) return { show: false };
     const row = await this.prisma.member.findUnique({ where: { uid: viewer.uid }, select: { uiFlags: true } });

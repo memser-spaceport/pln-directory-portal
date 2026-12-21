@@ -195,10 +195,54 @@ describe('CandidatePoolService', () => {
     expect(memberFindFirst.mock.calls.at(-1)[0].where.uid).toBe('asp-1');
   });
   describe('announcement', () => {
+    const env = { ...process.env };
     beforeEach(() => {
+      process.env.CANDIDATES_LAUNCH_MODAL_ENABLED = 'true';
       findMemberByEmail.mockResolvedValue(MEMBER);
       audienceIncludes.mockResolvedValue(true);
       memberFindUnique.mockResolvedValue({ uiFlags: null });
+    });
+    afterEach(() => {
+      process.env = { ...env };
+    });
+
+    describe('the launch switch', () => {
+      it.each([undefined, '', 'false', 'FALSE', 'True1', 'yes', '1', ' '])(
+        'is off for CANDIDATES_LAUNCH_MODAL_ENABLED=%j: a lead who has not seen it gets show false, with no database call',
+        async (value) => {
+          if (value === undefined) delete process.env.CANDIDATES_LAUNCH_MODAL_ENABLED;
+          else process.env.CANDIDATES_LAUNCH_MODAL_ENABLED = value;
+          await expect(service.announcement('member@example.com')).resolves.toEqual({ show: false });
+          expect(findMemberByEmail).not.toHaveBeenCalled();
+          expect(memberFindUnique).not.toHaveBeenCalled();
+          expect(audienceIncludes).not.toHaveBeenCalled();
+          expect(teamMemberRoleFindMany).not.toHaveBeenCalled();
+        }
+      );
+
+      it.each(['true', 'True', 'TRUE', ' true ', '\ttrue\n'])(
+        'is on for %j and behaves as without a switch',
+        async (value) => {
+          process.env.CANDIDATES_LAUNCH_MODAL_ENABLED = value;
+          await expect(service.announcement('member@example.com')).resolves.toEqual({ show: true });
+          expect(audienceIncludes).toHaveBeenCalledWith('member-1');
+          memberFindUnique.mockResolvedValue({ uiFlags: { [CANDIDATES_ANNOUNCEMENT_UI_FLAG]: true } });
+          await expect(service.announcement('member@example.com')).resolves.toEqual({ show: false });
+        }
+      );
+
+      it('is read on each request', async () => {
+        process.env.CANDIDATES_LAUNCH_MODAL_ENABLED = 'false';
+        await expect(service.announcement('member@example.com')).resolves.toEqual({ show: false });
+        process.env.CANDIDATES_LAUNCH_MODAL_ENABLED = 'true';
+        await expect(service.announcement('member@example.com')).resolves.toEqual({ show: true });
+      });
+
+      it('does not decide who can open the page', async () => {
+        delete process.env.CANDIDATES_LAUNCH_MODAL_ENABLED;
+        findMemberByEmail.mockResolvedValue(ADMIN);
+        await expect(service.access('admin@example.com')).resolves.toEqual({ canAccess: true, leadTeams: [] });
+      });
     });
 
     it('uses a flag key the ui-flags PATCH accepts', () => {
