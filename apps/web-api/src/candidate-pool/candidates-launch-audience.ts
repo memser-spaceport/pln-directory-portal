@@ -1,4 +1,4 @@
-import type { MemberApprovalState, Prisma } from '@prisma/client';
+import { TeamStatus, type MemberApprovalState, type Prisma } from '@prisma/client';
 import { portfolioTeamRoleWhere } from '../intro-requests/intro-requester-where';
 import { M1_APPROVED_STATES } from '../member-viewers/member-viewers.constants';
 
@@ -12,11 +12,13 @@ import { M1_APPROVED_STATES } from '../member-viewers/member-viewers.constants';
  */
 
 /**
- * A current role on one of the selected teams. Today: every PL Portfolio team. Which teams get the announcement is open
- * with the product owner (LAB-3725 Q1): to change it, change this one line.
+ * A current role on one of the selected teams. Today: every PL Portfolio team that is not deleted (status INACTIVE, as in
+ * `GET /v1/teams/:uid`). Which teams get the announcement is open with the product owner (LAB-3725 Q1): to change it,
+ * change this rule. `AND`, not a spread: `portfolioTeamRoleWhere` has its own `team` key (the affiliation) and its own
+ * `OR` (the end date), and a second `team` key would replace the affiliation.
  */
 export function candidatesLaunchTeamRoleWhere(now: Date): Prisma.TeamMemberRoleWhereInput {
-  return portfolioTeamRoleWhere(now);
+  return { AND: [portfolioTeamRoleWhere(now), { team: { status: { not: TeamStatus.INACTIVE } } }] };
 }
 
 /**

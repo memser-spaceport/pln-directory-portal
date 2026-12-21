@@ -1,5 +1,14 @@
+jest.mock('../members/members.service', () => ({ MembersService: class MembersService {} }));
+
+import { portfolioTeamRoleWhere } from '../intro-requests/intro-requester-where';
 import { InMemoryPrisma, type InMemoryTables } from '../pl-events/fixtures/in-memory-prisma';
-import { candidatesLaunchMemberWhere, candidatesLaunchRecipientWhere } from './candidates-launch-audience';
+import { CandidatePoolService } from './candidate-pool.service';
+import {
+  candidatesLaunchMemberWhere,
+  candidatesLaunchRecipientWhere,
+  candidatesLaunchRoleWhere,
+  candidatesLaunchTeamRoleWhere,
+} from './candidates-launch-audience';
 import { CandidatesLaunchAudienceService } from './candidates-launch-audience.service';
 
 /**
@@ -15,9 +24,17 @@ const TOMORROW = new Date('2026-12-22T12:00:00Z');
 type Role = { team?: string; teamLead?: boolean; role?: string | null; endDate?: Date | null };
 
 const TEAMS = [
-  { uid: 't-acme', name: 'Acme', communityAffiliations: [{ title: 'PL Portfolio' }] },
-  { uid: 't-beta', name: 'Beta', communityAffiliations: [{ title: 'Other' }, { title: 'PL Portfolio' }] },
-  { uid: 't-out', name: 'Outside', communityAffiliations: [{ title: 'Other' }] },
+  { uid: 't-acme', name: 'Acme', status: 'ACTIVE', communityAffiliations: [{ title: 'PL Portfolio' }] },
+  {
+    uid: 't-beta',
+    name: 'Beta',
+    status: 'ACTIVE',
+    communityAffiliations: [{ title: 'Other' }, { title: 'PL Portfolio' }],
+  },
+  { uid: 't-out', name: 'Outside', status: 'ACTIVE', communityAffiliations: [{ title: 'Other' }] },
+  // A deleted team (LAB-3728): INACTIVE, as `GET /v1/teams/:uid` hides it. One with the Portfolio affiliation, one without.
+  { uid: 't-gone', name: 'Gone', status: 'INACTIVE', communityAffiliations: [{ title: 'PL Portfolio' }] },
+  { uid: 't-gone-out', name: 'Gone outside', status: 'INACTIVE', communityAffiliations: [{ title: 'Other' }] },
 ];
 
 /** One member, `m`, with these roles, approved unless the test says otherwise. */
@@ -54,6 +71,7 @@ describe('the Candidates launch audience (LAB-3728)', () => {
     ['a lead who is also "Founder"', [{ teamLead: true, role: 'Founder' }]],
     ['a lead on a second team only', [{ role: 'Engineer' }, { team: 't-beta', teamLead: true }]],
     ['a lead role that ends tomorrow', [{ teamLead: true, endDate: TOMORROW }]],
+    ['a lead of one deleted team and one live team', [{ team: 't-gone', teamLead: true }, { teamLead: true }]],
   ])('gets the email and is listed: %s', async (_label, roles) => {
     await expect(answers(setup(roles))).resolves.toEqual([true, true]);
   });
@@ -66,6 +84,7 @@ describe('the Candidates launch audience (LAB-3728)', () => {
     ['"CEO & co-founder"', [{ role: 'CEO & co-founder' }]],
     ['a founder role that ends tomorrow', [{ role: 'Founder', endDate: TOMORROW }]],
     ['a founder on a second team', [{ role: 'Engineer' }, { team: 't-beta', role: 'Founder' }]],
+    ['a founder on a live team who leads a deleted one', [{ role: 'Founder' }, { team: 't-gone', teamLead: true }]],
     // The mark is on a team outside the Portfolio, the founder title on a Portfolio one: only the title counts.
     [
       'a lead of an outside team who is "Founder" of a Portfolio team',
@@ -93,6 +112,14 @@ describe('the Candidates launch audience (LAB-3728)', () => {
       [{ role: 'Advisor' }, { team: 't-beta', role: 'Founder', endDate: YESTERDAY }],
     ],
     ['a member with no team', []],
+    ['a lead only on a deleted Portfolio team', [{ team: 't-gone', teamLead: true }]],
+    ['a lead only on a deleted team outside the Portfolio', [{ team: 't-gone-out', teamLead: true }]],
+    ['a founder only on a deleted Portfolio team', [{ team: 't-gone', role: 'Founder' }]],
+    ['a lead and founder only on a deleted Portfolio team', [{ team: 't-gone', teamLead: true, role: 'Founder' }]],
+    [
+      'a plain member of a live team who leads a deleted one',
+      [{ role: 'Advisor' }, { team: 't-gone', teamLead: true, role: 'Founder' }],
+    ],
   ])('leaves out %s', async (_label, roles) => {
     await expect(answers(setup(roles))).resolves.toEqual([false, false]);
   });
@@ -145,5 +172,119 @@ describe('the Candidates launch audience (LAB-3728)', () => {
         ],
       },
     ]);
+  });
+
+  describe('a deleted team (status INACTIVE)', () => {
+    it('is not shown for a person who also has a live team', async () => {
+      const service = setup([
+        { team: 't-gone', teamLead: true, role: 'Founder' },
+        { team: 't-acme', teamLead: true, role: null },
+        { team: 't-gone-out', teamLead: true },
+      ]);
+      await expect(service.list(NOW)).resolves.toEqual([
+        { uid: 'm', name: 'Maya', teams: [{ uid: 't-acme', name: 'Acme', reasons: ['lead'], role: null }] },
+      ]);
+      await expect(service.list(NOW, ['m'])).resolves.toHaveLength(1);
+    });
+
+    it('is not in the list of a person named in memberUids', async () => {
+      const service = setup([{ team: 't-gone', teamLead: true }]);
+      await expect(service.list(NOW, ['m'])).resolves.toEqual([]);
+    });
+
+    // The in-memory rows must evaluate `status: { not }` and the nested `AND` for the tests above to mean anything.
+    it('is evaluated by the in-memory rows, so the tests above are not vacuous', async () => {
+      const client = new InMemoryPrisma({
+        team: TEAMS,
+        teamMemberRole: TEAMS.map((team) => ({ memberUid: 'm', teamUid: team.uid, teamLead: true, endDate: null })),
+      }).client() as never as {
+        team: { findMany: (args: unknown) => Promise<Array<{ uid: string }>> };
+        teamMemberRole: { findMany: (args: unknown) => Promise<Array<{ teamUid: string }>> };
+      };
+      const live = await client.team.findMany({ where: { status: { not: 'INACTIVE' } } });
+      expect(live.map((team) => team.uid)).toEqual(['t-acme', 't-beta', 't-out']);
+      const roles = await client.teamMemberRole.findMany({ where: candidatesLaunchTeamRoleWhere(NOW) });
+      expect(roles.map((role) => role.teamUid)).toEqual(['t-acme', 't-beta']);
+    });
+
+    it('is left out by the where clause itself, with the affiliation and the end date kept', () => {
+      const team = candidatesLaunchTeamRoleWhere(NOW);
+      expect(team).toEqual({
+        AND: [portfolioTeamRoleWhere(NOW), { team: { status: { not: 'INACTIVE' } } }],
+      });
+      // Not lost through a spread: the affiliation and the end date `OR` are still in the first part.
+      expect(portfolioTeamRoleWhere(NOW)).toMatchObject({
+        OR: expect.any(Array),
+        team: { communityAffiliations: { some: { title: 'PL Portfolio' } } },
+      });
+      expect(JSON.stringify(team)).toContain('PL Portfolio');
+      // Every user of the rule has it: the list, the people shown and the one gate.
+      expect(candidatesLaunchRoleWhere(NOW).AND).toContainEqual(team);
+      expect(candidatesLaunchRecipientWhere(NOW).teamMemberRoles).toEqual({
+        some: { AND: [team, { teamLead: true }] },
+      });
+      expect(candidatesLaunchMemberWhere(NOW).teamMemberRoles).toEqual({ some: candidatesLaunchRoleWhere(NOW) });
+    });
+
+    it('does not decide who can open the Candidates page: a lead of a deleted Portfolio team keeps it', async () => {
+      const tables: InMemoryTables = {
+        member: [{ uid: 'm', name: 'Maya', deletedAt: null, memberApproval: { state: 'APPROVED' } }],
+        team: TEAMS,
+        teamMemberRole: [{ memberUid: 'm', teamUid: 't-gone', teamLead: true, role: null, endDate: null }],
+      };
+      const client = new InMemoryPrisma(tables).client();
+      const pool = new CandidatePoolService(
+        // The roles are the real rows; the double has no job openings table.
+        { teamMemberRole: client.teamMemberRole, jobOpening: { findMany: async () => [] } } as never,
+        {
+          findMemberByEmail: async () => ({ uid: 'm', email: 'm@x.test', name: 'Maya', isDirectoryAdmin: false }),
+        } as never,
+        {} as never,
+        new CandidatesLaunchAudienceService(new InMemoryPrisma(tables).client() as never)
+      );
+      await expect(pool.access('m@x.test')).resolves.toEqual({
+        canAccess: true,
+        leadTeams: [{ uid: 't-gone', name: 'Gone', openRoles: [] }],
+      });
+    });
+
+    describe('the modal read', () => {
+      const env = { ...process.env };
+      afterEach(() => {
+        process.env = { ...env };
+      });
+      const modal = (roles: Role[]) => {
+        process.env.CANDIDATES_LAUNCH_MODAL_ENABLED = 'true';
+        const tables: InMemoryTables = {
+          member: [{ uid: 'm', name: 'Maya', uiFlags: null, deletedAt: null, memberApproval: { state: 'APPROVED' } }],
+          team: TEAMS,
+          teamMemberRole: roles.map(({ team = 't-acme', ...role }) => ({
+            memberUid: 'm',
+            teamUid: team,
+            teamLead: false,
+            role: null,
+            endDate: null,
+            ...role,
+          })),
+        };
+        const prisma = new InMemoryPrisma(tables).client() as never;
+        return new CandidatePoolService(
+          prisma,
+          {
+            findMemberByEmail: async () => ({ uid: 'm', email: 'm@x.test', name: 'Maya', isDirectoryAdmin: false }),
+          } as never,
+          {} as never,
+          new CandidatesLaunchAudienceService(prisma)
+        ).announcement('m@x.test');
+      };
+
+      it('does not show for a lead only on a deleted team', async () => {
+        await expect(modal([{ team: 't-gone', teamLead: true }])).resolves.toEqual({ show: false });
+      });
+
+      it('shows for a lead on a deleted and a live team', async () => {
+        await expect(modal([{ team: 't-gone', teamLead: true }, { teamLead: true }])).resolves.toEqual({ show: true });
+      });
+    });
   });
 });

@@ -2,7 +2,7 @@
 
 ### Requirement: CP-5. The launch announcement audience
 
-The Candidates launch email (LAB-3728) and in-app modal (LAB-3729) SHALL go only to people with the team lead mark (`teamLead` true) on a current role on a selected team: a member who is not deleted, not a service account, whose approval is `APPROVED` or `VERIFIED` and whose access level is not `Rejected` (an empty access level is allowed, as for every other activation email). A role title with "founder" SHALL NOT be enough. The selected teams SHALL be the PL Portfolio teams, set in one place. The one gate `CandidatesLaunchAudienceService.includes` SHALL decide it for the modal and for each email, right before it goes, also for a person named in `memberUids` and when the mark was removed after the list was read. Reasons that only stop an email (no address, opted out, already sent) SHALL NOT be part of the rule. The dry-run list (`list`) is wider: it also has the people only a "founder" title brings in (CP-6), so an admin can mark them.
+The Candidates launch email (LAB-3728) and in-app modal (LAB-3729) SHALL go only to people with the team lead mark (`teamLead` true) on a current role on a selected team: a member who is not deleted, not a service account, whose approval is `APPROVED` or `VERIFIED` and whose access level is not `Rejected` (an empty access level is allowed, as for every other activation email). A role title with "founder" SHALL NOT be enough. The selected teams SHALL be the PL Portfolio teams that are not deleted (status not `INACTIVE`), set in one place. A role on a deleted team SHALL NOT count, in the gate, in the list and in the teams shown for a person. The one gate `CandidatesLaunchAudienceService.includes` SHALL decide it for the modal and for each email, right before it goes, also for a person named in `memberUids` and when the mark was removed after the list was read. Reasons that only stop an email (no address, opted out, already sent) SHALL NOT be part of the rule. The dry-run list (`list`) is wider: it also has the people only a "founder" title brings in (CP-6), so an admin can mark them.
 
 #### Scenario: A lead
 
@@ -15,6 +15,12 @@ The Candidates launch email (LAB-3728) and in-app modal (LAB-3729) SHALL go only
 - **GIVEN** a PL Portfolio member with no lead mark and the title "Founding Engineer", one whose lead role has ended, a lead of a team outside the Portfolio, a pending lead, a lead with no approval row, a lead whose access level is `Rejected` and a service account
 - **WHEN** the audience is read
 - **THEN** none of them is in it
+
+#### Scenario: A deleted team
+
+- **GIVEN** a lead (and a person titled "Founder") only on a deleted PL Portfolio team, a lead of a deleted team outside the Portfolio, and a lead of one deleted and one live PL Portfolio team
+- **WHEN** the audience is read, the gate is asked, or a run names them in `memberUids`
+- **THEN** the first three are not in it (`notInAudience` for the named ones, and a team deleted after the list was read is `skipped` with `not-lead`), the last is in it with the live team only, and the lead of a deleted Portfolio team still opens the Candidates page (CP-1)
 
 #### Scenario: A founder title without the mark
 
@@ -36,7 +42,7 @@ The Candidates launch email (LAB-3728) and in-app modal (LAB-3729) SHALL go only
 
 ### Requirement: CP-6. A founder-only match is not verified
 
-Members can type their own role title, so a title with "founder" SHALL be treated as unverified and SHALL NOT get the email or the modal (CP-5). The run SHALL still list each person who has a founder title and no current role with the lead mark on a selected team (`founderOnly: true`, status `skipped`, reason `not-lead`), first, and give their total in `founderOnly`; they are not part of `audience`. Before the real run an admin SHALL check them and set the team lead mark on the real founders; they get the next run. The announcement SHALL NOT change who can open the Candidates page (CP-1): page access does not change, and a founder without the lead mark cannot open it.
+Members can type their own role title, so a title with "founder" SHALL be treated as unverified and SHALL NOT get the email or the modal (CP-5). The run SHALL still list each person who has a founder title and no current role with the lead mark on a selected team (a role on a deleted team does not count, CP-5) (`founderOnly: true`, status `skipped`, reason `not-lead`), first, and give their total in `founderOnly`; they are not part of `audience`. Before the real run an admin SHALL check them and set the team lead mark on the real founders; they get the next run. The announcement SHALL NOT change who can open the Candidates page (CP-1): page access does not change, and a founder without the lead mark cannot open it.
 
 #### Scenario: Founder without the lead mark
 
