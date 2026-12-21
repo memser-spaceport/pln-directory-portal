@@ -16,9 +16,12 @@ type Role = { team?: string; teamLead?: boolean; role?: string | null; endDate?:
 type Person = { uid: string; name?: string; roles: Role[] } & Record<string, unknown>;
 
 const TEAMS = [
-  { uid: 't-acme', name: 'Acme', communityAffiliations: [{ title: 'PL Portfolio' }] },
-  { uid: 't-beta', name: 'Beta', communityAffiliations: [{ title: 'PL Portfolio' }] },
-  { uid: 't-out', name: 'Outside', communityAffiliations: [] },
+  { uid: 't-acme', name: 'Acme', status: 'ACTIVE', communityAffiliations: [{ title: 'PL Portfolio' }] },
+  { uid: 't-beta', name: 'Beta', status: 'ACTIVE', communityAffiliations: [{ title: 'PL Portfolio' }] },
+  { uid: 't-out', name: 'Outside', status: 'ACTIVE', communityAffiliations: [] },
+  // Deleted (LAB-3728): INACTIVE, with and without the Portfolio affiliation.
+  { uid: 't-gone', name: 'Gone', status: 'INACTIVE', communityAffiliations: [{ title: 'PL Portfolio' }] },
+  { uid: 't-gone-out', name: 'Gone outside', status: 'INACTIVE', communityAffiliations: [] },
 ];
 
 function setup(people: Person[], opts: { emailEnabled?: boolean } = {}) {
@@ -31,7 +34,8 @@ function setup(people: Person[], opts: { emailEnabled?: boolean } = {}) {
       memberApproval: { state: 'APPROVED' },
       ...person,
     })),
-    team: TEAMS,
+    // A copy: a test may delete a team, and the next one must not see it.
+    team: TEAMS.map((team) => ({ ...team })),
     teamMemberRole: people.flatMap(({ uid, roles }) =>
       roles.map(({ team = 't-acme', ...role }) => ({
         memberUid: uid,
@@ -435,6 +439,67 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       expect(dry).toMatchObject({ audience: 2, notInAudience: ['ann'] });
       await run(ALL);
       expect(mailed()).toEqual(['bob@example.com', 'cy@example.com']);
+    });
+  });
+
+  describe('a deleted team', () => {
+    it('is left out of the dry run and of a real run for everyone', async () => {
+      const { run, mailed, sends } = setup([
+        lead('ann', { roles: [{ team: 't-gone', teamLead: true }] }),
+        lead('bob', { roles: [{ team: 't-gone-out', teamLead: true }] }),
+        founder('cy', { roles: [{ team: 't-gone', role: 'Founder' }] }),
+        lead('dee'),
+      ]);
+      const dry = await run({ dryRun: true, allMembers: true });
+      expect(statuses(dry)).toEqual([['dee', 'would-send', null]]);
+      expect(dry).toMatchObject({ audience: 1, founderOnly: 0 });
+      const response = await run(ALL);
+      expect(statuses(response)).toEqual([['dee', 'sent', null]]);
+      expect(mailed()).toEqual(['dee@example.com']);
+      expect(sends()).toEqual(['dee:candidates-launch']);
+    });
+
+    it('is not in the audience of a person named in memberUids, and nothing is sent', async () => {
+      const { run, mailed, sends } = setup([lead('ann', { roles: [{ team: 't-gone', teamLead: true }] }), lead('bob')]);
+      const response = await run({ dryRun: false, memberUids: ['ann', 'bob'] });
+      expect(response).toMatchObject({ audience: 1, sent: 1, notInAudience: ['ann'] });
+      expect(statuses(response)).toEqual([['bob', 'sent', null]]);
+      expect(mailed()).toEqual(['bob@example.com']);
+      expect(sends()).toEqual(['bob:candidates-launch']);
+    });
+
+    it('shows only the live team of a person who leads a deleted one too', async () => {
+      const { run } = setup([
+        lead('ann', {
+          roles: [
+            { team: 't-gone', teamLead: true },
+            { team: 't-beta', teamLead: true },
+          ],
+        }),
+      ]);
+      const response = await run({ dryRun: true, allMembers: true });
+      expect(response.recipients[0].teams.map((team) => team.uid)).toEqual(['t-beta']);
+    });
+
+    it('is skipped when the team was deleted after the list was read', async () => {
+      const { run, mailed, sends, audience, db } = setup([
+        lead('ann', { roles: [{ team: 't-acme', teamLead: true }] }),
+        lead('bob'),
+      ]);
+      const list = audience.list.bind(audience);
+      jest.spyOn(audience, 'list').mockImplementation(async (...args) => {
+        const members = await list(...args);
+        db.all('team').find((team) => team.uid === 't-acme')!.status = 'INACTIVE';
+        return members;
+      });
+      const response = await run(ALL);
+      // Both lead only t-acme, so both are gone at the gate.
+      expect(statuses(response)).toEqual([
+        ['ann', 'skipped', 'not-lead'],
+        ['bob', 'skipped', 'not-lead'],
+      ]);
+      expect(mailed()).toEqual([]);
+      expect(sends()).toEqual([]);
     });
   });
 
