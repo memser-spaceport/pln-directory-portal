@@ -24,6 +24,7 @@ export * from './pl-event-curation';
 export * from './pl-event-guest';
 export * from './pl-event-attendance';
 export * from './profile-events';
+export * from './profile-suggestions';
 export * from './team-event-attendance';
 export * from './focus-areas';
 export * from './team-focus-areas';
