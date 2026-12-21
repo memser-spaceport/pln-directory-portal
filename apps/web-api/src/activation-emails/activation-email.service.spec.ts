@@ -934,6 +934,18 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       const refused = { code: 'ECONNREFUSED', syscall: 'connect' };
       notSentCases.push(
         ['a refused connection', unknownEndpoint('connect', -61)],
+        [
+          'a TLS handshake that failed (EPROTO, which Node reports as a write)',
+          {
+            ...unknownEndpoint('write', -71),
+            originalError: {
+              code: 'NetworkingError',
+              errno: -71,
+              syscall: 'write',
+              message: 'write EPROTO 40224BF801000000:error:0A00010B:SSL routines:ssl3_get_record:wrong version number',
+            },
+          },
+        ],
         ['a host refused on every address', { message: '', code: 'NetworkingError', errors: [refused, refused] }],
         ['no region: no request was made', { message: 'Missing region in config', code: 'ConfigError' }],
         ['a mail that could not be built', { message: 'ENOENT: no such file', code: 'ENOENT', syscall: 'open' }]
