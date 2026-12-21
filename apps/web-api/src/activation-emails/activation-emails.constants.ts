@@ -18,7 +18,7 @@ export const ACTIVATION_EMAIL_KINDS = [
   /** T3 "Viewed a member", to the viewer (LAB-3626, built as LAB-3600). The gap, then once per viewer and viewed member, ever. */
   'viewed-member',
   /**
-   * "Find candidates for your roles", the Candidates page launch, to leads and founders of the selected teams (LAB-3728).
+   * "Find candidates for your roles", the Candidates page launch, to people with the team lead mark on the selected teams (LAB-3728).
    * A one-time run: once per member, ever, and not held back by the gap (`GAP_EXEMPT_KINDS`).
    */
   'candidates-launch',

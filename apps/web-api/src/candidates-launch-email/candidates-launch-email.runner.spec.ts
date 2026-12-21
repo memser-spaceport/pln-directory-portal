@@ -494,8 +494,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       ['a failed lookup, try again', networking('EAI_AGAIN')],
       ['no route to the host', networking('EHOSTUNREACH')],
       ['no route to the network', networking('ENETUNREACH')],
-      ['an unknown endpoint', sesError({ code: 'UnknownEndpoint' })],
-      ['an unknown endpoint under a networking error', networking('UnknownEndpoint')],
+      ['an unknown host', sesError({ code: 'UnknownEndpoint', originalError: { syscall: 'getaddrinfo' } })],
       ['no credentials', sesError({ code: 'CredentialsError' })],
       ['a plain error', new Error('boom')],
     ])('releases the claim and says error after %s: a rerun sends', async (_label, error) => {

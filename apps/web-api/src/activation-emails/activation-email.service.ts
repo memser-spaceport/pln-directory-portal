@@ -434,10 +434,12 @@ function errorText(error: unknown): string {
  *
  * Not sent, claim released: an error before SES was reached (no credentials, no connection, a refused certificate)
  * and a 4xx (SES refused it: throttling, bad request). Maybe sent: a 2xx or 3xx (SES accepted it and the body was late
- * or unreadable), a 5xx, a timeout or a lost connection, and anything not recognised.
+ * or unreadable), a 5xx, a timeout, a lost connection or any other socket error once connected. Any other error did not
+ * come from a request (no region, bad parameters, a mail that could not be built), so it is not sent.
  *
- * aws-sdk v2 overwrites the Node `code` of a socket error with `NetworkingError`, so a refused certificate is told by
- * its message, and only when there is no HTTP status.
+ * aws-sdk v2 overwrites the Node `code` of a socket error with `NetworkingError`, and that with `UnknownEndpoint` whenever
+ * the error has a numeric errno, also for a `read` or `write` after the request left. So the syscall tells whether there
+ * was a connection, and a refused certificate is told by its message, only when there is no HTTP status.
  */
 const NOT_CONNECTED_CODES = [
   'ECONNREFUSED',
@@ -445,8 +447,6 @@ const NOT_CONNECTED_CODES = [
   'EAI_AGAIN',
   'EHOSTUNREACH',
   'ENETUNREACH',
-  // The SDK's own code when the region has no endpoint, and for any socket error with a numeric errno.
-  'UnknownEndpoint',
   // A certificate SES's host presented and Node refused, in the TLS handshake before the request was sent.
   'CERT_HAS_EXPIRED',
   'CERT_NOT_YET_VALID',
@@ -459,6 +459,10 @@ const NOT_CONNECTED_CODES = [
 const CERTIFICATE_REFUSED_MESSAGE =
   /^(self[- ]signed certificate|certificate has expired|certificate is not yet valid|unable to verify the first certificate|unable to get (local )?issuer certificate|Hostname\/IP does not match certificate's altnames)/i;
 const CONNECT_TIMEOUT_MESSAGE = /without establishing a connection/i;
+/** The steps before a connection exists. */
+const CONNECT_SYSCALLS = ['connect', 'getaddrinfo'];
+/** What aws-sdk v2 calls an error of the request itself. */
+const REQUEST_ERROR_CODES = ['TimeoutError', 'NetworkingError', 'UnknownEndpoint', 'ECONNRESET'];
 
 function maybeSent(error: unknown): boolean {
   try {
@@ -470,22 +474,26 @@ function maybeSent(error: unknown): boolean {
 }
 
 function readMaybeSent(error: unknown): boolean {
-  const { statusCode, code, syscall, message, originalError } = (error ?? {}) as {
+  const { statusCode, code, syscall, message, errors, originalError } = (error ?? {}) as {
     statusCode?: unknown;
     code?: unknown;
     syscall?: unknown;
     message?: unknown;
-    originalError?: { code?: unknown };
+    errors?: unknown;
+    originalError?: { code?: unknown; syscall?: unknown };
   };
   const codes = [code, originalError?.code];
   // Before the status: a 500 on this error comes from the credentials endpoint, not from SES.
   if (codes.includes('CredentialsError')) return false;
   if (typeof statusCode === 'number') return statusCode < 400 || statusCode >= 500;
+  // Node 20+ tries every address of a host and throws one AggregateError with no syscall of its own.
+  if (Array.isArray(errors) && errors.length && errors.every((each) => each?.syscall === 'connect')) return false;
+  const step = syscall ?? originalError?.syscall;
+  if (typeof step === 'string') return !CONNECT_SYSCALLS.includes(step) && REQUEST_ERROR_CODES.includes(String(code));
   if (codes.some((value) => typeof value === 'string' && NOT_CONNECTED_CODES.includes(value))) return false;
-  if (syscall === 'connect') return false;
   if (typeof message === 'string') {
     if (CERTIFICATE_REFUSED_MESSAGE.test(message)) return false;
     if (CONNECT_TIMEOUT_MESSAGE.test(message)) return false;
   }
-  return code === 'TimeoutError' || code === 'NetworkingError' || code === 'ECONNRESET';
+  return REQUEST_ERROR_CODES.includes(String(code));
 }

@@ -911,7 +911,7 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
           },
         ],
         [
-          'an unreachable host (the SDK code for any socket error with an errno, here a DNS failure)',
+          'an unknown host (UnknownEndpoint, the SDK code for any socket error with an errno, from getaddrinfo)',
           {
             message: 'Inaccessible host',
             code: 'UnknownEndpoint',
@@ -919,6 +919,25 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
           },
         ],
       ];
+      // UnknownEndpoint and NetworkingError say nothing about when it broke; the syscall does.
+      const unknownEndpoint = (syscall: string, errno: number) => ({
+        message: 'Inaccessible host',
+        code: 'UnknownEndpoint',
+        originalError: { code: 'NetworkingError', errno, syscall },
+      });
+      maybeSentCases.push(
+        ['no route while reading the answer', unknownEndpoint('read', -65)],
+        ['the network going down mid-call', unknownEndpoint('read', -50)],
+        ['a connection aborted while writing', unknownEndpoint('write', -53)],
+        ['a write to a closed connection', { message: 'write EPIPE', code: 'TimeoutError', syscall: 'write' }]
+      );
+      const refused = { code: 'ECONNREFUSED', syscall: 'connect' };
+      notSentCases.push(
+        ['a refused connection', unknownEndpoint('connect', -61)],
+        ['a host refused on every address', { message: '', code: 'NetworkingError', errors: [refused, refused] }],
+        ['no region: no request was made', { message: 'Missing region in config', code: 'ConfigError' }],
+        ['a mail that could not be built', { message: 'ENOENT: no such file', code: 'ENOENT', syscall: 'open' }]
+      );
       // Written out, not read from the service: a code dropped from its list must fail here.
       const notConnectedCodes = [
         'ECONNREFUSED',
@@ -926,7 +945,6 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
         'EAI_AGAIN',
         'EHOSTUNREACH',
         'ENETUNREACH',
-        'UnknownEndpoint',
         'CERT_HAS_EXPIRED',
         'CERT_NOT_YET_VALID',
         'DEPTH_ZERO_SELF_SIGNED_CERT',
