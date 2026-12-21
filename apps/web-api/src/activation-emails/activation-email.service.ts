@@ -459,6 +459,8 @@ const NOT_CONNECTED_CODES = [
 const CERTIFICATE_REFUSED_MESSAGE =
   /^(self[- ]signed certificate|certificate has expired|certificate is not yet valid|unable to verify the first certificate|unable to get (local )?issuer certificate|Hostname\/IP does not match certificate's altnames)/i;
 const CONNECT_TIMEOUT_MESSAGE = /without establishing a connection/i;
+/** TLS could not be agreed (version, cipher, a host that speaks no TLS): Node fails the queued request as a `write`. */
+const TLS_HANDSHAKE_MESSAGE = /^write EPROTO\b/;
 /** The steps before a connection exists. */
 const CONNECT_SYSCALLS = ['connect', 'getaddrinfo'];
 /** What aws-sdk v2 calls an error of the request itself. */
@@ -480,7 +482,7 @@ function readMaybeSent(error: unknown): boolean {
     syscall?: unknown;
     message?: unknown;
     errors?: unknown;
-    originalError?: { code?: unknown; syscall?: unknown };
+    originalError?: { code?: unknown; syscall?: unknown; message?: unknown };
   };
   const codes = [code, originalError?.code];
   // Before the status: a 500 on this error comes from the credentials endpoint, not from SES.
@@ -488,6 +490,7 @@ function readMaybeSent(error: unknown): boolean {
   if (typeof statusCode === 'number') return statusCode < 400 || statusCode >= 500;
   // Node 20+ tries every address of a host and throws one AggregateError with no syscall of its own.
   if (Array.isArray(errors) && errors.length && errors.every((each) => each?.syscall === 'connect')) return false;
+  if (TLS_HANDSHAKE_MESSAGE.test(String(originalError?.message ?? message))) return false;
   const step = syscall ?? originalError?.syscall;
   if (typeof step === 'string') return !CONNECT_SYSCALLS.includes(step) && REQUEST_ERROR_CODES.includes(String(code));
   if (codes.some((value) => typeof value === 'string' && NOT_CONNECTED_CODES.includes(value))) return false;

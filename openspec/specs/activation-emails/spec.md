@@ -325,7 +325,7 @@ A member SHALL get no activation email, of any kind (F1, J3, M1, "Update your te
 
 #### Scenario: Candidates launch, SES refused or was not reached
 
-- **WHEN** SES answers a 4xx (throttling included, with or without a body) for the Candidates launch, or no connection was made (`ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`, `EHOSTUNREACH` or `ENETUNREACH` while connecting, or a connect timeout; the SDK code `UnknownEndpoint` alone does not say so), or the TLS certificate was refused (expired, self-signed, unverifiable, or for another host), or the credentials could not be loaded (`CredentialsError`, whatever status its endpoint gave)
+- **WHEN** SES answers a 4xx (throttling included, with or without a body) for the Candidates launch, or no connection was made (`ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`, `EHOSTUNREACH` or `ENETUNREACH` while connecting, or a connect timeout; the SDK code `UnknownEndpoint` alone does not say so), or the TLS certificate was refused (expired, self-signed, unverifiable, or for another host), or TLS could not be agreed (`EPROTO`), or the credentials could not be loaded (`CredentialsError`, whatever status its endpoint gave)
 - **THEN** the result is `failed` without a reason and no send row is left, so the next run sends
 
 #### Scenario: Another kind, SES answers a 5xx
