@@ -47,7 +47,7 @@ The system SHALL answer 200 with an empty list, and not an error, when the profi
 
 ### Requirement: Members are ranked by shared focus areas, industry tags and role
 
-The system SHALL score members with the recommendations engine of the recommendation emails: 5 points when their teams share a focus area with the profile's teams, 5 when they share an industry tag, and 5 when a role or role tag matches. A member with none of the three SHALL NOT be suggested. Office hours, join date, funding stage, technologies, keywords and shared events SHALL NOT count.
+The system SHALL score members as the recommendations engine of the recommendation emails does: 5 points when their teams share a focus area with the profile's teams, 5 when they share an industry tag, and 5 when a role or role tag matches. A member with none of the three SHALL NOT be suggested. Office hours, join date, funding stage, technologies, keywords and shared events SHALL NOT count.
 
 #### Scenario: More in common comes first
 
@@ -160,8 +160,47 @@ The system SHALL cache the 10 best uids per profile for 6 hours, and SHALL read 
 - **WHEN** suggestions are read
 - **THEN** the system ranks after 200 ms and answers
 
+#### Scenario: Many rankings at once
+
+- **GIVEN** the candidate members are loaded
+- **WHEN** many member profiles without a cached ranking are read at once
+- **THEN** no title of a candidate is normalised again, so that ranking does not hold up other requests
+
 #### Scenario: A deploy that changes a ranking rule
 
 - **GIVEN** rankings cached before the rule changed
 - **WHEN** the new version is deployed
 - **THEN** it does not use them
+
+### Requirement: A known ranking is not made again
+
+Requests for the same profile at the same time SHALL share one cache read and one ranking. A process SHALL keep a ranking for at most 1 minute, less than the candidate members, and at most 1000 of them, dropping the oldest first. A failed ranking SHALL NOT be kept. When the 200 ms are over, the system SHALL read what has already arrived before it gives up on the cache.
+
+#### Scenario: Two first reads at once
+
+- **GIVEN** a profile without a cached ranking
+- **WHEN** its suggestions are read twice at the same time
+- **THEN** the system ranks once and both answers are the same
+
+#### Scenario: The cached ranking arrives while the process is busy
+
+- **GIVEN** a cached ranking, and a process that is busy for longer than 200 ms after it asked for it
+- **WHEN** the process is free again
+- **THEN** it uses that ranking and does not rank
+
+#### Scenario: The cache is cleared
+
+- **GIVEN** a ranking this process has kept for less than 1 minute
+- **WHEN** the cache is cleared after a member or team edit
+- **THEN** the process stops using that ranking within 1 minute
+- **AND** hidden profiles and new teammates are left out at once, as they are checked on every request
+
+### Requirement: Cache failures are logged at most once a minute
+
+A process SHALL log a failed cache read at most once a minute, and a failed cache write at most once a minute. The next line SHALL say how many failures were left out since the last one.
+
+#### Scenario: The cache fails under load
+
+- **GIVEN** a cache that fails for 60 reads within one minute
+- **THEN** the system logs one line for them
+- **AND** the first line after that minute says that 59 more failed

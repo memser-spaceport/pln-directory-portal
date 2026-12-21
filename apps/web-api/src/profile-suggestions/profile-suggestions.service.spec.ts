@@ -1,6 +1,13 @@
+import { stat } from 'fs/promises';
 import { InMemoryPrisma, InMemoryTables } from '../pl-events/fixtures/in-memory-prisma';
 import { tieBreaker } from './profile-suggestions.logic';
-import { MEMBER_POOL_TTL_MS, ProfileSuggestionsService, RANKING_TTL_SECONDS } from './profile-suggestions.service';
+import {
+  MEMBER_POOL_TTL_MS,
+  ProfileSuggestionsService,
+  RANKING_TTL_SECONDS,
+  RECENT_RANKING_TTL_MS,
+  RECENT_RANKINGS_MAX,
+} from './profile-suggestions.service';
 
 type Row = Record<string, any>;
 
@@ -73,7 +80,19 @@ async function settle() {
   for (let i = 0; i < 300; i++) await Promise.resolve();
 }
 
+/** The turn of the event loop after a time limit, in which a late answer is still read. Fake timers give it 1 ms. */
+const lastTurn = () => jest.advanceTimersByTime(1);
+
 const uids = (items: { uid: string }[]) => items.map((item) => item.uid);
+
+const cacheKey = (kind: 'member' | 'team', uid: string) =>
+  `${process.env.ENVIRONMENT}:profile-suggestions:v2:${kind}:${uid}`;
+
+/** Keeps the process busy, as heavy work of other requests does. */
+function block(ms: number) {
+  const end = Date.now() + ms;
+  while (Date.now() < end);
+}
 
 /** Everyone below is in a team that shares focus area `a` with the subject's team. */
 function memberTables(others: Row[], roles?: Row[]): InMemoryTables {
@@ -334,6 +353,13 @@ describe('ProfileSuggestionsService.forMember', () => {
       expect(theirs).not.toEqual(mine);
     });
 
+    it('uses the ranking another process stored', async () => {
+      const { service, cache, create } = setup(memberTables(['p1', 'p2', 'p3', 'p4'].map((uid) => member(uid))));
+      const first = await service.forMember('me');
+      expect(await create().forMember('me')).toEqual(first);
+      expect(cache.set).toHaveBeenCalledTimes(1);
+    });
+
     it('drops a cached member hidden since the ranking and shows the next one', async () => {
       const { service, db, cache } = setup(memberTables(['p1', 'p2', 'p3', 'p4'].map((uid) => member(uid))));
       const [first, second, third] = uids(await service.forMember('me'));
@@ -350,11 +376,16 @@ describe('ProfileSuggestionsService.forMember', () => {
       ['with the cached ranking', false],
       ['after the cache was cleared, from candidates loaded before', true],
     ])('drops a member who joined a team of the profile since, %s', async (_name, cleared) => {
-      const { service, db, store } = setup(memberTables(['p1', 'p2', 'p3', 'p4'].map((uid) => member(uid))));
+      expect(RECENT_RANKING_TTL_MS).toBeLessThan(MEMBER_POOL_TTL_MS);
+      const { service, db, store, cache } = setup(memberTables(['p1', 'p2', 'p3', 'p4'].map((uid) => member(uid))));
       const [first, second, third] = uids(await service.forMember('me'));
       db.all('teamMemberRole').push(role(first, 'mine'));
-      if (cleared) store.clear();
+      if (cleared) {
+        store.clear();
+        jest.setSystemTime(new Date(NOW.getTime() + RECENT_RANKING_TTL_MS));
+      }
       const after = uids(await service.forMember('me'));
+      expect(cache.set).toHaveBeenCalledTimes(cleared ? 2 : 1);
       expect(after.slice(0, 2)).toEqual([second, third]);
       expect(after).toHaveLength(3);
       expect(after).not.toContain(first);
@@ -387,6 +418,7 @@ describe('ProfileSuggestionsService.forMember', () => {
       await settle();
       expect(answered).not.toHaveBeenCalled();
       jest.advanceTimersByTime(1);
+      lastTurn();
       await settle();
       expect(answered).toHaveBeenCalledWith(['peer']);
       expect(logger.error).toHaveBeenCalledTimes(1);
@@ -413,6 +445,7 @@ describe('ProfileSuggestionsService.forMember', () => {
       service.forMember('me').then((items) => answered(uids(items)));
       await settle();
       jest.advanceTimersByTime(200);
+      lastTurn();
       await settle();
       expect(answered).toHaveBeenCalledWith(['peer']);
       expect(failures).toHaveLength(2);
@@ -453,6 +486,95 @@ describe('ProfileSuggestionsService.forMember', () => {
       jest.setSystemTime(new Date(NOW.getTime() + MEMBER_POOL_TTL_MS));
       await service.forMember('p2');
       expect(teams).toHaveBeenCalledTimes(2);
+    });
+
+    // Node runs due timers before it reads what arrived, so the time limit fires first when the process was busy.
+    it('uses a known ranking that arrived while the process was busy', async () => {
+      jest.useRealTimers();
+      const { service, client, store, cache, logger } = setup(memberTables([member('p1'), member('p2')]));
+      store.set(cacheKey('member', 'me'), ['p2']);
+      cache.get.mockImplementation((key: string) => {
+        // Real input, as from a socket: ready long before the block ends, and read only after it.
+        const answer = stat(__filename).then(() => store.get(key));
+        queueMicrotask(() => block(300));
+        return answer;
+      });
+      const teams = jest.spyOn(client.team, 'findMany');
+      expect(uids(await service.forMember('me'))).toEqual(['p2']);
+      expect(teams).not.toHaveBeenCalled();
+      expect(cache.set).not.toHaveBeenCalled();
+      expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['member', 'forMember'],
+      ['team', 'forTeam'],
+    ] as const)('ranks a %s once for parallel first reads', async (_kind, read) => {
+      const tables = memberTables([member('peer')]);
+      tables.team?.push(team('me', { teamFocusAreas: [area('a')] }));
+      const { service, cache } = setup(tables);
+      const [first, second] = await Promise.all([service[read]('me'), service[read]('me')]);
+      expect(first.length).toBeGreaterThan(0);
+      expect(second).toEqual(first);
+      expect(cache.get).toHaveBeenCalledTimes(1);
+      expect(cache.set).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a ranking in the process for 1 minute, so a cleared cache is not ignored for longer', async () => {
+      const { service, db, store, cache } = setup(memberTables([member('peer')]));
+      expect(uids(await service.forMember('me'))).toEqual(['peer']);
+      store.set(cacheKey('member', 'me'), []);
+      jest.setSystemTime(new Date(NOW.getTime() + 59_999));
+      expect(uids(await service.forMember('me'))).toEqual(['peer']);
+      expect(cache.get).toHaveBeenCalledTimes(1);
+      jest.setSystemTime(new Date(NOW.getTime() + 60_000));
+      expect(await service.forMember('me')).toEqual([]);
+      expect(cache.get).toHaveBeenCalledTimes(2);
+      // The new answer is kept for a minute of its own.
+      jest.setSystemTime(new Date(NOW.getTime() + 119_999));
+      store.clear();
+      expect(await service.forMember('me')).toEqual([]);
+      expect(cache.get).toHaveBeenCalledTimes(2);
+      expect(db.all('member')).toHaveLength(2);
+    });
+
+    it('keeps at most 1000 rankings in the process and drops the oldest', async () => {
+      const { service, client, cache } = setup({ team: [] });
+      jest.spyOn(client.team, 'findFirst').mockImplementation(async (args) => ({ uid: args?.where?.AND?.[0]?.uid }));
+      expect(RECENT_RANKINGS_MAX).toBe(1000);
+      for (let i = 0; i < 1000; i++) await service.forTeam(`t${i}`);
+      await service.forTeam('t0');
+      expect(cache.get).toHaveBeenCalledTimes(1000);
+      await service.forTeam('t1000');
+      await service.forTeam('t1');
+      await service.forTeam('t1000');
+      expect(cache.get).toHaveBeenCalledTimes(1001);
+      await service.forTeam('t0');
+      expect(cache.get).toHaveBeenCalledTimes(1002);
+    });
+
+    it('logs a failing cache once a minute, with the number of failures left out', async () => {
+      const { service, cache, logger } = setup(memberTables(['p1', 'p2', 'p3', 'p4'].map((uid) => member(uid))));
+      cache.get.mockRejectedValue(new Error('redis down'));
+      cache.set.mockRejectedValue(new Error('redis full'));
+      const lines = () => logger.error.mock.calls.map(([line]) => line);
+      await Promise.all(['me', 'p1', 'p2'].map((uid) => service.forMember(uid)));
+      await settle();
+      expect(lines()).toEqual([
+        expect.stringMatching(/cache read failed for .*:member:me: redis down$/),
+        expect.stringMatching(/cache write failed for .*: redis full$/),
+      ]);
+      jest.setSystemTime(new Date(NOW.getTime() + 59_999));
+      await service.forMember('p3');
+      await settle();
+      expect(lines()).toHaveLength(2);
+      jest.setSystemTime(new Date(NOW.getTime() + 60_000));
+      await service.forMember('p4');
+      await settle();
+      expect(lines().slice(2)).toEqual([
+        expect.stringMatching(/cache read failed for .*:member:p4: redis down \(3 more since the last line\)$/),
+        expect.stringMatching(/cache write failed for .*:member:p4: redis full \(3 more since the last line\)$/),
+      ]);
     });
 
     it('does not keep a failed load of the candidates', async () => {
@@ -558,7 +680,7 @@ describe('ProfileSuggestionsService.forTeam', () => {
     ['a deleted team', { status: 'INACTIVE' }],
   ])('leaves out %s, in the ranking and in the live read', async (_name, over) => {
     const shares = { teamFocusAreas: [area('a')] };
-    const { service, store } = setup({
+    const { service, store, create } = setup({
       team: [subject, team('shown', { ...shares, accessLevel: null }), team('hidden', { ...shares, ...over })],
     });
     // `shown` has no access level: such a team is public.
@@ -566,7 +688,7 @@ describe('ProfileSuggestionsService.forTeam', () => {
     const [key] = [...store.keys()];
     expect(store.get(key)).toEqual(['shown']);
     store.set(key, ['hidden', 'shown']);
-    expect(uids(await service.forTeam('me'))).toEqual(['shown']);
+    expect(uids(await create().forTeam('me'))).toEqual(['shown']);
   });
 
   it.each([
