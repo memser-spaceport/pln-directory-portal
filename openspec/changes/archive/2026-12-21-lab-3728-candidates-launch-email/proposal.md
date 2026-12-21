@@ -21,4 +21,4 @@ The Job Board has a new Candidates page (LAB-3604). At launch the team leads of 
 ## Impact
 
 - New: `candidates-launch-email/`, `candidate-pool/candidates-launch-audience*.ts`, `libs/contracts/src/schema/candidates-launch-email.ts`. Changed: `activation-emails` (kind, `GAP_EXEMPT_KINDS`, `phoneSwap`, no email address in its error logs), `job-match/emails/email-layout.ts` (`phoneSwap`, `swapOnPhone`). No schema or env change.
-- Needs the frontend release with `public/images/email/email-candidates-preview@3x.png` and `email-candidates-preview-mobile@3x.png` before the real run.
+- Needs the frontend release with `public/images/email/email-candidates-preview@3x.png` and `email-candidates-preview-mobile@3x.png` before the real run. The Candidates launch modal (LAB-3729) is turned on with `CANDIDATES_LAUNCH_MODAL_ENABLED=true` at launch, together with the real run.

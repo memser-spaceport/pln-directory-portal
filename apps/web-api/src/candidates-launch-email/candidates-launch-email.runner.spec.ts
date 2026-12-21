@@ -227,6 +227,18 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       expect(sends()).toEqual([]);
     });
 
+    it.each([undefined, 'false', 'true'])(
+      'does not depend on the Candidates modal switch (CANDIDATES_LAUNCH_MODAL_ENABLED=%s)',
+      async (value) => {
+        if (value === undefined) delete process.env.CANDIDATES_LAUNCH_MODAL_ENABLED;
+        else process.env.CANDIDATES_LAUNCH_MODAL_ENABLED = value;
+        const { run, aws, sends } = setup([lead('ann')]);
+        expect(await run(ALL)).toMatchObject({ mode: 'send', audience: 1, sent: 1 });
+        expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(1);
+        expect(sends()).toHaveLength(1);
+      }
+    );
+
     it('is a preview when IS_EMAIL_ENABLED is off: nothing sent, nothing recorded', async () => {
       const { run, aws, sends } = setup([lead('ann')], { emailEnabled: false });
       expect(await run(ALL)).toMatchObject({ mode: 'preview', wouldSend: 1, sent: 0 });
