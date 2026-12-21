@@ -7,7 +7,7 @@ import {
   PLEventContributorTeam,
   ResponsePLEventContributors,
 } from 'libs/contracts/src/schema/pl-event-contributors';
-import { EVENT_FOCUS_AREA_NAMES } from './pl-event-focus-areas';
+import { EVENT_FOCUS_AREA_NAMES, EVENT_FOCUS_AREA_TOPICS } from './pl-event-focus-areas';
 import { isNoPlace } from './pl-event-places';
 import { cityOf } from './pl-event-detail';
 import { assembleEventDetails } from './pl-event-details.mapper';
@@ -105,11 +105,28 @@ export type ContributorTeamRow = {
 
 const FOCUS_AREA_CODES = Object.keys(EVENT_FOCUS_AREA_NAMES);
 
-/** The focus area codes in an event's tags (the column, else the synced details): "fa2 " → FA2. Others are ignored. */
+/** Topic keyword → focus area code. A Map, so a tag like "constructor" finds nothing. */
+const TOPIC_FOCUS_AREAS = new Map<string, string>(
+  Object.entries(EVENT_FOCUS_AREA_TOPICS).flatMap(([code, topics]) =>
+    topics.map((topic): [string, string] => [topic, code])
+  )
+);
+
+/**
+ * The focus area codes of an event (the tags come from the column, else the synced details). Tags FA1-FA4 ("fa2 " →
+ * FA2) win: an event with any keeps only those. An event with none gets the codes of its topic tags from
+ * `EVENT_FOCUS_AREA_TOPICS` (whole tag, any case). Other tags are ignored. In FA order, without repeats. Only the
+ * contributors use this (LAB-3711): the events lists, cards and tools read the real FA tags only.
+ */
 export function eventFocusAreas(event: Pick<ContributorEventRow, 'tags' | 'additionalInfo'>): string[] {
-  const names = assembleEventDetails(event.additionalInfo, { tags: event.tags }).tags.map((tag) => tag.name);
-  const codes = new Set(names.map((name) => name.trim().toUpperCase()));
-  return FOCUS_AREA_CODES.filter((code) => codes.has(code));
+  const names = assembleEventDetails(event.additionalInfo, { tags: event.tags }).tags.map((tag) =>
+    tag.name.trim().toLowerCase()
+  );
+  const faTags = new Set(names.map((name) => name.toUpperCase()));
+  const fromFaTags = FOCUS_AREA_CODES.filter((code) => faTags.has(code));
+  if (fromFaTags.length) return fromFaTags;
+  const fromTopics = new Set(names.map((name) => TOPIC_FOCUS_AREAS.get(name)));
+  return FOCUS_AREA_CODES.filter((code) => fromTopics.has(code));
 }
 
 type Roles = { isHost: boolean; isSpeaker: boolean; isSponsor: boolean };
