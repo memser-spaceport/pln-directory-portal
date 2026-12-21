@@ -38,13 +38,23 @@ export function candidatesLaunchRoleWhere(now: Date): Prisma.TeamMemberRoleWhere
   return { AND: [candidatesLaunchTeamRoleWhere(now), { OR: LEAD_OR_FOUNDER }] };
 }
 
-/** The audience: a live, approved person with at least one such role. */
-export function candidatesLaunchMemberWhere(now: Date): Prisma.MemberWhereInput {
+/** Who gets the email and the modal: the lead mark on a current role on a selected team. A founder title is not enough. */
+export function candidatesLaunchRecipientWhere(now: Date): Prisma.MemberWhereInput {
+  return candidatesLaunchMemberWhere(now, { AND: [candidatesLaunchTeamRoleWhere(now), { teamLead: true }] });
+}
+
+/** The dry-run list: a live, approved person with at least one such role. */
+export function candidatesLaunchMemberWhere(
+  now: Date,
+  role: Prisma.TeamMemberRoleWhereInput = candidatesLaunchRoleWhere(now)
+): Prisma.MemberWhereInput {
   return {
     deletedAt: null,
     isServiceAccount: false,
     memberApproval: { state: { in: [...M1_APPROVED_STATES] as MemberApprovalState[] } },
-    teamMemberRoles: { some: candidatesLaunchRoleWhere(now) },
+    teamMemberRoles: { some: role },
+    // As every other activation email. `not` alone would drop members with no access level.
+    OR: [{ accessLevel: null }, { accessLevel: { not: 'Rejected' } }],
   };
 }
 

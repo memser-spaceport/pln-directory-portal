@@ -50,7 +50,11 @@ export type ActivationEmailSkipReason =
 export type ActivationEmailResult =
   | { status: 'sent' }
   | { status: 'skipped'; reason: ActivationEmailSkipReason }
-  | { status: 'failed' }
+  /**
+   * `reason: 'send-unconfirmed'` (the Candidates launch only): SES may have sent it and the claim is kept, so a rerun does
+   * not send twice. Left out for every other failure: the claim is released and a rerun tries again.
+   */
+  | { status: 'failed'; reason?: 'send-unconfirmed' }
   /** `ACTIVATION_EMAIL_DRY_RUN` on: logged only. */
   | { status: 'dry-run' }
   /** `IS_EMAIL_ENABLED` off: rendered to a local preview file only. */
@@ -156,6 +160,7 @@ export class ActivationEmailService {
         from: defaultMemberServicesFrom(DEFAULT_MEMBER_SERVICES_EMAIL),
         to: [recipient.email],
         bcc: labosBcc(recipient.email, input.kind),
+        ...(input.kind === 'candidates-launch' ? { maxRetries: 0 } : {}),
         subject: email.subject,
         html: email.html,
         text: email.text,
@@ -166,6 +171,12 @@ export class ActivationEmailService {
       });
     } catch (error) {
       this.logger.error(`activation email ${input.kind} to member ${input.memberUid} failed: ${errorText(error)}`);
+      if (input.kind === 'candidates-launch' && maybeSent(error)) {
+        this.logger.error(
+          `activation email ${input.kind} to member ${input.memberUid}: SES may have sent it; claim ${claimUid} kept`
+        );
+        return { status: 'failed', reason: 'send-unconfirmed' };
+      }
       await this.prisma.activationEmailSend.deleteMany({ where: { uid: claimUid } }).catch((deleteError) => {
         this.logger.error(`could not release activation email claim ${claimUid}: ${errorText(deleteError)}`);
       });
@@ -407,4 +418,32 @@ function apiBase(): string {
 /** Without email addresses: SES names the recipient in some of its errors, and no address belongs in the logs. */
 function errorText(error: unknown): string {
   return redactEmails(error instanceof Error ? error.message : String(error));
+}
+
+/**
+ * The request may have reached SES, and SES did not say no: a 5xx, a timeout or a lost connection. Not an error before a
+ * connection exists (refused, unknown host, no route), and not a 4xx (throttling, bad credentials): SES refused those, so
+ * the claim is released.
+ */
+const NOT_CONNECTED_CODES = [
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  // The SDK's own code when the region has no endpoint.
+  'UnknownEndpoint',
+];
+
+function maybeSent(error: unknown): boolean {
+  const { statusCode, code, originalError } = (error ?? {}) as {
+    statusCode?: number;
+    code?: string;
+    originalError?: { code?: string };
+  };
+  if (typeof statusCode === 'number') return statusCode >= 500;
+  if ([code, originalError?.code].some((value) => value !== undefined && NOT_CONNECTED_CODES.includes(value))) {
+    return false;
+  }
+  return code === 'TimeoutError' || code === 'NetworkingError' || code === 'ECONNRESET';
 }

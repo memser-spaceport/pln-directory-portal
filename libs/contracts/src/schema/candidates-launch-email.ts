@@ -10,24 +10,45 @@ import { z } from 'zod';
 /** The most members one test run may name. */
 export const CANDIDATES_LAUNCH_EMAIL_MAX_MEMBER_UIDS = 200;
 
-/** `POST v1/service/candidates-launch-email/run`. An empty body is a dry run over the whole audience. */
+/** What a real run (`dryRun: false`) without a scope answers with a 400. */
+export const CANDIDATES_LAUNCH_EMAIL_SCOPE_MESSAGE =
+  'A real run (dryRun: false) needs exactly one of memberUids (a list to send to) or allMembers: true (everyone in the audience)';
+
+/** `POST v1/service/candidates-launch-email/run`. An empty body is a dry run over everyone listed. */
 export const CandidatesLaunchEmailRunRequestSchema = z
   .object({
     /** Only an explicit `false` sends. `true` or left out: list who would get the email, send and record nothing. */
     dryRun: z.boolean().optional(),
-    /** A test run: only these members, and only those of them in the audience. Leave out for the whole audience. */
+    /** A test run: only these members, and only those of them with the lead mark get the email. */
     memberUids: z.array(z.string().trim().min(1)).min(1).max(CANDIDATES_LAUNCH_EMAIL_MAX_MEMBER_UIDS).optional(),
+    /**
+     * Everyone with the lead mark. A real run has to say so, because a `memberUids` that is left out (or lost in JSON, as
+     * `undefined` is) would otherwise mean everyone. Not with `memberUids`.
+     */
+    allMembers: z.literal(true).optional(),
   })
   // A misspelled key (`memberUid`) is a 400, not a run for everyone.
-  .strict();
+  .strict()
+  .superRefine((request, ctx) => {
+    if (request.memberUids && request.allMembers) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Send memberUids or allMembers: true, not both' });
+    }
+    if (request.dryRun === false && !request.memberUids && !request.allMembers) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: CANDIDATES_LAUNCH_EMAIL_SCOPE_MESSAGE });
+    }
+  });
 export type CandidatesLaunchEmailRunRequest = z.infer<typeof CandidatesLaunchEmailRunRequestSchema>;
 
-/** Why a member of the audience gets no email. `already-sent`: they got this email before, in any run. */
+/**
+ * Why a listed person gets no email. `already-sent`: they got this email before, in any run. `not-lead`: no current role of
+ * theirs on a selected team has the team lead mark (see `founderOnly`).
+ */
 export const CandidatesLaunchEmailSkipReasonSchema = z.enum([
   'no-email',
   'opted-out',
   'service-account',
   'already-sent',
+  'not-lead',
 ]);
 export type CandidatesLaunchEmailSkipReason = z.infer<typeof CandidatesLaunchEmailSkipReasonSchema>;
 
@@ -46,13 +67,17 @@ const CandidatesLaunchEmailRecipientSchema = z.object({
   ),
   /**
    * No current role of theirs on a selected team has the team lead mark: only "founder" in a title they typed themselves
-   * qualifies them. Before launch an admin sets the mark on the real founders, on the team in `teams`.
+   * brought them into the list. They are never sent to (`skipped`, `not-lead`), also when named in `memberUids`. Before
+   * launch an admin sets the mark on the real founders, on the team in `teams`; they are in the next run then.
    */
   founderOnly: z.boolean(),
   /** `would-send`: every mode but `send`. */
   status: z.enum(['would-send', 'sent', 'skipped', 'failed']),
-  /** Set for `skipped`, and `error` for `failed` (the log has the details). */
-  reason: CandidatesLaunchEmailSkipReasonSchema.or(z.literal('error')).nullable(),
+  /**
+   * Set for `skipped`. For `failed`: `error` (SES said no or it never got there; the claim is released and a rerun tries
+   * again), or `send-unconfirmed` (SES may have sent it; the claim is kept, so a rerun skips them as `already-sent`).
+   */
+  reason: CandidatesLaunchEmailSkipReasonSchema.or(z.enum(['error', 'send-unconfirmed'])).nullable(),
 });
 export type CandidatesLaunchEmailRecipient = z.infer<typeof CandidatesLaunchEmailRecipientSchema>;
 
@@ -66,18 +91,24 @@ export const CandidatesLaunchEmailRunResponseSchema = z.object({
    * Only `send` sends and records.
    */
   mode: z.enum(['dry-run', 'env-dry-run', 'preview', 'send']),
-  /** Members in the audience (with `memberUids`: only those of them in it). Equals the length of `recipients`. */
+  /** People with the team lead mark: the ones who get the email. Recipients with `founderOnly: false`. */
   audience: z.number().int(),
-  /** Recipients with `founderOnly: true`, whatever their status. */
+  /** Listed people without the lead mark (`founderOnly: true`). Not part of `audience`; none of them gets the email. */
   founderOnly: z.number().int(),
   /** Would get the email in a real run; 0 in mode `send`. */
   wouldSend: z.number().int(),
   sent: z.number().int(),
   skipped: z.record(CandidatesLaunchEmailSkipReasonSchema, z.number().int()),
+  /** All failures, `sendUnconfirmed` ones included. */
   failed: z.number().int(),
-  /** The sent `memberUids` that are not in the audience; empty for a run over the whole audience. */
+  /**
+   * Of `failed`: SES may have sent the email, and the claim is kept so nobody gets it twice. Check SES for each (the
+   * recipient's `memberUid`) before deleting that member's `ActivationEmailSend` row to let a rerun send again.
+   */
+  sendUnconfirmed: z.number().int(),
+  /** The sent `memberUids` that are neither in the audience nor `founderOnly`; empty for a run over everyone. */
   notInAudience: z.array(z.string()),
-  /** Everyone in the audience, skipped ones too: `founderOnly` people first, then the rest, by name. No addresses. */
+  /** Everyone listed, skipped ones too: `founderOnly` people first, then the audience, by name. No addresses. */
   recipients: z.array(CandidatesLaunchEmailRecipientSchema),
 });
 export type CandidatesLaunchEmailRunResponse = z.infer<typeof CandidatesLaunchEmailRunResponseSchema>;

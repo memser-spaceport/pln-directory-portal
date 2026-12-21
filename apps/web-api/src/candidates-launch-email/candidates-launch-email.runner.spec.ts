@@ -1,6 +1,6 @@
 jest.mock('fs', () => ({ ...jest.requireActual('fs'), writeFileSync: jest.fn() }));
 
-import { Logger } from '@nestjs/common';
+import { BadRequestException, Logger } from '@nestjs/common';
 import { CandidatesLaunchEmailRunResponseSchema } from 'libs/contracts/src/schema/candidates-launch-email';
 import { ActivationEmailService } from '../activation-emails/activation-email.service';
 import { CandidatesLaunchAudienceService } from '../candidate-pool/candidates-launch-audience.service';
@@ -74,12 +74,9 @@ function setup(people: Person[], opts: { emailEnabled?: boolean } = {}) {
   };
   const analytics = { trackEvent: jest.fn(async () => undefined) };
   const activationEmails = new ActivationEmailService(prisma as never, aws as never, analytics as never);
-  const runner = new CandidatesLaunchEmailRunner(
-    new CandidatesLaunchAudienceService(prisma as never),
-    activationEmails,
-    aws as never
-  );
-  const run = async (options: { dryRun: boolean; memberUids?: string[] }) => {
+  const audience = new CandidatesLaunchAudienceService(prisma as never);
+  const runner = new CandidatesLaunchEmailRunner(audience, activationEmails, aws as never);
+  const run = async (options: { dryRun: boolean; memberUids?: string[]; allMembers?: boolean }) => {
     const response = await runner.run(options);
     expect(CandidatesLaunchEmailRunResponseSchema.strict().parse(response)).toEqual(response);
     expect(JSON.stringify(response)).not.toContain('@');
@@ -90,11 +87,15 @@ function setup(people: Person[], opts: { emailEnabled?: boolean } = {}) {
     aws,
     analytics,
     activationEmails,
+    audience,
     run,
     mailed: () => aws.sendHtmlEmail.mock.calls.map(([email]) => email.to.join()),
     sends: () => db.all('activationEmailSend').map(({ memberUid, kind }) => `${memberUid}:${kind}`),
   };
 }
+
+/** A real run for everyone with the lead mark. */
+const ALL = { dryRun: false, allMembers: true } as const;
 
 const lead = (uid: string, extra: Record<string, unknown> = {}): Person => ({
   uid,
@@ -138,7 +139,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
         ],
       },
     ]);
-    const response = await run({ dryRun: false });
+    const response = await run(ALL);
     expect(mailed()).toEqual(['maya@example.com']);
     expect(sends()).toEqual(['maya:candidates-launch']);
     expect(response).toEqual({
@@ -149,6 +150,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       sent: 1,
       skipped: {},
       failed: 0,
+      sendUnconfirmed: 0,
       notInAudience: [],
       recipients: [
         {
@@ -169,31 +171,36 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
   it('AC2: a Portfolio member with no lead mark and no founder title is not mailed and not in the dry run', async () => {
     const { run, mailed } = setup([lead('ann'), { uid: 'bob', roles: [{ role: 'Engineer' }] }]);
     expect(statuses(await run({ dryRun: true }))).toEqual([['ann', 'would-send', null]]);
-    await run({ dryRun: false });
+    await run(ALL);
     expect(mailed()).toEqual(['ann@example.com']);
   });
 
   it('AC3: a second run sends to nobody and says 0 sent', async () => {
-    const { run, mailed, sends } = setup([lead('ann'), founder('bob')]);
-    expect((await run({ dryRun: false })).sent).toBe(2);
-    const second = await run({ dryRun: false });
-    expect(second).toMatchObject({ sent: 0, wouldSend: 0, skipped: { 'already-sent': 2 }, failed: 0 });
+    const { run, mailed, sends } = setup([lead('ann'), lead('bob'), founder('cy')]);
+    expect((await run(ALL)).sent).toBe(2);
+    const second = await run(ALL);
+    expect(second).toMatchObject({
+      sent: 0,
+      wouldSend: 0,
+      skipped: { 'already-sent': 2, 'not-lead': 1 },
+      failed: 0,
+    });
     expect(mailed()).toHaveLength(2);
     expect(sends()).toHaveLength(2);
     // The dry run says the same.
-    expect(await run({ dryRun: true })).toMatchObject({ wouldSend: 0, skipped: { 'already-sent': 2 } });
+    expect(await run({ dryRun: true })).toMatchObject({ wouldSend: 0, skipped: { 'already-sent': 2, 'not-lead': 1 } });
   });
 
   it('never sends twice, however old the first send is', async () => {
     const { run, db, mailed } = setup([lead('ann')]);
     db.all('activationEmailSend').push({ uid: 's', memberUid: 'ann', kind: 'candidates-launch', sentAt: ago(900) });
-    expect(statuses(await run({ dryRun: false }))).toEqual([['ann', 'skipped', 'already-sent']]);
+    expect(statuses(await run(ALL))).toEqual([['ann', 'skipped', 'already-sent']]);
     expect(mailed()).toEqual([]);
   });
 
   it('two runs at the same time send one email per person', async () => {
-    const { run, mailed, sends } = setup([lead('ann'), lead('bob'), founder('cy')]);
-    const [one, two] = await Promise.all([run({ dryRun: false }), run({ dryRun: false })]);
+    const { run, mailed, sends } = setup([lead('ann'), lead('bob'), lead('cy')]);
+    const [one, two] = await Promise.all([run(ALL), run(ALL)]);
     expect(mailed().sort()).toEqual(['ann@example.com', 'bob@example.com', 'cy@example.com']);
     expect(sends()).toHaveLength(3);
     expect(one.sent + two.sent).toBe(3);
@@ -214,7 +221,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       if (value === undefined) delete process.env.ACTIVATION_EMAIL_DRY_RUN;
       else process.env.ACTIVATION_EMAIL_DRY_RUN = value;
       const { run, aws, sends } = setup([lead('ann')]);
-      expect(await run({ dryRun: false })).toMatchObject({ mode: 'env-dry-run', wouldSend: 1, sent: 0 });
+      expect(await run(ALL)).toMatchObject({ mode: 'env-dry-run', wouldSend: 1, sent: 0 });
       expect(await run({ dryRun: true })).toMatchObject({ mode: 'dry-run' });
       expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
       expect(sends()).toEqual([]);
@@ -222,7 +229,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
 
     it('is a preview when IS_EMAIL_ENABLED is off: nothing sent, nothing recorded', async () => {
       const { run, aws, sends } = setup([lead('ann')], { emailEnabled: false });
-      expect(await run({ dryRun: false })).toMatchObject({ mode: 'preview', wouldSend: 1, sent: 0 });
+      expect(await run(ALL)).toMatchObject({ mode: 'preview', wouldSend: 1, sent: 0 });
       expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
       expect(sends()).toEqual([]);
     });
@@ -235,24 +242,31 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       lead('cy', { hasInactiveEmail: true }),
       founder('dee', { notificationSetting: { activationEmailsEnabled: false } }),
       lead('eve', { notificationSetting: { activationEmailsEnabled: true } }),
+      lead('fox', { notificationSetting: { activationEmailsEnabled: false } }),
       lead('fay', { memberApproval: null }),
       lead('gus', { isServiceAccount: true }),
       lead('hal', { deletedAt: ago(1) }),
       { uid: 'ida', roles: [{ role: 'Founder', endDate: ago(1) }] },
     ];
     const { run, mailed } = setup(people);
+    // `dee` has a founder title and no lead mark: not-lead comes before every email-only reason.
     const skips = [
-      ['dee', 'skipped', 'opted-out'],
+      ['dee', 'skipped', 'not-lead'],
       ['ann', '', null],
       ['bob', 'skipped', 'no-email'],
       ['cy', 'skipped', 'no-email'],
       ['eve', '', null],
+      ['fox', 'skipped', 'opted-out'],
     ];
     const expected = (status: string) => skips.map(([uid, own, reason]) => [uid, own || status, reason]);
     const dry = await run({ dryRun: true });
     expect(statuses(dry)).toEqual(expected('would-send'));
-    expect(dry).toMatchObject({ audience: 5, founderOnly: 1, skipped: { 'no-email': 2, 'opted-out': 1 } });
-    expect(statuses(await run({ dryRun: false }))).toEqual(expected('sent'));
+    expect(dry).toMatchObject({
+      audience: 5,
+      founderOnly: 1,
+      skipped: { 'no-email': 2, 'opted-out': 1, 'not-lead': 1 },
+    });
+    expect(statuses(await run(ALL))).toEqual(expected('sent'));
     expect(mailed()).toEqual(['ann@example.com', 'eve@example.com']);
   });
 
@@ -261,7 +275,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
     const { run, db, mailed } = setup([lead('ann', { activity })]);
     db.all('activationEmailSend').push({ uid: 's', memberUid: 'ann', kind: 'team-update', sentAt: ago(1) });
     expect((await run({ dryRun: true })).wouldSend).toBe(1);
-    expect((await run({ dryRun: false })).sent).toBe(1);
+    expect((await run(ALL)).sent).toBe(1);
     expect(mailed()).toEqual(['ann@example.com']);
   });
 
@@ -271,13 +285,13 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       if (to[0] === 'bob@example.com') throw new Error('Email address is not verified: bob@example.com');
       return { MessageId: 'x' };
     });
-    const first = await run({ dryRun: false });
+    const first = await run(ALL);
     expect(first).toMatchObject({ sent: 2, failed: 1 });
     expect(statuses(first)[1]).toEqual(['bob', 'failed', 'error']);
     expect(sends()).toEqual(['ann:candidates-launch', 'cy:candidates-launch']);
 
     aws.sendHtmlEmail.mockReset().mockResolvedValue({ MessageId: 'x' });
-    expect(await run({ dryRun: false })).toMatchObject({ sent: 1, failed: 0, skipped: { 'already-sent': 2 } });
+    expect(await run(ALL)).toMatchObject({ sent: 1, failed: 0, skipped: { 'already-sent': 2 } });
     expect(mailed()).toEqual(['bob@example.com']);
     expect(logs.join('\n')).not.toContain('@example.com');
   });
@@ -294,7 +308,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       return send.call(activationEmails, input);
     });
     expect(await run({ dryRun: true })).toMatchObject({ failed: 1, wouldSend: 1 });
-    expect(await run({ dryRun: false })).toMatchObject({ failed: 1, sent: 1 });
+    expect(await run(ALL)).toMatchObject({ failed: 1, sent: 1 });
     expect(mailed()).toEqual(['bob@example.com']);
     expect(logs.join('\n')).toContain('db down for [email]');
   });
@@ -351,22 +365,166 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       ]);
       const response = await run({ dryRun: true });
       expect(response.recipients.map(({ name }) => name)).toEqual(['Bob', 'Zoe', 'Abe', 'Ann']);
-      expect(response.recipients[0]).toMatchObject({ founderOnly: true, status: 'skipped', reason: 'no-email' });
-      expect(response.founderOnly).toBe(2);
+      expect(response.recipients[0]).toMatchObject({ founderOnly: true, status: 'skipped', reason: 'not-lead' });
+      expect(response).toMatchObject({ audience: 2, founderOnly: 2 });
+    });
+  });
+
+  describe('only the lead mark gets the email', () => {
+    it('does not send to a founder-only person in a full real run, and records nothing for them', async () => {
+      const { run, mailed, sends } = setup([lead('ann'), founder('bob', { name: 'Bob' })]);
+      const response = await run(ALL);
+      expect(mailed()).toEqual(['ann@example.com']);
+      expect(sends()).toEqual(['ann:candidates-launch']);
+      expect(statuses(response)).toEqual([
+        ['bob', 'skipped', 'not-lead'],
+        ['ann', 'sent', null],
+      ]);
+      expect(response).toMatchObject({ audience: 1, founderOnly: 1, sent: 1, skipped: { 'not-lead': 1 } });
+      expect(response.recipients[0]).toMatchObject({ founderOnly: true });
+    });
+
+    it('does not send to a founder-only person named in memberUids either', async () => {
+      const { run, mailed, sends } = setup([lead('ann'), founder('bob')]);
+      const response = await run({ dryRun: false, memberUids: ['bob'] });
+      expect(mailed()).toEqual([]);
+      expect(sends()).toEqual([]);
+      expect(statuses(response)).toEqual([['bob', 'skipped', 'not-lead']]);
+      // Listed, so not "not in the audience".
+      expect(response).toMatchObject({ audience: 0, founderOnly: 1, sent: 0, notInAudience: [] });
+    });
+
+    it('does not send to a person whose lead mark was removed after the list was read', async () => {
+      const { run, mailed, sends, audience, db } = setup([lead('ann'), lead('bob')]);
+      const list = audience.list.bind(audience);
+      jest.spyOn(audience, 'list').mockImplementation(async (...args) => {
+        const members = await list(...args);
+        db.all('teamMemberRole').find((role) => role.memberUid === 'ann')!.teamLead = false;
+        return members;
+      });
+      const response = await run(ALL);
+      expect(statuses(response)).toEqual([
+        ['ann', 'skipped', 'not-lead'],
+        ['bob', 'sent', null],
+      ]);
+      // Listed with the mark: not founder-only.
+      expect(response.recipients[0].founderOnly).toBe(false);
+      expect(mailed()).toEqual(['bob@example.com']);
+      expect(sends()).toEqual(['bob:candidates-launch']);
+    });
+
+    it('leaves out a Rejected access level even with an approved membership, and keeps an empty one', async () => {
+      const { run, mailed } = setup([
+        lead('ann', { accessLevel: 'Rejected' }),
+        lead('bob', { accessLevel: null }),
+        lead('cy', { accessLevel: 'L2' }),
+      ]);
+      const dry = await run({ dryRun: true, memberUids: ['ann', 'bob', 'cy'] });
+      expect(dry).toMatchObject({ audience: 2, notInAudience: ['ann'] });
+      await run(ALL);
+      expect(mailed()).toEqual(['bob@example.com', 'cy@example.com']);
+    });
+  });
+
+  describe('the scope of a real run', () => {
+    it.each<[string, { memberUids?: string[]; allMembers?: boolean }]>([
+      ['neither memberUids nor allMembers', {}],
+      ['an undefined memberUids', { memberUids: undefined }],
+      ['both', { memberUids: ['ann'], allMembers: true }],
+      ['allMembers: false', { allMembers: false }],
+    ])('refuses %s, in the send mode and in env-dry-run, before reading anything', async (_label, scope) => {
+      for (const dryRunEnv of ['false', 'true']) {
+        process.env.ACTIVATION_EMAIL_DRY_RUN = dryRunEnv;
+        const { run, aws, audience, sends } = setup([lead('ann')]);
+        const list = jest.spyOn(audience, 'list');
+        await expect(run({ dryRun: false, ...scope })).rejects.toBeInstanceOf(BadRequestException);
+        expect(list).not.toHaveBeenCalled();
+        expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
+        expect(sends()).toEqual([]);
+      }
+    });
+
+    it('lets a dry run have no scope, and allMembers or memberUids alone name one', async () => {
+      const { run } = setup([lead('ann'), lead('bob')]);
+      expect(await run({ dryRun: true })).toMatchObject({ audience: 2 });
+      expect(await run({ dryRun: false, memberUids: ['ann'] })).toMatchObject({ sent: 1 });
+      expect(await run(ALL)).toMatchObject({ sent: 1, skipped: { 'already-sent': 1 } });
+    });
+  });
+
+  describe('when SES does not answer', () => {
+    const sesError = (fields: Record<string, unknown>) => Object.assign(new Error('SES'), fields);
+    const networking = (originalCode: string) =>
+      sesError({
+        code: 'NetworkingError',
+        originalError: Object.assign(new Error(originalCode), { code: originalCode }),
+      });
+
+    it.each<[string, Error]>([
+      ['a 500', sesError({ statusCode: 500, code: 'InternalFailure' })],
+      ['a 503', sesError({ statusCode: 503, code: 'ServiceUnavailable' })],
+      ['a timeout', sesError({ code: 'TimeoutError' })],
+      ['a lost connection', networking('ECONNRESET')],
+      ['a bare ECONNRESET', sesError({ code: 'ECONNRESET' })],
+    ])('keeps the claim and says send-unconfirmed after %s', async (_label, error) => {
+      const { run, aws, mailed, sends } = setup([lead('ann')]);
+      aws.sendHtmlEmail.mockRejectedValue(error);
+      const first = await run(ALL);
+      expect(statuses(first)).toEqual([['ann', 'failed', 'send-unconfirmed']]);
+      expect(first).toMatchObject({ sent: 0, failed: 1, sendUnconfirmed: 1 });
+      expect(aws.sendHtmlEmail).toHaveBeenCalledWith(expect.objectContaining({ maxRetries: 0 }));
+      expect(sends()).toEqual(['ann:candidates-launch']);
+
+      // A rerun never sends them a second email; an admin checks SES and deletes the row.
+      aws.sendHtmlEmail.mockReset().mockResolvedValue({ MessageId: 'x' });
+      expect(statuses(await run(ALL))).toEqual([['ann', 'skipped', 'already-sent']]);
+      expect(mailed()).toEqual([]);
+      expect(logs.join('\n')).toContain('SES may have sent it; claim');
+      expect(logs.join('\n')).not.toContain('@example.com');
+    });
+
+    it.each<[string, Error]>([
+      ['a 400', sesError({ statusCode: 400, code: 'MessageRejected' })],
+      ['a 403', sesError({ statusCode: 403, code: 'InvalidClientTokenId' })],
+      ['throttling', sesError({ statusCode: 400, code: 'Throttling' })],
+      ['a 429', sesError({ statusCode: 429, code: 'TooManyRequestsException' })],
+      ['a refused connection', networking('ECONNREFUSED')],
+      ['a bare ECONNREFUSED', sesError({ code: 'ECONNREFUSED' })],
+      ['an unknown host', networking('ENOTFOUND')],
+      ['a failed lookup, try again', networking('EAI_AGAIN')],
+      ['no route to the host', networking('EHOSTUNREACH')],
+      ['no route to the network', networking('ENETUNREACH')],
+      ['an unknown endpoint', sesError({ code: 'UnknownEndpoint' })],
+      ['an unknown endpoint under a networking error', networking('UnknownEndpoint')],
+      ['no credentials', sesError({ code: 'CredentialsError' })],
+      ['a plain error', new Error('boom')],
+    ])('releases the claim and says error after %s: a rerun sends', async (_label, error) => {
+      const { run, aws, mailed, sends } = setup([lead('ann')]);
+      aws.sendHtmlEmail.mockRejectedValueOnce(error);
+      const first = await run(ALL);
+      expect(statuses(first)).toEqual([['ann', 'failed', 'error']]);
+      expect(first).toMatchObject({ failed: 1, sendUnconfirmed: 0 });
+      expect(sends()).toEqual([]);
+
+      expect(await run(ALL)).toMatchObject({ sent: 1, failed: 0 });
+      // The call that failed, then the rerun's.
+      expect(mailed()).toEqual(['ann@example.com', 'ann@example.com']);
+      expect(sends()).toEqual(['ann:candidates-launch']);
     });
   });
 
   it('logs each result as it happens and a summary with the founderOnly total, without addresses', async () => {
-    const { run, aws } = setup([founder('ann'), lead('bob')]);
+    const { run, aws } = setup([founder('ann'), lead('bob'), lead('cy')]);
     aws.sendHtmlEmail.mockImplementation(async ({ to }) => {
-      // The first result is in the log before the second email goes out.
-      if (to[0] === 'bob@example.com') expect(logs).toContain('candidates-launch (send) member ann: sent');
+      // The first result is in the log before the next email goes out.
+      if (to[0] === 'cy@example.com') expect(logs).toContain('candidates-launch (send) member bob: sent');
       return { MessageId: 'x' };
     });
-    await run({ dryRun: false });
-    expect(logs).toContain('candidates-launch (send) member bob: sent');
+    await run(ALL);
+    expect(logs).toContain('candidates-launch (send) member ann: skipped:not-lead');
+    expect(logs).toContain('candidates-launch (send) member cy: sent');
     expect(logs[logs.length - 1]).toBe(
-      'candidates-launch run mode=send audience=2 founderOnly=1 wouldSend=0 sent=2 skipped={} failed=0 notInAudience=0'
+      'candidates-launch run mode=send audience=2 founderOnly=1 wouldSend=0 sent=2 skipped={"not-lead":1} failed=0 sendUnconfirmed=0 notInAudience=0'
     );
     expect(logs.join('\n')).not.toContain('@');
   });
@@ -374,7 +532,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
   it('sends the launch email with the activation footer and stop headers, and no copy to LabOS', async () => {
     process.env.LABOS_EMAIL = 'labos@example.com';
     const { run, aws, analytics } = setup([lead('ann', { name: 'Ann Lee' })]);
-    await run({ dryRun: false });
+    await run(ALL);
     const email = aws.sendHtmlEmail.mock.calls[0][0] as unknown as Record<string, any>;
     expect(email).toMatchObject({ to: ['ann@example.com'], bcc: [], subject: 'Find candidates for your roles' });
     expect(email.html).toContain('Hi Ann,');

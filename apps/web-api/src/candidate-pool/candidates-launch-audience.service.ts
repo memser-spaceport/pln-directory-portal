@@ -3,6 +3,7 @@ import { PrismaService } from '../shared/prisma.service';
 import {
   candidatesLaunchMemberWhere,
   candidatesLaunchReasons,
+  candidatesLaunchRecipientWhere,
   candidatesLaunchRoleWhere,
   type CandidatesLaunchReason,
 } from './candidates-launch-audience';
@@ -19,10 +20,10 @@ export type CandidatesLaunchMember = {
 export class CandidatesLaunchAudienceService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Is this member in the audience? For the modal. */
+  /** Does this member get the announcement? The one gate of the modal and of each email, right before it goes. */
   async includes(memberUid: string, now = new Date()): Promise<boolean> {
     const member = await this.prisma.member.findFirst({
-      where: { uid: memberUid, ...candidatesLaunchMemberWhere(now) },
+      where: { uid: memberUid, ...candidatesLaunchRecipientWhere(now) },
       select: { uid: true },
     });
     return Boolean(member);

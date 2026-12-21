@@ -1,8 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
-import type {
-  CandidatesLaunchEmailRecipient,
-  CandidatesLaunchEmailRunResponse,
-  CandidatesLaunchEmailSkipReason,
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  CANDIDATES_LAUNCH_EMAIL_SCOPE_MESSAGE,
+  type CandidatesLaunchEmailRecipient,
+  type CandidatesLaunchEmailRunResponse,
+  type CandidatesLaunchEmailSkipReason,
 } from 'libs/contracts/src/schema/candidates-launch-email';
 import {
   ActivationEmailService,
@@ -24,15 +25,18 @@ type Outcome = Pick<CandidatesLaunchEmailRecipient, 'status' | 'reason'>;
 export type CandidatesLaunchEmailRunOptions = {
   /** `false` only when the caller asked to send. */
   dryRun: boolean;
-  /** A test run: only these members, if they are in the audience. */
+  /** A test run: only these members, and only those of them with the lead mark get the email. */
   memberUids?: string[];
+  /** Everyone with the lead mark. A real run needs exactly one of `memberUids` and `allMembers`. */
+  allMembers?: boolean;
 };
 
 /**
- * The one-time Candidates launch email (LAB-3728): one email to each member of the audience
- * (`CandidatesLaunchAudienceService`), through `ActivationEmailService.send`, which skips members without an address,
- * opted out or already sent, and records each send under a per-member lock. So a second run, or two at once, never send
- * twice. Started by hand through the service route; there is no cron.
+ * The one-time Candidates launch email (LAB-3728): one email to each person with the team lead mark on a selected team.
+ * A founder title alone is listed (`founderOnly`) for an admin to mark, and never sent to. Each send goes through
+ * `ActivationEmailService.send`, which skips members without an address, opted out or already sent, and records each send
+ * under a per-member lock. So a second run, or two at once, never send twice. Started by hand through the service route;
+ * there is no cron.
  */
 @Injectable()
 export class CandidatesLaunchEmailRunner {
@@ -45,6 +49,10 @@ export class CandidatesLaunchEmailRunner {
   ) {}
 
   async run(options: CandidatesLaunchEmailRunOptions, now = new Date()): Promise<CandidatesLaunchEmailRunResponse> {
+    // The last gate, as the route's: a missing `memberUids` must never turn a real run into one for everyone.
+    if (!options.dryRun && Number(Boolean(options.memberUids)) + Number(Boolean(options.allMembers)) !== 1) {
+      throw new BadRequestException(CANDIDATES_LAUNCH_EMAIL_SCOPE_MESSAGE);
+    }
     const mode = this.mode(options.dryRun);
     const requested = options.memberUids ? [...new Set(options.memberUids)] : undefined;
     const members = (await this.audience.list(now, requested)).map((member) => ({
@@ -75,12 +83,13 @@ export class CandidatesLaunchEmailRunner {
     }
     const response: CandidatesLaunchEmailRunResponse = {
       mode,
-      audience: recipients.length,
+      audience: recipients.filter((recipient) => !recipient.founderOnly).length,
       founderOnly: recipients.filter((recipient) => recipient.founderOnly).length,
       wouldSend: count('would-send'),
       sent: count('sent'),
       skipped,
       failed: count('failed'),
+      sendUnconfirmed: recipients.filter((recipient) => recipient.reason === 'send-unconfirmed').length,
       notInAudience: (requested ?? []).filter((uid) => !found.has(uid)),
       recipients,
     };
@@ -93,6 +102,7 @@ export class CandidatesLaunchEmailRunner {
         `sent=${response.sent}`,
         `skipped=${JSON.stringify(skipped)}`,
         `failed=${response.failed}`,
+        `sendUnconfirmed=${response.sendUnconfirmed}`,
         `notInAudience=${response.notInAudience.length}`,
       ].join(' ')
     );
@@ -102,6 +112,8 @@ export class CandidatesLaunchEmailRunner {
   /** One member's result; an error is logged and never stops the run. */
   private async runOne(member: CandidatesLaunchMember, mode: Mode, now: Date): Promise<Outcome> {
     try {
+      // For every mode and for `memberUids` too: a founder title alone, or a lead mark removed since the list was read.
+      if (!(await this.audience.includes(member.uid))) return { status: 'skipped', reason: 'not-lead' };
       const input = this.input(member);
       if (mode === 'dry-run' || mode === 'env-dry-run') {
         const reason = await this.activationEmails.skipReason(input, now);
@@ -114,7 +126,7 @@ export class CandidatesLaunchEmailRunner {
         case 'skipped':
           return skipped(result.reason);
         case 'failed':
-          return { status: 'failed', reason: 'error' };
+          return { status: 'failed', reason: result.reason ?? 'error' };
         case 'preview':
         case 'dry-run':
           return { status: 'would-send', reason: null };
@@ -134,7 +146,7 @@ export class CandidatesLaunchEmailRunner {
     return {
       memberUid: member.uid,
       kind: 'candidates-launch',
-      // Everyone in the audience gets it: active members too, and a recent profile update does not pause it.
+      // Everyone with the lead mark gets it: active members too, and a recent profile update does not pause it.
       notSeenSince: null,
       profilePrompt: false,
       subject: email.subject,

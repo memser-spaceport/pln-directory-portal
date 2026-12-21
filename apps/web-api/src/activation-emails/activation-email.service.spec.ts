@@ -832,6 +832,43 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
         expect(sends).toHaveLength(1);
       });
 
+      const serverError = () => Object.assign(new Error('SES'), { statusCode: 503, code: 'ServiceUnavailable' });
+
+      it('sends without SDK retries, and keeps the claim when SES gives a 5xx: failed, send-unconfirmed', async () => {
+        const { service, aws, sends, addMember } = setup();
+        addMember('m1');
+        aws.sendHtmlEmail.mockRejectedValueOnce(serverError());
+        await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'failed', reason: 'send-unconfirmed' });
+        expect(aws.sendHtmlEmail).toHaveBeenCalledWith(expect.objectContaining({ maxRetries: 0 }));
+        expect(sends).toHaveLength(1);
+        await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+        expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(1);
+      });
+
+      it('releases the claim on a 4xx: failed, and the next try sends', async () => {
+        const { service, aws, sends, addMember } = setup();
+        addMember('m1');
+        aws.sendHtmlEmail.mockRejectedValueOnce(
+          Object.assign(new Error('SES'), { statusCode: 400, code: 'Throttling' })
+        );
+        await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'failed' });
+        expect(sends).toHaveLength(0);
+        await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'sent' });
+      });
+
+      it('leaves every other kind as before: a 5xx releases the claim, and the SDK keeps its default retries', async () => {
+        for (const kind of ACTIVATION_EMAIL_KINDS.filter((other) => other !== 'candidates-launch')) {
+          const { service, aws, sends, addMember } = setup();
+          addMember('m1');
+          const other = input({ kind, teamUid: 't1', aboutMemberUid: 'maya', notSeenSince: null });
+          aws.sendHtmlEmail.mockRejectedValueOnce(serverError());
+          await expect(service.send(other, NOW)).resolves.toEqual({ status: 'failed' });
+          expect(sends).toHaveLength(0);
+          // No `maxRetries` key at all, not `undefined`.
+          expect(Object.keys(aws.sendHtmlEmail.mock.calls[0][0])).not.toContain('maxRetries');
+        }
+      });
+
       it('has no LABOS_EMAIL copy', async () => {
         process.env.LABOS_EMAIL = 'labos-copy@example.com';
         const { service, aws, addMember } = setup();

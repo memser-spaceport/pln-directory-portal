@@ -12,6 +12,7 @@
 
 - [x] 3.1 Contract, runner and service route: dry run by default, test list, `founderOnly`
 - [x] 3.2 Specs and a mutation check of the audience, once-ever and `founderOnly` rules
+- [x] 3.3 Lead mark only (`includes` before each send), `allMembers` scope for a real run, claim kept after an unconfirmed SES answer
 
 ## 4. Docs
 

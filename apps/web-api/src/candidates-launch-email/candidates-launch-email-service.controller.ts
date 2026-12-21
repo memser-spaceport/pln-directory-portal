@@ -14,19 +14,26 @@ export class CandidatesLaunchEmailServiceController {
   constructor(private readonly runner: CandidatesLaunchEmailRunner) {}
 
   /**
-   * LAB-3728 (one-time): sends the Candidates launch email to the leads and founders of the selected teams. A dry run
-   * unless `dryRun` is `false`; `ACTIVATION_EMAIL_DRY_RUN` and `IS_EMAIL_ENABLED` still apply. `memberUids` limits it to a
-   * test list. Nobody gets it twice.
+   * LAB-3728 (one-time): sends the Candidates launch email to the team leads of the selected teams (the lead mark; a
+   * founder title alone is listed, not sent to). A dry run unless `dryRun` is `false`, and then the body names its scope:
+   * `memberUids` (a test list) or `allMembers: true`, else 400. `ACTIVATION_EMAIL_DRY_RUN` and `IS_EMAIL_ENABLED` still
+   * apply. Nobody gets it twice.
    */
   @Post('candidates-launch-email/run')
   @HttpCode(200)
   async run(@Body() body?: unknown): Promise<CandidatesLaunchEmailRunResponse> {
     const parsed = CandidatesLaunchEmailRunRequestSchema.safeParse(body ?? {});
     if (!parsed.success) {
+      const scope = parsed.error.issues.find((issue) => issue.code === 'custom');
       throw new BadRequestException(
-        'dryRun must be a boolean; memberUids 1 to 200 non-empty strings when sent; no other keys'
+        scope?.message ??
+          'dryRun must be a boolean; memberUids 1 to 200 non-empty strings; allMembers true; no other keys'
       );
     }
-    return this.runner.run({ dryRun: parsed.data.dryRun !== false, memberUids: parsed.data.memberUids });
+    return this.runner.run({
+      dryRun: parsed.data.dryRun !== false,
+      memberUids: parsed.data.memberUids,
+      allMembers: parsed.data.allMembers,
+    });
   }
 }
