@@ -1119,14 +1119,18 @@ function summary(stored: StoredProposal, result: Record<string, unknown> = {}): 
   if (stored.tool === 'update_experience') return `Your experience is updated: ${labels}.`;
   if (stored.tool === 'submit_event') {
     const name = stored.proposal.title.replace(/^Submit /, '');
+    // LAB-3687: the same event was there already, so nothing new was stored.
+    if (result.already_submitted === true) return `${name} was already submitted. Nothing new was saved.`;
     return result.published === true
       ? `${name} is submitted and published on LabOS.`
       : `${name} is submitted. It waits for admin approval and shows in My Submissions with its status.`;
   }
   if (stored.tool === 'submit_job') {
-    return `${stored.proposal.title
-      .replace(/^Submit /, '')
-      .replace(/ for review$/, '')} is submitted. It is in review and not on the Job Board until approved.`;
+    const name = stored.proposal.title.replace(/^Submit /, '').replace(/ for review$/, '');
+    // LAB-3697: the same job is in review already.
+    if (result.already_in_review === true)
+      return `${name} was already submitted and is in review. Nothing new was saved.`;
+    return `${name} is submitted. It is in review and not on the Job Board until approved.`;
   }
   return `${stored.proposal.title.replace(/^Update /, '')} is updated: ${labels}.`;
 }

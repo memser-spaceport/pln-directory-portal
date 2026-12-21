@@ -262,7 +262,10 @@ export function eventWriteData(
 
   const format = pick(body.format, stored?.format ?? null);
   const accessOption = pick(body.accessOption, stored?.accessOption ?? null);
-  const tags = [...new Set(pick(body.tags, stored?.tags ?? []) ?? [])];
+  // LAB-3689: one tag per spelling, ignoring case ("QA", "qa"); the first spelling is kept, as the form does.
+  const tags = (pick(body.tags, stored?.tags ?? []) ?? []).filter(
+    (tag, index, all) => all.findIndex((other) => other.toLowerCase() === tag.toLowerCase()) === index
+  );
   const hostName = text(pick(body.hostName, stored?.hostName ?? null));
   const registrationUrl = pick(body.registrationUrl, stored?.registrationUrl ?? null);
   const websiteURL = pick(body.websiteUrl, stored?.websiteURL ?? null);

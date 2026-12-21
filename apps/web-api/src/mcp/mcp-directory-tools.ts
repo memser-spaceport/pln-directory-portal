@@ -209,7 +209,9 @@ export function directoryTools(
     {
       name: 'get_event',
       description:
-        'Fetch one Directory IRL event by uid with the full event page, including guests. Search first with search_events to get a uid.',
+        'Fetch one Directory IRL event by uid with the full event page, including guests. Search first with search_events to get a uid. ' +
+        'format is IN_PERSON, VIRTUAL or HYBRID; type is the older attendance type (INVITE_ONLY, VIRTUAL or IN_PERSON) and ' +
+        'is IN_PERSON for a hybrid event.',
       visibility: 'always',
       inputSchema: getByUidInputSchema('Event uid from search_events'),
       execute: async (_ctx, args = {}) => {

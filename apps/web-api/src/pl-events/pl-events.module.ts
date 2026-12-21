@@ -38,6 +38,8 @@ import { PLEventContributorsController } from './pl-event-contributors.controlle
 import { PLEventContributorsService } from './pl-event-contributors.service';
 import { PLEventCalendarsController } from './pl-event-calendars.controller';
 import { PLEventCalendarsService } from './pl-event-calendars.service';
+import { PLEventHostLinksBackfillController } from './pl-event-host-links-backfill.controller';
+import { PLEventHostLinksBackfillService } from './pl-event-host-links-backfill.service';
 import { IntegrationKeysModule } from '../integration-keys/integration-keys.module';
 import { ImagesModule } from '../images/images.module';
 import { ActivationEmailsCoreModule } from '../activation-emails/activation-emails-core.module';
@@ -56,6 +58,7 @@ import { ActivationEmailsCoreModule } from '../activation-emails/activation-emai
     TeamEventAttendanceController,
     IrlGatheringPushConfigController,
     IrlGatheringPushNotificationsController,
+    PLEventHostLinksBackfillController,
   ],
   providers: [
     PLEventsService,
@@ -77,6 +80,7 @@ import { ActivationEmailsCoreModule } from '../activation-emails/activation-emai
     PLEventCurationService,
     PLEventContributorsService,
     PLEventCalendarsService,
+    PLEventHostLinksBackfillService,
   ],
   exports: [
     PLEventsService,

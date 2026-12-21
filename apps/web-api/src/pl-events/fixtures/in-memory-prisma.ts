@@ -12,7 +12,8 @@
  * form), and `$queryRaw` as a no-op for row locks.
  * Deleting a `pLEventAssociation` removes the guest rows that point at it, as the database cascade does.
  *
- * `pLEvent` rows get the column defaults (`status: 'APPROVED'`, `isDeleted: false`) when a spec leaves them out.
+ * `pLEvent` rows get the column defaults (`status: 'APPROVED'`, `isDeleted: false`) when a spec leaves them out, and
+ * `member` rows get `isServiceAccount: false` (LAB-3718).
  *
  * LAB-3637: the member relations `directoryVisibleMemberWhere()` reads (`memberApproval`, `policyAssignmentsV2` down to
  * `permission`, `memberPermissionsV2`), `member.image` and `team.logo` can come from their tables, and
@@ -26,6 +27,8 @@
  * LAB-3638: the `pLEventGuestOptOut` table ("not going" records); `createMany` with `skipDuplicates` skips a row whose
  * unique key (`eventUid` + `memberUid`) is already stored, as the database does. `pLEventAssociation` rows get the
  * column default `fromHostName: false`. `updateMany` updates every row the `where` matches.
+ *
+ * LAB-3681: `$transaction` rolls back: when the callback throws, every table is put back as it was before the call.
  *
  * LAB-3664: the `pLEventCalendar` and `follow` tables; a compound unique key in a `where`
  * (`memberUid_entityType_entityUid`) matches its fields; `upsert`; `update` and `updateMany` skip `undefined` values,
@@ -135,6 +138,7 @@ const EVENT_DEFAULTS = { status: 'APPROVED', isDeleted: false };
 
 /** Column defaults a spec row or a `create` may leave out. */
 const MODEL_DEFAULTS: Record<string, Row> = {
+  member: { isServiceAccount: false },
   pLEvent: EVENT_DEFAULTS,
   pLEventAssociation: { fromHostName: false },
 };
@@ -470,11 +474,41 @@ export class InMemoryPrisma {
   client() {
     const client = {
       ...this.delegates(),
-      $transaction: async <T>(run: (tx: unknown) => Promise<T>): Promise<T> => run(client),
+      // A callback that throws rolls back every write it made, as the database does (LAB-3681 dry runs).
+      $transaction: async <T>(run: (tx: unknown) => Promise<T>): Promise<T> => {
+        const restore = this.snapshot();
+        try {
+          return await run(client);
+        } catch (error) {
+          restore();
+          throw error;
+        }
+      },
       // Row locks (`SELECT ... FOR UPDATE`) have nothing to lock here.
       $queryRaw: async () => [],
     };
     return client;
+  }
+
+  /**
+   * Saves every table and every row's values; the returned function puts them back. The row objects stay the same, so
+   * a row a spec holds still reads the table after a rollback.
+   */
+  private snapshot(): () => void {
+    const tables = this.tables as Record<string, Row[] | undefined>;
+    const saved = Object.entries(tables).map(([model, rows]) => ({
+      model,
+      rows: (rows ?? []).map((row) => ({ row, values: { ...row } })),
+    }));
+    return () => {
+      for (const model of Object.keys(tables)) delete tables[model];
+      for (const { model, rows } of saved) {
+        tables[model] = rows.map(({ row, values }) => {
+          for (const key of Object.keys(row)) delete row[key];
+          return Object.assign(row, values);
+        });
+      }
+    };
   }
 
   private delegates() {

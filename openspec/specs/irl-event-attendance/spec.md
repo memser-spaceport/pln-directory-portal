@@ -165,6 +165,57 @@ Each create and edit of an event through the LabOS write path (submit form, MCP,
 - **WHEN** the submitter changes the host to "John Roe" (one member)
 - **THEN** John is linked as `HOST` and going, and Jane's host link and guest row are gone
 
+### Requirement: A backfill links the hosts of events saved before host links
+
+A service route, `POST v1/service/irl/events/host-links/backfill` with service auth, SHALL run the host link and named guest sync of a save on each event that is approved, not deleted, has a gathering and has not ended (only the sent `eventUids` among them, when sent), one event per transaction, whatever wrote the event. Events outside that scope SHALL NOT change. The route SHALL send no email.
+
+#### Scenario: An event approved before host links
+
+- **GIVEN** an approved event that has not ended, with host "Jane Doe" (one member), no host link and no guest row
+- **WHEN** the backfill runs with `dryRun: false`
+- **THEN** Jane is linked as `HOST` and going with the host flag
+
+#### Scenario: Events out of scope
+
+- **GIVEN** events with host "Jane Doe" (one member) that are deleted, not approved, have no gathering, or ended before the run
+- **WHEN** the backfill runs with `dryRun: false`
+- **THEN** none of them gets a link or a guest row
+
+#### Scenario: A team host or a name that matches nobody
+
+- **WHEN** the backfill runs on an event whose host is the team "Protocol Labs", or a name no member has
+- **THEN** nothing changes for that event
+
+#### Scenario: A saved link, "not going" and a member's own row
+
+- **GIVEN** an event whose host has a saved link, and an event whose host Jane said "not going", and an event whose host Jane has her own going row
+- **WHEN** the backfill runs with `dryRun: false`
+- **THEN** the saved link decides the linked member, Jane who said "not going" is linked but gets no guest row, and Jane's own row stays the same row, not linked, with the host flag
+
+#### Scenario: Not service auth or a bad body
+
+- **WHEN** the route is called without the service secret, or with an unknown key, an empty `eventUids` or a uid that is not a string
+- **THEN** it answers 401 for the missing secret and 400 for the bad body, and runs nothing
+
+### Requirement: The host links backfill is a dry run by default and reports its changes
+
+The backfill SHALL be a dry run unless `dryRun` is `false`. A dry run SHALL write nothing and report the counts a write run then makes. The response SHALL count links and guest rows added and removed and guest rows updated, in total and for each changed event (at most 200 listed). A failing event SHALL be logged and listed in `errors`, and the run SHALL go on. A second write run SHALL report no change. A backfill run, and a save that does not send `associations`, SHALL NOT write a named member's guest row that already has the right flags, link and gathering, so its `updatedAt` stays. A save that sends `associations` replaces the sent links, so it may create the guest rows of those links again.
+
+#### Scenario: A dry run, then a write run
+
+- **WHEN** the backfill runs with an empty body, then with `dryRun: false`
+- **THEN** the first run changes no row, and both report the same counts and the same changed events
+
+#### Scenario: A second write run
+
+- **WHEN** the backfill runs with `dryRun: false` twice
+- **THEN** the second run reports `changedEvents` 0 and changes no row, `updatedAt` included
+
+#### Scenario: One event fails
+
+- **WHEN** one event in scope fails during a run
+- **THEN** it is listed in `errors` with its message, and the other events are still backfilled
+
 ### Requirement: A member host is going when the event is approved
 
 A linked member host or co-host SHALL be marked as going, with the host flag, while the event is approved, not deleted and has a gathering, as other named members are. The submitter SHALL NOT be marked unless they are a host. A team host SHALL mark no member of the team and no team lead. A virtual event, and an event with no city, SHALL use the shared `Online` gathering, so its linked member host SHALL be marked as going there.
@@ -249,12 +300,12 @@ When a member the event names (by a host link or a sent link) already has their 
 
 ### Requirement: Host links apply from release on
 
-Host links SHALL be written only by creates and edits through the LabOS write path after this change. Events approved before it SHALL keep their links and guest rows until one is edited. Events synced from the PL events app SHALL NOT get host links.
+Host links SHALL be written only by creates and edits through the LabOS write path after this change, and by the host links backfill route. Events approved before it SHALL keep their links and guest rows until one is edited or the backfill runs on it. The events sync from the PL events app SHALL NOT write host links.
 
 #### Scenario: An event approved before the release
 
 - **GIVEN** an event approved before this change with host "Jane Doe" (one member)
-- **WHEN** nobody edits it
+- **WHEN** nobody edits it and the backfill does not run on it
 - **THEN** Jane is not marked as going by this change
 
 #### Scenario: An event from the events app

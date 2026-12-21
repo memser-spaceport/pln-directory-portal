@@ -99,6 +99,30 @@ describe('JobOpeningSubmissionsService', () => {
     );
   });
 
+  it('LAB-3697: finds only an identical submission in review', async () => {
+    const row = submission({ sourceLink: null });
+    submissionFindMany.mockResolvedValue([row]);
+    const body = { ...fields, teamUid: 'team-1' };
+
+    await expect(service.findSameInReview(EMAIL, { ...body, roleTitle: 'engineer' })).resolves.toMatchObject({
+      uid: 'sub-1',
+      status: 'IN_REVIEW',
+    });
+    expect(submissionFindMany.mock.calls[0][0].where).toEqual({
+      teamUid: 'team-1',
+      authorMemberUid: 'member-1',
+      status: 'OPEN',
+      descriptionHtml: '<p>Build it.</p>',
+      seniority: 'Senior (L4)',
+      workMode: 'remote',
+      sourceLink: null,
+    });
+    await expect(service.findSameInReview(EMAIL, { ...body, location: ['Berlin'] })).resolves.toBeNull();
+    await expect(
+      service.findSameInReview(EMAIL, { ...body, descriptionHtml: '<script>x</script>' })
+    ).resolves.toBeNull();
+  });
+
   it('saves a role from an approved member who is not a lead', async () => {
     const created = await service.create(EMAIL, { ...fields, teamUid: 'team-1' });
 
@@ -111,7 +135,9 @@ describe('JobOpeningSubmissionsService', () => {
   });
 
   it('lets an approved L0 member submit, and refuses VERIFIED and job aspirants', async () => {
-    await expect(service.create(EMAIL, { ...fields, teamUid: 'team-1' })).resolves.toMatchObject({ status: 'IN_REVIEW' });
+    await expect(service.create(EMAIL, { ...fields, teamUid: 'team-1' })).resolves.toMatchObject({
+      status: 'IN_REVIEW',
+    });
 
     memberFindUnique.mockResolvedValue(member({ memberApproval: { state: 'VERIFIED' } }));
     await expect(service.create(EMAIL, { ...fields, teamUid: 'team-1' })).rejects.toBeInstanceOf(ForbiddenException);
@@ -148,7 +174,9 @@ describe('JobOpeningSubmissionsService', () => {
     await expect(service.listTeams(EMAIL)).resolves.toMatchObject({ primaryTeamUid: null });
     const listed = await service.list(EMAIL, 1, 20);
 
-    expect(submissionFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { teamUid: { in: ['team-1'] } } }));
+    expect(submissionFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { teamUid: { in: ['team-1'] } } })
+    );
     expect(listed.items.map((item) => item.uid)).toEqual(['sub-1']);
     expect(listed.total).toBe(1);
   });
@@ -185,7 +213,13 @@ describe('JobOpeningSubmissionsService', () => {
       expect.objectContaining({ where: { jobOpeningUid: { in: ['job-9'] } } })
     );
     expect(listed.items).toEqual([
-      expect.objectContaining({ uid: 'job-9', status: 'INACTIVE', canEdit: false, canSetInactive: true, isManual: false }),
+      expect.objectContaining({
+        uid: 'job-9',
+        status: 'INACTIVE',
+        canEdit: false,
+        canSetInactive: true,
+        isManual: false,
+      }),
     ]);
   });
 
@@ -405,7 +439,10 @@ describe('JobOpeningSubmissionsService', () => {
     const edited = await service.patch(EMAIL, 'sub-1', { ...fields, roleTitle: 'Staff Engineer' });
 
     expect(jobUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { uid: 'job-1' }, data: expect.objectContaining({ roleTitle: 'Staff Engineer' }) })
+      expect.objectContaining({
+        where: { uid: 'job-1' },
+        data: expect.objectContaining({ roleTitle: 'Staff Engineer' }),
+      })
     );
     expect(submissionUpdate.mock.calls[0][0].data).not.toHaveProperty('status');
     expect(edited.status).toBe('LIVE');

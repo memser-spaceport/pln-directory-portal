@@ -15,12 +15,14 @@ describe('InMemoryPrisma: member visibility relations', () => {
       { uid: 'visible-by-grant', name: 'Grant' },
       { uid: 'pending', name: 'Pending' },
       { uid: 'rejected-with-grant', name: 'Rejected with grant' },
+      { uid: 'service-account', name: 'Service account', isServiceAccount: true },
     ],
     memberApproval: [
       { uid: 'a1', memberUid: 'approved', state: 'APPROVED' },
       { uid: 'a2', memberUid: 'rejected', state: 'REJECTED' },
       { uid: 'a3', memberUid: 'pending', state: 'PENDING' },
       { uid: 'a4', memberUid: 'rejected-with-grant', state: 'REJECTED' },
+      { uid: 'a5', memberUid: 'service-account', state: 'APPROVED' },
     ],
     permission: [{ uid: 'perm-visible', code: 'member.profile.visible' }],
     policy: [{ uid: 'pol-1', code: 'pilot' }],
@@ -133,5 +135,40 @@ describe('InMemoryPrisma: pLEventGuestOptOut and fromHostName', () => {
       'a1',
       'a3',
     ]);
+  });
+});
+
+describe('InMemoryPrisma: $transaction (LAB-3681)', () => {
+  it('a callback that throws rolls back its creates, updates and deletes; the rows keep their identity', async () => {
+    const db = new InMemoryPrisma({
+      pLEventAssociation: [{ uid: 'a1', eventUid: 'e1' }],
+      pLEventGuest: [{ uid: 'g1', eventUid: 'e1', associationUid: 'a1', isHost: false }],
+    });
+    const client = db.client();
+    const guest = db.all('pLEventGuest')[0];
+
+    await expect(
+      client.$transaction(async (tx: ReturnType<InMemoryPrisma['client']>) => {
+        await tx.pLEventGuest.update({ where: { uid: 'g1' }, data: { isHost: true } });
+        await tx.pLEventAssociation.create({ data: { uid: 'a2', eventUid: 'e1' } });
+        await tx.pLEventAssociation.deleteMany({ where: { uid: 'a1' } });
+        throw new Error('rollback');
+      })
+    ).rejects.toThrow('rollback');
+
+    expect(db.all('pLEventAssociation').map((row) => row.uid)).toEqual(['a1']);
+    expect(db.all('pLEventGuest')).toEqual([guest]);
+    expect(db.all('pLEventGuest')[0]).toBe(guest);
+    expect(guest.isHost).toBe(false);
+  });
+
+  it('a callback that returns keeps its writes', async () => {
+    const db = new InMemoryPrisma({ pLEventAssociation: [] });
+    await db
+      .client()
+      .$transaction(async (tx: ReturnType<InMemoryPrisma['client']>) =>
+        tx.pLEventAssociation.create({ data: { uid: 'a1' } })
+      );
+    expect(db.all('pLEventAssociation').map((row) => row.uid)).toEqual(['a1']);
   });
 });

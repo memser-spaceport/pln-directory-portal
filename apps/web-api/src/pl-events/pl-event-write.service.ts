@@ -20,7 +20,9 @@ import { AccessControlV2Service } from '../access-control-v2/services/access-con
 import { LogService } from '../shared/log.service';
 import { PrismaService } from '../shared/prisma.service';
 import { CacheService } from '../utils/cache/cache.service';
+import type { HostLinksBackfillCounts } from 'libs/contracts/src/schema/pl-event-host-links-backfill';
 import { assembleEventDetails } from './pl-event-details.mapper';
+import { hasHostLinkChanges, HostLinkState, hostLinkChanges } from './pl-event-host-links-backfill';
 import { eventHostRefs, HostMatcher, hostRefsList, matchOf } from './pl-event-host-match';
 import { IrlGatheringPushCandidatesService } from './push/irl-gathering-push-candidates.service';
 import { ensureOnlineGathering } from './pl-event-online-gathering';
@@ -61,6 +63,13 @@ const DEFAULT_TIMEZONE = 'UTC';
 
 function badRequest(issues: Array<{ path: string; message: string }>): never {
   throw new BadRequestException(eventIssuesMessage(issues));
+}
+
+/** Thrown at the end of a dry run's transaction so that nothing it wrote is kept; carries what it counted. */
+class DryRunRollback extends Error {
+  constructor(readonly changes: HostLinksBackfillCounts) {
+    super('Dry run: rolled back');
+  }
 }
 
 /**
@@ -251,6 +260,34 @@ export class PLEventWriteService {
       await this.syncNamedGuests(saved, tx);
     });
     await this.afterWrite(event.uid);
+  }
+
+  /**
+   * LAB-3681: runs the host links and named guests sync of a save (`syncHostLinks`, then `syncNamedGuests`) on one
+   * stored event, in its own transaction, and counts the rows it added, removed or changed. Events approved before
+   * LAB-3638 never went through it. A dry run makes the same writes and then rolls them back, so its counts are the
+   * ones a write run makes. A second write run changes nothing. No email is sent.
+   */
+  async backfillHostLinks(eventUid: string, options: { dryRun: boolean }): Promise<HostLinksBackfillCounts> {
+    let changes: HostLinksBackfillCounts;
+    try {
+      changes = await this.prisma.$transaction(async (tx) => {
+        // pl-event-visibility: the caller picked the event; syncNamedGuests decides from its status, as on a save.
+        const event = await tx.pLEvent.findFirst({ where: { uid: eventUid, isDeleted: false } });
+        if (!event) throw new NotFoundException(`Event not found with uid: ${eventUid}.`);
+        const before = await this.hostLinkState(event.uid, tx);
+        await this.syncHostLinks(event, tx);
+        await this.syncNamedGuests(event, tx);
+        const counted = hostLinkChanges(before, await this.hostLinkState(event.uid, tx));
+        if (options.dryRun) throw new DryRunRollback(counted);
+        return counted;
+      });
+    } catch (error) {
+      if (error instanceof DryRunRollback) return error.changes;
+      throw error;
+    }
+    if (hasHostLinkChanges(changes)) await this.afterWrite(eventUid);
+    return changes;
   }
 
   /** Whether the actor may edit the event: the member who submitted it, a directory admin, or a curator key. */
@@ -507,6 +544,8 @@ export class PLEventWriteService {
    * A row the member made themselves (`associationUid` null) stays theirs: naming them sets only its role flags and
    * never links it, so a link that goes away cannot delete it (cascade). When an edit stops naming them
    * (`formerlyNamed`, read before the edit changed the links), its flags go back to false.
+   *
+   * A row that already has the right values is not written, so its `updatedAt` stays (LAB-3719).
    */
   private async syncNamedGuests(event: PLEvent, tx: Tx, formerlyNamed: string[] = []): Promise<void> {
     const visible = event.status === PLEventStatus.APPROVED && !event.isDeleted && !!event.locationUid;
@@ -573,15 +612,25 @@ export class PLEventWriteService {
     for (const [memberUid, entry] of byMember) {
       const existing = await tx.pLEventGuest.findFirst({
         where: { memberUid, eventUid: event.uid },
-        select: { uid: true, associationUid: true },
+        select: {
+          uid: true,
+          associationUid: true,
+          locationUid: true,
+          isHost: true,
+          isSpeaker: true,
+          isSponsor: true,
+        },
       });
       if (!existing && optedOut.has(memberUid)) continue;
       if (existing) {
         const { associationUid, ...flags } = entry;
-        await tx.pLEventGuest.update({
-          where: { uid: existing.uid },
-          data: { ...flags, ...(existing.associationUid ? { associationUid } : {}), locationUid: event.locationUid },
-        });
+        const next = {
+          ...flags,
+          associationUid: existing.associationUid ? associationUid : null,
+          locationUid: event.locationUid,
+        };
+        const changed = (Object.keys(next) as Array<keyof typeof next>).some((key) => existing[key] !== next[key]);
+        if (changed) await tx.pLEventGuest.update({ where: { uid: existing.uid }, data: next });
         continue;
       }
       // PLEventGuest holds one team per member; the main team, as the events sync chose it.
@@ -600,6 +649,23 @@ export class PLEventWriteService {
         },
       });
     }
+  }
+
+  /** The event's links and guest rows, for the backfill's counts. */
+  private async hostLinkState(eventUid: string, tx: Tx): Promise<HostLinkState> {
+    const links = await tx.pLEventAssociation.findMany({ where: { eventUid }, select: { uid: true } });
+    const guests = await tx.pLEventGuest.findMany({
+      where: { eventUid },
+      select: {
+        uid: true,
+        associationUid: true,
+        locationUid: true,
+        isHost: true,
+        isSpeaker: true,
+        isSponsor: true,
+      },
+    });
+    return { links, guests };
   }
 
   /** The members the event links (sent or derived), before an edit changes the links. */

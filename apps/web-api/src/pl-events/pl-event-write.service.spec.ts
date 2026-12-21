@@ -356,6 +356,45 @@ describe('guest rows of named members follow the status (design D5)', () => {
     expect(guests(uid)[0]).toMatchObject({ memberUid: 'm-speaker', isHost: true, isSpeaker: false });
   });
 
+  describe('a guest row is written only when a value changes (LAB-3719)', () => {
+    const OLD = new Date('2026-01-01T00:00:00.000Z');
+    const saved = async () => {
+      const ctx = setup();
+      const { uid } = await ctx.service.createEvent(body({ associations }), FORUM_MEMBER);
+      const row = (memberUid: string) => ctx.guests(uid).find((item) => item.memberUid === memberUid)!;
+      // The speaker's row is one she made herself: not linked.
+      row('m-speaker').associationUid = null;
+      ctx.guests(uid).forEach((item) => (item.updatedAt = OLD));
+      const edit = () => ctx.service.updateEvent(ctx.event(uid) as any, { description: 'Edited' }, FORUM_MEMBER);
+      return { ...ctx, uid, row, edit };
+    };
+
+    it('an edit that changes nothing for the named members leaves their rows as they are, updatedAt too', async () => {
+      const { guests, uid, edit } = await saved();
+      const before = JSON.stringify(guests(uid));
+      await edit();
+      expect(guests(uid)).toHaveLength(2);
+      expect(JSON.stringify(guests(uid))).toBe(before);
+    });
+
+    it.each([
+      ['isHost', false],
+      ['isSpeaker', false],
+      ['isSponsor', true],
+      ['locationUid', 'loc-denver'],
+      ['associationUid', 'assoc-old'],
+    ])('a row with another %s is corrected, and only that row is written', async (field, value) => {
+      const { row, edit } = await saved();
+      const right = row('m-host')[field];
+      expect(right).not.toBe(value);
+      row('m-host')[field] = value;
+      await edit();
+      expect(row('m-host')[field]).toBe(right);
+      expect(row('m-host').updatedAt).not.toEqual(OLD);
+      expect(row('m-speaker').updatedAt).toEqual(OLD);
+    });
+  });
+
   it('refuses an unknown member, team or image before anything is stored', async () => {
     const { service, db } = setup();
     await expect(
@@ -1132,6 +1171,7 @@ describe('saved host links (LAB-3655)', () => {
     uid,
     name,
     deletedAt: null,
+    isServiceAccount: false,
     ...APPROVED,
     ...extra,
   });

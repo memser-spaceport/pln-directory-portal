@@ -45,11 +45,29 @@ function formError(body: unknown): string {
 }
 
 function setup() {
+  const stored: any[] = [];
   const submissions = {
     create: jest.fn(async (_email: string, body: any) => {
       if (body.teamUid !== 'team-1') throw new ForbiddenException('Not a member of this team');
-      return { uid: 'sub-1', status: 'IN_REVIEW', teamUid: body.teamUid, roleTitle: body.roleTitle };
+      const job = {
+        uid: `sub-${stored.length + 1}`,
+        status: 'IN_REVIEW',
+        teamUid: body.teamUid,
+        roleTitle: body.roleTitle,
+      };
+      stored.push({ ...job, descriptionHtml: body.descriptionHtml });
+      return job;
     }),
+    // The service reads the same team, title (any case) and description among the caller's In review submissions.
+    findSameInReview: jest.fn(
+      async (_email: string, body: any) =>
+        stored.find(
+          (row) =>
+            row.teamUid === body.teamUid &&
+            row.roleTitle.toLowerCase() === body.roleTitle.toLowerCase() &&
+            row.descriptionHtml === body.descriptionHtml
+        ) ?? null
+    ),
   };
   return { tool: submitJobTool({ submissions: submissions as any }), submissions };
 }
@@ -106,6 +124,46 @@ describe('MCP submit_job (LAB-3615 R6)', () => {
     const h = setup();
     await expect(h.tool.execute(CTX, { ...ARGS, status: 'APPROVED' })).rejects.toThrow();
     expect(h.submissions.create).not.toHaveBeenCalled();
+  });
+
+  it('LAB-3697: the same job again while in review returns the first one and creates nothing', async () => {
+    const h = setup();
+    const first: any = await h.tool.execute(CTX, { ...ARGS });
+    const again: any = await h.tool.execute(CTX, { ...ARGS, roleTitle: 'protocol engineer' });
+    expect(again).toMatchObject({ submitted: false, already_in_review: true, job: { uid: first.job.uid } });
+    expect(h.submissions.create).toHaveBeenCalledTimes(1);
+    await h.tool.execute(CTX, { ...ARGS, descriptionHtml: '<p>Build other things</p>' });
+    expect(h.submissions.create).toHaveBeenCalledTimes(2);
+  });
+
+  it('LAB-3695: refuses an apply link with another scheme, and keeps adding https:// to a bare host', async () => {
+    const h = setup();
+    for (const applyUrl of ['ftp://example.com/apply', 'mailto:jobs@example.com', 'javascript:alert(1)']) {
+      await expect(h.tool.execute(CTX, { ...ARGS, applyUrl })).rejects.toThrow('applyUrl: Enter an http or https link');
+    }
+    await h.tool.execute(CTX, { ...ARGS, applyUrl: 'example.com:8080/apply' });
+    expect(h.submissions.create).toHaveBeenCalledWith(
+      'ada@example.com',
+      expect.objectContaining({ applyUrl: 'https://example.com:8080/apply' })
+    );
+  });
+
+  it('LAB-3696: refuses markup in the title, the category and a location', async () => {
+    const h = setup();
+    const error = await h.tool
+      .execute(CTX, {
+        ...ARGS,
+        roleTitle: '<img src=x onerror=alert(1)> Engineer',
+        roleCategory: '<svg onload=alert(2)>',
+        location: ['<b>x</b>'],
+      })
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(UnprocessableEntityException);
+    expect(error.message).toBe(
+      'roleTitle: HTML is not allowed here; roleCategory: HTML is not allowed here; location.0: HTML is not allowed here'
+    );
+    await h.tool.execute(CTX, { ...ARGS, roleTitle: 'R&D Engineer <3' });
+    expect(h.submissions.create).toHaveBeenCalledTimes(1);
   });
 
   it('is on the reviewed allowlist under the profile write scope', () => {

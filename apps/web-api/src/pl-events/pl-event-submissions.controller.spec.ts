@@ -532,7 +532,7 @@ describe('event submission routes', () => {
   });
 
   describe('host links through the routes (LAB-3655)', () => {
-    const APPROVED = { deletedAt: null, memberApproval: { state: 'APPROVED' } };
+    const APPROVED = { deletedAt: null, isServiceAccount: false, memberApproval: { state: 'APPROVED' } };
     const ANN = { kind: 'member', uid: 'm-ann-1' };
     beforeEach(() => {
       db.all('member').push(

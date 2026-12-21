@@ -5,12 +5,35 @@ export const ROLE_TITLE_MAX = 100;
 export const ROLE_DESCRIPTION_MAX = 15000;
 export const ROLE_APPLY_URL_MAX = 2000;
 
-/** Empty stays empty. A value with no protocol gets https://. */
+/**
+ * A scheme at the start ("ftp:", "mailto:", "javascript:"). "example.com:8080/apply" is a host and a port, not a
+ * scheme, so a digit after the colon is not one.
+ */
+const SCHEME = /^[a-z][a-z0-9+.-]*:(?!\d)/i;
+
+/**
+ * Empty stays empty. A value with no protocol gets https://. LAB-3695: a value with another scheme ("ftp://…") is
+ * kept as it is, so the http or https check refuses it instead of storing "https://ftp://…".
+ */
 export function withHttpProtocol(value: string): string {
   const trimmed = value.trim();
-  if (!trimmed || /^https?:\/\//i.test(trimmed)) return trimmed;
+  if (!trimmed || SCHEME.test(trimmed)) return trimmed;
   return `https://${trimmed}`;
 }
+
+/** A tag, a comment or a processing instruction ("<b", "</", "<!--", "<?"). A lone "<" ("<3") and an
+ * address in brackets ("<ana@example.com>") are text. */
+const MARKUP = /<(?:\/?[a-z][a-z0-9-]*(?=[\s/>]|$)|[!?])/i;
+const NO_MARKUP_MESSAGE = 'HTML is not allowed here';
+
+/** LAB-3696: a plain-text field. Only the description takes HTML (it is sanitized). */
+const plainText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine((value) => !MARKUP.test(value), NO_MARKUP_MESSAGE);
 
 /** Empty stays empty. A value must be an http or https URL. */
 export const ApplyUrlSchema = z
@@ -51,11 +74,11 @@ const emptyToNull = (value: unknown) => (value === '' || value === undefined ? n
 
 /** LAB-3603 R3: only team, title, category and description are required. */
 export const JobSubmissionFieldsSchema = z.object({
-  roleTitle: z.string().trim().min(1).max(ROLE_TITLE_MAX),
-  roleCategory: z.string().trim().min(1).max(100),
+  roleTitle: plainText(ROLE_TITLE_MAX),
+  roleCategory: plainText(100),
   seniority: z.preprocess(emptyToNull, z.enum(ROLE_SENIORITY_VALUES).nullable()).optional(),
   workMode: z.preprocess(emptyToNull, WorkModeSchema.nullable()).optional(),
-  location: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
+  location: z.array(plainText(200)).max(20).optional(),
   descriptionHtml: z.string().trim().min(1),
   applyUrl: ApplyUrlSchema.optional().nullable(),
 });
