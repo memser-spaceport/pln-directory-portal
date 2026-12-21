@@ -76,14 +76,33 @@ Teams with status `INACTIVE` SHALL NOT count and SHALL NOT appear in a subtitle.
 - **GIVEN** a member whose only shared focus area comes from a team with status `INACTIVE`
 - **THEN** that member is not in the list
 
-### Requirement: Teams are ranked by shared focus areas, then shared industry tags
+### Requirement: Teams are ranked by overlap of focus areas, then of industry tags
 
-The system SHALL order teams by the number of distinct focus areas they share with the profile's team, then by the number of industry tags they share. A team that shares neither SHALL NOT be suggested. Shared investors SHALL NOT count: the only sources are confidential CRM data, which must not shape a public list.
+The system SHALL order teams by the overlap of their distinct focus areas with those of the profile's team, then by the overlap of their industry tags. Overlap is the number both teams have, divided by the number of different ones either has, and 0 when neither has any. A focus area SHALL count once, whatever its ancestors. Equal overlaps SHALL tie. A team that shares no area and no tag SHALL NOT be suggested.
 
 #### Scenario: Focus areas before tags
 
 - **GIVEN** one team that shares one focus area, and one that shares three industry tags and no focus area
 - **THEN** the team with the shared focus area is listed first
+
+#### Scenario: A team that ticks many focus areas
+
+- **GIVEN** a profile's team with two focus areas, a team with exactly one of them, and a team with both of them and nine others
+- **THEN** the team with the one area is listed first, because it shares 1 of 2 areas and the other shares 2 of 11
+
+#### Scenario: Tags decide between equal area overlaps
+
+- **GIVEN** two teams with the same overlap of focus areas, one of which has a larger overlap of industry tags
+- **THEN** that team is listed first
+
+### Requirement: Shared investors do not count
+
+Shared investors SHALL NOT count for suggested teams. The only sources are confidential CRM data, which must not shape a public list.
+
+#### Scenario: Two teams with the same investor
+
+- **GIVEN** a team that shares an investor with the profile's team, and no focus area or industry tag
+- **THEN** that team is not in the list
 
 ### Requirement: Ties have a fixed order that differs per profile
 
@@ -118,3 +137,9 @@ The system SHALL cache the 10 best uids per profile for 6 hours, and SHALL read 
 - **GIVEN** a cached ranking with a member who has been hidden or deleted since
 - **WHEN** the suggestions are read again
 - **THEN** that member is not in the list, and the next one in the ranking takes the place
+
+#### Scenario: A deploy that changes a ranking rule
+
+- **GIVEN** rankings cached before the rule changed
+- **WHEN** the new version is deployed
+- **THEN** it does not use them

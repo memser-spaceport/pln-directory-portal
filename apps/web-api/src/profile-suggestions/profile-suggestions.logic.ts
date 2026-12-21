@@ -100,24 +100,41 @@ export function rankMembers(subject: ScoringMember, candidates: MemberWithRelati
   );
 }
 
+export type TeamInterests = { teamFocusAreas: { focusAreaUid: string }[]; industryTags: { uid: string }[] };
+
 /**
- * The best team uids for this profile: shared focus areas, then shared industry tags. Both lists hold only what the
- * candidate shares with the profile. A focus area has one row per ancestor, so rows are counted by distinct area.
+ * The best team uids for this profile: by overlap of focus areas, then by overlap of industry tags. Overlap is what the
+ * two teams share out of everything either has. A plain count of shared ones would put the few teams that tick most
+ * areas and tags on very many profiles.
  *
  * Shared investors are left out on purpose: their only sources (`InvestorPortfolioOverlap`,
  * `AffinityCompany.investors`) are confidential CRM data.
  */
 export function rankTeams(
   subjectUid: string,
-  candidates: { uid: string; teamFocusAreas: { focusAreaUid: string }[]; industryTags: { uid: string }[] }[]
+  subject: TeamInterests,
+  candidates: (TeamInterests & { uid: string })[]
 ): string[] {
+  const areas = (team: TeamInterests) => team.teamFocusAreas.map((area) => area.focusAreaUid);
+  const tags = (team: TeamInterests) => team.industryTags.map((tag) => tag.uid);
   return rankCandidates(
     subjectUid,
     candidates.map((team) => ({
       uid: team.uid,
-      scores: [new Set(team.teamFocusAreas.map((area) => area.focusAreaUid)).size, team.industryTags.length],
+      scores: [overlap(areas(subject), areas(team)), overlap(tags(subject), tags(team))],
     }))
   );
+}
+
+/**
+ * Shared uids out of all distinct uids of both lists, 0 to 1; two empty lists give 0. A focus area has one row per
+ * ancestor, so uids repeat. Equal fractions (1/2 and 2/4) tie exactly: one division of two whole numbers is rounded
+ * the same way for the same value.
+ */
+export function overlap(a: string[], b: string[]): number {
+  const other = new Set(b);
+  const all = new Set([...a, ...b]);
+  return all.size ? [...new Set(a)].filter((uid) => other.has(uid)).length / all.size : 0;
 }
 
 /** `<role> · <team name>`, main team first; only the part that exists, or `''`. */

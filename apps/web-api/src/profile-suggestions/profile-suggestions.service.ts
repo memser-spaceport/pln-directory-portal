@@ -76,7 +76,8 @@ export class ProfileSuggestionsService {
 
   /** The ranked uids from the cache, or ranked now and stored. The page must render without Redis, so errors pass. */
   private async cachedRanking(kind: 'member' | 'team', uid: string, rank: () => Promise<string[]>): Promise<string[]> {
-    const key = `${process.env.ENVIRONMENT}:profile-suggestions:v1:${kind}:${uid}`;
+    // Raise the version when a ranking rule changes, so that no ranking by the old rule outlives a deploy.
+    const key = `${process.env.ENVIRONMENT}:profile-suggestions:v2:${kind}:${uid}`;
     try {
       const cached = await this.cache.get<string[]>(key);
       if (Array.isArray(cached)) return cached;
@@ -166,8 +167,9 @@ export class ProfileSuggestionsService {
       where: { uid },
       select: { teamFocusAreas: { select: { focusAreaUid: true } }, industryTags: { select: { uid: true } } },
     });
-    const focusAreas = { focusAreaUid: { in: (subject?.teamFocusAreas ?? []).map((area) => area.focusAreaUid) } };
-    const tags = { uid: { in: (subject?.industryTags ?? []).map((tag) => tag.uid) } };
+    if (!subject) return [];
+    const focusAreas = { focusAreaUid: { in: subject.teamFocusAreas.map((area) => area.focusAreaUid) } };
+    const tags = { uid: { in: subject.industryTags.map((tag) => tag.uid) } };
     const candidates = await this.prisma.team.findMany({
       where: {
         AND: [
@@ -176,14 +178,14 @@ export class ProfileSuggestionsService {
           { OR: [{ teamFocusAreas: { some: focusAreas } }, { industryTags: { some: tags } }] },
         ],
       },
-      // Only what the two teams share.
+      // All areas and tags, not only the shared ones: the overlap needs both teams' totals.
       select: {
         uid: true,
-        teamFocusAreas: { where: focusAreas, select: { focusAreaUid: true } },
-        industryTags: { where: tags, select: { uid: true } },
+        teamFocusAreas: { select: { focusAreaUid: true } },
+        industryTags: { select: { uid: true } },
       },
     });
-    return rankTeams(uid, candidates);
+    return rankTeams(uid, subject, candidates);
   }
 
   /** Reads the ranked members now, so one hidden or deleted since the ranking is never linked. */

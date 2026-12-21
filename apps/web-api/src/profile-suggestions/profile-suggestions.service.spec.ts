@@ -234,7 +234,7 @@ describe('ProfileSuggestionsService.forMember', () => {
     const tables = memberTables([member('peer')]);
     tables.member = [...(over ? [member('me', over)] : []), member('peer')];
     const { service, store, cache } = setup(tables);
-    store.set(`${process.env.ENVIRONMENT}:profile-suggestions:v1:member:me`, ['peer']);
+    store.set(`${process.env.ENVIRONMENT}:profile-suggestions:v2:member:me`, ['peer']);
     expect(await service.forMember('me')).toEqual([]);
     expect(cache.set).not.toHaveBeenCalled();
   });
@@ -342,7 +342,7 @@ describe('ProfileSuggestionsService.forTeam', () => {
     industryTags: [tag('s'), tag('t'), tag('u')],
   });
 
-  it('ranks by shared focus areas, then by shared tags', async () => {
+  it('ranks by overlap of focus areas, then by overlap of tags', async () => {
     const { service } = setup({
       team: [
         subject,
@@ -364,16 +364,42 @@ describe('ProfileSuggestionsService.forTeam', () => {
     ]);
   });
 
-  it('counts only what both teams have, not how much a team has', async () => {
-    const { service } = setup({
+  it('puts a team with a similar focus above one that ticks many areas or tags', async () => {
+    const { service, store } = setup({
       team: [
         subject,
         team('many-areas', { teamFocusAreas: ['a', 'x', 'y', 'z'].map((uid) => area(uid)) }),
         team('many-tags', { teamFocusAreas: [area('a')], industryTags: ['s', 'x', 'y', 'z'].map(tag) }),
         team('two-tags', { teamFocusAreas: [area('a')], industryTags: [tag('s'), tag('t')] }),
+        // Shares both areas and all tags, and has 9 more of each: 2 of 11 areas, against 1 of 2 for the others.
+        team('everything', {
+          teamFocusAreas: ['a', 'b', ...'123456789'].map((uid) => area(uid)),
+          industryTags: ['s', 't', 'u', ...'123456789'].map(tag),
+        }),
       ],
     });
-    expect(uids(await service.forTeam('me'))).toEqual(['two-tags', 'many-tags', 'many-areas']);
+    await service.forTeam('me');
+    expect([...store.values()]).toEqual([['two-tags', 'many-tags', 'many-areas', 'everything']]);
+  });
+
+  it('counts all tags of a team, also those the profile does not have', async () => {
+    const { service } = setup({
+      team: [
+        subject,
+        team('two-of-three', { teamFocusAreas: [area('a')], industryTags: ['s', 't'].map(tag) }),
+        team('all-and-six-more', {
+          teamFocusAreas: [area('a')],
+          industryTags: ['s', 't', 'u', ...'123456'].map(tag),
+        }),
+      ],
+    });
+    expect(uids(await service.forTeam('me'))).toEqual(['two-of-three', 'all-and-six-more']);
+  });
+
+  it('does not use a ranking cached by the version before this rule', async () => {
+    const { service, store } = setup({ team: [subject, team('peer', { teamFocusAreas: [area('a')] })] });
+    store.set(`${process.env.ENVIRONMENT}:profile-suggestions:v1:team:me`, []);
+    expect(uids(await service.forTeam('me'))).toEqual(['peer']);
   });
 
   it('counts a focus area once, not once per ancestor', async () => {
@@ -423,7 +449,7 @@ describe('ProfileSuggestionsService.forTeam', () => {
     const { service, store, cache } = setup({
       team: [...(over ? [{ ...subject, ...over }] : []), team('peer', { teamFocusAreas: [area('a')] })],
     });
-    store.set(`${process.env.ENVIRONMENT}:profile-suggestions:v1:team:me`, ['peer']);
+    store.set(`${process.env.ENVIRONMENT}:profile-suggestions:v2:team:me`, ['peer']);
     expect(await service.forTeam('me')).toEqual([]);
     expect(cache.set).not.toHaveBeenCalled();
   });
