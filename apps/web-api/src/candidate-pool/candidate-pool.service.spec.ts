@@ -47,12 +47,17 @@ function aspirant(overrides: Record<string, unknown> = {}) {
   };
 }
 
+import { CANDIDATES_ANNOUNCEMENT_UI_FLAG } from 'libs/contracts/src/schema/candidate-pool';
+import { UI_FLAG_KEY_REGEX } from 'libs/contracts/src/schema/ui-flags';
+
 describe('CandidatePoolService', () => {
   const findMemberByEmail = jest.fn();
   const teamMemberRoleFindMany = jest.fn();
   const jobOpeningFindMany = jest.fn();
   const memberFindMany = jest.fn();
   const memberFindFirst = jest.fn();
+  const memberFindUnique = jest.fn();
+  const audienceIncludes = jest.fn();
   const sendHtmlEmail = jest.fn();
   const isEmailServiceEnabled = jest.fn();
 
@@ -60,10 +65,11 @@ describe('CandidatePoolService', () => {
     {
       teamMemberRole: { findMany: teamMemberRoleFindMany },
       jobOpening: { findMany: jobOpeningFindMany },
-      member: { findMany: memberFindMany, findFirst: memberFindFirst },
+      member: { findMany: memberFindMany, findFirst: memberFindFirst, findUnique: memberFindUnique },
     } as never,
     { findMemberByEmail } as never,
-    { sendHtmlEmail, isEmailServiceEnabled } as never
+    { sendHtmlEmail, isEmailServiceEnabled } as never,
+    { includes: audienceIncludes } as never
   );
 
   beforeEach(() => {
@@ -187,5 +193,61 @@ describe('CandidatePoolService', () => {
     memberFindFirst.mockResolvedValue({ uid: 'asp-1' });
     await expect(service.canViewAspirantCv('lead-1', 'asp-1')).resolves.toBe(true);
     expect(memberFindFirst.mock.calls.at(-1)[0].where.uid).toBe('asp-1');
+  });
+  describe('announcement', () => {
+    beforeEach(() => {
+      findMemberByEmail.mockResolvedValue(MEMBER);
+      audienceIncludes.mockResolvedValue(true);
+      memberFindUnique.mockResolvedValue({ uiFlags: null });
+    });
+
+    it('uses a flag key the ui-flags PATCH accepts', () => {
+      expect(CANDIDATES_ANNOUNCEMENT_UI_FLAG).toMatch(UI_FLAG_KEY_REGEX);
+    });
+
+    it('shows to a member in the launch audience who has not seen it', async () => {
+      await expect(service.announcement('member@example.com')).resolves.toEqual({ show: true });
+      expect(audienceIncludes).toHaveBeenCalledWith('member-1');
+      expect(memberFindUnique).toHaveBeenCalledWith({ where: { uid: 'member-1' }, select: { uiFlags: true } });
+    });
+
+    it('hides it once seen, without reading the audience', async () => {
+      memberFindUnique.mockResolvedValue({ uiFlags: { [CANDIDATES_ANNOUNCEMENT_UI_FLAG]: true } });
+      await expect(service.announcement('member@example.com')).resolves.toEqual({ show: false });
+      expect(audienceIncludes).not.toHaveBeenCalled();
+    });
+
+    it('hides it for a member outside the launch audience', async () => {
+      audienceIncludes.mockResolvedValue(false);
+      await expect(service.announcement('member@example.com')).resolves.toEqual({ show: false });
+    });
+
+    it('hides it for an unknown member, with no audience read', async () => {
+      findMemberByEmail.mockResolvedValue(null);
+      await expect(service.announcement('nobody@example.com')).resolves.toEqual({ show: false });
+      expect(audienceIncludes).not.toHaveBeenCalled();
+    });
+
+    it('hides it when the member row is gone', async () => {
+      memberFindUnique.mockResolvedValue(null);
+      await expect(service.announcement('member@example.com')).resolves.toEqual({ show: false });
+    });
+
+    it('hides it for a Directory Admin outside the launch audience', async () => {
+      findMemberByEmail.mockResolvedValue(ADMIN);
+      audienceIncludes.mockResolvedValue(false);
+      await expect(service.announcement('admin@example.com')).resolves.toEqual({ show: false });
+      expect(audienceIncludes).toHaveBeenCalledWith('admin-1');
+    });
+
+    it('shows when uiFlags is null', async () => {
+      memberFindUnique.mockResolvedValue({ uiFlags: null });
+      await expect(service.announcement('member@example.com')).resolves.toEqual({ show: true });
+    });
+
+    it('shows when uiFlags has other keys only', async () => {
+      memberFindUnique.mockResolvedValue({ uiFlags: { other_callout: true } });
+      await expect(service.announcement('member@example.com')).resolves.toEqual({ show: true });
+    });
   });
 });

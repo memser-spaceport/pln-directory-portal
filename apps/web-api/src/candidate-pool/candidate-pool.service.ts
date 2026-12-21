@@ -8,7 +8,9 @@ import {
 } from '@nestjs/common';
 import { JobOpeningStatus, Prisma } from '@prisma/client';
 import {
+  CANDIDATES_ANNOUNCEMENT_UI_FLAG,
   CandidatePoolAccessResponse,
+  CandidatePoolAnnouncementResponse,
   CandidatePoolItem,
   CandidatePoolLeadTeam,
   CandidatePoolResponse,
@@ -20,6 +22,7 @@ import { MembersService } from '../members/members.service';
 import { PrismaService } from '../shared/prisma.service';
 import { AwsService } from '../utils/aws/aws.service';
 import { defaultMemberServicesFrom } from '../utils/email/member-services-from';
+import { CandidatesLaunchAudienceService } from './candidates-launch-audience.service';
 import { renderPoolReachOutEmail } from './candidate-pool-reach-out-email';
 import {
   buildSearchText,
@@ -68,7 +71,8 @@ export class CandidatePoolService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly membersService: MembersService,
-    private readonly awsService: AwsService
+    private readonly awsService: AwsService,
+    private readonly launchAudience: CandidatesLaunchAudienceService
   ) {}
 
   async access(userEmail: string | undefined): Promise<CandidatePoolAccessResponse> {
@@ -76,6 +80,17 @@ export class CandidatePoolService {
     if (!viewer) return { canAccess: false, leadTeams: [] };
     const leadTeams = await this.leadTeams(viewer.uid);
     return { canAccess: viewer.isDirectoryAdmin || leadTeams.length > 0, leadTeams };
+  }
+
+  /** The Candidates launch modal (LAB-3729): in the launch audience and has not closed it yet. */
+  async announcement(userEmail: string | undefined): Promise<CandidatePoolAnnouncementResponse> {
+    const viewer = await this.findViewer(userEmail);
+    if (!viewer) return { show: false };
+    const row = await this.prisma.member.findUnique({ where: { uid: viewer.uid }, select: { uiFlags: true } });
+    if (!row) return { show: false };
+    const flags = (row.uiFlags as Record<string, unknown> | null) ?? {};
+    if (flags[CANDIDATES_ANNOUNCEMENT_UI_FLAG] === true) return { show: false };
+    return { show: await this.launchAudience.includes(viewer.uid) };
   }
 
   async list(userEmail: string | undefined): Promise<CandidatePoolResponse> {
