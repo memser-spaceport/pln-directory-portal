@@ -199,7 +199,7 @@ A service route, `POST v1/service/irl/events/host-links/backfill` with service a
 
 ### Requirement: The host links backfill is a dry run by default and reports its changes
 
-The backfill SHALL be a dry run unless `dryRun` is `false`. A dry run SHALL write nothing and report the counts a write run then makes. The response SHALL count links and guest rows added and removed and guest rows updated, in total and for each changed event (at most 200 listed). A failing event SHALL be logged and listed in `errors`, and the run SHALL go on. A second write run SHALL report no change.
+The backfill SHALL be a dry run unless `dryRun` is `false`. A dry run SHALL write nothing and report the counts a write run then makes. The response SHALL count links and guest rows added and removed and guest rows updated, in total and for each changed event (at most 200 listed). A failing event SHALL be logged and listed in `errors`, and the run SHALL go on. A second write run SHALL report no change. A save or a backfill run SHALL NOT write a named member's guest row that already has the right flags, link and gathering, so its `updatedAt` stays.
 
 #### Scenario: A dry run, then a write run
 
@@ -209,7 +209,7 @@ The backfill SHALL be a dry run unless `dryRun` is `false`. A dry run SHALL writ
 #### Scenario: A second write run
 
 - **WHEN** the backfill runs with `dryRun: false` twice
-- **THEN** the second run reports `changedEvents` 0 and changes no row
+- **THEN** the second run reports `changedEvents` 0 and changes no row, `updatedAt` included
 
 #### Scenario: One event fails
 
