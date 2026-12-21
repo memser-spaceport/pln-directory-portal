@@ -1,6 +1,7 @@
 import { ResponsePLEventContributorsSchema } from 'libs/contracts/src/schema/pl-event-contributors';
 import { InMemoryPrisma, InMemoryTables } from './fixtures/in-memory-prisma';
 import { eventFocusAreas, pickLastEvent } from './pl-event-contributors';
+import { EVENT_FOCUS_AREA_NAMES, EVENT_FOCUS_AREA_TOPICS } from './pl-event-focus-areas';
 import { PLEventContributorsService } from './pl-event-contributors.service';
 
 /**
@@ -368,6 +369,95 @@ describe('focus areas, regions and the last event', () => {
         additionalInfo: { details: { tags: [{ name: 'FA2', color: '#000' }, { name: 'Crypto' }] } },
       })
     ).toEqual(['FA2']);
+  });
+
+  describe('topic tags on an event with no FA tag (LAB-3711)', () => {
+    const topics = (tags: string[]) => eventFocusAreas({ tags, additionalInfo: null });
+
+    it('gives a past hosted event the focus area of its topic tag, for the person and the team', async () => {
+      const response = await run({
+        pLEvent: [event('e-past', '2025-03-01T10:00:00.000Z', { tags: ['ai', 'Crypto'] })],
+        member: [member('m1')],
+        team: [{ uid: 't1', name: 'Team', accessLevel: 'L1', status: 'ACTIVE' }],
+        pLEventGuest: [
+          guest('r1', 'm1', 'e-past', { isHost: true }),
+          guest('r2', 'm1', 'e-past', { isHost: true }, { uid: 'r2', memberUid: null, teamUid: 't1' }),
+        ],
+      });
+      expect(person(response, 'm1')?.focusAreas).toEqual(['FA3']);
+      expect(team(response, 't1')?.focusAreas).toEqual(['FA3']);
+    });
+
+    it('keeps only the FA tags when the event has one', () => {
+      expect(topics(['FA2', 'ai'])).toEqual(['FA2']);
+      expect(topics(['ai', ' fa4 ', 'privacy'])).toEqual(['FA4']);
+    });
+
+    it('gives none for tags that are not in the table', () => {
+      expect(topics(['crypto'])).toEqual([]);
+      expect(topics(['web3', 'tech', 'Talks & Presentation'])).toEqual([]);
+    });
+
+    it('ignores case and spaces around a topic tag', () => {
+      expect(topics([' DeFi '])).toEqual(['FA2']);
+      expect(topics(['  Digital Identity'])).toEqual(['FA1']);
+    });
+
+    it('gives each code once, in FA order, for topics from several areas', () => {
+      expect(topics(['neurotech', 'ai', 'defai', 'governance', 'capital', 'privacy'])).toEqual([
+        'FA1',
+        'FA2',
+        'FA3',
+        'FA4',
+      ]);
+    });
+
+    it('matches the whole tag only: a near miss gives none', () => {
+      expect(topics(['ai agents', 'public goods', 'privacy tech', 'a i', 'fa'])).toEqual([]);
+    });
+
+    it('does not read a tag like "constructor" as a table entry', () => {
+      expect(topics(['constructor', '__proto__', 'toString', 'hasOwnProperty'])).toEqual([]);
+    });
+
+    it('reads the topic tags from the stored details when the column is empty', () => {
+      expect(
+        eventFocusAreas({
+          tags: [],
+          additionalInfo: { details: { tags: [{ name: 'Neurotech' }, { name: 'Crypto' }] } },
+        })
+      ).toEqual(['FA4']);
+    });
+
+    const TABLE: Array<[string, string]> = [
+      ['privacy', 'FA1'],
+      ['digital identity', 'FA1'],
+      ['governance', 'FA2'],
+      ['defi', 'FA2'],
+      ['public goods funding', 'FA2'],
+      ['capital', 'FA2'],
+      ['ai', 'FA3'],
+      ['defai', 'FA3'],
+      ['neurotech', 'FA4'],
+    ];
+
+    it.each(TABLE)('maps the topic "%s" to %s', (topic, code) => {
+      expect(topics([topic])).toEqual([code]);
+    });
+
+    it('has exactly the agreed entries, no more', () => {
+      const pairs = Object.entries(EVENT_FOCUS_AREA_TOPICS).flatMap(([code, list]) =>
+        list.map((topic) => [topic, code])
+      );
+      expect(pairs).toEqual(TABLE);
+    });
+
+    it('keeps the table keys lower case, on codes that exist, without a keyword twice', () => {
+      const all = Object.values(EVENT_FOCUS_AREA_TOPICS).flat();
+      expect(Object.keys(EVENT_FOCUS_AREA_TOPICS).every((code) => code in EVENT_FOCUS_AREA_NAMES)).toBe(true);
+      expect(all.every((topic) => topic === topic.trim().toLowerCase())).toBe(true);
+      expect(new Set(all).size).toBe(all.length);
+    });
   });
 
   it('gives the regions of the events, none for online or unknown places, without repeats', async () => {
