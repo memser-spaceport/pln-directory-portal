@@ -1,13 +1,12 @@
 jest.mock('../members/members.service', () => ({ MembersService: class MembersService {} }));
 
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, Logger } from '@nestjs/common';
 import { portfolioTeamRoleWhere } from '../intro-requests/intro-requester-where';
 import { InMemoryPrisma, type InMemoryTables } from '../pl-events/fixtures/in-memory-prisma';
 import { CandidatePoolService } from './candidate-pool.service';
 import {
   candidatesLaunchMemberWhere,
   candidatesLaunchRecipientWhere,
-  candidatesLaunchRoleWhere,
   candidatesLaunchTeamRoleWhere,
   candidatesRoleWhere,
 } from './candidates-launch-audience';
@@ -16,8 +15,8 @@ import { CandidatesLaunchAudienceService } from './candidates-launch-audience.se
 /**
  * LAB-3728, LAB-3743: who gets the Candidates launch email and modal (`includes`: the team lead mark, or a founder or
  * recruiting title, on a current role of a selected team, and no Job Aspirant policy), who is only listed for an admin
- * (`list`: Job Aspirants with such a role), and that the Candidates page opens to everyone who gets them. The real `where`
- * runs over in-memory rows.
+ * (`list`: Job Aspirants with such a role), and that the Candidates page opens to the same people and the Directory Admins.
+ * The real `where` runs over in-memory rows.
  */
 
 const NOW = new Date('2026-12-21T12:00:00Z');
@@ -292,34 +291,9 @@ describe('the Candidates launch audience (LAB-3728)', () => {
       });
       expect(JSON.stringify(team)).toContain('PL Portfolio');
       // Every user of the rule has it: the list, the people shown and the one gate.
-      expect(candidatesLaunchRoleWhere(NOW)).toEqual({ AND: [candidatesRoleWhere(NOW), team] });
-      expect(candidatesLaunchRecipientWhere(NOW).teamMemberRoles).toEqual({ some: candidatesLaunchRoleWhere(NOW) });
-      expect(candidatesLaunchMemberWhere(NOW).teamMemberRoles).toEqual({ some: candidatesLaunchRoleWhere(NOW) });
-    });
-
-    it.each([
-      ['a lead of a deleted Portfolio team', 't-gone', {}],
-      ['a Job Aspirant lead of a live one', 't-acme', ASPIRANT],
-    ])('does not decide who can open the Candidates page: %s keeps it', async (_label, teamUid, member) => {
-      const tables: InMemoryTables = {
-        member: [{ uid: 'm', name: 'Maya', deletedAt: null, memberApproval: { state: 'APPROVED' }, ...member }],
-        team: TEAMS,
-        teamMemberRole: [{ memberUid: 'm', teamUid, teamLead: true, role: null, endDate: null }],
-      };
-      const client = new InMemoryPrisma(tables).client();
-      const pool = new CandidatePoolService(
-        // The roles are the real rows; the double has no job openings table.
-        { teamMemberRole: client.teamMemberRole, jobOpening: { findMany: async () => [] } } as never,
-        {
-          findMemberByEmail: async () => ({ uid: 'm', email: 'm@x.test', name: 'Maya', isDirectoryAdmin: false }),
-        } as never,
-        {} as never,
-        new CandidatesLaunchAudienceService(new InMemoryPrisma(tables).client() as never)
-      );
-      await expect(pool.access('m@x.test')).resolves.toEqual({
-        canAccess: true,
-        leadTeams: [{ uid: teamUid, name: teamUid === 't-gone' ? 'Gone' : 'Acme', openRoles: [] }],
-      });
+      expect(candidatesRoleWhere(NOW)).toEqual({ AND: [team, { OR: expect.any(Array) }] });
+      expect(candidatesLaunchRecipientWhere(NOW).teamMemberRoles).toEqual({ some: candidatesRoleWhere(NOW) });
+      expect(candidatesLaunchMemberWhere(NOW).teamMemberRoles).toEqual({ some: candidatesRoleWhere(NOW) });
     });
 
     describe('the modal read', () => {
@@ -416,18 +390,39 @@ describe('who opens the Candidates page', () => {
       true,
       ['t-acme'],
     ],
-    // Leads keep the access they had before LAB-3743.
-    'Job Aspirant lead': [[{ teamLead: true }], ASPIRANT, false, ['t-acme']],
-    'lead of a deleted team': [[{ team: GONE, teamLead: true }], {}, false, [GONE]],
-    'pending lead': [[{ teamLead: true }], { memberApproval: { state: 'PENDING' } }, false, ['t-acme']],
-    // A lead by one role: a title on another team adds nothing for a Job Aspirant.
+    'lead of a live and a deleted team': [[{ teamLead: true }, { team: GONE, teamLead: true }], {}, true, ['t-acme']],
+    'lead of a deleted team, founder of a live one': [
+      [{ team: GONE, teamLead: true }, { role: 'Founder' }],
+      {},
+      true,
+      ['t-acme'],
+    ],
+    'founders of two teams': [
+      [{ role: 'Founder' }, { team: 't-beta', role: 'Founder' }],
+      {},
+      true,
+      ['t-acme', 't-beta'],
+    ],
+    // The lead mark opens the page to nobody the announcement leaves out.
+    'Job Aspirant lead': [[{ teamLead: true }], ASPIRANT, false, null],
     'Job Aspirant lead, founder elsewhere': [
       [{ teamLead: true }, { team: 't-beta', role: 'Founder' }],
       ASPIRANT,
       false,
-      ['t-acme'],
+      null,
     ],
-    // A title alone does not open the page here.
+    'lead of a deleted team': [[{ team: GONE, teamLead: true }], {}, false, null],
+    'lead of a deleted team, engineer of a live one': [
+      [{ team: GONE, teamLead: true }, { role: 'Engineer' }],
+      {},
+      false,
+      null,
+    ],
+    'pending lead': [[{ teamLead: true }], { memberApproval: { state: 'PENDING' } }, false, null],
+    'lead with no approval row': [[{ teamLead: true }], { memberApproval: null }, false, null],
+    'lead with access level Rejected': [[{ teamLead: true }], { accessLevel: 'Rejected' }, false, null],
+    'deleted lead': [[{ teamLead: true }], { deletedAt: YESTERDAY }, false, null],
+    'service account lead': [[{ teamLead: true }], { isServiceAccount: true }, false, null],
     'Job Aspirant founder': [[{ role: 'Founder' }], ASPIRANT, false, null],
     'Job Aspirant recruiter': [[{ role: 'Recruiter' }], ASPIRANT, false, null],
     'founder of a deleted team': [[{ team: GONE, role: 'Founder' }], {}, false, null],
@@ -441,7 +436,21 @@ describe('who opens the Candidates page', () => {
     'service account founder': [[{ role: 'Founder' }], { isServiceAccount: true }, false, null],
     engineer: [[{ role: 'Founding Engineer' }], {}, false, null],
     'no role': [[], {}, false, null],
+    // An admin gets in as an admin, with no team to filter by; the announcement still follows the role rule.
     'Directory Admin with no role': [[], { isDirectoryAdmin: true }, false, []],
+    'Directory Admin who is a Job Aspirant': [[], { isDirectoryAdmin: true, ...ASPIRANT }, false, []],
+    'Directory Admin who is a Job Aspirant lead': [
+      [{ teamLead: true }],
+      { isDirectoryAdmin: true, ...ASPIRANT },
+      false,
+      [],
+    ],
+    'Directory Admin who leads a deleted team': [
+      [{ team: GONE, teamLead: true }],
+      { isDirectoryAdmin: true },
+      false,
+      [],
+    ],
     'Directory Admin who is a founder': [[{ role: 'Founder' }], { isDirectoryAdmin: true }, true, ['t-acme']],
   };
   const env = { ...process.env };
@@ -455,6 +464,9 @@ describe('who opens the Candidates page', () => {
     process.env = { ...env };
   });
 
+  /** What the list reads of each Job Aspirant. */
+  const POOL_FIELDS = { createdAt: YESTERDAY, customSkills: [], skills: [], experiences: [] };
+
   /** Everyone in one database, so a rule that forgets whose role it reads fails too. */
   function world() {
     const members = Object.entries(PEOPLE).map(([uid, [, fields]]) => ({
@@ -464,11 +476,15 @@ describe('who opens the Candidates page', () => {
       uiFlags: null,
       deletedAt: null,
       memberApproval: { state: 'APPROVED' },
+      ...POOL_FIELDS,
       ...fields,
     }));
     const prisma = new InMemoryPrisma({
       // The pool has one aspirant whose CV they may ask for.
-      member: [...members, { uid: 'candidate', name: 'Candidate', email: 'c', deletedAt: null, ...ASPIRANT }],
+      member: [
+        ...members,
+        { uid: 'candidate', name: 'Candidate', email: 'c', deletedAt: null, ...POOL_FIELDS, ...ASPIRANT },
+      ],
       team: TEAMS,
       teamMemberRole: Object.entries(PEOPLE).flatMap(([uid, [roles]]) =>
         roles.map(({ team = 't-acme', ...role }) => ({
@@ -518,8 +534,43 @@ describe('who opens the Candidates page', () => {
       await expect(pool.list(uid)).rejects.toBeInstanceOf(ForbiddenException);
       await expect(pool.reachOut(uid, 'candidate', 'Hello')).rejects.toBeInstanceOf(ForbiddenException);
     } else {
+      const { candidates, leadTeams } = await pool.list(uid);
+      expect(candidates.map((candidate) => candidate.uid)).toContain('candidate');
+      expect(leadTeams).toEqual(access.leadTeams);
       await expect(pool.reachOut(uid, 'candidate', 'Hello')).resolves.toEqual({ sent: true });
     }
+  });
+
+  it('opens to nobody else but the Directory Admins', async () => {
+    const { audience, pool } = world();
+    for (const [uid, [, fields]] of Object.entries(PEOPLE)) {
+      const { canAccess } = await pool.access(uid);
+      const allowed = fields.isDirectoryAdmin === true || (await audience.includes(uid, NOW));
+      expect([uid, canAccess]).toEqual([uid, allowed]);
+    }
+  });
+
+  it('logs the uid, and nothing else, of a member who gets in by a title alone, on the access check only', async () => {
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const { pool } = world();
+    for (const uid of Object.keys(PEOPLE)) await pool.access(uid);
+    const byTitle = [
+      'founder',
+      'recruiter',
+      'founder and recruiter roles on one team',
+      'verified founder',
+      'founder of a live and a deleted team',
+      'opted-out founder',
+      'lead of a deleted team, founder of a live one',
+      'founders of two teams',
+    ];
+    const lines = log.mock.calls.map(([line]) => line);
+    expect(lines.sort()).toEqual(byTitle.map((uid) => `candidate pool access by role title only: ${uid}`).sort());
+    log.mockClear();
+    await pool.list('founder');
+    await pool.canViewAspirantCv('founder', 'candidate');
+    expect(log).not.toHaveBeenCalled();
+    log.mockRestore();
   });
 
   it('opens to every person the announcement goes to', async () => {

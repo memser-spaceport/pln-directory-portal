@@ -5,7 +5,7 @@ import {
   candidatesLaunchMemberWhere,
   candidatesLaunchReasons,
   candidatesLaunchRecipientWhere,
-  candidatesLaunchRoleWhere,
+  candidatesRoleWhere,
   type CandidatesLaunchReason,
 } from './candidates-launch-audience';
 import { openRolesWhere } from './open-roles-where';
@@ -54,7 +54,7 @@ export class CandidatesLaunchAudienceService {
         name: true,
         policyAssignmentsV2: { where: JOB_ASPIRANT_ASSIGNMENT_WHERE, select: { uid: true }, take: 1 },
         teamMemberRoles: {
-          where: candidatesLaunchRoleWhere(now),
+          where: candidatesRoleWhere(now),
           select: { teamLead: true, role: true, team: { select: { uid: true, name: true } } },
         },
       },

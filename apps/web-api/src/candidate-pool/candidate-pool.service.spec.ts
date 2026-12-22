@@ -92,7 +92,9 @@ describe('CandidatePoolService', () => {
 
   it('grants access to a current portfolio team lead and lists live roles', async () => {
     findMemberByEmail.mockResolvedValue(LEAD);
-    teamMemberRoleFindMany.mockResolvedValue([{ team: { uid: 'team-1', name: 'Filecoin Foundation' } }]);
+    teamMemberRoleFindMany.mockResolvedValue([
+      { teamLead: true, team: { uid: 'team-1', name: 'Filecoin Foundation' } },
+    ]);
     jobOpeningFindMany.mockResolvedValue([{ uid: 'role-1', roleTitle: 'Protocol Engineer', teamUid: 'team-1' }]);
 
     await expect(service.access('lead@example.com')).resolves.toEqual({
@@ -194,7 +196,9 @@ describe('CandidatePoolService', () => {
 
   it('sends reach-out when email is enabled', async () => {
     findMemberByEmail.mockResolvedValue(LEAD);
-    teamMemberRoleFindMany.mockResolvedValue([{ team: { uid: 'team-1', name: 'Filecoin Foundation' } }]);
+    teamMemberRoleFindMany.mockResolvedValue([
+      { teamLead: true, team: { uid: 'team-1', name: 'Filecoin Foundation' } },
+    ]);
     memberFindFirst.mockResolvedValue({ uid: 'asp-1', email: 'lena@example.com', name: 'Lena Hoffmann' });
     isEmailServiceEnabled.mockReturnValue(true);
     sendHtmlEmail.mockResolvedValue({});
@@ -213,7 +217,9 @@ describe('CandidatePoolService', () => {
     teamMemberRoleFindMany.mockResolvedValue([]);
     await expect(service.canViewAspirantCv('member-1', 'asp-1')).resolves.toBe(false);
 
-    teamMemberRoleFindMany.mockResolvedValue([{ team: { uid: 'team-1', name: 'Filecoin Foundation' } }]);
+    teamMemberRoleFindMany.mockResolvedValue([
+      { teamLead: true, team: { uid: 'team-1', name: 'Filecoin Foundation' } },
+    ]);
     memberFindFirst.mockResolvedValue({ uid: 'asp-1' });
     await expect(service.canViewAspirantCv('lead-1', 'asp-1')).resolves.toBe(true);
     expect(memberFindFirst.mock.calls.at(-1)[0].where.uid).toBe('asp-1');

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-A current lead, founder or recruiter of a PL Portfolio team, or a Directory Admin, can browse Job Aspirants on the Job Board. The pool is not the Suggested candidates list and not a role's applicants.
+A current lead, founder or recruiter of a live PL Portfolio team who is not a Job Aspirant, or a Directory Admin, can browse Job Aspirants on the Job Board. The pool is not the Suggested candidates list and not a role's applicants.
 
 ## Requirements
 
@@ -10,12 +10,13 @@ A current lead, founder or recruiter of a PL Portfolio team, or a Directory Admi
 
 `GET /v1/candidate-pool/access` SHALL require a signed-in member. It SHALL return `canAccess: true` when the caller is a Directory Admin or has a role that opens the pool. Everyone else SHALL receive `canAccess: false`. This route SHALL NOT return 403. `GET /v1/candidate-pool` and the reach-out (CP-3) SHALL return 403 when `canAccess` would be false. A direct call without a session SHALL return 401.
 
-A role opens the pool when it is current (`endDate` null or not yet passed), on a team whose community affiliation is `PL Portfolio`, and one of these holds:
+The member rule and the role rule below SHALL be those of the launch audience (CP-5), so the members who can open the pool are the launch audience and the Directory Admins, and nobody else. A member opens the pool by a role when they are approved, not deleted, not a service account, have no `Rejected` access level and are not a Job Aspirant (CP-9), and have a role that opens it.
 
-- it has the team lead mark (`teamLead` true), also on a deleted team and also for a Job Aspirant;
-- its title has "founder", "recruit", "hiring" or "talent" anywhere in it, in any case (LAB-3743), the team is not deleted (status not `INACTIVE`), and the member is one the launch announcement could go to: approved, live and not a Job Aspirant (CP-5, CP-9).
+A role opens the pool when it is current (`endDate` null or not yet passed), on a team that is not deleted (status not `INACTIVE`) and whose community affiliation is `PL Portfolio`, and has the team lead mark (`teamLead` true) or a title with "founder", "recruit", "hiring" or "talent" anywhere in it, in any case (LAB-3743). The role rule SHALL be one function (`candidatesRoleWhere`), shared with the launch announcement.
 
-Members type their own title and the pool shows other people's CVs, so a title SHALL NOT open it for a Job Aspirant or a member who is not approved. The role rule SHALL be one function (`candidatesRoleWhere`), shared with the launch announcement (CP-5): everyone the announcement goes to can open the pool.
+A Directory Admin SHALL keep access with no such role, and also when they are a Job Aspirant.
+
+Members type their own title, and a title opens the pool with no confirmation by an admin or a lead: a product decision (LAB-3743). When `GET /v1/candidate-pool/access` answers `canAccess: true` to a member who is not a Directory Admin and has no qualifying role with the lead mark, the API SHALL write one log line with the member's uid and no name, email or title. The other routes SHALL NOT write it.
 
 #### Scenario: A portfolio team lead
 
@@ -35,11 +36,23 @@ Members type their own title and the pool shows other people's CVs, so a title S
 - **WHEN** they call `GET /v1/candidate-pool/access`
 - **THEN** `canAccess` is false for each
 
-#### Scenario: A Job Aspirant who leads one team and is a founder of another
+#### Scenario: A lead mark that is not enough
 
-- **GIVEN** a Job Aspirant with the lead mark on one PL Portfolio team and the title "Founder" on another
-- **WHEN** they call `GET /v1/candidate-pool/access`
-- **THEN** `canAccess` is true and `leadTeams` has only the team they lead
+- **GIVEN** members with the lead mark: a Job Aspirant on a live PL Portfolio team (also with the title "Founder" on another), a pending member, and one whose only PL Portfolio team is deleted
+- **WHEN** they call `GET /v1/candidate-pool/access`, the list, the reach-out or the CV of a pool member (CP-4)
+- **THEN** `canAccess` is false, and the other three return 403
+
+#### Scenario: A Directory Admin who is a Job Aspirant
+
+- **GIVEN** a Directory Admin with the Job Aspirant policy, with or without the lead mark on a PL Portfolio team
+- **WHEN** the admin calls `GET /v1/candidate-pool/access`
+- **THEN** `canAccess` is true and `leadTeams` is empty
+
+#### Scenario: Access by a title alone is logged
+
+- **GIVEN** a member titled "Founder" with no lead mark on a live PL Portfolio team, a lead and a Directory Admin
+- **WHEN** each calls `GET /v1/candidate-pool/access`
+- **THEN** one line is logged, with the uid of the first one only
 
 #### Scenario: A signed-in member with no such role
 
@@ -59,7 +72,7 @@ The list SHALL include a member who has the `job_aspirant` policy, is not delete
 
 The default order SHALL put the higher profile completeness first. Completeness SHALL count bio, at least three skills, at least one experience, an uploaded CV, a LinkedIn or GitHub handle, a location, and a title. Ties SHALL break by `createdAt` descending, then `uid` descending. The response SHALL include `completenessScore` for the client sort. The client SHALL NOT render the score.
 
-`leadTeams` SHALL list each team with a role that opens the pool to the caller (CP-1): the ones they lead first, then the ones where they have a founder or recruiting title (LAB-3743; the field keeps its name for the deployed frontend), each once, with that team's live open roles (`publishedAt` set, `inactiveAt` null, status not hidden). A Directory Admin with no such role SHALL receive an empty `leadTeams`.
+`leadTeams` SHALL list each team with a role that opens the pool to the caller (CP-1): the ones they lead first, then the ones where they have a founder or recruiting title (LAB-3743; the field keeps its name for the deployed frontend), each once, with that team's live open roles (`publishedAt` set, `inactiveAt` null, status not hidden). A Directory Admin with no role that opens the pool to them SHALL receive an empty `leadTeams`.
 
 #### Scenario: An aspirant who has not applied
 
@@ -91,7 +104,7 @@ The default order SHALL put the higher profile completeness first. Completeness 
 
 ### Requirement: CP-4. CV access
 
-`GET /v1/members/:uid/cv-imports/latest` SHALL allow a member with a role that opens the pool (CP-1: a lead, or a founder or recruiting title) to read the CV when `:uid` is a member who would appear in the pool, and no other member by that rule. Existing rules for the member, a Directory Admin, and a team lead of an applicant SHALL stay. Anyone else SHALL receive 403.
+`GET /v1/members/:uid/cv-imports/latest` SHALL allow a member who can open the pool by a role (CP-1) to read the CV when `:uid` is a member who would appear in the pool, and no other member by that rule. Existing rules for the member, a Directory Admin, and a team lead of an applicant SHALL stay: a lead who cannot open the pool still reads the CV of a member who applied to their team's role. Anyone else SHALL receive 403.
 
 #### Scenario: A portfolio lead opens a pool CV
 
@@ -99,9 +112,9 @@ The default order SHALL put the higher profile completeness first. Completeness 
 - **WHEN** the lead requests that member's latest CV
 - **THEN** the API returns the file and a signed URL
 
-#### Scenario: A title that does not open the pool
+#### Scenario: A role that does not open the pool
 
-- **GIVEN** a Job Aspirant titled "Founder" on a PL Portfolio team, and a member titled "Recruiter" on a deleted one
+- **GIVEN** a Job Aspirant titled "Founder" on a PL Portfolio team, a Job Aspirant who leads one, and a member titled "Recruiter" on a deleted one, none of whom leads a team the person applied to
 - **WHEN** they request another pool Job Aspirant's latest CV
 - **THEN** the API returns 403
 
@@ -125,7 +138,7 @@ The Candidates launch email (LAB-3728) and in-app modal (LAB-3729) SHALL go only
 
 - **GIVEN** a lead (and a person titled "Founder") only on a deleted PL Portfolio team, a lead of a deleted team outside the Portfolio, and a lead of one deleted and one live PL Portfolio team
 - **WHEN** the audience is read, the gate is asked, or a run names them in `memberUids`
-- **THEN** the first three are not in it (`notInAudience` for the named ones, and a team deleted after the list was read is `skipped` with `left-audience`), the last is in it with the live team only, and the lead of a deleted Portfolio team still opens the Candidates page (CP-1)
+- **THEN** the first three are not in it (`notInAudience` for the named ones, and a team deleted after the list was read is `skipped` with `left-audience`), the last is in it with the live team only, and the first three cannot open the Candidates page (CP-1)
 
 #### Scenario: A founder title without the mark
 
@@ -262,7 +275,7 @@ A role title with "founder" (reason `founder`), or with "recruit", "hiring" or "
 
 ### Requirement: CP-9. Job Aspirants get no announcement
 
-A member with the Job Aspirant policy SHALL NOT get the launch email or the modal (LAB-3743), also with the team lead mark on a selected team. The gate of CP-5 SHALL apply this for both. A member with no policy assignment SHALL NOT be left out by it. The dry run SHALL list a Job Aspirant who has a qualifying role (lead mark or title) with their reasons, as `skipped` with `job-aspirant`, first in the list and not part of `audience`. A Job Aspirant with the lead mark can still open the Candidates page; a title alone SHALL NOT open it for them (CP-1).
+A member with the Job Aspirant policy SHALL NOT get the launch email or the modal (LAB-3743), also with the team lead mark on a selected team. The gate of CP-5 SHALL apply this for both. A member with no policy assignment SHALL NOT be left out by it. The dry run SHALL list a Job Aspirant who has a qualifying role (lead mark or title) with their reasons, as `skipped` with `job-aspirant`, first in the list and not part of `audience`. Nor SHALL the lead mark or a title open the Candidates page for a Job Aspirant who is not a Directory Admin (CP-1).
 
 #### Scenario: A Job Aspirant who leads a team
 
@@ -286,4 +299,4 @@ A member with the Job Aspirant policy SHALL NOT get the launch email or the moda
 
 - **GIVEN** a Job Aspirant with the lead mark on a PL Portfolio team
 - **WHEN** they open the Candidates page
-- **THEN** it opens, as before
+- **THEN** it is closed to them, unless they are a Directory Admin

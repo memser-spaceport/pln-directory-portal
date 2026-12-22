@@ -46,6 +46,8 @@ type Viewer = {
   isDirectoryAdmin: boolean;
 };
 
+type PageRole = { teamLead: boolean; team: { uid: string; name: string } };
+
 type AspirantRow = {
   uid: string;
   name: string;
@@ -79,8 +81,12 @@ export class CandidatePoolService {
   async access(userEmail: string | undefined): Promise<CandidatePoolAccessResponse> {
     const viewer = await this.findViewer(userEmail);
     if (!viewer) return { canAccess: false, leadTeams: [] };
-    const leadTeams = await this.leadTeams(viewer.uid);
-    return { canAccess: viewer.isDirectoryAdmin || leadTeams.length > 0, leadTeams };
+    const roles = await this.pageRoles(viewer.uid);
+    // Members type their own title (LAB-3743): keep a trace of who gets in by one alone. The uid only.
+    if (!viewer.isDirectoryAdmin && roles.length > 0 && !roles.some((role) => role.teamLead)) {
+      this.logger.log(`candidate pool access by role title only: ${viewer.uid}`);
+    }
+    return { canAccess: viewer.isDirectoryAdmin || roles.length > 0, leadTeams: await this.withOpenRoles(roles) };
   }
 
   /**
@@ -165,7 +171,7 @@ export class CandidatePoolService {
   }
 
   /**
-   * Whoever may open the page through a role (a lead, a founder, a recruiter) may open a pool Job Aspirant's CV.
+   * Whoever may open the page through a role (`candidatesPageRoleWhere`) may open a pool Job Aspirant's CV.
    * Directory admins are already allowed by the CV service before this runs.
    */
   async canViewAspirantCv(viewerUid: string, memberUid: string): Promise<boolean> {
@@ -197,17 +203,24 @@ export class CandidatePoolService {
     };
   }
 
-  /**
-   * The teams whose roles open the page to this member (`candidatesPageRoleWhere`): those they lead, and those where they
-   * have a founder or recruiting title (LAB-3743). The field keeps the name `leadTeams` for the deployed frontend. A team
-   * they lead comes first: the reach-out email names the first one.
-   */
-  private async leadTeams(memberUid: string): Promise<CandidatePoolLeadTeam[]> {
-    const roles = await this.prisma.teamMemberRole.findMany({
+  /** The roles that open the page to this member. A team they lead comes first: the reach-out email names the first one. */
+  private pageRoles(memberUid: string): Promise<PageRole[]> {
+    return this.prisma.teamMemberRole.findMany({
       where: candidatesPageRoleWhere(memberUid, new Date()),
-      select: { team: { select: { uid: true, name: true } } },
+      select: { teamLead: true, team: { select: { uid: true, name: true } } },
       orderBy: { teamLead: 'desc' },
     });
+  }
+
+  /**
+   * The teams of those roles: the ones they lead, and the ones where they have a founder or recruiting title (LAB-3743).
+   * The field keeps the name `leadTeams` for the deployed frontend.
+   */
+  private async leadTeams(memberUid: string): Promise<CandidatePoolLeadTeam[]> {
+    return this.withOpenRoles(await this.pageRoles(memberUid));
+  }
+
+  private async withOpenRoles(roles: PageRole[]): Promise<CandidatePoolLeadTeam[]> {
     const teams = new Map<string, string>();
     for (const role of roles) {
       if (role.team) teams.set(role.team.uid, role.team.name);

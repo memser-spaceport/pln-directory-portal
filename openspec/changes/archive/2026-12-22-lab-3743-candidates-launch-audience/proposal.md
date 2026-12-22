@@ -1,11 +1,12 @@
 ## Why
 
-Founders and recruiters of PL Portfolio teams hire too, but only people with the team lead mark got the Candidates announcement and could open the Candidates page. Job Aspirants must not get the announcement, also when they lead a team (LAB-3743, Goal LAB-3725).
+Founders and recruiters of PL Portfolio teams hire too, but only people with the team lead mark got the Candidates announcement and could open the Candidates page. Job Aspirants must get neither the announcement nor the page, also when they lead a team (LAB-3743, Goal LAB-3725).
 
 ## What Changes
 
 - A role title with "founder", "recruit", "hiring" or "talent" on a live PL Portfolio team is enough for the launch email, the modal and the Candidates page (list, reach out, CV), like the lead mark. One role rule, `candidatesRoleWhere`, serves all of them.
-- A member with the Job Aspirant policy gets neither the email nor the modal. A title does not open the page for them, nor for a member who is not approved. A lead keeps the access they had, a Job Aspirant lead and a lead of a deleted team included.
+- A member with the Job Aspirant policy gets neither the email nor the modal. The page now has the same member and role rule as the announcement, plus the Directory Admins. **These people lose the page**: a lead who is a Job Aspirant, a lead whose only PL Portfolio team is deleted, and a lead who is not an approved, live member.
+- One log line with the member uid when a title alone opens the page.
 - The run response: `founderOnly` is gone, `reasons` counts the audience by reason, and the skip reasons `job-aspirant` and `left-audience` replace `not-lead`.
 - The email's sentence for no open roles says "you are on a team in the PL Portfolio", and a reach-out from a sender with no name says "A LabOS member": neither calls the person a lead.
 
