@@ -258,9 +258,41 @@ describe('redaction', () => {
     expect(redactLabel('Risk Analyst - Ana Morgan', ana)).toBe('Risk Analyst');
   });
 
-  it('takes a stored handle out of a label', () => {
-    expect(redactLabel('github anabuilds', ana)).toBe('github');
-    expect(redactLabel('Anabuilds Studio', ana, 'skill')).toBe('Studio');
+  it.each([
+    ['github anabuilds', 'github'],
+    ['Engineer (GitHub - anabuilds)', 'Engineer (GitHub -)'],
+    ['Engineer @anabuilds', 'Engineer'],
+    ['Engineer, github.com/anabuilds', 'Engineer'],
+    ['Engineer, telegram: anabuilds', 'Engineer'],
+  ])('takes a stored handle out of a label where it is written as one: %s', (label, expected) => {
+    expect(redactLabel(label, ana)).toBe(expected);
+    expect(redactLabel(label, ana, 'skill')).toBe(expected);
+  });
+
+  it('keeps an employer, title or skill that has the same word as a stored handle', () => {
+    const { data } = inputOf(
+      member({
+        name: 'Ana Morgan',
+        twitterHandler: 'acmelabs',
+        githubHandler: 'morgan',
+        telegramHandler: 'solidity',
+        cvImport: cvImport('SUCCEEDED', {
+          payload: {
+            role: 'Founder of AcmeLabs',
+            skills: ['Solidity'],
+            experiences: [
+              { title: 'Founder', company: 'AcmeLabs', description: 'Runs AcmeLabs.', startDate: '2022-01' },
+              { title: 'Analyst', company: 'JP Morgan', description: 'Reports.', startDate: '2020-01' },
+            ],
+          },
+        }),
+      })
+    );
+    expect(data).toMatchObject({
+      role: 'Founder of AcmeLabs',
+      skills: ['Solidity'],
+      experiences: [{ company: 'AcmeLabs', description: 'Runs AcmeLabs.' }, { company: 'JP Morgan' }],
+    });
   });
 
   it.each(['Ana', 'ANA', 'morgan', 'Ana.', 'Ana & Ana'])(

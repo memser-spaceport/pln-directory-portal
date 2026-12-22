@@ -192,7 +192,7 @@ A run in which the provider failed (`MODEL_ERROR`, `MODEL_TIMEOUT`) SHALL NOT co
 
 ### Requirement: CAS-17. The name in an employer, title or skill
 
-An employer, title or skill that is nothing but a part of the member's name SHALL be emptied. A name of one word and a handle of the profile SHALL be removed from every employer, title and skill. A name that is also an ordinary word ("Mark", "Dev") SHALL count as the name only with a capital, "Ai" only in that exact spelling, and never as a whole skill.
+An employer, title or skill that is nothing but a part of the member's name SHALL be emptied. A name of one word SHALL be removed from every employer, title and skill. A handle of the profile SHALL be removed from them only where it is written as one: with "@", in a link, or after the name of a platform ("github anam99"). A name that is also an ordinary word ("Mark", "Dev") SHALL count as the name only with a capital, "Ai" only in that exact spelling, and never as a whole skill.
 
 #### Scenario: An employer that is only the first name
 
@@ -200,9 +200,15 @@ An employer, title or skill that is nothing but a part of the member's name SHAL
 - **WHEN** the input is built
 - **THEN** the data has no "Ana"
 
+#### Scenario: A handle that is the name of the company
+
+- **GIVEN** a founder of "AcmeLabs" with the profile handle "acmelabs"
+- **WHEN** the input is built
+- **THEN** the employer is "AcmeLabs"
+
 ### Requirement: CAS-18. What the redaction accepts
 
-The redaction is best effort. These SHALL be known limits: a nickname or another spelling of the name; a name with its letters spaced out; a one-word name that is an ordinary word inside a longer employer or title ("Sky" in "Sky Studio"); a handle that is neither on the profile nor written with "@" or a colon; a host name in an employer, title or skill.
+The redaction is best effort. These SHALL be known limits: a nickname or another spelling of the name; a name with its letters spaced out; a one-word name that is an ordinary word inside a longer employer or title ("Sky" in "Sky Studio"); a handle that is neither on the profile nor written with "@" or a colon; a handle of the profile as a plain word in an employer, title or skill; a host name in an employer, title or skill.
 
 #### Scenario: A handle in a sentence
 

@@ -68,8 +68,12 @@ const BARE_HOST = new RegExp(
   'gu'
 );
 const HANDLE = /(?<![\p{Script=Latin}\p{N}._])@[\p{Script=Latin}\p{N}_][\w.-]{0,63}(?:\/[\w.-]{1,64})?/gu;
-const LABELLED_HANDLE =
-  /\b(telegram|tg|twitter|discord|skype|whatsapp|wechat|instagram|ig|github|gitlab|linkedin|bluesky|farcaster)\s?[:：]\s?[\w.@#/-]{2,64}(?=\s?(?:[,;|)\n]|\.(?:\s|$)|$))/gi;
+const PLATFORM =
+  '\\b(?:telegram|tg|twitter|discord|skype|whatsapp|wechat|instagram|ig|github|gitlab|linkedin|bluesky|farcaster)';
+const LABELLED_HANDLE = new RegExp(
+  `${PLATFORM}\\s?[:：]\\s?[\\w.@#/-]{2,64}(?=\\s?(?:[,;|)\\n]|\\.(?:\\s|$)|$))`,
+  'gi'
+);
 const PHONE =
   /(?<![\p{Script=Latin}\p{N}_.])(?:\+\s?)?\(?\p{Nd}(?:[\s().\-\u2010-\u2015]{0,3}\p{Nd}){6,17}(?![\p{Script=Latin}\p{N}_])/gu;
 
@@ -150,6 +154,8 @@ export type NameMatcher = {
   loneWords: RegExp[];
   /** Handles stored on the profile. */
   handles: RegExp | null;
+  /** The same, only after the name of a platform: "github anam99". */
+  platformHandles: RegExp | null;
 };
 
 export function nameMatcher(name: string, handles: Array<string | null | undefined> = []): NameMatcher {
@@ -194,14 +200,15 @@ export function nameMatcher(name: string, handles: Array<string | null | undefin
     .map((handle) => handle.replace(/^@/, ''))
     .filter((handle) => handle.length >= 4);
 
+  const anyHandle = bounded(`(?:${handleNames.map(escapeRegExp).join('|')})`, true);
+
   return {
     full: alternatives.length ? new RegExp(alternatives.join('|'), 'giu') : null,
     isOneWord: tokens.length === 1,
     lone,
     loneWords,
-    handles: handleNames.length
-      ? new RegExp(bounded(`(?:${handleNames.map(escapeRegExp).join('|')})`, true), 'giu')
-      : null,
+    handles: handleNames.length ? new RegExp(anyHandle, 'giu') : null,
+    platformHandles: handleNames.length ? new RegExp(`(?<=${PLATFORM}[\\s:/(-]{1,3})${anyHandle}`, 'giu') : null,
   };
 }
 
@@ -248,8 +255,9 @@ function tidy(text: string): string {
 }
 
 /**
- * A short field (employer, title, skill): the full name, handles and contact details go. A part of the name stays
- * inside a longer label ("JP Morgan") and goes when the label is nothing else ("Ana").
+ * A short field (employer, title, skill): the full name and contact details go. A part of the name stays inside a
+ * longer label ("JP Morgan") and goes when the label is nothing else ("Ana"). A stored handle goes only where it is
+ * written as one, as a founder's handle is often the name of the company.
  */
 export function redactLabel(
   value: string | null | undefined,
@@ -260,7 +268,7 @@ export function redactLabel(
   // A company called "Booking.com" keeps its name; a link with a path or a scheme does not.
   let text = stripContacts(plain, plain.match(BARE_HOST) ?? []);
   if (name.full) text = replaceName(text, name.full, '', []);
-  if (name.handles) text = replaceName(text, name.handles, '', []);
+  if (name.platformHandles) text = replaceName(text, name.platformHandles, '', []);
   if (name.isOneWord) for (const pattern of name.lone) text = replaceName(text, pattern, '', []);
   // The skill "Java" of a member called Java is the language.
   const parts = kind === 'skill' ? name.lone : [...name.lone, ...name.loneWords];
