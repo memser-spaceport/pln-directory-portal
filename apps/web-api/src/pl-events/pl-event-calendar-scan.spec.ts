@@ -1,0 +1,829 @@
+// The services' own imports reach heavy graphs; the scan only calls `create`.
+jest.mock('../push-notifications/push-notifications.service', () => ({ PushNotificationsService: class {} }));
+
+import { PLEventCalendarScanJob } from './pl-event-calendar-scan.job';
+import { PLEventCalendarScanService } from './pl-event-calendar-scan.service';
+import { PLEventCalendarsService } from './pl-event-calendars.service';
+import { memoryDatabase, postgresDatabase, ScanDatabase, testDatabaseUrl } from './fixtures/calendar-scan-harness';
+
+/**
+ * LAB-3751: the calendar scan and its in-app notices. The scenarios run in memory, and on a real Postgres too with
+ * `EVENT_CALENDAR_TEST_DATABASE_URL` (docs/EVENTS.md): the prefilter, the lock and the unique claims are the database's.
+ */
+
+const T0 = new Date('2027-03-01T10:00:00.000Z');
+const at = (minutes: number) => new Date(T0.getTime() + minutes * 60_000);
+const LONG_AGO = new Date('2027-01-01T00:00:00.000Z');
+const DAY = 24 * 60;
+
+const url = testDatabaseUrl();
+const BACKENDS: [string, () => ScanDatabase][] = [['in memory', memoryDatabase]];
+if (url) BACKENDS.push(['on Postgres', () => postgresDatabase(url)]);
+
+describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
+  let database: ScanDatabase;
+  let sent: Record<string, any>[];
+  let push: { create: jest.Mock };
+  let scanner: PLEventCalendarScanService;
+  let calendars: PLEventCalendarsService;
+  const db = () => database.prisma;
+
+  beforeAll(() => {
+    database = open();
+  });
+  afterAll(() => database.close());
+
+  beforeEach(async () => {
+    await database.reset();
+    sent = [];
+    push = {
+      create: jest.fn(async (dto) => {
+        sent.push(dto);
+      }),
+    };
+    scanner = new PLEventCalendarScanService(db(), push as any);
+    calendars = new PLEventCalendarsService(db());
+    await gathering('lisbon', 'Lisbon, Portugal', 'Europe/Lisbon');
+    await gathering('berlin', 'Berlin', 'Europe/Berlin');
+  });
+
+  const gathering = (uid: string, location: string, timezone: string | null = null) =>
+    db().pLEventLocation.create({ data: { uid, location, timezone, updatedAt: LONG_AGO } });
+
+  async function member(uid: string, data: Record<string, unknown> = {}, approval: string | null = 'APPROVED') {
+    await db().member.create({ data: { uid, name: `Name ${uid}`, ...data } });
+    if (approval) await db().memberApproval.create({ data: { memberUid: uid, state: approval } });
+    return uid;
+  }
+
+  const follow = (memberUid: string, entityType: string, entityUid: string, createdAt = LONG_AGO) =>
+    db().follow.create({ data: { memberUid, entityType, entityUid, createdAt } });
+
+  const calendar = (uid: string, ownerUid: string, data: Record<string, unknown> = {}) =>
+    db().pLEventCalendar.create({
+      data: {
+        uid,
+        ownerUid,
+        name: `Calendar ${uid}`,
+        focus: [],
+        city: ['Lisbon'],
+        host: [],
+        topic: [],
+        visibility: 'PRIVATE',
+        createdAt: LONG_AGO,
+        ...data,
+      },
+    });
+
+  const event = (uid: string, data: Record<string, unknown> = {}) =>
+    db().pLEvent.create({
+      data: {
+        uid,
+        name: `Event ${uid}`,
+        slugURL: uid,
+        startDate: new Date('2027-04-10T09:00:00.000Z'),
+        endDate: new Date('2027-04-10T17:00:00.000Z'),
+        isAllDay: false,
+        isFeatured: false,
+        format: 'IN_PERSON',
+        locationUid: 'lisbon',
+        tags: ['FA4', 'AI'],
+        createdAt: LONG_AGO,
+        updatedAt: LONG_AGO,
+        ...data,
+      },
+    });
+
+  const edit = (uid: string, minutes: number, data: Record<string, unknown>) =>
+    db().pLEvent.update({ where: { uid }, data: { ...data, updatedAt: at(minutes) } });
+
+  /** Notices as `member: title`, sorted. */
+  const told = () => sent.map((dto) => `${dto.recipientUid}: ${dto.title}`).sort();
+  const scan = (minutes: number) => scanner.scan(at(minutes));
+
+  /** A follower of Lisbon, and the first, silent scan. */
+  async function started() {
+    await member('ann');
+    await follow('ann', 'CITY', 'lisbon');
+    await scan(0);
+  }
+
+  describe('what is a change', () => {
+    it('the first scan learns the events and tells nobody; a later new event is told once', async () => {
+      await event('old');
+      await started();
+      expect(sent).toEqual([]);
+      await event('fresh', { updatedAt: at(1) });
+      expect(await scan(4)).toMatchObject({ outcome: 'scanned', changes: 1, sent: 1 });
+      expect(await scan(5)).toMatchObject({ outcome: 'scanned', changes: 0, sent: 0 });
+      expect(sent).toEqual([
+        {
+          category: 'EVENT',
+          recipientUid: 'ann',
+          isPublic: false,
+          title: 'New event: Event fresh',
+          description: 'Apr 10 in Lisbon.',
+          link: '/events/all?event=fresh',
+          linkText: 'View event',
+          metadata: { trigger: 'event-calendar', change: 'NEW', eventUid: 'fresh' },
+        },
+      ]);
+    });
+
+    it('waits until the last edit is 2 minutes old: a submission and its quick fix are one notice', async () => {
+      await started();
+      await event('e', { updatedAt: at(1) });
+      await scan(2);
+      await edit('e', 2.5, { startDate: new Date('2027-04-12T09:00:00Z'), endDate: new Date('2027-04-12T17:00:00Z') });
+      await scan(3);
+      await scan(4);
+      expect(sent).toEqual([]);
+      await scan(4.5);
+      await scan(6);
+      expect(sent.map((dto) => dto.description)).toEqual(['Apr 12 in Lisbon.']);
+    });
+
+    it('a new date, time and place, with what it is now', async () => {
+      await event('d');
+      await event('t');
+      await event('p');
+      await event('dp');
+      await started();
+      const later = { startDate: new Date('2027-04-12T09:00:00Z'), endDate: new Date('2027-04-13T17:00:00Z') };
+      await edit('d', 1, later);
+      await edit('t', 1, { startDate: new Date('2027-04-10T10:30:00Z') });
+      await edit('p', 1, { venueAddress: 'Rua Augusta 1, Lisbon' });
+      await edit('dp', 1, { ...later, locationUid: 'berlin' });
+      await scan(4);
+      expect(Object.fromEntries(sent.map((dto) => [dto.title, dto.description]))).toEqual({
+        'Event d has a new date': 'Now Apr 12–13 in Lisbon.',
+        'Event t has a new time': 'Now Apr 10, 11:30 AM – 6:00 PM (UTC+1) in Lisbon.',
+        'Event p has a new place': 'Now Apr 10 at Rua Augusta 1, Lisbon.',
+        'Event dp has a new date and place': 'Now Apr 12–13 in Berlin.',
+      });
+      expect(sent.every((dto) => dto.metadata.change === 'UPDATED')).toBe(true);
+    });
+
+    it.each<[string, Record<string, unknown>, Record<string, unknown>, string | null]>([
+      ['another zone, the same instant', {}, { timezone: 'Asia/Tokyo' }, null],
+      [
+        'an end past midnight instead of at it',
+        { endDate: '2027-04-10T23:00:00Z' },
+        { endDate: '2027-04-11T00:00:00Z' },
+        'date',
+      ],
+      ['an end at midnight instead of before it', {}, { endDate: '2027-04-10T23:00:00Z' }, 'time'],
+      ['only the end', {}, { endDate: '2027-04-10T18:00:00Z' }, 'time'],
+      ['all day now, the same day', {}, { isAllDay: true }, 'time'],
+      ['all day, stored another way', { isAllDay: true }, { startDate: '2027-04-10T00:00:00Z' }, null],
+      ['all day, a day longer', { isAllDay: true }, { endDate: '2027-04-11T17:00:00Z' }, 'date'],
+      ['the same address in another spelling', { venueAddress: 'Rua São 1' }, { venueAddress: ' rua  sao 1 ' }, null],
+      ['the pin only', {}, { latitude: 1.5, longitude: 2.5 }, null],
+      ['no gathering any more', {}, { locationUid: null }, 'place'],
+    ])('%s', async (_what, first, then, field) => {
+      const dates = (data: Record<string, unknown>) =>
+        Object.fromEntries(
+          Object.entries(data).map(([key, value]) => [key, /Date$/.test(key) ? new Date(value as string) : value])
+        );
+      await event('e', dates(first));
+      await started();
+      await edit('e', 1, dates(then));
+      await scan(4);
+      expect(told()).toEqual(field ? [`ann: Event e has a new ${field}`] : []);
+    });
+
+    it('an event moved online says so', async () => {
+      await event('e');
+      await started();
+      await edit('e', 1, { format: 'VIRTUAL' });
+      await scan(4);
+      expect(sent[0]).toMatchObject({ title: 'Event e has a new place', description: 'Now Apr 10 online.' });
+    });
+
+    it('a tag, host, name or description edit says nothing, and calendars match the new tags from then on', async () => {
+      await event('e');
+      await started();
+      await member('bea');
+      await follow('bea', 'FOCUS_AREA', 'FA2');
+      await edit('e', 1, { tags: ['FA2'], hostName: 'Someone', name: 'Renamed', description: 'x', format: 'HYBRID' });
+      await scan(4);
+      expect(sent).toEqual([]);
+      await edit('e', 10, { isDeleted: true });
+      await scan(13);
+      expect(told()).toEqual(['ann: Renamed is cancelled', 'bea: Renamed is cancelled']);
+    });
+
+    it('a renamed gathering moves its events, though their rows are not touched', async () => {
+      await event('e');
+      await event('other', { locationUid: 'berlin' });
+      await started();
+      const rename = (location: string, minutes: number) =>
+        db().pLEventLocation.update({ where: { uid: 'lisbon' }, data: { location, updatedAt: at(minutes) } });
+      await rename('LISBON', 1);
+      await scan(4);
+      expect(sent).toEqual([]);
+      await rename('Porto, Portugal', 5);
+      await scan(6);
+      expect(sent).toEqual([]);
+      await scan(8);
+      expect(sent.map((dto) => [dto.title, dto.description])).toEqual([
+        ['Event e has a new place', 'Now Apr 10 in Porto.'],
+      ]);
+    });
+
+    it('a move is told to the followers of the city it left and of the one it went to, once each', async () => {
+      await event('e');
+      await started();
+      await member('ben');
+      await follow('ben', 'CITY', 'Berlin');
+      await follow('ann', 'CITY', 'Berlin');
+      await edit('e', 1, { locationUid: 'berlin' });
+      await scan(4);
+      expect(told()).toEqual(['ann: Event e has a new place', 'ben: Event e has a new place']);
+    });
+
+    it.each([
+      ['deleted', (uid: string) => edit(uid, 1, { isDeleted: true })],
+      ['rejected', (uid: string) => edit(uid, 1, { status: 'REJECTED' })],
+      ['deleted from the database', (uid: string) => db().pLEvent.delete({ where: { uid } })],
+    ])('an event %s is cancelled, once, and opens the calendars', async (_how, cancel) => {
+      await event('e');
+      await started();
+      await cancel('e');
+      await scan(4);
+      await scan(5);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatchObject({
+        title: 'Event e is cancelled',
+        description: 'It was planned for Apr 10 in Lisbon.',
+        link: '/events/calendars',
+        linkText: 'View calendars',
+        metadata: { trigger: 'event-calendar', change: 'CANCELLED', eventUid: 'e' },
+      });
+    });
+
+    it('a delete is told after 2 minutes, so one taken back at once is not', async () => {
+      await event('e');
+      await started();
+      await edit('e', 1, { isDeleted: true });
+      await scan(2);
+      await edit('e', 2, { isDeleted: false });
+      await scan(5);
+      expect(sent).toEqual([]);
+    });
+
+    it('an event that ends, or is deleted after its end, says nothing', async () => {
+      await event('e', { startDate: at(-60), endDate: at(10) });
+      await started();
+      await scan(11);
+      await edit('e', 12, { isDeleted: true });
+      await scan(20);
+      await db().pLEvent.delete({ where: { uid: 'e' } });
+      await scan(21);
+      expect(sent).toEqual([]);
+    });
+
+    it('an all-day event runs to the end of its last day in its own zone', async () => {
+      // Stored as the start of its last day; 01:00 UTC on Mar 2 is still Mar 1 in New York.
+      await gathering('ny', 'New York', 'America/New_York');
+      const day = {
+        isAllDay: true,
+        startDate: new Date('2027-03-01T05:00:00Z'),
+        endDate: new Date('2027-03-01T05:00:00Z'),
+      };
+      await event('open', { locationUid: 'ny', ...day });
+      await started();
+      await follow('ann', 'CITY', 'New York');
+      await edit('open', 15 * 60, { isDeleted: true });
+      await scan(5 * 60);
+      await scan(10 * 60);
+      await scanner.scan(new Date('2027-03-02T01:10:00Z'));
+      expect(told()).toEqual(['ann: Event open is cancelled']);
+    });
+
+    it('an all-day event that moves on its last day is told', async () => {
+      const day = {
+        isAllDay: true,
+        startDate: new Date('2027-03-01T00:00:00Z'),
+        endDate: new Date('2027-03-01T00:00:00Z'),
+      };
+      await event('e', day);
+      await started();
+      await edit('e', 1, { locationUid: 'berlin' });
+      await scan(4);
+      expect(told()).toEqual(['ann: Event e has a new place']);
+    });
+
+    it('a pending event is new when approved; one sent back and approved again is not', async () => {
+      await event('p', { status: 'PENDING' });
+      await event('a');
+      await started();
+      await edit('a', 1, { status: 'PENDING' });
+      await scan(4);
+      await edit('a', 5, { status: 'APPROVED' });
+      await edit('p', 5, { status: 'APPROVED' });
+      await scan(8);
+      expect(told()).toEqual(['ann: New event: Event p']);
+      await edit('a', 9, { status: 'PENDING' });
+      await scan(12);
+      await edit('a', 13, { status: 'REJECTED' });
+      await scan(16);
+      expect(told()).toEqual(['ann: Event a is cancelled', 'ann: New event: Event p']);
+    });
+
+    it('a pending event that is rejected or deleted was never announced, so it is not cancelled', async () => {
+      await event('p', { status: 'PENDING' });
+      await started();
+      await edit('p', 1, { status: 'REJECTED' });
+      await scan(4);
+      expect(sent).toEqual([]);
+    });
+  });
+
+  describe('a gap since the last scan', () => {
+    async function changesAfter(minutes: number) {
+      await event('gone');
+      await event('moved');
+      await started();
+      await event('fresh', { updatedAt: at(5) });
+      await edit('gone', 5, { isDeleted: true });
+      await edit('moved', 5, { locationUid: 'berlin' });
+      return scan(minutes);
+    }
+
+    it('of 6 hours still tells what happened in it', async () => {
+      expect(await changesAfter(6 * 60)).toMatchObject({ outcome: 'scanned', changes: 3, sent: 3 });
+    });
+
+    it('of more tells nothing, then or later, and tells the next change', async () => {
+      expect(await changesAfter(6 * 60 + 1)).toMatchObject({ outcome: 'refilled', changes: 0, sent: 0 });
+      await scan(6 * 60 + 2);
+      expect(sent).toEqual([]);
+      await edit('fresh', 6 * 60 + 3, { locationUid: 'berlin' });
+      await scan(6 * 60 + 6);
+      expect(told()).toEqual(['ann: Event fresh has a new place']);
+    });
+
+    it('keeps what it knew of an event that is back in pending', async () => {
+      await event('e');
+      await started();
+      await edit('e', 1, { status: 'PENDING' });
+      await scan(7 * 60);
+      await edit('e', 7 * 60 + 1, { status: 'APPROVED' });
+      await scan(7 * 60 + 4);
+      expect(sent).toEqual([]);
+    });
+  });
+
+  describe('who is told', () => {
+    it('followers of a matching focus area, city and shared calendar, and owners; nobody else', async () => {
+      for (const uid of ['focus', 'city', 'shared', 'link', 'owner', 'sharer', 'elsewhere', 'team', 'nobody']) {
+        await member(uid);
+      }
+      await follow('focus', 'FOCUS_AREA', 'FA4');
+      await follow('city', 'CITY', 'LISBON');
+      await calendar('private', 'owner');
+      await calendar('members', 'sharer', { visibility: 'MEMBERS', topic: ['ai'] });
+      await calendar('link', 'elsewhere', { visibility: 'LINK', city: [], topic: ['AI'], ownerNotified: false });
+      await follow('shared', 'EVENT_CALENDAR', 'members');
+      await follow('link', 'EVENT_CALENDAR', 'link');
+      await follow('elsewhere', 'CITY', 'Berlin');
+      await follow('elsewhere', 'FOCUS_AREA', 'FA1');
+      await follow('team', 'TEAM', 'FA4');
+      await follow('team', 'EVENT_CALENDAR', 'unknown');
+      await scan(0);
+      await event('e', { updatedAt: at(1) });
+      await scan(4);
+      expect(sent.map((dto) => dto.recipientUid).sort()).toEqual([
+        'city',
+        'focus',
+        'link',
+        'owner',
+        'shared',
+        'sharer',
+      ]);
+    });
+
+    it('not a follower of a calendar that is private again; its owner still is', async () => {
+      await member('owner');
+      await member('fan');
+      await calendar('c', 'owner', { visibility: 'PRIVATE' });
+      await follow('fan', 'EVENT_CALENDAR', 'c');
+      await scan(0);
+      await event('e', { updatedAt: at(1) });
+      await scan(4);
+      expect(told()).toEqual(['owner: New event: Event e']);
+    });
+
+    it('nobody through a calendar row with no filter at all', async () => {
+      await member('owner');
+      await calendar('c', 'owner', { city: [] });
+      await scan(0);
+      await event('e', { updatedAt: at(1) });
+      expect(await scan(4)).toMatchObject({ changes: 1, sent: 0 });
+    });
+
+    it('not members who are hidden, pending, rejected, deleted or service accounts', async () => {
+      await member('ok');
+      await member('no-level', { accessLevel: null });
+      await member('pending', {}, 'PENDING');
+      await member('none', {}, null);
+      await member('rejected', {}, 'REJECTED');
+      await member('rejected-level', { accessLevel: 'Rejected' });
+      await member('deleted', { deletedAt: LONG_AGO });
+      await member('robot', { isServiceAccount: true });
+      const all = ['ok', 'no-level', 'pending', 'none', 'rejected', 'rejected-level', 'deleted', 'robot'];
+      for (const uid of all) await follow(uid, 'CITY', 'Lisbon');
+      for (const uid of all) await calendar(`c-${uid}`, uid);
+      await scan(0);
+      await event('e', { updatedAt: at(1) });
+      await scan(4);
+      expect(told()).toEqual(['no-level: New event: Event e', 'ok: New event: Event e']);
+    });
+
+    it('not the submitter, nor a host or co-host; a speaker is', async () => {
+      for (const uid of ['submitter', 'host', 'cohost', 'guesthost', 'speaker', 'guest']) {
+        await member(uid);
+        await follow(uid, 'CITY', 'Lisbon');
+      }
+      await scan(0);
+      await event('e', { submitterUid: 'submitter', updatedAt: at(1) });
+      const link = (memberUid: string, role: string) =>
+        db().pLEventAssociation.create({ data: { eventUid: 'e', entityType: 'MEMBER', memberUid, role } });
+      await link('host', 'HOST');
+      await link('cohost', 'CO_HOST');
+      await link('speaker', 'SPEAKER');
+      const guest = (memberUid: string, isHost: boolean) =>
+        db().pLEventGuest.create({ data: { eventUid: 'e', memberUid, isHost, locationUid: 'lisbon', topics: [] } });
+      await guest('guesthost', true);
+      await guest('guest', false);
+      await scan(4);
+      expect(told()).toEqual(['guest: New event: Event e', 'speaker: New event: Event e']);
+
+      // Gone with its links: the snapshot remembers whose event it was.
+      sent = [];
+      await db().pLEventAssociation.deleteMany({ where: { eventUid: 'e' } });
+      await db().pLEventGuest.deleteMany({ where: { eventUid: 'e' } });
+      await db().pLEvent.delete({ where: { uid: 'e' } });
+      await scan(5);
+      expect(told()).toEqual(['guest: Event e is cancelled', 'speaker: Event e is cancelled']);
+    });
+
+    it('nobody who subscribed, or made the calendar, after the change was detected', async () => {
+      await member('late');
+      await member('intime');
+      await scan(0);
+      await event('e', { updatedAt: at(1) });
+      await follow('intime', 'CITY', 'Lisbon', at(4));
+      await follow('late', 'CITY', 'Lisbon', at(4.1));
+      await calendar('c', 'late', { createdAt: at(4.1) });
+      await scan(4);
+      expect(told()).toEqual(['intime: New event: Event e']);
+    });
+  });
+
+  describe('an owner and their own calendar', () => {
+    it('is told by default, can stop and start again through follow and unfollow, private or shared', async () => {
+      await member('owner');
+      await member('fan');
+      for (const visibility of ['PRIVATE', 'LINK'] as const) {
+        sent = [];
+        const base = visibility === 'LINK' ? 100 : 0;
+        const own = await calendars.create('owner', {
+          name: 'Mine',
+          description: null,
+          filters: { focus: [], city: ['Lisbon'], host: [], topic: [] },
+          visibility,
+        });
+        await db().pLEventCalendar.update({
+          where: { uid: own.uid },
+          data: { createdAt: LONG_AGO, updatedAt: LONG_AGO },
+        });
+        const target = { type: 'EVENT_CALENDAR' as const, value: own.uid };
+        const state = async () => (await calendars.read(own.uid, { uid: 'owner' })).isFollowed;
+        await scan(base);
+        await event(`a${base}`, { updatedAt: at(base + 1) });
+        await scan(base + 4);
+        expect(await state()).toBe(true);
+        expect(sent).toHaveLength(1);
+
+        expect(await calendars.unfollow('owner', target)).toEqual({ following: false, ...target });
+        await event(`b${base}`, { updatedAt: at(base + 5) });
+        await scan(base + 8);
+        expect(await state()).toBe(false);
+        expect(sent).toHaveLength(1);
+
+        expect(await calendars.follow('owner', target)).toEqual({ following: true, ...target });
+        await event(`c${base}`, { updatedAt: at(base + 9) });
+        await scan(base + 12);
+        expect(await state()).toBe(true);
+        expect(sent).toHaveLength(2);
+        // Nothing another member can read changed: no follow row, and the calendar was not edited.
+        expect(await db().follow.count()).toBe(0);
+        expect((await calendars.read(own.uid, { uid: 'owner' })).updatedAt).toBe(LONG_AGO.toISOString());
+        await calendars.remove(own.uid, 'owner');
+      }
+    });
+
+    it("turning yours off does not touch anyone else's, and a stray follow of your own does not bring it back", async () => {
+      await member('owner');
+      await member('fan');
+      await calendar('c', 'owner', { visibility: 'LINK' });
+      await follow('fan', 'EVENT_CALENDAR', 'c');
+      await calendars.unfollow('fan', { type: 'EVENT_CALENDAR', value: 'unknown' });
+      await calendars.unfollow('owner', { type: 'EVENT_CALENDAR', value: 'c' });
+      await follow('owner', 'EVENT_CALENDAR', 'c');
+      await scan(0);
+      await event('e', { updatedAt: at(1) });
+      await scan(4);
+      expect(told()).toEqual(['fan: New event: Event e']);
+
+      await calendars.follow('owner', { type: 'EVENT_CALENDAR', value: 'c' });
+      await calendars.unfollow('fan', { type: 'EVENT_CALENDAR', value: 'c' });
+      expect((await calendars.read('c', { uid: 'owner' })).isFollowed).toBe(true);
+      expect((await calendars.read('c', { uid: 'fan' })).isFollowed).toBe(false);
+    });
+  });
+
+  describe('one notice per change, five a day', () => {
+    it('three matching calendars and a follow are one notice; a later change is another', async () => {
+      await member('ann');
+      await member('bob');
+      await follow('ann', 'CITY', 'Lisbon');
+      await follow('ann', 'FOCUS_AREA', 'FA4');
+      await calendar('own', 'ann');
+      await calendar('theirs', 'bob', { visibility: 'LINK', ownerNotified: false });
+      await follow('ann', 'EVENT_CALENDAR', 'theirs');
+      await scan(0);
+      await event('e', { updatedAt: at(1) });
+      await scan(4);
+      expect(told()).toEqual(['ann: New event: Event e']);
+      await edit('e', 5, { locationUid: 'berlin' });
+      await scan(8);
+      expect(told()).toEqual(['ann: Event e has a new place', 'ann: New event: Event e']);
+    });
+
+    const onDay = (day: number) => ({
+      startDate: new Date(Date.UTC(2027, 3, day, 9)),
+      endDate: new Date(Date.UTC(2027, 3, day, 17)),
+    });
+
+    it('30 new events at once: the 5 soonest, then one summary without a number', async () => {
+      await started();
+      for (let day = 30; day >= 1; day -= 1) await event(`e${day}`, { ...onDay(day), updatedAt: at(1) });
+      await scan(4);
+      expect(sent.map((dto) => dto.title)).toEqual([
+        'New event: Event e1',
+        'New event: Event e2',
+        'New event: Event e3',
+        'New event: Event e4',
+        'New event: Event e5',
+        'More changes in your calendars today',
+      ]);
+      expect(sent[5]).toEqual({
+        category: 'EVENT',
+        recipientUid: 'ann',
+        isPublic: false,
+        title: 'More changes in your calendars today',
+        description: 'Open your calendars to see them.',
+        link: '/events/calendars',
+        linkText: 'View calendars',
+        metadata: { trigger: 'event-calendar', change: 'SUMMARY' },
+      });
+    });
+
+    it('counts the whole UTC day over scans, per member, and starts again the next day', async () => {
+      await started();
+      const add = (uid: string, minutes: number) => event(uid, { updatedAt: at(minutes) });
+      for (let i = 1; i <= 3; i += 1) await add(`a${i}`, 1);
+      await scan(4);
+      for (let i = 1; i <= 2; i += 1) await add(`b${i}`, 5);
+      await scan(8);
+      // Exactly five: no summary.
+      expect(sent).toHaveLength(5);
+      expect(told().join()).not.toContain('More changes');
+      await member('new');
+      await follow('new', 'CITY', 'Lisbon');
+      await add('c1', 9);
+      await scan(12);
+      await add('c2', 13);
+      await scan(16);
+      const summaries = (uid: string) =>
+        sent.filter((dto) => dto.recipientUid === uid && dto.metadata.change === 'SUMMARY').length;
+      expect(sent.filter((dto) => dto.recipientUid === 'ann')).toHaveLength(6);
+      expect(summaries('ann')).toBe(1);
+      expect(sent.filter((dto) => dto.recipientUid === 'new')).toHaveLength(2);
+      expect(summaries('new')).toBe(0);
+
+      // 14 hours after 10:00 is midnight UTC; scans in between keep the gap short.
+      for (const hour of [5, 10, 13.9]) await scan(hour * 60);
+      sent = [];
+      await add('d1', 14 * 60);
+      await scan(14 * 60 + 3);
+      expect(told()).toEqual(['ann: New event: Event d1', 'new: New event: Event d1']);
+
+      // The summary is once a day, not once ever.
+      for (let i = 2; i <= 6; i += 1) await add(`d${i}`, 14 * 60 + 4);
+      await scan(14 * 60 + 7);
+      expect(summaries('ann')).toBe(1);
+    });
+  });
+
+  describe('sending', () => {
+    it('a notice that fails is not sent again, and the others still go', async () => {
+      await started();
+      await member('bob');
+      await follow('bob', 'CITY', 'Lisbon');
+      push.create.mockRejectedValueOnce(new Error('socket'));
+      await event('e', { updatedAt: at(1) });
+      expect(await scan(4)).toMatchObject({ changes: 1, sent: 1 });
+      expect(await scan(5)).toMatchObject({ sent: 0 });
+      expect(push.create).toHaveBeenCalledTimes(2);
+    });
+
+    it('claims a stopped pod left are sent by the next scan, once', async () => {
+      await started();
+      await event('e', { updatedAt: at(1) });
+      const stopped = new PLEventCalendarScanService(db(), push as any);
+      jest.spyOn(stopped as any, 'deliver').mockResolvedValue(0);
+      await stopped.scan(at(4));
+      expect(sent).toEqual([]);
+      const deliver = () => (scanner as any).deliver(at(5));
+      expect((await Promise.all([deliver(), deliver()])).sort()).toEqual([0, 1]);
+      await scan(6);
+      expect(told()).toEqual(['ann: New event: Event e']);
+    });
+
+    it('claims left for more than 6 hours are dropped', async () => {
+      await started();
+      await event('e', { updatedAt: at(1) });
+      const stopped = new PLEventCalendarScanService(db(), push as any);
+      jest.spyOn(stopped as any, 'deliver').mockResolvedValue(0);
+      await stopped.scan(at(4));
+      await scan(6 * 60 + 5);
+      expect(sent).toEqual([]);
+    });
+
+    it('forgets rows older than 90 days', async () => {
+      await event('e', { startDate: at(-60), endDate: at(60) });
+      await started();
+      await event('f', { startDate: at(-60), endDate: at(60), updatedAt: at(1) });
+      await scan(4);
+      const rows = async () => [
+        await db().pLEventCalendarSnapshot.count(),
+        await db().pLEventCalendarChange.count(),
+        await db().pLEventCalendarNotice.count(),
+      ];
+      expect(await rows()).toEqual([2, 1, 1]);
+      await scan(89 * DAY);
+      expect(await rows()).toEqual([2, 1, 1]);
+      await scan(91 * DAY);
+      expect(await rows()).toEqual([0, 0, 0]);
+    });
+  });
+
+  it("no notice names a calendar, its uid or its owner: a private calendar's name is its owner's only", async () => {
+    await member('owner', { name: 'Olive Secretowner' });
+    await member('fan');
+    await calendar('secretuid', 'owner', { name: 'Secretname', description: 'Secretabout', visibility: 'LINK' });
+    await calendar('secretuid2', 'owner', { name: 'Secretname two', topic: ['ai'] });
+    await follow('fan', 'EVENT_CALENDAR', 'secretuid');
+    await scan(0);
+    for (let i = 0; i < 7; i += 1) await event(`e${i}`, { updatedAt: at(1) });
+    await scan(4);
+    for (const [uid, change] of [
+      ['e0', { isDeleted: true }],
+      ['e1', { locationUid: 'berlin' }],
+    ] as const) {
+      await edit(uid, DAY, change);
+    }
+    for (let hour = 5; hour < 24; hour += 5) await scan(hour * 60);
+    await scan(DAY + 3);
+    expect(new Set(sent.map((dto) => dto.metadata.change))).toEqual(
+      new Set(['NEW', 'SUMMARY', 'CANCELLED', 'UPDATED'])
+    );
+    for (const dto of sent) {
+      expect(JSON.stringify(dto)).not.toMatch(/secret/i);
+      expect(Object.keys(dto.metadata).every((key) => ['trigger', 'change', 'eventUid'].includes(key))).toBe(true);
+    }
+  });
+});
+
+(url ? describe : describe.skip)('calendar scan: what only Postgres shows', () => {
+  let database: ScanDatabase;
+  const push = { create: jest.fn(async () => undefined) };
+  const scanner = () => new PLEventCalendarScanService(database.prisma, push as any);
+
+  beforeAll(() => {
+    database = postgresDatabase(url as string);
+  });
+  afterAll(() => database.close());
+  beforeEach(async () => {
+    await database.reset();
+    push.create.mockClear();
+    const { prisma } = database;
+    await prisma.member.create({ data: { uid: 'ann', name: 'Ann' } });
+    await prisma.memberApproval.create({ data: { memberUid: 'ann', state: 'APPROVED' } });
+    await prisma.follow.create({
+      data: { memberUid: 'ann', entityType: 'CITY', entityUid: 'Lisbon', createdAt: LONG_AGO },
+    });
+    await prisma.pLEventLocation.create({ data: { uid: 'lisbon', location: 'Lisbon', updatedAt: LONG_AGO } });
+  });
+
+  const events = (prefix: string, count: number, updatedAt = LONG_AGO) =>
+    database.prisma.pLEvent.createMany({
+      data: Array.from({ length: count }, (_, i) => ({
+        uid: `${prefix}${i}`,
+        name: `${prefix}${i}`,
+        slugURL: `${prefix}${i}`,
+        locationUid: 'lisbon',
+        startDate: new Date('2027-04-10T09:00:00.000Z'),
+        endDate: new Date('2027-04-10T17:00:00.000Z'),
+        updatedAt,
+      })),
+    });
+
+  it('a scan with nothing changed reads no event; one edit reads one', async () => {
+    await events('e', 50);
+    expect(await scanner().scan(at(0))).toMatchObject({ outcome: 'refilled', read: 50 });
+    expect(await scanner().scan(at(1))).toEqual({ outcome: 'scanned', read: 0, changes: 0, sent: 0 });
+    await database.prisma.pLEvent.update({ where: { uid: 'e7' }, data: { priority: 3, updatedAt: at(2) } });
+    expect(await scanner().scan(at(5))).toEqual({ outcome: 'scanned', read: 1, changes: 0, sent: 0 });
+    expect(await scanner().scan(at(6))).toMatchObject({ read: 0 });
+  });
+
+  it('the quiet time is measured in UTC, whatever the time zone of the session', async () => {
+    await scanner().scan(at(0));
+    await events('e', 1, at(1));
+    expect(await scanner().scan(at(2.9))).toMatchObject({ read: 0 });
+    expect(await scanner().scan(at(3))).toMatchObject({ read: 1, changes: 1 });
+  });
+
+  it('two pods at once send each notice once', async () => {
+    await scanner().scan(at(0));
+    await events('e', 4, at(1));
+    const results = await Promise.all([scanner().scan(at(4)), scanner().scan(at(4)), scanner().scan(at(4))]);
+    expect(results.reduce((sum, result) => sum + result.changes, 0)).toBe(4);
+    expect(push.create).toHaveBeenCalledTimes(4);
+    expect(await database.prisma.pLEventCalendarChange.count()).toBe(4);
+  });
+
+  it('a scan while another holds the lock does nothing', async () => {
+    await scanner().scan(at(0));
+    await events('e', 1, at(1));
+    await database.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('pl-event-calendar-scan'))::text`;
+      expect(await scanner().scan(at(4))).toEqual({ outcome: 'locked', read: 0, changes: 0, sent: 0 });
+    });
+    expect(await scanner().scan(at(5))).toMatchObject({ changes: 1, sent: 1 });
+  });
+
+  it('a scan that fails half way stores nothing, and the next one tells the change', async () => {
+    await scanner().scan(at(0));
+    await events('e', 1, at(1));
+    const broken = scanner();
+    jest.spyOn(broken as any, 'claim').mockRejectedValue(new Error('down'));
+    await expect(broken.scan(at(4))).rejects.toThrow('down');
+    expect(await scanner().scan(at(5))).toMatchObject({ changes: 1, sent: 1 });
+  });
+});
+
+describe('the job', () => {
+  const before = process.env.EVENT_CALENDAR_IN_APP_ENABLED;
+  afterEach(() => {
+    if (before === undefined) delete process.env.EVENT_CALENDAR_IN_APP_ENABLED;
+    else process.env.EVENT_CALENDAR_IN_APP_ENABLED = before;
+  });
+
+  it('runs every minute', () => {
+    expect(Reflect.getMetadata('SCHEDULE_CRON_OPTIONS', PLEventCalendarScanJob.prototype.run)).toMatchObject({
+      cronTime: '*/1 * * * *',
+    });
+  });
+
+  it.each([
+    [undefined, 0],
+    ['false', 0],
+    ['True', 1],
+  ])('EVENT_CALENDAR_IN_APP_ENABLED=%s: %i scans', async (value, scans) => {
+    if (value === undefined) delete process.env.EVENT_CALENDAR_IN_APP_ENABLED;
+    else process.env.EVENT_CALENDAR_IN_APP_ENABLED = value;
+    const scanner = { scan: jest.fn(async () => undefined) };
+    await new PLEventCalendarScanJob(scanner as any).run();
+    expect(scanner.scan).toHaveBeenCalledTimes(scans);
+  });
+
+  it('skips a minute while the last scan runs, and goes on after a failed one', async () => {
+    process.env.EVENT_CALENDAR_IN_APP_ENABLED = 'true';
+    let fail: (error: Error) => void = () => undefined;
+    const scanner = { scan: jest.fn(() => new Promise((_resolve, reject) => (fail = reject))) };
+    const job = new PLEventCalendarScanJob(scanner as any);
+    const first = job.run();
+    await job.run();
+    expect(scanner.scan).toHaveBeenCalledTimes(1);
+    fail(new Error('down'));
+    await first;
+    void job.run();
+    expect(scanner.scan).toHaveBeenCalledTimes(2);
+  });
+});

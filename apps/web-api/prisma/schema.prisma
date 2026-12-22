@@ -215,6 +215,7 @@ model Member {
   memberRoles                        MemberRole[]
   following                          Follow[]                          @relation("MemberFollowing")
   eventCalendars                     PLEventCalendar[]                 @relation("MemberEventCalendars")
+  eventCalendarNotices               PLEventCalendarNotice[]
   inviteCode                         MemberInviteCode?
   preferences                        Json?
   /// One-time UI callout dismissals, as a flat map of key -> true.
@@ -920,10 +921,81 @@ model PLEventCalendar {
   /// Event tags other than focus areas.
   topic       String[]                  @default([])
   visibility  PLEventCalendarVisibility @default(PRIVATE)
+  /// LAB-3751: the owner gets notices about it. Only the owner sees and changes it, by (un)following their calendar.
+  ownerNotified Boolean                   @default(true)
   createdAt   DateTime                  @default(now())
   updatedAt   DateTime                  @updatedAt
 
   @@index([ownerUid])
+}
+
+/// LAB-3751: an event as calendar notices last knew it. The scan compares live events with it, so it finds every
+/// change whoever wrote it. No foreign key: the row must outlive a hard-deleted event, to tell it was cancelled.
+model PLEventCalendarSnapshot {
+  eventUid          String   @id
+  /// What a notice shows and what calendars match on (`CalendarEventState`).
+  state             Json
+  /// `PLEvent.updatedAt`, `PLEventLocation.location` and `.timezone` when read: while they are the same, the event is
+  /// not read again.
+  eventUpdatedAt    DateTime
+  gathering         String?
+  gatheringTimezone String?
+  /// When the event is over. An event that is gone after this was not cancelled.
+  endsAt            DateTime
+  /// The submitter and the members it links as hosts and co-hosts: they are never told about their own event.
+  ownMemberUids     String[] @default([])
+
+  @@index([endsAt])
+}
+
+enum PLEventCalendarChangeKind {
+  NEW
+  UPDATED
+  CANCELLED
+}
+
+/// LAB-3751: one change of an event that calendars tell about. Kept 90 days.
+model PLEventCalendarChange {
+  uid        String                    @id @default(cuid())
+  eventUid   String
+  kind       PLEventCalendarChangeKind
+  /// UPDATED only: date, time, place.
+  fields     String[]                  @default([])
+  /// `CalendarEventState` before (null for NEW) and after (null for CANCELLED).
+  before     Json?
+  after      Json?
+  detectedAt DateTime
+  notices    PLEventCalendarNotice[]
+
+  @@index([detectedAt])
+}
+
+/// LAB-3751: a claim on one in-app notice, written before it is sent. Unique per member and change, so a member in
+/// several matching calendars gets one, and per member and day for the "More changes" summary. Kept 90 days.
+model PLEventCalendarNotice {
+  uid       String                 @id @default(cuid())
+  member    Member                 @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
+  memberUid String
+  /// `change:<change uid>` or `summary:<UTC date>`.
+  dedupeKey String
+  change    PLEventCalendarChange? @relation(fields: [changeUid], references: [uid], onDelete: Cascade)
+  changeUid String?
+  /// Place in its batch: the soonest event first.
+  position  Int
+  createdAt DateTime
+  /// Set just before the notice is handed over, so no notice is sent twice.
+  sentAt    DateTime?
+
+  @@unique([memberUid, dedupeKey])
+  @@index([createdAt])
+  @@index([changeUid])
+}
+
+/// LAB-3751: one row (`id` 1), the last calendar scan. No row or an old one: the next scan refills the snapshot and
+/// tells nobody.
+model PLEventCalendarScanState {
+  id         Int      @id @default(1)
+  lastScanAt DateTime
 }
 
 model FocusArea {

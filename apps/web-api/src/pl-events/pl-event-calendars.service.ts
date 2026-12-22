@@ -46,6 +46,7 @@ const CALENDAR_SELECT = {
   host: true,
   topic: true,
   visibility: true,
+  ownerNotified: true,
   createdAt: true,
   updatedAt: true,
   owner: { select: { uid: true, name: true, image: { select: { url: true } } } },
@@ -83,7 +84,8 @@ export function assertCanReadCalendar(
 
 /**
  * Custom event calendars and the follows of focus areas, cities and shared calendars (LAB-3664). It stores and
- * guards the filters only: the frontend runs the All Events filter over them for counts and dates.
+ * guards the filters: the frontend runs the All Events filter over them for counts and dates, and
+ * `PLEventCalendarScanService` matches them for notices (LAB-3751).
  */
 @Injectable()
 export class PLEventCalendarsService {
@@ -208,8 +210,8 @@ export class PLEventCalendarsService {
 
   /**
    * Idempotent. A city is one follow whatever its case; the first spelling is kept and returned; at most
-   * `PL_EVENT_CITY_FOLLOWS_PER_MEMBER_MAX` cities per member. A calendar must be another member's MEMBERS or LINK
-   * calendar, else 404.
+   * `PL_EVENT_CITY_FOLLOWS_PER_MEMBER_MAX` cities per member. A calendar must be the member's own or another member's
+   * MEMBERS or LINK calendar, else 404. Your own is followed from the start (LAB-3751), and has no follow row.
    *
    * The row is written with `createMany({ skipDuplicates })` (`ON CONFLICT DO NOTHING`), so two parallel follows of
    * one key both answer `following: true`: Prisma 4.4's `upsert` reads, then inserts, and the second insert fails.
@@ -220,10 +222,12 @@ export class PLEventCalendarsService {
         where: { uid: target.value },
         select: { ownerUid: true, visibility: true },
       });
-      // Private, unknown and your own calendar give one answer: owners do not follow their own (LAB-3664, t1).
-      if (!calendar || calendar.visibility === PLEventCalendarVisibility.PRIVATE || calendar.ownerUid === memberUid) {
-        throw notFound();
+      if (calendar?.ownerUid === memberUid) {
+        await this.setOwnerNotified(target.value, memberUid, true);
+        return { following: true, type: target.type, value: target.value };
       }
+      // Private and unknown give one answer.
+      if (!calendar || calendar.visibility === PLEventCalendarVisibility.PRIVATE) throw notFound();
     }
     if (target.type === 'CITY') {
       const value = await this.prisma.$transaction((tx) => this.followCity(tx, memberUid, target.value));
@@ -256,8 +260,18 @@ export class PLEventCalendarsService {
     await db.follow.createMany({ data: [{ memberUid, entityType, entityUid }], skipDuplicates: true });
   }
 
+  /**
+   * Whether the owner gets notices about their own calendar (LAB-3751). Raw SQL, as Prisma would set `updatedAt`, which
+   * everyone who opens the calendar reads. Does nothing to another member's calendar.
+   */
+  private async setOwnerNotified(uid: string, ownerUid: string, notified: boolean): Promise<void> {
+    await this.prisma.$executeRaw`
+      UPDATE "PLEventCalendar" SET "ownerNotified" = ${notified} WHERE "uid" = ${uid} AND "ownerUid" = ${ownerUid}`;
+  }
+
   /** Idempotent, and it never answers 404: any uid gets the same answer, so it confirms nothing. */
   async unfollow(memberUid: string, target: PLEventCalendarFollowBody): Promise<ResponsePLEventCalendarFollow> {
+    if (target.type === 'EVENT_CALENDAR') await this.setOwnerNotified(target.value, memberUid, false);
     const entityType = FollowEntityType[target.type];
     const key = target.value.toLowerCase();
     const values =
@@ -317,8 +331,8 @@ export class PLEventCalendarsService {
         ? { uid: row.owner.uid, name: row.owner.name, image: row.owner.image?.url ?? null }
         : null,
       isOwner,
-      // Callers pass true only for a viewer's follow of another member's calendar.
-      isFollowed: followed,
+      // Callers pass true only for a viewer's follow of another member's calendar. An owner reads their own choice.
+      isFollowed: isOwner ? row.ownerNotified : followed,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };

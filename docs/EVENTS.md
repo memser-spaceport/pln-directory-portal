@@ -349,21 +349,22 @@ returns a calendar's events or their count. The frontend runs the All Events fil
 next date match All Events. Contract: `libs/contracts/src/lib/contract-pl-event-calendars.ts`. Rules:
 `openspec/specs/event-calendars/spec.md`. No route is cached.
 
-| Route                                          | Who              | What                                                                                                                                                                                                       |
-| ---------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/irl/events/facets`                    | user token       | `{ cities, hosts }`, each `[{ name, count }]`: every city and host name on visible events, past ones included, highest count first (LAB-3712). Does not depend on the submit flag                          |
-| `GET /v1/irl/calendar-notifications`           | anyone           | `{ inApp, email }`: which calendar notifications are on (LAB-3751). `Cache-Control: no-store`                                                                                                              |
-| `GET /v1/irl/calendars/mine`                   | signed-in member | `{ created, followed: { focusAreas, cities, calendars } }`. A followed calendar that is private again, or deleted, is left out                                                                             |
-| `POST /v1/irl/calendars`                       | signed-in member | 201 with the calendar. At most 50 per member. `uid`: 16 random bytes in base64url (22 URL-safe characters)                                                                                                 |
-| `GET /v1/irl/calendars/:uid`                   | by visibility    | `PRIVATE`: owner only (404 to others). `MEMBERS`: any signed-in member (401 signed out). `LINK`: anyone. Errors never carry the name                                                                       |
-| `PATCH /v1/irl/calendars/:uid`                 | owner            | Any of `name`, `description` (`null` clears), `filters` (replaces all four lists), `visibility`. 404 to anyone else                                                                                        |
-| `DELETE /v1/irl/calendars/:uid`                | owner            | Deletes the calendar and every follow of it in one transaction. 404 to anyone else                                                                                                                         |
-| `POST /v1/irl/calendar-follows`                | signed-in member | Body `{ type: FOCUS_AREA \| CITY \| EVENT_CALENDAR, value }`, 201 `{ following, type, value }`. Own, private or unknown calendar: 404. At most 100 cities. Two parallel follows of one key both answer 201 |
-| `DELETE /v1/irl/calendar-follows?type=&value=` | signed-in member | 200 `{ following: false, type, value }`, also when nothing was followed                                                                                                                                    |
+| Route                                          | Who              | What                                                                                                                                                                                                                                           |
+| ---------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/irl/events/facets`                    | user token       | `{ cities, hosts }`, each `[{ name, count }]`: every city and host name on visible events, past ones included, highest count first (LAB-3712). Does not depend on the submit flag                                                              |
+| `GET /v1/irl/calendar-notifications`           | anyone           | `{ inApp, email }`: which calendar notifications are on (LAB-3751). `Cache-Control: no-store`                                                                                                                                                  |
+| `GET /v1/irl/calendars/mine`                   | signed-in member | `{ created, followed: { focusAreas, cities, calendars } }`. A followed calendar that is private again, or deleted, is left out                                                                                                                 |
+| `POST /v1/irl/calendars`                       | signed-in member | 201 with the calendar. At most 50 per member. `uid`: 16 random bytes in base64url (22 URL-safe characters)                                                                                                                                     |
+| `GET /v1/irl/calendars/:uid`                   | by visibility    | `PRIVATE`: owner only (404 to others). `MEMBERS`: any signed-in member (401 signed out). `LINK`: anyone. Errors never carry the name                                                                                                           |
+| `PATCH /v1/irl/calendars/:uid`                 | owner            | Any of `name`, `description` (`null` clears), `filters` (replaces all four lists), `visibility`. 404 to anyone else                                                                                                                            |
+| `DELETE /v1/irl/calendars/:uid`                | owner            | Deletes the calendar and every follow of it in one transaction. 404 to anyone else                                                                                                                                                             |
+| `POST /v1/irl/calendar-follows`                | signed-in member | Body `{ type: FOCUS_AREA \| CITY \| EVENT_CALENDAR, value }`, 201 `{ following, type, value }`. Your own calendar: subscribes you again. Private or unknown calendar: 404. At most 100 cities. Two parallel follows of one key both answer 201 |
+| `DELETE /v1/irl/calendar-follows?type=&value=` | signed-in member | 200 `{ following: false, type, value }`, also when nothing was followed. Your own calendar: no more notices about it                                                                                                                           |
 
 A calendar is `{ uid, name, description, filters, visibility, owner, isOwner, isFollowed, createdAt, updatedAt }`.
 `owner` is `{ uid, name, image }`, or null when the directory does not show the owner. A city is one follow whatever its
-case; the first spelling is kept.
+case; the first spelling is kept. `isFollowed` is true for a member who follows the calendar and for an owner who gets
+notices about it (the default, `PLEventCalendar.ownerNotified`); an owner has no `Follow` row for it.
 
 ### Calendar notifications
 
@@ -375,3 +376,22 @@ For notifications the API itself decides which events a calendar holds: `calenda
 `FOCUS_AREA` or `CITY` follow becomes filters through `followToFilters`. Do not use the query of `GET /v1/irl/events` for this: it
 reads the main host only and compares tags with their case. The frontend has its own matcher, so both repos keep the same
 `pl-event-calendar-match.cases.json` and run it: change a rule and the file in both.
+
+While in-app is on, `PLEventCalendarScanJob` scans every minute (LAB-3751):
+
+1. **Find.** One SQL statement lists the events whose `updatedAt`, or whose gathering's name or time zone, differs from
+   `PLEventCalendarSnapshot`, and the snapshots whose event is deleted or rejected. Only those events are read. There is
+   no hook in the write paths, so a new one needs nothing, but it must set `updatedAt` (Prisma does; raw SQL must).
+2. **Decide** (`pl-event-calendar-changes.ts`). NEW, UPDATED (date, time or place) or CANCELLED, once the last edit is 2
+   minutes old. An event's end, and an edit of tags, hosts, name or text, say nothing.
+3. **Claim** (`pl-event-calendar-recipients.ts`). Followers and subscribed owners of matching calendars, one
+   `PLEventCalendarNotice` per member and change, 5 per member and UTC day, then one summary. Changes stay in
+   `PLEventCalendarChange` for 90 days.
+4. **Send** (`pl-event-calendar-notice.ts`), after the commit. `sentAt` is set first, so a failed notice is lost, never
+   doubled.
+
+An advisory lock lets one instance scan. The first scan, and one more than 6 hours after the last, only fills the
+snapshot. **Never put a calendar's name, uid or owner in a notice:** a private calendar's name is its owner's only.
+
+`pl-event-calendar-scan.spec.ts` runs in memory. To run it on Postgres too, migrate an empty local database whose name ends
+in `_test` and set `EVENT_CALENDAR_TEST_DATABASE_URL` to it: its tables are emptied before each test.

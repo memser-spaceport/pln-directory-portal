@@ -169,7 +169,10 @@ export const ResponsePLEventCalendarSchema = z.object({
   owner: z.object({ uid: z.string(), name: z.string(), image: z.string().nullable() }).nullable(),
   /** The signed-in viewer owns it. */
   isOwner: z.boolean(),
-  /** The signed-in viewer follows it. Always false signed out and for the owner. */
+  /**
+   * The signed-in viewer is subscribed: they follow it, or they own it and have not turned its notices off (LAB-3751).
+   * True for the owner of a new calendar. False signed out. Whether the owner is subscribed is told to the owner only.
+   */
   isFollowed: z.boolean(),
   createdAt: z.string(),
   updatedAt: z.string(),

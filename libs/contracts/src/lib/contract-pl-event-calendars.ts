@@ -94,7 +94,7 @@ export const apiEventCalendars = contract.router({
       201: ResponsePLEventCalendarFollowSchema,
     },
     summary:
-      "Follow a focus area, a city (at most 100) or another member's shared calendar. Following twice changes nothing",
+      "Follow a focus area, a city (at most 100), another member's shared calendar, or your own. Twice changes nothing",
   },
   unfollowPLEventCalendarTarget: {
     method: 'DELETE',
@@ -104,6 +104,7 @@ export const apiEventCalendars = contract.router({
     responses: {
       200: ResponsePLEventCalendarFollowSchema,
     },
-    summary: 'Unfollow (`?type=CITY&value=Lisbon`). Unfollowing what you do not follow changes nothing',
+    summary:
+      'Unfollow (`?type=CITY&value=Lisbon`), your own calendar too. Unfollowing what you do not follow changes nothing',
   },
 });

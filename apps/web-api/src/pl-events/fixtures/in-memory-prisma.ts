@@ -37,6 +37,8 @@
  *
  * LAB-3755: a JSON column filter with `path` (`{ path: ['showEmail'], equals: true }`); a missing key matches nothing.
  *
+ * LAB-3751: the calendar notice tables; an `updatedAt` that is given wins over the time of the write, as in Prisma.
+ *
  * LAB-3730: `team.teamFocusAreas` and `team.industryTags`, given inline on the team row, take `some` and a nested `where`.
  */
 
@@ -70,6 +72,10 @@ export type InMemoryTables = {
   pLEventGuestOptOut?: Row[];
   pLEventCalendar?: Row[];
   follow?: Row[];
+  pLEventCalendarSnapshot?: Row[];
+  pLEventCalendarChange?: Row[];
+  pLEventCalendarNotice?: Row[];
+  pLEventCalendarScanState?: Row[];
 };
 
 const RELATIONS: Record<string, Record<string, Relation>> = {
@@ -151,12 +157,15 @@ const MODEL_DEFAULTS: Record<string, Row> = {
   member: { isServiceAccount: false },
   pLEvent: EVENT_DEFAULTS,
   pLEventAssociation: { fromHostName: false },
+  pLEventCalendar: { ownerNotified: true },
 };
 
 /** The compound unique keys `createMany({ skipDuplicates: true })` checks. */
 const UNIQUE_KEYS: Record<string, string[]> = {
   pLEventGuestOptOut: ['eventUid', 'memberUid'],
   follow: ['memberUid', 'entityType', 'entityUid'],
+  pLEventCalendarSnapshot: ['eventUid'],
+  pLEventCalendarNotice: ['memberUid', 'dedupeKey'],
 };
 
 /** Prisma leaves a field alone when its value is `undefined`. */
@@ -419,7 +428,7 @@ export class InMemoryPrisma {
   update(model: string, args: Row): Row {
     const row = this.table(model).find((item) => this.matches(model, item, args.where));
     if (!row) throw new Error(`InMemoryPrisma: no ${model} to update for ${JSON.stringify(args.where)}`);
-    Object.assign(row, defined(args.data), { updatedAt: new Date() });
+    Object.assign(row, { updatedAt: new Date() }, defined(args.data));
     return this.project(model, row, args.select) as Row;
   }
 
@@ -449,7 +458,7 @@ export class InMemoryPrisma {
 
   updateMany(model: string, args: Row): { count: number } {
     const rows = this.table(model).filter((row) => this.matches(model, row, args.where));
-    rows.forEach((row) => Object.assign(row, defined(args.data), { updatedAt: new Date() }));
+    rows.forEach((row) => Object.assign(row, { updatedAt: new Date() }, defined(args.data)));
     return { count: rows.length };
   }
 
@@ -545,6 +554,11 @@ export class InMemoryPrisma {
       dealSubmission: this.delegate('dealSubmission'),
       pLEventCalendar: this.delegate('pLEventCalendar'),
       follow: this.delegate('follow'),
+      memberApproval: this.delegate('memberApproval'),
+      pLEventCalendarSnapshot: this.delegate('pLEventCalendarSnapshot'),
+      pLEventCalendarChange: this.delegate('pLEventCalendarChange'),
+      pLEventCalendarNotice: this.delegate('pLEventCalendarNotice'),
+      pLEventCalendarScanState: this.delegate('pLEventCalendarScanState'),
     };
   }
 }
