@@ -8,6 +8,7 @@ export const DEFAULT_REVIEW_THRESHOLD = 50;
 export const DEFAULT_AI_MAX_PER_RUN = 500;
 export const DEFAULT_RESCORE_DAYS = 30;
 export const DEFAULT_DISMISS_COOLDOWN_DAYS = 90;
+export const DEFAULT_DEAD_SITE_MIN_SCORE = 80;
 export const MAX_AI_PER_RUN = 500;
 
 /** The reviewer recorded on decisions a rule made without an admin. */
@@ -58,4 +59,21 @@ export function activityRescoreDays(env: NodeJS.ProcessEnv = process.env): numbe
 
 export function activityDismissCooldownDays(env: NodeJS.ProcessEnv = process.env): number {
   return intInRange(env.TEAM_ACTIVITY_DISMISS_COOLDOWN_DAYS, DEFAULT_DISMISS_COOLDOWN_DAYS, 0, 3650);
+}
+
+/**
+ * The dead-website rule (LAB-3741): closes a low-priority team whose website keeps failing and that shows no
+ * alive signal in a year. Off unless explicitly "true"; independent of TEAM_CLOSURE_AUTO_CONFIRM_ENABLED.
+ */
+export function isDeadSiteAutoConfirmEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return isTrue(env.TEAM_CLOSURE_DEAD_SITE_AUTO_CONFIRM_ENABLED);
+}
+
+/**
+ * The lowest score the dead-website rule closes at, 1–100. A value below the review threshold falls back to the
+ * default, because the rule only sees teams that have a review candidate.
+ */
+export function deadSiteMinScore(env: NodeJS.ProcessEnv = process.env): number {
+  const value = intInRange(env.TEAM_ACTIVITY_DEAD_SITE_MIN_SCORE, DEFAULT_DEAD_SITE_MIN_SCORE, 1, 100);
+  return value < activityThresholds(env).review ? DEFAULT_DEAD_SITE_MIN_SCORE : value;
 }

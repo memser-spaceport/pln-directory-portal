@@ -83,6 +83,16 @@ describe('TeamClosureReviewController', () => {
       expect(() => query({ sort: 'name' })).toThrow(UnprocessableEntityException);
     });
 
+    it('accepts the priority sort and a priority filter, and rejects a bad priority with 422', () => {
+      expect(query({ sort: 'priority', priority: '3' })).toMatchObject({ sort: 'priority', priority: 3 });
+      expect(query({ priority: '' })).not.toHaveProperty('priority', expect.anything());
+      expect(query({ priority: '99' })).toMatchObject({ priority: 99 });
+      expect(() => query({ priority: '0' })).toThrow(UnprocessableEntityException);
+      expect(() => query({ priority: '100' })).toThrow(UnprocessableEntityException);
+      expect(() => query({ priority: 'high' })).toThrow(UnprocessableEntityException);
+      expect(() => query({ priority: '2.5' })).toThrow(UnprocessableEntityException);
+    });
+
     it('rejects a bad source with 422', () => {
       expect(() => query({ source: 'LINKEDIN' })).toThrow(UnprocessableEntityException);
     });
