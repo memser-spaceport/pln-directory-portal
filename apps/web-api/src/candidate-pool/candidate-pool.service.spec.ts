@@ -3,6 +3,7 @@ jest.mock('../members/members.service', () => ({ MembersService: class MembersSe
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { JobSearchStatus } from '@prisma/client';
 import { CandidatePoolService } from './candidate-pool.service';
+import { candidatesPageRoleWhere } from './candidates-launch-audience';
 
 const LEAD = {
   uid: 'lead-1',
@@ -79,7 +80,7 @@ describe('CandidatePoolService', () => {
     isEmailServiceEnabled.mockReturnValue(false);
   });
 
-  it('denies access to a member who leads no portfolio team', async () => {
+  it('denies access to a member with no role that opens the page', async () => {
     findMemberByEmail.mockResolvedValue(MEMBER);
     await expect(service.access('member@example.com')).resolves.toEqual({ canAccess: false, leadTeams: [] });
   });
@@ -91,7 +92,9 @@ describe('CandidatePoolService', () => {
 
   it('grants access to a current portfolio team lead and lists live roles', async () => {
     findMemberByEmail.mockResolvedValue(LEAD);
-    teamMemberRoleFindMany.mockResolvedValue([{ team: { uid: 'team-1', name: 'Filecoin Foundation' } }]);
+    teamMemberRoleFindMany.mockResolvedValue([
+      { teamLead: true, team: { uid: 'team-1', name: 'Filecoin Foundation' } },
+    ]);
     jobOpeningFindMany.mockResolvedValue([{ uid: 'role-1', roleTitle: 'Protocol Engineer', teamUid: 'team-1' }]);
 
     await expect(service.access('lead@example.com')).resolves.toEqual({
@@ -104,8 +107,8 @@ describe('CandidatePoolService', () => {
         },
       ],
     });
-    expect(teamMemberRoleFindMany.mock.calls[0][0].where.teamLead).toBe(true);
-    expect(JSON.stringify(teamMemberRoleFindMany.mock.calls[0][0].where)).toContain('PL Portfolio');
+    // Which roles it reads is run over rows in `candidates-launch-audience.spec.ts`.
+    expect(teamMemberRoleFindMany.mock.calls[0][0].where).toEqual(candidatesPageRoleWhere('lead-1', expect.any(Date)));
     // Written out, not read from `openRolesWhere`: the launch email shares it (LAB-3738) and must not change the page.
     expect(jobOpeningFindMany.mock.calls).toEqual([
       [
@@ -193,7 +196,9 @@ describe('CandidatePoolService', () => {
 
   it('sends reach-out when email is enabled', async () => {
     findMemberByEmail.mockResolvedValue(LEAD);
-    teamMemberRoleFindMany.mockResolvedValue([{ team: { uid: 'team-1', name: 'Filecoin Foundation' } }]);
+    teamMemberRoleFindMany.mockResolvedValue([
+      { teamLead: true, team: { uid: 'team-1', name: 'Filecoin Foundation' } },
+    ]);
     memberFindFirst.mockResolvedValue({ uid: 'asp-1', email: 'lena@example.com', name: 'Lena Hoffmann' });
     isEmailServiceEnabled.mockReturnValue(true);
     sendHtmlEmail.mockResolvedValue({});
@@ -212,7 +217,9 @@ describe('CandidatePoolService', () => {
     teamMemberRoleFindMany.mockResolvedValue([]);
     await expect(service.canViewAspirantCv('member-1', 'asp-1')).resolves.toBe(false);
 
-    teamMemberRoleFindMany.mockResolvedValue([{ team: { uid: 'team-1', name: 'Filecoin Foundation' } }]);
+    teamMemberRoleFindMany.mockResolvedValue([
+      { teamLead: true, team: { uid: 'team-1', name: 'Filecoin Foundation' } },
+    ]);
     memberFindFirst.mockResolvedValue({ uid: 'asp-1' });
     await expect(service.canViewAspirantCv('lead-1', 'asp-1')).resolves.toBe(true);
     expect(memberFindFirst.mock.calls.at(-1)[0].where.uid).toBe('asp-1');

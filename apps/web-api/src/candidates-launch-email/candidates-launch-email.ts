@@ -59,7 +59,7 @@ function picture(name: keyof typeof PICTURES, width: string): string {
 
 export type CandidatesLaunchTeam = { uid: string; name: string };
 
-/** Which sentence says why the reader gets the email, from the teams they lead that have an open role, each once. */
+/** Which sentence says why the reader gets the email, from their qualifying teams (led, or by title) that have an open role, each once. */
 export function candidatesLaunchVariant(openRoleTeams: CandidatesLaunchTeam[]): CandidatesLaunchEmailVariant {
   if (openRoleTeams.length === 0) return 'no-open-roles';
   return openRoleTeams.length === 1 ? 'one-team' : 'several-teams';
@@ -89,7 +89,7 @@ function reason(openRoleTeams: CandidatesLaunchTeam[]): Reason {
       };
     case 'no-open-roles':
       return {
-        before: 'You get this email because you lead a team in the PL Portfolio. See the ',
+        before: 'You get this email because you are on a team in the PL Portfolio. See the ',
         linked: 'PL job board',
         href: jobBoard,
         after: '.',
@@ -101,7 +101,7 @@ const BODY_TEXT = { size: 15, line: 24 } as const;
 
 export type CandidatesLaunchEmailContent = { subject: string; preheader: string; html: string; text: string };
 
-/** `openRoleTeams`: the teams the member leads that have an open role, each once. */
+/** `openRoleTeams`: the member's qualifying teams that have an open role, each once. */
 export function candidatesLaunchEmail(member: {
   name: string | null;
   openRoleTeams: CandidatesLaunchTeam[];

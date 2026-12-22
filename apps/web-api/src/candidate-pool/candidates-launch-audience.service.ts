@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../shared/prisma.service';
 import {
+  JOB_ASPIRANT_ASSIGNMENT_WHERE,
   candidatesLaunchMemberWhere,
   candidatesLaunchReasons,
   candidatesLaunchRecipientWhere,
-  candidatesLaunchRoleWhere,
+  candidatesRoleWhere,
   type CandidatesLaunchReason,
 } from './candidates-launch-audience';
 import { openRolesWhere } from './open-roles-where';
@@ -12,11 +13,13 @@ import { openRolesWhere } from './open-roles-where';
 export type CandidatesLaunchMember = {
   uid: string;
   name: string;
+  /** A Job Aspirant: listed, but gets neither the email nor the modal. */
+  isJobAspirant: boolean;
   /** The selected teams that qualify them, by name. */
   teams: Array<{ uid: string; name: string; reasons: CandidatesLaunchReason[]; role: string | null }>;
 };
 
-/** The audience of the Candidates launch email (LAB-3728) and modal (LAB-3729); the rule is `candidatesLaunchMemberWhere`. */
+/** The audience of the Candidates launch email (LAB-3728) and modal (LAB-3729); the rule is `candidatesLaunchRecipientWhere`. */
 @Injectable()
 export class CandidatesLaunchAudienceService {
   constructor(private readonly prisma: PrismaService) {}
@@ -42,31 +45,31 @@ export class CandidatesLaunchAudienceService {
     return new Set(openings.flatMap(({ teamUid }) => teamUid ?? []));
   }
 
-  /** The whole audience, or only the given members of it, once per person and by name. */
+  /** The dry-run list: the audience and the Job Aspirants it leaves out, or only the given members of it, each once, by name. */
   async list(now = new Date(), memberUids?: string[]): Promise<CandidatesLaunchMember[]> {
     const members = await this.prisma.member.findMany({
       where: { ...(memberUids ? { uid: { in: memberUids } } : {}), ...candidatesLaunchMemberWhere(now) },
       select: {
         uid: true,
         name: true,
+        policyAssignmentsV2: { where: JOB_ASPIRANT_ASSIGNMENT_WHERE, select: { uid: true }, take: 1 },
         teamMemberRoles: {
-          where: candidatesLaunchRoleWhere(now),
+          where: candidatesRoleWhere(now),
           select: { teamLead: true, role: true, team: { select: { uid: true, name: true } } },
         },
       },
       orderBy: [{ name: 'asc' }, { uid: 'asc' }],
     });
-    return members.map((member) => ({
-      uid: member.uid,
-      name: member.name,
-      teams: member.teamMemberRoles
+    return members.map((member) => {
+      const teams = member.teamMemberRoles
         .map(({ teamLead, role, team }) => ({
           uid: team.uid,
           name: team.name,
           reasons: candidatesLaunchReasons({ teamLead, role }),
           role,
         }))
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    }));
+        .sort((a, b) => a.name.localeCompare(b.name));
+      return { uid: member.uid, name: member.name, isJobAspirant: member.policyAssignmentsV2.length > 0, teams };
+    });
   }
 }

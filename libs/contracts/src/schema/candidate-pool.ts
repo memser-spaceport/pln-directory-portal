@@ -18,6 +18,7 @@ export const CandidatePoolOpenRoleSchema = z.object({
 });
 export type CandidatePoolOpenRole = z.infer<typeof CandidatePoolOpenRoleSchema>;
 
+/** A team that opens the page to the caller: one they lead, or where they have a founder or recruiting title (LAB-3743). */
 export const CandidatePoolLeadTeamSchema = z.object({
   uid: z.string(),
   name: z.string(),
