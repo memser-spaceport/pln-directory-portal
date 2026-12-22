@@ -231,11 +231,12 @@ export function decideCalendarChange(
   };
 }
 
-/** The same name, case and outer spaces aside, and the same first day, each read in its own event's zone. */
-export function isCopyOf(a: CalendarEventState, b: CalendarEventState): boolean {
-  const key = (state: CalendarEventState) =>
-    `${shownDays(state).first.format('YYYY-MM-DD')} ${state.name.trim().toLowerCase()}`;
-  return key(a) === key(b);
+/**
+ * Equal for two entries of one event: the same name, case and outer spaces aside, and the same first day, each read in
+ * its own event's zone.
+ */
+export function copyKey(state: CalendarEventState): string {
+  return `${shownDays(state).first.format('YYYY-MM-DD')} ${state.name.trim().toLowerCase()}`;
 }
 
 /** The state a notice shows: what the event is now, or what it was. */

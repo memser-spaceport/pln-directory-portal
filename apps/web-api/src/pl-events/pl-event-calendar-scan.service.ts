@@ -9,8 +9,8 @@ import {
   CalendarChange,
   CalendarScanEvent,
   CalendarSnapshot,
+  copyKey,
   decideCalendarChange,
-  isCopyOf,
   jsonOrNone,
   shownState,
   snapshotOf,
@@ -152,7 +152,7 @@ export class PLEventCalendarScanService {
   }
 
   /**
-   * `changes` without the removals that leave a copy on the page (`isCopyOf`): one of two entries of an event was
+   * `changes` without the removals that leave a copy on the page (`copyKey`): one of two entries of an event was
    * cleaned up, and nothing changed for a member. A copy is an event a page shows that is not over.
    */
   private async withoutCopies<T extends Pick<CalendarChange, 'kind' | 'before'>>(
@@ -173,9 +173,9 @@ export class PLEventCalendarScanService {
       select: CALENDAR_SCAN_EVENT_SELECT,
     });
     const shown = events.map((event) => snapshotOf(event as CalendarScanEvent)).filter((row) => row.endsAt >= now);
+    const shownKeys = new Set(shown.map(({ state }) => copyKey(state)));
     return changes.filter(
-      ({ kind, before }) =>
-        kind !== PLEventCalendarChangeKind.REMOVED || !before || !shown.some(({ state }) => isCopyOf(state, before))
+      ({ kind, before }) => kind !== PLEventCalendarChangeKind.REMOVED || !before || !shownKeys.has(copyKey(before))
     );
   }
 
