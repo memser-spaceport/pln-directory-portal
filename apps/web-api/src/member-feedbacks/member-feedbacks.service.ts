@@ -36,9 +36,15 @@ export class MemberFeedbacksService {
   ) {
     try {
       const client = tx ?? this.prisma;
+      // Only the feedback's own fields are saved, whatever else the caller passes.
+      const { type, data, rating, comments, response } = feedback;
       const result = await client.memberFeedback.create({
         data: {
-          ...feedback,
+          type,
+          data: data ?? undefined,
+          rating,
+          comments,
+          response,
           createdBy: loggedInMember.uid,
           followUpUid: followUp.uid
         }

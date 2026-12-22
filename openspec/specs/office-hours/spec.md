@@ -55,3 +55,50 @@ The link check SHALL follow redirects by hand, at most 5, and SHALL check each r
 - **GIVEN** a public link that redirects more than 5 times
 - **WHEN** the link is checked
 - **THEN** the status is `BROKEN`
+
+### Requirement: An interaction is saved from its own fields
+
+`POST /v1/members/:uid/interactions` SHALL check the body and SHALL read only `type`, `data`, `targetMemberUid` and `hasFollowUp` from it. `data` SHALL be stored as the JSON value that was sent; a null `data` SHALL leave the column empty. The source member SHALL be the signed-in member. Any other key SHALL be left out of the save without an error. A `type` that is missing or not an interaction type, or another listed field of the wrong type, SHALL answer 400 with a message that names the field, and nothing is saved.
+
+#### Scenario: A page books office hours
+
+- **GIVEN** a signed-in member
+- **WHEN** the page sends `{ "data": {}, "hasFollowUp": true, "type": "SCHEDULE_MEETING", "targetMemberUid": "member-2" }`
+- **THEN** the interaction is saved with these values and the signed-in member as its source
+- **AND** its two follow-ups are created
+
+#### Scenario: A body with other keys
+
+- **WHEN** an interaction body also has `uid`, `createdAt` or an unknown key
+- **THEN** the interaction is saved as if those keys were not sent
+
+#### Scenario: A field of the wrong type
+
+- **WHEN** an interaction body has `hasFollowUp` set to `"yes"`
+- **THEN** the answer is 400 and the message names `hasFollowUp`
+- **AND** nothing is saved
+
+### Requirement: Feedback is saved from its own fields
+
+`POST /v1/members/:uid/follow-ups/:uid/feedbacks` SHALL check the body and SHALL read only `type`, `data`, `rating`, `comments` and `response` from it. The follow-up SHALL come from the path and the creator SHALL be the signed-in member. `rating`, `comments` and `data` MAY be missing or null. Any other key SHALL be left out of the save without an error. A listed field of the wrong type SHALL answer 400 with a message that names the field, and nothing is saved.
+
+#### Scenario: The rating form is sent
+
+- **GIVEN** a follow-up of the signed-in member
+- **WHEN** the form sends `type`, `data`, `rating`, `comments` and `response`
+- **THEN** the feedback is saved with these values for that follow-up
+- **AND** the follow-up becomes `COMPLETED`
+
+#### Scenario: A body with other keys
+
+- **WHEN** a feedback body also has `followUpUid`, `createdBy` or an unknown key
+- **THEN** the feedback is saved as if those keys were not sent
+
+### Requirement: The link check body
+
+`POST /v1/office-hours/check-link` SHALL read only `link` from the body. A missing, null or empty `link` SHALL return `NOT_FOUND`. A `link` that is not text SHALL answer 400.
+
+#### Scenario: A link that is not text
+
+- **WHEN** the body is `{ "link": 5 }`
+- **THEN** the answer is 400 and no request is sent
