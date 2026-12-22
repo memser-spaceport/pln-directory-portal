@@ -113,6 +113,61 @@ describe('TeamActivityScorecardService.run', () => {
     expect(tx.teamActivityScorecard.updateMany.mock.calls[0][0].where.teamUid.in).toEqual(['new', 'old']);
   });
 
+  it('claims no L0 or Rejected team, and keeps teams with no access level', async () => {
+    const { service, tx, ai } = setup([]);
+    const result = await service.run();
+    expect(tx.team.findMany.mock.calls[0][0].where.AND).toEqual([
+      { OR: [{ accessLevel: null }, { accessLevel: { notIn: ['L0', 'Rejected'] } }] },
+    ]);
+    expect(result).toMatchObject({ claimed: 0, probed: 0, aiCalls: 0 });
+    expect(mockProbe).not.toHaveBeenCalled();
+    expect(ai.score).not.toHaveBeenCalled();
+  });
+
+  it('claims by priority first, then never checked, then the oldest check', async () => {
+    const { service, tx, ai } = setup([]);
+    tx.team.findMany.mockReset();
+    tx.team.findMany
+      .mockResolvedValueOnce([
+        { uid: 'p5-new', priority: 5, activityScorecard: null },
+        { uid: 'p1-old', priority: 1, activityScorecard: { checkedAt: new Date('2026-11-01') } },
+        { uid: 'p99-new', priority: 99, activityScorecard: null },
+        { uid: 'p5-old', priority: 5, activityScorecard: { checkedAt: new Date('2026-01-01') } },
+      ])
+      .mockResolvedValueOnce([]);
+    ai.score.mockResolvedValue(null);
+    await service.run();
+    expect(tx.teamActivityScorecard.updateMany.mock.calls[0][0].where.teamUid.in).toEqual([
+      'p1-old',
+      'p5-new',
+      'p5-old',
+      'p99-new',
+    ]);
+  });
+
+  it('makes AI calls in priority order before the tier order', async () => {
+    process.env.TEAM_ACTIVITY_AI_MAX_PER_RUN = '1';
+    const { service, ai } = setup([team('a-p5', null, { priority: 5 }), team('b-p1', null, { priority: 1 })]);
+    mockProbe.mockResolvedValue(probe('PARKED'));
+    ai.score.mockResolvedValue(null);
+
+    expect(await service.run()).toMatchObject({ aiEligible: 2, aiCalls: 1, overCap: 1 });
+    expect(ai.score).toHaveBeenCalledTimes(1);
+    expect(ai.score.mock.calls[0][0].name).toBe('Team b-p1');
+  });
+
+  it('still scores never-scored teams before rescores within one priority', async () => {
+    process.env.TEAM_ACTIVITY_AI_MAX_PER_RUN = '1';
+    const { service, ai } = setup([
+      team('a-rescore', { aiScoredAt: new Date(Date.now() - 31 * DAY) }, { priority: 5 }),
+      team('b-new', null, { priority: 5 }),
+    ]);
+    ai.score.mockResolvedValue(null);
+
+    await service.run();
+    expect(ai.score.mock.calls[0][0].name).toBe('Team b-new');
+  });
+
   it('settles an alive team with score 5 and makes no probe or AI call', async () => {
     const { service, prisma, ai, closureReview } = setup([team('t1', {})]);
     mockAlive.mockResolvedValue(new Map([['t1', { kind: 'news', at: new Date('2026-11-20T00:00:00Z') }]]));
