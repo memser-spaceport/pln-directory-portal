@@ -917,7 +917,8 @@ export class TeamsService {
   }
 
   /**
-   * Updates focus areas for an existing team.
+   * Updates focus areas for an existing team. A list replaces them and an empty list removes them all. A request
+   * without a list keeps them, because most team forms do not send the field (LAB-3770).
    *
    * @param teamUid - The unique identifier of the team
    * @param team - The team object containing new focus areas
@@ -925,12 +926,12 @@ export class TeamsService {
    * @returns - Data for bulk insertion of updated focus areas
    */
   async updateTeamWithFocusAreas(teamUid: string, team, transaction: Prisma.TransactionClient) {
+    if (!Array.isArray(team.focusAreas)) {
+      return {};
+    }
     await transaction.teamFocusArea.deleteMany({
       where: { teamUid },
     });
-    if (!team.focusAreas || team.focusAreas.length === 0) {
-      return {};
-    }
     return await this.createTeamWithFocusAreas(team, transaction);
   }
 
