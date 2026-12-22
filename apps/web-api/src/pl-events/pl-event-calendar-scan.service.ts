@@ -10,6 +10,7 @@ import {
   CalendarScanEvent,
   CalendarSnapshot,
   decideCalendarChange,
+  isCopyOf,
   jsonOrNone,
   shownState,
   snapshotOf,
@@ -33,6 +34,8 @@ export const CALENDAR_SCAN_MAX_GAP_MS = 30 * MINUTE_MS;
 /** Notices about single changes per member and UTC day; the next one is the summary, and then none. */
 export const CALENDAR_NOTICES_PER_DAY = 5;
 const KEEP_MS = 90 * DAY_MS;
+/** One calendar day starts and ends at most this far apart over all time zones (UTC-12 to UTC+14). */
+const SAME_DAY_MS = 50 * 60 * MINUTE_MS;
 const SCAN_LOCK_KEY = 'pl-event-calendar-scan';
 const WRITE_CHUNK = 1000;
 
@@ -94,7 +97,7 @@ export class PLEventCalendarScanService {
     if (!eventUids.length) return { outcome: 'scanned', read: 0, changes: 0 };
 
     const [events, snapshots] = await Promise.all([
-      // pl-event-visibility: a deleted or rejected event is a cancelled one; `decideCalendarChange` reads the status.
+      // pl-event-visibility: a deleted or rejected event is a removed one; `decideCalendarChange` reads the status.
       tx.pLEvent.findMany({ where: { uid: { in: eventUids } }, select: CALENDAR_SCAN_EVENT_SELECT }),
       tx.pLEventCalendarSnapshot.findMany({ where: { eventUid: { in: eventUids } } }),
     ]);
@@ -109,7 +112,11 @@ export class PLEventCalendarScanService {
       decisions.filter((decision) => decision.snapshot !== 'keep').map((decision) => decision.uid),
       decisions.flatMap(({ snapshot }) => (typeof snapshot === 'object' ? [snapshot.save] : []))
     );
-    const changes = decisions.flatMap(({ change }) => (change ? [change] : []));
+    const changes = await this.withoutCopies(
+      tx,
+      decisions.flatMap(({ change }) => (change ? [change] : [])),
+      now
+    );
     if (changes.length) await this.claim(tx, changes, now);
     return { outcome: 'scanned', read: events.length, changes: changes.length };
   }
@@ -142,6 +149,34 @@ export class PLEventCalendarScanService {
         AND (e."uid" IS NULL
           OR ((e."isDeleted" OR e."status" = 'REJECTED') AND e."updatedAt" <= ${utc(quietBefore)}))`;
     return rows.map((row) => row.uid);
+  }
+
+  /**
+   * `changes` without the removals that leave a copy on the page (`isCopyOf`): one of two entries of an event was
+   * cleaned up, and nothing changed for a member. A copy is an event a page shows that is not over.
+   */
+  private async withoutCopies<T extends Pick<CalendarChange, 'kind' | 'before'>>(
+    db: Tx,
+    changes: T[],
+    now: Date
+  ): Promise<T[]> {
+    const removed = changes.flatMap(({ kind, before }) =>
+      kind === PLEventCalendarChangeKind.REMOVED && before ? [before] : []
+    );
+    if (!removed.length) return changes;
+    const near = removed.map(({ startDate }) => {
+      const start = new Date(startDate).getTime();
+      return { startDate: { gte: new Date(start - SAME_DAY_MS), lte: new Date(start + SAME_DAY_MS) } };
+    });
+    const events = await db.pLEvent.findMany({
+      where: { ...VISIBLE_PL_EVENT_WHERE, OR: near },
+      select: CALENDAR_SCAN_EVENT_SELECT,
+    });
+    const shown = events.map((event) => snapshotOf(event as CalendarScanEvent)).filter((row) => row.endsAt >= now);
+    return changes.filter(
+      ({ kind, before }) =>
+        kind !== PLEventCalendarChangeKind.REMOVED || !before || !shown.some(({ state }) => isCopyOf(state, before))
+    );
   }
 
   /** Learns every event as it is now, without telling anyone. Returns how many events it read. */
@@ -298,7 +333,7 @@ export class PLEventCalendarScanService {
   /**
    * The claims left by a stopped pod that must not be sent now. `outdated` are over: too old, the member would not be
    * told any more (unfollowed, turned their calendar off, hidden, deleted, Rejected, a host now), the event is gone, or
-   * a cancelled one is back. `held` wait for the next scan: the event is in review or a draft again, and it will not be
+   * a removed one is back or has a copy on the page. `held` wait for the next scan: the event is in review or a draft again, and it will not be
    * new when it is approved, so skipping would lose it.
    */
   private async recheck(
@@ -333,14 +368,16 @@ export class PLEventCalendarScanService {
     ]);
     const visible = new Map(events.map((event) => [event.uid, snapshotOf(event as CalendarScanEvent)]));
     const hiddenUids = new Set(hidden.map((event) => event.uid));
-    // An event that was cancelled is off the page in review too, so that notice is still true.
+    // An event that was removed is off the page in review too, so that notice is still true.
     const waiting = new Set(
       changes
-        .filter((change) => change.kind !== PLEventCalendarChangeKind.CANCELLED && hiddenUids.has(change.eventUid))
+        .filter((change) => change.kind !== PLEventCalendarChangeKind.REMOVED && hiddenUids.has(change.eventUid))
         .map((change) => change.uid)
     );
-    const current = changes.filter(
-      (change) => visible.has(change.eventUid) === (change.kind !== PLEventCalendarChangeKind.CANCELLED)
+    const current = await this.withoutCopies(
+      this.prisma,
+      changes.filter((change) => visible.has(change.eventUid) === (change.kind !== PLEventCalendarChangeKind.REMOVED)),
+      now
     );
     const recipients = await calendarChangeRecipients(
       this.prisma,

@@ -180,8 +180,8 @@ function changedAtOf(known: CalendarSnapshot, current: CalendarSnapshot, event: 
  * What one event's row says next to what was last known of it. An edit counts once it is older than `quietBefore`, so
  * a submission and its quick fixes are one change; until then nothing is stored either.
  *
- * Cancelled is deleted or rejected before the event was over. An approved event sent back to pending or draft says
- * nothing and keeps its snapshot: approved again it is not new, rejected it is cancelled.
+ * Removed is deleted or rejected before the event was over; no state says that an event is cancelled. An approved event
+ * sent back to pending or draft says nothing and keeps its snapshot: approved again it is not new, rejected it is removed.
  */
 export function decideCalendarChange(
   known: CalendarSnapshot | null,
@@ -198,7 +198,7 @@ export function decideCalendarChange(
     return {
       change: {
         eventUid: known.eventUid,
-        kind: PLEventCalendarChangeKind.CANCELLED,
+        kind: PLEventCalendarChangeKind.REMOVED,
         fields: [],
         before: known.state,
         after: null,
@@ -229,6 +229,13 @@ export function decideCalendarChange(
     },
     snapshot: { save: current },
   };
+}
+
+/** The same name, case and outer spaces aside, and the same first day, each read in its own event's zone. */
+export function isCopyOf(a: CalendarEventState, b: CalendarEventState): boolean {
+  const key = (state: CalendarEventState) =>
+    `${shownDays(state).first.format('YYYY-MM-DD')} ${state.name.trim().toLowerCase()}`;
+  return key(a) === key(b);
 }
 
 /** The state a notice shows: what the event is now, or what it was. */

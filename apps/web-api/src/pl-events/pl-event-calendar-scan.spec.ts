@@ -15,6 +15,7 @@ const T0 = new Date('2027-03-01T10:00:00.000Z');
 const at = (minutes: number) => new Date(T0.getTime() + minutes * 60_000);
 const LONG_AGO = new Date('2027-01-01T00:00:00.000Z');
 const DAY = 24 * 60;
+const tokyo = { timezone: 'Asia/Tokyo' };
 
 const url = testDatabaseUrl();
 const BACKENDS: [string, () => ScanDatabase][] = [['in memory', memoryDatabase]];
@@ -93,6 +94,12 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
         ...data,
       },
     });
+
+  /** `startDate` and `endDate` given as text, for the `it.each` tables. */
+  const dates = (data: Record<string, unknown>) =>
+    Object.fromEntries(
+      Object.entries(data).map(([key, value]) => [key, /Date$/.test(key) ? new Date(value as string) : value])
+    );
 
   const edit = (uid: string, minutes: number, data: Record<string, unknown>) =>
     db().pLEvent.update({ where: { uid }, data: { ...data, updatedAt: at(minutes) } });
@@ -185,10 +192,6 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       ['the pin only', {}, { latitude: 1.5, longitude: 2.5 }, null],
       ['no gathering any more', {}, { locationUid: null }, 'place'],
     ])('%s', async (_what, first, then, field) => {
-      const dates = (data: Record<string, unknown>) =>
-        Object.fromEntries(
-          Object.entries(data).map(([key, value]) => [key, /Date$/.test(key) ? new Date(value as string) : value])
-        );
       await event('e', dates(first));
       await started();
       await edit('e', 1, dates(then));
@@ -269,7 +272,7 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       expect(sent).toEqual([]);
       await edit('e', 10, { isDeleted: true });
       await scan(13);
-      expect(told()).toEqual(['ann: Renamed is cancelled', 'bea: Renamed is cancelled']);
+      expect(told()).toEqual(['ann: Renamed was removed from Events', 'bea: Renamed was removed from Events']);
     });
 
     it('a renamed gathering moves its events, though their rows are not touched', async () => {
@@ -305,19 +308,19 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       ['deleted', (uid: string) => edit(uid, 1, { isDeleted: true })],
       ['rejected', (uid: string) => edit(uid, 1, { status: 'REJECTED' })],
       ['deleted from the database', (uid: string) => db().pLEvent.delete({ where: { uid } })],
-    ])('an event %s is cancelled, once, and opens the calendars', async (_how, cancel) => {
+    ])('an event %s was removed, not cancelled: told once, and opens the calendars', async (_how, remove) => {
       await event('e');
       await started();
-      await cancel('e');
+      await remove('e');
       await scan(4);
       await scan(5);
       expect(sent).toHaveLength(1);
       expect(sent[0]).toMatchObject({
-        title: 'Event e is cancelled',
-        description: 'It was planned for Apr 10 in Lisbon.',
+        title: 'Event e was removed from Events',
+        description: 'It was listed for Apr 10 in Lisbon.',
         link: '/events/calendars',
         linkText: 'View calendars',
-        metadata: { trigger: 'event-calendar', change: 'CANCELLED', eventUid: 'e' },
+        metadata: { trigger: 'event-calendar', change: 'REMOVED', eventUid: 'e' },
       });
     });
 
@@ -357,7 +360,7 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       await keepScanning(0, 15 * 60 + 10);
       expect(sent).toEqual([]);
       await scan(15 * 60 + 10);
-      expect(told()).toEqual(['ann: Event open is cancelled']);
+      expect(told()).toEqual(['ann: Event open was removed from Events']);
     });
 
     it('an all-day event that moves on its last day is told', async () => {
@@ -387,10 +390,107 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       await scan(12);
       await edit('a', 13, { status: 'REJECTED' });
       await scan(16);
-      expect(told()).toEqual(['ann: Event a is cancelled', 'ann: New event: Event p']);
+      expect(told()).toEqual(['ann: Event a was removed from Events', 'ann: New event: Event p']);
     });
 
-    it('a pending event that is rejected or deleted was never announced, so it is not cancelled', async () => {
+    describe('a copy of the removed event', () => {
+      const removal = 'ann: Event e was removed from Events';
+      const copy = (data: Record<string, unknown> = {}) => event('copy', { name: 'Event e', ...data });
+
+      it.each<[string, (uid: string) => Promise<unknown>]>([
+        ['deleted', (uid) => edit(uid, 1, { isDeleted: true })],
+        ['rejected', (uid) => edit(uid, 1, { status: 'REJECTED' })],
+        ['deleted from the database', (uid) => db().pLEvent.delete({ where: { uid } })],
+      ])('is still shown: the one %s says nothing, then or later', async (_how, remove) => {
+        await event('e');
+        await copy();
+        await event('alone');
+        await started();
+        await remove('e');
+        await edit('alone', 1, { isDeleted: true });
+        expect(await scan(4)).toMatchObject({ changes: 1, sent: 1 });
+        await scan(5);
+        expect(told()).toEqual(['ann: Event alone was removed from Events']);
+        // The one that stayed is told when it goes too.
+        await edit('copy', 6, { isDeleted: true });
+        await scan(9);
+        expect(told()).toEqual(['ann: Event alone was removed from Events', removal]);
+      });
+
+      it.each<[string, Record<string, unknown>, Record<string, unknown>, boolean]>([
+        ['the name in another case, with spaces around it', {}, { name: '  EVENT E ' }, true],
+        ['another name', {}, { name: 'Event e 2' }, false],
+        ['another hour of the day', {}, { startDate: '2027-04-10T16:00:00Z' }, true],
+        ['the next day', {}, { startDate: '2027-04-11T09:00:00Z', endDate: '2027-04-11T17:00:00Z' }, false],
+        ['another city', {}, { locationUid: 'berlin' }, true],
+        ['the same day, all day', {}, { isAllDay: true, startDate: '2027-04-09T23:00:00Z' }, true],
+        ['the same first day, longer', {}, { endDate: '2027-04-13T17:00:00Z' }, true],
+        // Each start is read in its own event's zone.
+        ['the same day in Tokyo, the day before in UTC', {}, { ...tokyo, startDate: '2027-04-09T23:00:00Z' }, true],
+        ['the next day in Tokyo, the same in UTC', {}, { ...tokyo, startDate: '2027-04-10T16:00:00Z' }, false],
+        [
+          'the same day at the two ends of the earth',
+          { timezone: 'Pacific/Kiritimati', startDate: '2027-04-09T10:30:00Z' },
+          { timezone: 'Pacific/Pago_Pago', startDate: '2027-04-11T10:30:00Z', endDate: '2027-04-11T10:45:00Z' },
+          true,
+        ],
+        [
+          'the same day at the two ends of the earth, the other way round',
+          { timezone: 'Pacific/Pago_Pago', startDate: '2027-04-11T10:30:00Z', endDate: '2027-04-11T10:45:00Z' },
+          { timezone: 'Pacific/Kiritimati', startDate: '2027-04-09T10:30:00Z' },
+          true,
+        ],
+        ['a pending one', {}, { status: 'PENDING' }, false],
+        ['a draft', {}, { status: 'DRAFT' }, false],
+        ['a rejected one', {}, { status: 'REJECTED' }, false],
+        ['a deleted one', {}, { isDeleted: true }, false],
+      ])('%s', async (_what, removed, other, silent) => {
+        await event('e', dates(removed));
+        await copy(dates(other));
+        await started();
+        await edit('e', 1, { isDeleted: true });
+        await scan(4);
+        expect(told()).toEqual(silent ? [] : [removal]);
+      });
+
+      it('that is over does not count', async () => {
+        await event('e', { startDate: at(-60), endDate: at(60) });
+        await copy({ startDate: at(-60), endDate: at(3) });
+        await started();
+        await edit('e', 1, { isDeleted: true });
+        await scan(4);
+        expect(told()).toEqual([removal]);
+      });
+
+      it('removed with it is no copy that stays: both are told', async () => {
+        await event('e');
+        await copy();
+        await started();
+        await edit('e', 1, { isDeleted: true });
+        await edit('copy', 1, { isDeleted: true });
+        await scan(4);
+        expect(told()).toEqual([removal, removal]);
+      });
+
+      it('published while a claim waited: the claim is skipped, for good', async () => {
+        await event('e');
+        await event('alone');
+        await started();
+        await edit('e', 1, { isDeleted: true });
+        await edit('alone', 1, { isDeleted: true });
+        const stopped = new PLEventCalendarScanService(db(), push as any);
+        jest.spyOn(stopped as any, 'deliver').mockResolvedValue(0);
+        await stopped.scan(at(4));
+        await copy({ updatedAt: at(5) });
+        await scan(6);
+        expect(told()).toEqual(['ann: Event alone was removed from Events']);
+        await edit('copy', 6.5, { status: 'PENDING' });
+        await scan(9);
+        expect(told()).toEqual(['ann: Event alone was removed from Events']);
+      });
+    });
+
+    it('a pending event that is rejected or deleted was never announced, so nobody is told', async () => {
       await event('p', { status: 'PENDING' });
       await started();
       await edit('p', 1, { status: 'REJECTED' });
@@ -525,7 +625,7 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       await db().pLEventGuest.deleteMany({ where: { eventUid: 'e' } });
       await db().pLEvent.delete({ where: { uid: 'e' } });
       await scan(5);
-      expect(told()).toEqual(['guest: Event e is cancelled', 'speaker: Event e is cancelled']);
+      expect(told()).toEqual(['guest: Event e was removed from Events', 'speaker: Event e was removed from Events']);
     });
 
     describe('only who subscribed before the change, not before the scan that found it', () => {
@@ -606,7 +706,7 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
         expect(told()).toEqual(['ann: Event e has a new place']);
       });
 
-      it('a cancelled event: not who followed after it; one gone from the database has no time but now', async () => {
+      it('a removed event: not who followed after it; one gone from the database has no time but now', async () => {
         await event('deleted');
         await event('gone');
         await started();
@@ -616,9 +716,9 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
         await db().pLEvent.delete({ where: { uid: 'gone' } });
         await scan(4);
         expect(told()).toEqual([
-          'ann: Event deleted is cancelled',
-          'ann: Event gone is cancelled',
-          'late: Event gone is cancelled',
+          'ann: Event deleted was removed from Events',
+          'ann: Event gone was removed from Events',
+          'late: Event gone was removed from Events',
         ]);
       });
     });
@@ -846,7 +946,7 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       await change();
       await scan(6);
       await scan(6.5);
-      // A row gone from the database is a cancelled event too, told at once: only the left claims count here.
+      // A row gone from the database is a removed event too, told at once: only the left claims count here.
       const of = (uid: string) =>
         sent
           .filter((dto) => dto.recipientUid === uid && dto.metadata.change === 'NEW')
@@ -876,14 +976,14 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       }
     );
 
-    it('a left claim about a cancelled event goes also when the event is in review again', async () => {
+    it('a left claim about a removed event goes also when the event is in review again', async () => {
       await event('e');
       await started();
       await edit('e', 1, { status: 'REJECTED' });
       await stoppedScan(4);
       await edit('e', 5, { status: 'PENDING' });
       await scan(6);
-      expect(told()).toEqual(['ann: Event e is cancelled']);
+      expect(told()).toEqual(['ann: Event e was removed from Events']);
     });
 
     it('a claim that waited is checked again, and dropped after 30 minutes', async () => {
@@ -947,7 +1047,7 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       expect(told()).toEqual(['fan: New event: Event e', 'on: New event: Event e']);
     });
 
-    it('a left claim about a cancelled event is skipped when the event is back, and sent when it is not', async () => {
+    it('a left claim about a removed event is skipped when the event is back, and sent when it is not', async () => {
       await event('back');
       await event('off');
       await started();
@@ -956,7 +1056,7 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       await stoppedScan(4);
       await edit('back', 5, { isDeleted: false });
       await scan(6);
-      expect(told()).toEqual(['ann: Event off is cancelled']);
+      expect(told()).toEqual(['ann: Event off was removed from Events']);
     });
 
     it('a left summary goes only to a member who still has a calendar', async () => {
@@ -1017,9 +1117,7 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
     }
     await keepScanning(4, DAY + 3);
     await scan(DAY + 3);
-    expect(new Set(sent.map((dto) => dto.metadata.change))).toEqual(
-      new Set(['NEW', 'SUMMARY', 'CANCELLED', 'UPDATED'])
-    );
+    expect(new Set(sent.map((dto) => dto.metadata.change))).toEqual(new Set(['NEW', 'SUMMARY', 'REMOVED', 'UPDATED']));
     for (const dto of sent) {
       expect(JSON.stringify(dto)).not.toMatch(/secret/i);
       expect(Object.keys(dto.metadata).every((key) => ['trigger', 'change', 'eventUid'].includes(key))).toBe(true);

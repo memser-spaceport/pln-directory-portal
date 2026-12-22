@@ -1,8 +1,8 @@
--- LAB-3751: in-app notices about new, changed and cancelled events in calendars.
+-- LAB-3751: in-app notices about new, changed and removed events in calendars.
 -- Additive only: four new tables, and a column with a constant default, so existing owners get notices too.
 
 -- CreateEnum
-CREATE TYPE "PLEventCalendarChangeKind" AS ENUM ('NEW', 'UPDATED', 'CANCELLED');
+CREATE TYPE "PLEventCalendarChangeKind" AS ENUM ('NEW', 'UPDATED', 'REMOVED');
 
 -- AlterTable
 ALTER TABLE "PLEventCalendar" ADD COLUMN     "ownerNotified" BOOLEAN NOT NULL DEFAULT true;

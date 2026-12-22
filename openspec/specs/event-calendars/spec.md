@@ -125,7 +125,7 @@ While `inApp` is on, a scan SHALL run every minute and compare visible events th
 
 ### Requirement: What counts as a change
 
-An event SHALL be NEW when it first becomes visible, UPDATED when its shown date, time or place (online, city or venue address) changes, and CANCELLED when it is deleted, or rejected after it was approved, before it ended. A gathering given another city SHALL count as a new place of its events. An edit of tags, hosts, name or text, a new spelling of a city or address, and an event's end SHALL tell nobody. An approved event sent back to pending SHALL NOT be new again.
+An event SHALL be NEW when it first becomes visible, UPDATED when its shown date, time or place (online, city or venue address) changes, and REMOVED when it is deleted, or rejected after it was approved, before it ended. A gathering given another city SHALL count as a new place of its events. An edit of tags, hosts, name or text, a new spelling of a city or address, and an event's end SHALL tell nobody. An approved event sent back to pending SHALL NOT be new again.
 
 #### Scenario: Renamed gathering
 
@@ -142,6 +142,38 @@ An event SHALL be NEW when it first becomes visible, UPDATED when its shown date
 
 - **WHEN** an event gets another focus area tag
 - **THEN** nobody is told, and its next change is matched with the new tag
+
+### Requirement: A removed event
+
+An event that is deleted, or rejected after it was approved, before it ended SHALL be told as removed from Events, with its last known date and city. No notice SHALL say that an event is cancelled: events have no cancelled state.
+
+#### Scenario: Deleted event
+
+- **WHEN** the event "Demo Day" on Apr 10 in Lisbon is deleted
+- **THEN** the notice says "Demo Day was removed from Events" and "It was listed for Apr 10 in Lisbon."
+- **AND** it opens the calendars page
+
+### Requirement: A removed copy is not told
+
+A removal SHALL tell nobody while a visible event that has not ended has the same name (letter case and outer spaces aside) and the same start date. The start date SHALL be the calendar day of the start, each event's read in its own time zone (else its gathering's, else UTC). Time of day, end and city SHALL NOT count. This SHALL be checked when the removal is found, and again for a notice sent late.
+
+#### Scenario: Duplicate cleaned up
+
+- **GIVEN** two visible events "Demo Day" and "demo day " that both start on Apr 10
+- **WHEN** one of them is deleted
+- **THEN** nobody is told
+
+#### Scenario: Another day in its own zone
+
+- **GIVEN** "Demo Day" starts on Apr 10 in Lisbon, and another "Demo Day" at 01:00 on Apr 11 in Tokyo, still Apr 10 in UTC
+- **WHEN** the one in Lisbon is deleted
+- **THEN** the removal is told
+
+#### Scenario: The copy is not visible
+
+- **GIVEN** the other "Demo Day" is pending, rejected, deleted or over
+- **WHEN** this one is deleted
+- **THEN** the removal is told
 
 ### Requirement: A submission and its quick fixes are one notice
 
@@ -195,7 +227,7 @@ A change SHALL count from the event's last edit; from the gathering's last edit 
 
 ### Requirement: A notice sent late is checked again
 
-A notice that an instance stored and did not send SHALL be sent by a later scan within 30 minutes. Before that the member SHALL be checked again, and the event: a member who would not be told any more, an event that is deleted or rejected, and a cancelled event that is back SHALL be skipped for good. While the event is in review or a draft again the notice SHALL wait, within the same 30 minutes.
+A notice that an instance stored and did not send SHALL be sent by a later scan within 30 minutes. Before that the member SHALL be checked again, and the event: a member who would not be told any more, an event that is deleted or rejected, and a removed event that is back SHALL be skipped for good. While the event is in review or a draft again the notice SHALL wait, within the same 30 minutes.
 
 #### Scenario: Back in review for a while
 

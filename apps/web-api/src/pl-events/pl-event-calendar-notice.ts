@@ -86,10 +86,11 @@ function texts(change: CalendarNoticeChange): { title: string; description: stri
   switch (change.kind) {
     case PLEventCalendarChangeKind.NEW:
       return { title: `New event: ${state.name}`, description: `${days(state)}${where(state)}.` };
-    case PLEventCalendarChangeKind.CANCELLED:
+    // Not "cancelled": an event has no such state, and a deleted or rejected one may still take place.
+    case PLEventCalendarChangeKind.REMOVED:
       return {
-        title: `${state.name} is cancelled`,
-        description: `It was planned for ${days(state)}${where(state)}.`,
+        title: `${state.name} was removed from Events`,
+        description: `It was listed for ${days(state)}${where(state)}.`,
       };
     case PLEventCalendarChangeKind.UPDATED: {
       const day = otherYear(change) ? daysWithYear(state) : days(state);
@@ -105,16 +106,16 @@ function texts(change: CalendarNoticeChange): { title: string; description: stri
   }
 }
 
-/** A cancelled event has no page any more, so its notice opens the member's calendars. */
+/** A removed event has no page any more, so its notice opens the member's calendars. */
 export function calendarChangeNotice(recipientUid: string, change: CalendarNoticeChange): CreatePushNotificationDto {
-  const cancelled = change.kind === PLEventCalendarChangeKind.CANCELLED;
+  const removed = change.kind === PLEventCalendarChangeKind.REMOVED;
   return {
     category: PushNotificationCategory.EVENT,
     recipientUid,
     isPublic: false,
     ...texts(change),
-    link: cancelled ? CALENDARS_LINK : `/events/all?event=${change.eventUid}`,
-    linkText: cancelled ? 'View calendars' : 'View event',
+    link: removed ? CALENDARS_LINK : `/events/all?event=${change.eventUid}`,
+    linkText: removed ? 'View calendars' : 'View event',
     metadata: { trigger: 'event-calendar', change: change.kind, eventUid: change.eventUid },
   };
 }

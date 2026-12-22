@@ -382,8 +382,11 @@ While in-app is on, `PLEventCalendarScanJob` scans every minute (LAB-3751):
 1. **Find.** One SQL statement lists the events whose `updatedAt`, or whose gathering's name or time zone, differs from
    `PLEventCalendarSnapshot`, and the snapshots whose event is deleted or rejected. Only those events are read. There is
    no hook in the write paths, so a new one needs nothing, but it must set `updatedAt` (Prisma does; raw SQL must).
-2. **Decide** (`pl-event-calendar-changes.ts`). NEW, UPDATED (date, time or place) or CANCELLED, once the last edit is 2
-   minutes old. An event's end, and an edit of tags, hosts, name or text, say nothing.
+2. **Decide** (`pl-event-calendar-changes.ts`). NEW, UPDATED (date, time or place) or REMOVED (deleted, or
+   rejected after it was approved), once the last edit is 2 minutes old. An event's end, and an edit of tags, hosts, name
+   or text, say nothing. Events have no cancelled state, so a notice says "was removed from Events", never "cancelled". A
+   removal says nothing while a copy is shown: a visible event that is not over, with the same name (case and outer spaces
+   aside) and the same start day, each in its own event's time zone.
 3. **Claim** (`pl-event-calendar-recipients.ts`). Followers and subscribed owners of matching calendars, one
    `PLEventCalendarNotice` per member and change, 5 per member and UTC day, then one summary. Changes stay in
    `PLEventCalendarChange` for 90 days.

@@ -930,7 +930,7 @@ model PLEventCalendar {
 }
 
 /// LAB-3751: an event as calendar notices last knew it. The scan compares live events with it, so it finds every
-/// change whoever wrote it. No foreign key: the row must outlive a hard-deleted event, to tell it was cancelled.
+/// change whoever wrote it. No foreign key: the row must outlive a hard-deleted event, to tell it was removed.
 model PLEventCalendarSnapshot {
   eventUid          String   @id
   /// What a notice shows and what calendars match on (`CalendarEventState`).
@@ -942,7 +942,7 @@ model PLEventCalendarSnapshot {
   eventUpdatedAt    DateTime
   gathering         String?
   gatheringTimezone String?
-  /// When the event is over. An event that is gone after this was not cancelled.
+  /// When the event is over. An event that is gone after this was not removed.
   endsAt            DateTime
   /// The submitter and the members it links as hosts and co-hosts: they are never told about their own event.
   ownMemberUids     String[] @default([])
@@ -953,7 +953,8 @@ model PLEventCalendarSnapshot {
 enum PLEventCalendarChangeKind {
   NEW
   UPDATED
-  CANCELLED
+  /// Deleted, or rejected after it was approved. Not "cancelled": `PLEvent` has no such state.
+  REMOVED
 }
 
 /// LAB-3751: one change of an event that calendars tell about. Kept 90 days.
@@ -963,7 +964,7 @@ model PLEventCalendarChange {
   kind       PLEventCalendarChangeKind
   /// UPDATED only: date, time, place.
   fields     String[]                  @default([])
-  /// `CalendarEventState` before (null for NEW) and after (null for CANCELLED).
+  /// `CalendarEventState` before (null for NEW) and after (null for REMOVED).
   before     Json?
   after      Json?
   /// When it was made, as far as the rows tell. Nobody who subscribed after this is told about it.
