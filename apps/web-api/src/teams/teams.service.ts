@@ -21,6 +21,7 @@ import { ForestAdminService } from '../utils/forest-admin/forest-admin.service';
 import { MembersService } from '../members/members.service';
 import { LogService } from '../shared/log.service';
 import { buildMultiRelationMapping, buildRelationMapping, copyObj } from '../utils/helper/helper';
+import { communityAffiliationsWrite, TeamEditor } from './team-affiliation-write';
 import { normalizeBlueskyHandler, normalizeCrunchbaseHandler } from './team-handle-normalizer';
 import { syncTeamLocations } from './team-locations';
 import {
@@ -484,7 +485,7 @@ export class TeamsService {
     this.logger.info(`Going to update information about the '${teamUid}' team`);
     const requestor = await this.membersService.findMemberByEmail(requestorEmail);
     await this.prisma.$transaction(async (tx) => {
-      const { team, investorProfileData } = await this.formatTeam(teamUid, updatedTeam, tx, 'Update');
+      const { team, investorProfileData } = await this.formatTeam(teamUid, updatedTeam, tx, 'Update', requestor);
       result = await this.updateTeamByUid(teamUid, team, tx, requestorEmail);
 
       // Track user changes to AI-enriched fields
@@ -598,6 +599,7 @@ export class TeamsService {
    * @param teamData - Raw team data to be formatted
    * @param tx - Transaction client for atomic operations
    * @param type - Operation type ('create' or 'update')
+   * @param editor - The signed-in member who saves the team; decides who may set community affiliations
    * @returns - Formatted team data for Prisma query
    */
   async formatTeam(
@@ -611,7 +613,8 @@ export class TeamsService {
       };
     },
     tx: Prisma.TransactionClient,
-    type = 'Create'
+    type: string,
+    editor: TeamEditor
   ): Promise<{ team: any; investorProfileData: any }> {
     const team: any = {};
     const directFields = [
@@ -686,7 +689,7 @@ export class TeamsService {
     team['industryTags'] = buildMultiRelationMapping('industryTags', teamData, type);
     team['technologies'] = buildMultiRelationMapping('technologies', teamData, type);
     team['membershipSources'] = buildMultiRelationMapping('membershipSources', teamData, type);
-    team['communityAffiliations'] = buildMultiRelationMapping('communityAffiliations', teamData, type);
+    team['communityAffiliations'] = communityAffiliationsWrite(editor, teamData, type);
     if (type === 'create') {
       team['teamFocusAreas'] = await this.createTeamWithFocusAreas(teamData, tx);
     }
@@ -914,7 +917,8 @@ export class TeamsService {
   }
 
   /**
-   * Updates focus areas for an existing team.
+   * Updates focus areas for an existing team. A list replaces them and an empty list removes them all. A request
+   * without a list keeps them, because most team forms do not send the field (LAB-3770).
    *
    * @param teamUid - The unique identifier of the team
    * @param team - The team object containing new focus areas
@@ -922,12 +926,12 @@ export class TeamsService {
    * @returns - Data for bulk insertion of updated focus areas
    */
   async updateTeamWithFocusAreas(teamUid: string, team, transaction: Prisma.TransactionClient) {
+    if (!Array.isArray(team.focusAreas)) {
+      return {};
+    }
     await transaction.teamFocusArea.deleteMany({
       where: { teamUid },
     });
-    if (!team.focusAreas || team.focusAreas.length === 0) {
-      return {};
-    }
     return await this.createTeamWithFocusAreas(team, transaction);
   }
 
@@ -1956,7 +1960,8 @@ export class TeamsService {
         null,
         newData,
         tx,
-        'Create' // keep the semantics consistent with existing code
+        'Create', // keep the semantics consistent with existing code
+        requesterUser
       );
 
       const requesterEligibleForActiveTeamAccess =

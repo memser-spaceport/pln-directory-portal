@@ -3,6 +3,7 @@ jest.mock('../members/members.service', () => ({ MembersService: class MembersSe
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { JobSearchStatus } from '@prisma/client';
 import { CandidatePoolService } from './candidate-pool.service';
+import { candidatesPageRoleWhere } from './candidates-launch-audience';
 
 const LEAD = {
   uid: 'lead-1',
@@ -47,12 +48,17 @@ function aspirant(overrides: Record<string, unknown> = {}) {
   };
 }
 
+import { CANDIDATES_ANNOUNCEMENT_UI_FLAG } from 'libs/contracts/src/schema/candidate-pool';
+import { UI_FLAG_KEY_REGEX } from 'libs/contracts/src/schema/ui-flags';
+
 describe('CandidatePoolService', () => {
   const findMemberByEmail = jest.fn();
   const teamMemberRoleFindMany = jest.fn();
   const jobOpeningFindMany = jest.fn();
   const memberFindMany = jest.fn();
   const memberFindFirst = jest.fn();
+  const memberFindUnique = jest.fn();
+  const audienceIncludes = jest.fn();
   const sendHtmlEmail = jest.fn();
   const isEmailServiceEnabled = jest.fn();
 
@@ -60,10 +66,11 @@ describe('CandidatePoolService', () => {
     {
       teamMemberRole: { findMany: teamMemberRoleFindMany },
       jobOpening: { findMany: jobOpeningFindMany },
-      member: { findMany: memberFindMany, findFirst: memberFindFirst },
+      member: { findMany: memberFindMany, findFirst: memberFindFirst, findUnique: memberFindUnique },
     } as never,
     { findMemberByEmail } as never,
-    { sendHtmlEmail, isEmailServiceEnabled } as never
+    { sendHtmlEmail, isEmailServiceEnabled } as never,
+    { includes: audienceIncludes } as never
   );
 
   beforeEach(() => {
@@ -73,7 +80,7 @@ describe('CandidatePoolService', () => {
     isEmailServiceEnabled.mockReturnValue(false);
   });
 
-  it('denies access to a member who leads no portfolio team', async () => {
+  it('denies access to a member with no role that opens the page', async () => {
     findMemberByEmail.mockResolvedValue(MEMBER);
     await expect(service.access('member@example.com')).resolves.toEqual({ canAccess: false, leadTeams: [] });
   });
@@ -85,7 +92,9 @@ describe('CandidatePoolService', () => {
 
   it('grants access to a current portfolio team lead and lists live roles', async () => {
     findMemberByEmail.mockResolvedValue(LEAD);
-    teamMemberRoleFindMany.mockResolvedValue([{ team: { uid: 'team-1', name: 'Filecoin Foundation' } }]);
+    teamMemberRoleFindMany.mockResolvedValue([
+      { teamLead: true, team: { uid: 'team-1', name: 'Filecoin Foundation' } },
+    ]);
     jobOpeningFindMany.mockResolvedValue([{ uid: 'role-1', roleTitle: 'Protocol Engineer', teamUid: 'team-1' }]);
 
     await expect(service.access('lead@example.com')).resolves.toEqual({
@@ -98,8 +107,31 @@ describe('CandidatePoolService', () => {
         },
       ],
     });
-    expect(teamMemberRoleFindMany.mock.calls[0][0].where.teamLead).toBe(true);
-    expect(JSON.stringify(teamMemberRoleFindMany.mock.calls[0][0].where)).toContain('PL Portfolio');
+    // Which roles it reads is run over rows in `candidates-launch-audience.spec.ts`.
+    expect(teamMemberRoleFindMany.mock.calls[0][0].where).toEqual(candidatesPageRoleWhere('lead-1', expect.any(Date)));
+    // Written out, not read from `openRolesWhere`: the launch email shares it (LAB-3738) and must not change the page.
+    expect(jobOpeningFindMany.mock.calls).toEqual([
+      [
+        {
+          where: {
+            teamUid: { in: ['team-1'] },
+            inactiveAt: null,
+            publishedAt: { not: null },
+            status: {
+              notIn: [
+                'STALE',
+                'CLOSED_DUPLICATE',
+                'CLOSED_INCORRECT_SIGNAL',
+                'CLOSED_NOT_HIRING_SIGNAL',
+                'CLOSED_ROLE_FILLED',
+              ],
+            },
+          },
+          select: { uid: true, roleTitle: true, teamUid: true },
+          orderBy: { publishedAt: 'desc' },
+        },
+      ],
+    ]);
   });
 
   it('refuses the list to a member without access', async () => {
@@ -164,7 +196,9 @@ describe('CandidatePoolService', () => {
 
   it('sends reach-out when email is enabled', async () => {
     findMemberByEmail.mockResolvedValue(LEAD);
-    teamMemberRoleFindMany.mockResolvedValue([{ team: { uid: 'team-1', name: 'Filecoin Foundation' } }]);
+    teamMemberRoleFindMany.mockResolvedValue([
+      { teamLead: true, team: { uid: 'team-1', name: 'Filecoin Foundation' } },
+    ]);
     memberFindFirst.mockResolvedValue({ uid: 'asp-1', email: 'lena@example.com', name: 'Lena Hoffmann' });
     isEmailServiceEnabled.mockReturnValue(true);
     sendHtmlEmail.mockResolvedValue({});
@@ -183,9 +217,111 @@ describe('CandidatePoolService', () => {
     teamMemberRoleFindMany.mockResolvedValue([]);
     await expect(service.canViewAspirantCv('member-1', 'asp-1')).resolves.toBe(false);
 
-    teamMemberRoleFindMany.mockResolvedValue([{ team: { uid: 'team-1', name: 'Filecoin Foundation' } }]);
+    teamMemberRoleFindMany.mockResolvedValue([
+      { teamLead: true, team: { uid: 'team-1', name: 'Filecoin Foundation' } },
+    ]);
     memberFindFirst.mockResolvedValue({ uid: 'asp-1' });
     await expect(service.canViewAspirantCv('lead-1', 'asp-1')).resolves.toBe(true);
     expect(memberFindFirst.mock.calls.at(-1)[0].where.uid).toBe('asp-1');
+  });
+  describe('announcement', () => {
+    const env = { ...process.env };
+    beforeEach(() => {
+      process.env.CANDIDATES_LAUNCH_MODAL_ENABLED = 'true';
+      findMemberByEmail.mockResolvedValue(MEMBER);
+      audienceIncludes.mockResolvedValue(true);
+      memberFindUnique.mockResolvedValue({ uiFlags: null });
+    });
+    afterEach(() => {
+      process.env = { ...env };
+    });
+
+    describe('the launch switch', () => {
+      it.each([undefined, '', 'false', 'FALSE', 'True1', 'yes', '1', ' '])(
+        'is off for CANDIDATES_LAUNCH_MODAL_ENABLED=%j: a lead who has not seen it gets show false, with no database call',
+        async (value) => {
+          if (value === undefined) delete process.env.CANDIDATES_LAUNCH_MODAL_ENABLED;
+          else process.env.CANDIDATES_LAUNCH_MODAL_ENABLED = value;
+          await expect(service.announcement('member@example.com')).resolves.toEqual({ show: false });
+          expect(findMemberByEmail).not.toHaveBeenCalled();
+          expect(memberFindUnique).not.toHaveBeenCalled();
+          expect(audienceIncludes).not.toHaveBeenCalled();
+          expect(teamMemberRoleFindMany).not.toHaveBeenCalled();
+        }
+      );
+
+      it.each(['true', 'True', 'TRUE', ' true ', '\ttrue\n'])(
+        'is on for %j and behaves as without a switch',
+        async (value) => {
+          process.env.CANDIDATES_LAUNCH_MODAL_ENABLED = value;
+          await expect(service.announcement('member@example.com')).resolves.toEqual({ show: true });
+          expect(audienceIncludes).toHaveBeenCalledWith('member-1');
+          memberFindUnique.mockResolvedValue({ uiFlags: { [CANDIDATES_ANNOUNCEMENT_UI_FLAG]: true } });
+          await expect(service.announcement('member@example.com')).resolves.toEqual({ show: false });
+        }
+      );
+
+      it('is read on each request', async () => {
+        process.env.CANDIDATES_LAUNCH_MODAL_ENABLED = 'false';
+        await expect(service.announcement('member@example.com')).resolves.toEqual({ show: false });
+        process.env.CANDIDATES_LAUNCH_MODAL_ENABLED = 'true';
+        await expect(service.announcement('member@example.com')).resolves.toEqual({ show: true });
+      });
+
+      it('does not decide who can open the page', async () => {
+        delete process.env.CANDIDATES_LAUNCH_MODAL_ENABLED;
+        findMemberByEmail.mockResolvedValue(ADMIN);
+        await expect(service.access('admin@example.com')).resolves.toEqual({ canAccess: true, leadTeams: [] });
+      });
+    });
+
+    it('uses a flag key the ui-flags PATCH accepts', () => {
+      expect(CANDIDATES_ANNOUNCEMENT_UI_FLAG).toMatch(UI_FLAG_KEY_REGEX);
+    });
+
+    it('shows to a member in the launch audience who has not seen it', async () => {
+      await expect(service.announcement('member@example.com')).resolves.toEqual({ show: true });
+      expect(audienceIncludes).toHaveBeenCalledWith('member-1');
+      expect(memberFindUnique).toHaveBeenCalledWith({ where: { uid: 'member-1' }, select: { uiFlags: true } });
+    });
+
+    it('hides it once seen, without reading the audience', async () => {
+      memberFindUnique.mockResolvedValue({ uiFlags: { [CANDIDATES_ANNOUNCEMENT_UI_FLAG]: true } });
+      await expect(service.announcement('member@example.com')).resolves.toEqual({ show: false });
+      expect(audienceIncludes).not.toHaveBeenCalled();
+    });
+
+    it('hides it for a member outside the launch audience', async () => {
+      audienceIncludes.mockResolvedValue(false);
+      await expect(service.announcement('member@example.com')).resolves.toEqual({ show: false });
+    });
+
+    it('hides it for an unknown member, with no audience read', async () => {
+      findMemberByEmail.mockResolvedValue(null);
+      await expect(service.announcement('nobody@example.com')).resolves.toEqual({ show: false });
+      expect(audienceIncludes).not.toHaveBeenCalled();
+    });
+
+    it('hides it when the member row is gone', async () => {
+      memberFindUnique.mockResolvedValue(null);
+      await expect(service.announcement('member@example.com')).resolves.toEqual({ show: false });
+    });
+
+    it('hides it for a Directory Admin outside the launch audience', async () => {
+      findMemberByEmail.mockResolvedValue(ADMIN);
+      audienceIncludes.mockResolvedValue(false);
+      await expect(service.announcement('admin@example.com')).resolves.toEqual({ show: false });
+      expect(audienceIncludes).toHaveBeenCalledWith('admin-1');
+    });
+
+    it('shows when uiFlags is null', async () => {
+      memberFindUnique.mockResolvedValue({ uiFlags: null });
+      await expect(service.announcement('member@example.com')).resolves.toEqual({ show: true });
+    });
+
+    it('shows when uiFlags has other keys only', async () => {
+      memberFindUnique.mockResolvedValue({ uiFlags: { other_callout: true } });
+      await expect(service.announcement('member@example.com')).resolves.toEqual({ show: true });
+    });
   });
 });
