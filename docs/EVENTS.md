@@ -389,7 +389,8 @@ While in-app is on, `PLEventCalendarScanJob` scans every minute (LAB-3751):
    `PLEventCalendarChange` for 90 days.
 4. **Send** (`pl-event-calendar-notice.ts`), after the commit. `sentAt` is set first, so a failed notice is lost, never
    doubled. Claims a stopped pod left are sent for 30 minutes, after the member and the event are checked again; one that
-   is not true any more gets `skippedAt`.
+   is not true any more, or older, gets `skippedAt` and does not count toward the 5 or the summary of the day. While the
+   event is in review or a draft again its claim waits.
 
 Only who subscribed before the change was made is told (`changedAt`: the event's last edit, or its gathering's when the
 gathering was renamed; the scan's time for a row gone from the database). A row keeps only its last edit, so an unrelated

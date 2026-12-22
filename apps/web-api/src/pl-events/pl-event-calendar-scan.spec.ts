@@ -208,6 +208,27 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       expect(sent.map((dto) => dto.description)).toEqual([description]);
     });
 
+    // Shapes of public events: the gathering is not always the address's own city.
+    it.each([
+      ['Colorado', 'Denver, CO, USA'],
+      ['London', 'San Francisco, CA'],
+      ['New York, USA', 'Queens, NY'],
+      ['Lisboa', 'Lisbon'],
+    ])('in %s, a new address alone adds no city: %s', async (location, venueAddress) => {
+      await gathering('g', location);
+      await follow(await member('fan'), 'FOCUS_AREA', 'FA4');
+      await event('e', { locationUid: 'g', venueAddress: 'Old Street 1' });
+      await scan(0);
+      await edit('e', 1, { venueAddress });
+      // The same city in another spelling is no new city.
+      await db().pLEventLocation.update({
+        where: { uid: 'g' },
+        data: { location: location.toUpperCase(), updatedAt: at(1) },
+      });
+      await scan(4);
+      expect(sent.map((dto) => dto.description)).toEqual([`Now Apr 10 at ${venueAddress}.`]);
+    });
+
     it.each([
       ['2028-04-10T09:00:00Z', '2028-04-10T17:00:00Z', 'Now Apr 10, 2028 in Lisbon.'],
       ['2028-04-10T09:00:00Z', '2028-04-12T17:00:00Z', 'Now Apr 10–12, 2028 in Lisbon.'],
@@ -806,7 +827,7 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
         () => db().memberApproval.updateMany({ where: { memberUid: 'ann' }, data: { state: 'REJECTED' } }),
       ],
       ['the event is deleted', () => edit('e', 5, { isDeleted: true })],
-      ['the event waits for review again', () => edit('e', 5, { status: 'PENDING' })],
+      ['the event is deleted in review', () => edit('e', 5, { isDeleted: true, status: 'PENDING' })],
       ['the event is gone', () => db().pLEvent.delete({ where: { uid: 'e' } })],
       [
         'the member hosts it now',
@@ -835,6 +856,80 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       expect(of('ann').sort()).toEqual(aboutEvent || aboutHost ? ['other'] : []);
       expect(of('bob').sort()).toEqual(aboutEvent ? ['other'] : ['e', 'other']);
       expect(await db().pLEventCalendarNotice.count({ where: { sentAt: null, skippedAt: null } })).toBe(0);
+    });
+
+    it.each(['PENDING', 'DRAFT'])(
+      'a left claim waits while its event is %s, and goes when it is back',
+      async (status) => {
+        await started();
+        await event('e', { updatedAt: at(1) });
+        await event('other', { updatedAt: at(1) });
+        await stoppedScan(4);
+        await edit('e', 5, { status });
+        await scan(6);
+        await scan(7);
+        expect(told()).toEqual(['ann: New event: Event other']);
+        await edit('e', 20, { status: 'APPROVED' });
+        await scan(23);
+        await scan(24);
+        expect(told()).toEqual(['ann: New event: Event e', 'ann: New event: Event other']);
+      }
+    );
+
+    it('a left claim about a cancelled event goes also when the event is in review again', async () => {
+      await event('e');
+      await started();
+      await edit('e', 1, { status: 'REJECTED' });
+      await stoppedScan(4);
+      await edit('e', 5, { status: 'PENDING' });
+      await scan(6);
+      expect(told()).toEqual(['ann: Event e is cancelled']);
+    });
+
+    it('a claim that waited is checked again, and dropped after 30 minutes', async () => {
+      await started();
+      await member('bob');
+      await follow('bob', 'CITY', 'Lisbon');
+      await event('e', { updatedAt: at(1) });
+      await stoppedScan(4);
+      await edit('e', 5, { status: 'PENDING' });
+      await scan(6);
+      await db().follow.deleteMany({ where: { memberUid: 'bob' } });
+      await edit('e', 7, { status: 'APPROVED' });
+      await scan(8);
+      expect(told()).toEqual(['ann: New event: Event e']);
+
+      sent = [];
+      await event('f', { updatedAt: at(9) });
+      await stoppedScan(12);
+      await edit('f', 13, { status: 'PENDING' });
+      await scan(30);
+      await edit('f', 41, { status: 'APPROVED' });
+      await scan(43);
+      await scan(44);
+      expect(sent).toEqual([]);
+    });
+
+    it.each<[string, number, () => Promise<unknown>]>([
+      ['skipped', 5, () => db().follow.deleteMany({ where: { memberUid: 'ann' } })],
+      ['dropped after 30 minutes', 40, async () => undefined],
+    ])('claims that were %s use up neither the 5 of the day nor its summary', async (_what, minutes, change) => {
+      await started();
+      for (let i = 0; i < 8; i += 1) await event(`a${i}`, { updatedAt: at(1) });
+      await stoppedScan(4);
+      await change();
+      await scan(minutes);
+      expect(sent).toEqual([]);
+      await db().follow.deleteMany({ where: { memberUid: 'ann' } });
+      await follow('ann', 'CITY', 'Lisbon', at(minutes));
+      const later = async (prefix: string, count: number, from: number) => {
+        for (let i = 0; i < count; i += 1) await event(`${prefix}${i}`, { updatedAt: at(from) });
+        await scan(from + 3);
+        return sent.map((dto) => dto.metadata.change);
+      };
+      expect(await later('b', 2, minutes + 1)).toEqual(['NEW', 'NEW']);
+      expect(await later('c', 4, minutes + 5)).toEqual(['NEW', 'NEW', 'NEW', 'NEW', 'NEW', 'SUMMARY']);
+      expect(await later('d', 1, minutes + 9)).toHaveLength(6);
     });
 
     it("a left claim of an owner, or of a calendar's follower, follows the calendar as it is", async () => {

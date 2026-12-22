@@ -176,7 +176,7 @@ export class PLEventCalendarScanService {
     }
   }
 
-  /** Stores the changes and one claim per notice, soonest event first, within each member's cap for the UTC day. */
+  /** Stores the changes and one claim per notice, soonest event first, within each member's cap for the UTC day (skipped claims free). */
   private async claim(tx: Tx, changes: CalendarChange[], now: Date): Promise<void> {
     const soonest = [...changes].sort((a, b) => {
       const [x, y] = [shownState(a), shownState(b)];
@@ -207,6 +207,7 @@ export class PLEventCalendarScanService {
         memberUid: { in: members },
         createdAt: { gte: new Date(`${today}T00:00:00.000Z`) },
         changeUid: { not: null },
+        skippedAt: null,
       },
       select: { memberUid: true },
     });
@@ -226,6 +227,12 @@ export class PLEventCalendarScanService {
         claims.push({ memberUid, dedupeKey: `change:${uid}`, changeUid: uid, position, createdAt: now });
       }
     });
+    // A summary that was skipped was never seen: the day still has one.
+    if (overCap.size) {
+      await tx.pLEventCalendarNotice.deleteMany({
+        where: { memberUid: { in: [...overCap] }, dedupeKey: `summary:${today}`, skippedAt: { not: null } },
+      });
+    }
     for (const memberUid of overCap) {
       claims.push({ memberUid, dedupeKey: `summary:${today}`, position: stored.length, createdAt: now });
     }
@@ -236,7 +243,8 @@ export class PLEventCalendarScanService {
   }
 
   /**
-   * Sends the claims not sent yet: this scan's, and those a stopped pod left, unless they are not true any more.
+   * Sends the claims not sent yet: this scan's, and those a stopped pod left, unless they are not true any more or
+   * older than `CALENDAR_SCAN_MAX_GAP_MS`. Reads a day back, as a claim that is dropped must not count in today's cap.
    * `sentAt` is set first and only once, so two pods never send one twice; a notice that fails after that is lost, which
    * is better than a double.
    */
@@ -245,7 +253,7 @@ export class PLEventCalendarScanService {
       where: {
         sentAt: null,
         skippedAt: null,
-        createdAt: { gte: new Date(now.getTime() - CALENDAR_SCAN_MAX_GAP_MS) },
+        createdAt: { gte: new Date(now.getTime() - DAY_MS) },
       },
       orderBy: [{ createdAt: 'asc' }, { position: 'asc' }],
       select: { uid: true, memberUid: true, changeUid: true, createdAt: true },
@@ -257,7 +265,7 @@ export class PLEventCalendarScanService {
 
     // This scan's own claims carry its time and were checked in it.
     const left = waiting.filter((row) => row.createdAt.getTime() !== now.getTime());
-    const outdated = await this.outdated(left, changeByUid, now);
+    const { outdated, held } = await this.recheck(left, changeByUid, now);
     if (outdated.size) {
       await this.prisma.pLEventCalendarNotice.updateMany({
         where: { uid: { in: [...outdated] }, sentAt: null },
@@ -267,7 +275,7 @@ export class PLEventCalendarScanService {
 
     let sent = 0;
     for (const { uid, memberUid, changeUid } of waiting) {
-      if (outdated.has(uid)) continue;
+      if (outdated.has(uid) || held.has(uid)) continue;
       const change = changeUid ? changeByUid.get(changeUid) : null;
       if (change === undefined) continue;
       const taken = await this.prisma.pLEventCalendarNotice.updateMany({
@@ -288,25 +296,49 @@ export class PLEventCalendarScanService {
   }
 
   /**
-   * The claims left by a stopped pod that must not be sent now: the member would not be told any more (unfollowed,
-   * turned their calendar off, hidden, deleted, Rejected, a host now), the event is not visible any more, or a cancelled
-   * one is back.
+   * The claims left by a stopped pod that must not be sent now. `outdated` are over: too old, the member would not be
+   * told any more (unfollowed, turned their calendar off, hidden, deleted, Rejected, a host now), the event is gone, or
+   * a cancelled one is back. `held` wait for the next scan: the event is in review or a draft again, and it will not be
+   * new when it is approved, so skipping would lose it.
    */
-  private async outdated(
-    left: { uid: string; memberUid: string; changeUid: string | null }[],
+  private async recheck(
+    claims: { uid: string; memberUid: string; changeUid: string | null; createdAt: Date }[],
     changeByUid: Map<string, CalendarNoticeChange>,
     now: Date
-  ): Promise<Set<string>> {
-    if (!left.length) return new Set();
+  ): Promise<{ outdated: Set<string>; held: Set<string> }> {
+    const oldest = new Date(now.getTime() - CALENDAR_SCAN_MAX_GAP_MS);
+    const outdated = new Set(claims.filter((row) => row.createdAt < oldest).map((row) => row.uid));
+    const held = new Set<string>();
+    const left = claims.filter((row) => !outdated.has(row.uid));
+    if (!left.length) return { outdated, held };
     const changes = [...new Set(left.map((row) => row.changeUid))].flatMap((uid) => {
       const change = uid && changeByUid.get(uid);
       return change ? [change] : [];
     });
-    const events = await this.prisma.pLEvent.findMany({
-      where: { ...VISIBLE_PL_EVENT_WHERE, uid: { in: changes.map((change) => change.eventUid) } },
-      select: CALENDAR_SCAN_EVENT_SELECT,
-    });
+    const eventUids = changes.map((change) => change.eventUid);
+    const [events, hidden] = await Promise.all([
+      this.prisma.pLEvent.findMany({
+        where: { ...VISIBLE_PL_EVENT_WHERE, uid: { in: eventUids } },
+        select: CALENDAR_SCAN_EVENT_SELECT,
+      }),
+      // pl-event-visibility: only which events are in review or a draft again.
+      this.prisma.pLEvent.findMany({
+        where: {
+          uid: { in: eventUids },
+          isDeleted: false,
+          status: { in: [PLEventStatus.PENDING, PLEventStatus.DRAFT] },
+        },
+        select: { uid: true },
+      }),
+    ]);
     const visible = new Map(events.map((event) => [event.uid, snapshotOf(event as CalendarScanEvent)]));
+    const hiddenUids = new Set(hidden.map((event) => event.uid));
+    // An event that was cancelled is off the page in review too, so that notice is still true.
+    const waiting = new Set(
+      changes
+        .filter((change) => change.kind !== PLEventCalendarChangeKind.CANCELLED && hiddenUids.has(change.eventUid))
+        .map((change) => change.uid)
+    );
     const current = changes.filter(
       (change) => visible.has(change.eventUid) === (change.kind !== PLEventCalendarChangeKind.CANCELLED)
     );
@@ -324,7 +356,11 @@ export class PLEventCalendarScanService {
     const summarized = await membersWithCalendars(this.prisma, summaries);
     const holds = ({ memberUid, changeUid }: { memberUid: string; changeUid: string | null }) =>
       changeUid ? !!recipientsOf.get(changeUid)?.has(memberUid) : summarized.has(memberUid);
-    return new Set(left.filter((row) => !holds(row)).map((row) => row.uid));
+    for (const row of left) {
+      if (row.changeUid && waiting.has(row.changeUid)) held.add(row.uid);
+      else if (!holds(row)) outdated.add(row.uid);
+    }
+    return { outdated, held };
   }
 
   /** Once a day. Notices go with their change; the summaries have none. */

@@ -41,6 +41,11 @@ function otherYear(change: CalendarNoticeChange): boolean {
   return was.first.year() !== is.first.year() || was.last.year() !== is.last.year();
 }
 
+/** The gathering names the city, and an address in Queens or Denver does not: only a new city is worth adding. */
+function otherCity({ before, after }: CalendarNoticeChange): boolean {
+  return normalizeText(before?.city ?? '') !== normalizeText(after?.city ?? '');
+}
+
 /** "9:00 AM – 6:00 PM (UTC+1)", in the event's zone. */
 function times(state: CalendarEventState): string {
   const zone = zoneOf(state.timezone);
@@ -63,12 +68,12 @@ function hasWords(text: string, part: string): boolean {
   return words(text).includes(words(part));
 }
 
-/** " in Lisbon", " at Rua X 1, Lisbon", " online", or nothing. */
-function where(state: CalendarEventState, withAddress: boolean): string {
+/** " in Lisbon", " at Rua X 1", " online", or nothing. `withCity`: also the city, when the address does not name it. */
+function where(state: CalendarEventState, { withAddress = false, withCity = false } = {}): string {
   if (state.online) return ' online';
   const city = displayCity(state.city);
   if (withAddress && state.address) {
-    return ` at ${state.address}${city && !hasWords(state.address, city) ? `, ${city}` : ''}`;
+    return ` at ${state.address}${withCity && city && !hasWords(state.address, city) ? `, ${city}` : ''}`;
   }
   return city ? ` in ${city}` : '';
 }
@@ -80,18 +85,21 @@ function texts(change: CalendarNoticeChange): { title: string; description: stri
   const state = shownState(change);
   switch (change.kind) {
     case PLEventCalendarChangeKind.NEW:
-      return { title: `New event: ${state.name}`, description: `${days(state)}${where(state, false)}.` };
+      return { title: `New event: ${state.name}`, description: `${days(state)}${where(state)}.` };
     case PLEventCalendarChangeKind.CANCELLED:
       return {
         title: `${state.name} is cancelled`,
-        description: `It was planned for ${days(state)}${where(state, false)}.`,
+        description: `It was planned for ${days(state)}${where(state)}.`,
       };
     case PLEventCalendarChangeKind.UPDATED: {
       const day = otherYear(change) ? daysWithYear(state) : days(state);
       const when = change.fields.includes('time') && !state.isAllDay ? `${day}, ${times(state)}` : day;
       return {
         title: `${state.name} has a new ${list(change.fields)}`,
-        description: `Now ${when}${where(state, change.fields.includes('place'))}.`,
+        description: `Now ${when}${where(state, {
+          withAddress: change.fields.includes('place'),
+          withCity: otherCity(change),
+        })}.`,
       };
     }
   }

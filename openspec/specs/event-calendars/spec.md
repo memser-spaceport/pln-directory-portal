@@ -195,7 +195,13 @@ A change SHALL count from the event's last edit; from the gathering's last edit 
 
 ### Requirement: A notice sent late is checked again
 
-A notice that an instance stored and did not send SHALL be sent by a later scan within 30 minutes. Before that the member SHALL be checked again, and the event: a member who would not be told any more, an event that is not visible any more, and a cancelled event that is back SHALL be skipped for good.
+A notice that an instance stored and did not send SHALL be sent by a later scan within 30 minutes. Before that the member SHALL be checked again, and the event: a member who would not be told any more, an event that is deleted or rejected, and a cancelled event that is back SHALL be skipped for good. While the event is in review or a draft again the notice SHALL wait, within the same 30 minutes.
+
+#### Scenario: Back in review for a while
+
+- **GIVEN** an instance stopped before it sent a notice about a new event
+- **WHEN** the event is sent back to pending and approved again 15 minutes later
+- **THEN** the notice is sent then
 
 #### Scenario: Unfollowed meanwhile
 
@@ -220,7 +226,7 @@ A member SHALL get at most one notice for one change, however many of their cale
 
 ### Requirement: Five notices a day, then one summary
 
-A member SHALL get at most 5 notices about changes per UTC day, the soonest events of a scan first. The first change over that SHALL give one more, "More changes in your calendars today", which links to `/events/calendars`, has no number, and is sent once a day.
+A member SHALL get at most 5 notices about changes per UTC day, the soonest events of a scan first. The first change over that SHALL give one more, "More changes in your calendars today", which links to `/events/calendars`, has no number, and is sent once a day. A notice that was skipped, or dropped after 30 minutes, SHALL NOT count, and a summary that was SHALL NOT use up the day's one.
 
 #### Scenario: Many events at once
 
