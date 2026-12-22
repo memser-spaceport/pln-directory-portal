@@ -1,8 +1,15 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { ConflictException, Logger, NotFoundException } from '@nestjs/common';
+jest.mock('../team-activity-scorecard/alive-signals', () => ({
+  ...jest.requireActual('../team-activity-scorecard/alive-signals'),
+  findAliveSignals: jest.fn(),
+}));
 import { TeamClosureCandidateState, TeamStatus } from '@prisma/client';
 import { TeamClosureReviewService, isTeamClosureReviewJobEnabled } from './team-closure-review.service';
 import { closureKeywords, detectClosureSignals } from './team-closure-signals';
 import { ActivityEvidenceItem } from './team-activity-routing';
+import { findAliveSignals } from '../team-activity-scorecard/alive-signals';
+
+const mockAlive = findAliveSignals as jest.Mock;
 
 const company = (teamUid: string, overrides: Record<string, unknown> = {}) => ({
   uid: `ac-${teamUid}`,
@@ -54,6 +61,7 @@ function setup() {
     $transaction: jest.fn((fn: (client: typeof tx) => unknown) => fn(tx)),
     teamClosureCandidate: {
       findMany: jest.fn().mockResolvedValue([]),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       count: jest.fn().mockResolvedValue(0),
       groupBy: jest.fn().mockResolvedValue([]),
     },
@@ -73,6 +81,9 @@ describe('TeamClosureReviewService', () => {
     delete process.env.TEAM_ACTIVITY_AUTO_CONFIRM_THRESHOLD;
     delete process.env.TEAM_ACTIVITY_REVIEW_THRESHOLD;
     delete process.env.TEAM_ACTIVITY_DISMISS_COOLDOWN_DAYS;
+    delete process.env.TEAM_CLOSURE_DEAD_SITE_AUTO_CONFIRM_ENABLED;
+    delete process.env.TEAM_ACTIVITY_DEAD_SITE_MIN_SCORE;
+    mockAlive.mockReset().mockResolvedValue(new Map());
   });
   afterAll(() => {
     process.env = env;
@@ -102,6 +113,8 @@ describe('TeamClosureReviewService', () => {
         skippedReviewed: 0,
         autoConfirmed: 0,
         staleClosed: 0,
+        notCheckedDismissed: 0,
+        deadSiteClosed: 0,
       });
       expect(tx.teamClosureCandidate.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -481,6 +494,139 @@ describe('TeamClosureReviewService', () => {
     });
   });
 
+  describe('runReview scorecard steps (LAB-3741)', () => {
+    const openRow = (uid: string, teamUid: string, priority: number, overrides: Record<string, unknown> = {}) => ({
+      uid,
+      teamUid,
+      score: 88,
+      team: {
+        priority,
+        isFund: false,
+        activityScorecard: { consecutiveWebsiteFailures: 2, website: { outcome: 'DNS_FAILURE' } },
+      },
+      ...overrides,
+    });
+    let logSpy: jest.SpyInstance;
+    beforeEach(() => {
+      logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    });
+    afterEach(() => logSpy.mockRestore());
+
+    it('dismisses, as the system, open scorecard candidates of L0 and Rejected teams only', async () => {
+      const { service, prisma, cacheService } = setup();
+      prisma.teamClosureCandidate.updateMany.mockResolvedValue({ count: 2 });
+
+      const result = await service.runReview();
+
+      expect(prisma.teamClosureCandidate.updateMany).toHaveBeenCalledWith({
+        where: { state: 'OPEN', source: 'ACTIVITY_SCORECARD', team: { accessLevel: { in: ['L0', 'Rejected'] } } },
+        data: expect.objectContaining({
+          state: TeamClosureCandidateState.DISMISSED,
+          reviewedByEmail: 'system',
+          reviewNote: 'Team access level is not checked (L0 or Rejected)',
+        }),
+      });
+      expect(result).toMatchObject({ notCheckedDismissed: 2, deadSiteClosed: 0 });
+      expect(cacheService.reset).not.toHaveBeenCalled();
+    });
+
+    it('changes nothing on a second run', async () => {
+      const { service } = setup();
+      expect(await service.runReview()).toMatchObject({ notCheckedDismissed: 0, deadSiteClosed: 0 });
+    });
+
+    it('does not check open candidates against the dead-website rule while it is off', async () => {
+      const { service, prisma } = setup();
+      await service.runReview();
+      expect(prisma.teamClosureCandidate.findMany).not.toHaveBeenCalled();
+      expect(mockAlive).not.toHaveBeenCalled();
+    });
+
+    it('closes matching open candidates from stored data, keeping priority 1–3 teams for review', async () => {
+      process.env.TEAM_CLOSURE_DEAD_SITE_AUTO_CONFIRM_ENABLED = 'true';
+      const { service, prisma, tx, cacheService } = setup();
+      prisma.teamClosureCandidate.findMany
+        .mockResolvedValueOnce([openRow('c-99', 't-99', 99), openRow('c-3', 't-3', 3)])
+        .mockResolvedValueOnce([]);
+      tx.teamClosureCandidate.findUnique.mockResolvedValue({
+        state: TeamClosureCandidateState.OPEN,
+        signals: { type: 'activity', strongUrls: [], websiteOutcome: 'DNS_FAILURE' },
+        team: { status: TeamStatus.ACTIVE },
+      });
+
+      const result = await service.runReview();
+
+      expect(prisma.teamClosureCandidate.findMany.mock.calls[0][0].where).toMatchObject({
+        state: 'OPEN',
+        source: 'ACTIVITY_SCORECARD',
+        score: { gte: 80 },
+      });
+      expect(mockAlive).toHaveBeenCalledWith(prisma, ['t-99'], expect.any(Date), 365);
+      expect(tx.teamClosureCandidate.update).toHaveBeenCalledTimes(1);
+      expect(tx.teamClosureCandidate.update).toHaveBeenCalledWith({
+        where: { uid: 'c-99' },
+        data: expect.objectContaining({
+          state: TeamClosureCandidateState.CONFIRMED,
+          autoConfirmed: true,
+          reviewedByEmail: 'system',
+          signals: {
+            type: 'activity',
+            strongUrls: [],
+            websiteOutcome: 'DNS_FAILURE',
+            rule: 'dead_site',
+            score: 88,
+            consecutiveWebsiteFailures: 2,
+            priority: 99,
+            aliveWindowDays: 365,
+          },
+        }),
+      });
+      expect(tx.team.update).toHaveBeenCalledWith({ where: { uid: 't-99' }, data: { status: TeamStatus.INACTIVE } });
+      expect(result.deadSiteClosed).toBe(1);
+      expect(cacheService.reset).toHaveBeenCalledTimes(1);
+      expect(logSpy).toHaveBeenCalledWith(
+        'Team auto-closed from activity score: team=t-99 rule=dead_site score=88 failures=2 website=DNS_FAILURE priority=99'
+      );
+    });
+
+    it('keeps candidates of teams with an alive signal, an admin decision or a failed lookup', async () => {
+      process.env.TEAM_CLOSURE_DEAD_SITE_AUTO_CONFIRM_ENABLED = 'true';
+      const { service, prisma, tx } = setup();
+      prisma.teamClosureCandidate.findMany
+        .mockResolvedValueOnce([openRow('c-a', 't-alive', 5), openRow('c-k', 't-kept', 5)])
+        .mockResolvedValueOnce([
+          { teamUid: 't-kept', source: 'ACTIVITY_SCORECARD', state: 'DISMISSED', reviewedByEmail: 'a@x.io' },
+        ]);
+      mockAlive.mockResolvedValue(new Map([['t-alive', { kind: 'job', at: new Date() }]]));
+
+      expect((await service.runReview()).deadSiteClosed).toBe(0);
+      expect(mockAlive).toHaveBeenCalledWith(prisma, ['t-alive'], expect.any(Date), 365);
+      expect(tx.team.update).not.toHaveBeenCalled();
+
+      prisma.teamClosureCandidate.findMany.mockReset().mockResolvedValueOnce([openRow('c-x', 't-x', 5)]);
+      prisma.teamClosureCandidate.findMany.mockResolvedValueOnce([]);
+      mockAlive.mockRejectedValue(new Error('timeout'));
+      const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      expect((await service.runReview()).deadSiteClosed).toBe(0);
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('timeout'));
+      errorSpy.mockRestore();
+      expect(tx.team.update).not.toHaveBeenCalled();
+    });
+
+    it('skips a candidate that was decided while the run was working', async () => {
+      process.env.TEAM_CLOSURE_DEAD_SITE_AUTO_CONFIRM_ENABLED = 'true';
+      const { service, prisma, tx } = setup();
+      prisma.teamClosureCandidate.findMany.mockResolvedValueOnce([openRow('c-1', 't-1', 5)]).mockResolvedValueOnce([]);
+      tx.teamClosureCandidate.findUnique.mockResolvedValue({
+        state: TeamClosureCandidateState.DISMISSED,
+        signals: {},
+        team: { status: TeamStatus.ACTIVE },
+      });
+      expect((await service.runReview()).deadSiteClosed).toBe(0);
+      expect(tx.team.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('reactivate', () => {
     it.each([false, true])(
       'sets the team ACTIVE and records the reversal (autoConfirmed=%s)',
@@ -609,6 +755,58 @@ describe('TeamClosureReviewService', () => {
         [{ detectedAt: 'desc' }, { uid: 'asc' }],
         [{ source: 'desc' }, { score: 'desc' }, { detectedAt: 'desc' }, { uid: 'asc' }],
       ]);
+    });
+  });
+
+  describe('list by team priority (LAB-3741)', () => {
+    it('sorts by priority, then score with Affinity candidates last, then newest', async () => {
+      const { service, prisma } = setup();
+      await service.list({ state: TeamClosureCandidateState.OPEN, sort: 'priority', page: 1, pageSize: 20 });
+      expect(prisma.teamClosureCandidate.findMany.mock.calls[0][0].orderBy).toEqual([
+        { team: { priority: 'asc' } },
+        { source: 'desc' },
+        { score: 'desc' },
+        { detectedAt: 'desc' },
+        { uid: 'asc' },
+      ]);
+    });
+
+    it('filters by one priority, together with the name search', async () => {
+      const { service, prisma } = setup();
+      await service.list({ state: TeamClosureCandidateState.OPEN, priority: 3, q: 'mosa', page: 1, pageSize: 20 });
+      const where = { state: 'OPEN', team: { name: { contains: 'mosa', mode: 'insensitive' }, priority: 3 } };
+      expect(prisma.teamClosureCandidate.findMany).toHaveBeenCalledWith(expect.objectContaining({ where }));
+      expect(prisma.teamClosureCandidate.count).toHaveBeenCalledWith({ where });
+    });
+
+    it('returns no items and a total of 0 when no candidate has the priority', async () => {
+      const { service } = setup();
+      expect(await service.list({ state: TeamClosureCandidateState.OPEN, priority: 3, page: 1, pageSize: 20 })).toEqual(
+        { items: [], total: 0, page: 1, pageSize: 20 }
+      );
+    });
+
+    it('returns the team priority on each item', async () => {
+      const { service, prisma } = setup();
+      prisma.teamClosureCandidate.findMany.mockResolvedValue([
+        candidateRow({
+          source: 'ACTIVITY_SCORECARD',
+          score: 80,
+          autoConfirmed: false,
+          reactivatedAt: null,
+          reactivatedByEmail: null,
+          team: { uid: 'team-1', name: 'Team 1', status: TeamStatus.ACTIVE, priority: 2, logo: null },
+        }),
+      ]);
+      prisma.teamClosureCandidate.count.mockResolvedValue(1);
+      const result = await service.list({ state: TeamClosureCandidateState.OPEN, page: 1, pageSize: 20 });
+      expect(result.items[0].team).toEqual({
+        uid: 'team-1',
+        name: 'Team 1',
+        status: TeamStatus.ACTIVE,
+        priority: 2,
+        logoUrl: null,
+      });
     });
   });
 
@@ -846,6 +1044,168 @@ describe('TeamClosureReviewService', () => {
         },
       ]);
       expect(await service.routeActivityScore('t1', input(70))).toBe('opened');
+    });
+
+    it('tags a strong-evidence closure with its rule', async () => {
+      process.env.TEAM_CLOSURE_AUTO_CONFIRM_ENABLED = 'true';
+      const { service, tx } = setup();
+      tx.team.findUnique.mockResolvedValue({ status: TeamStatus.ACTIVE, priority: 5, isFund: false });
+      expect(await service.routeActivityScore('t1', input(96))).toBe('auto_confirmed');
+      expect(tx.teamClosureCandidate.create.mock.calls[0][0].data.signals).toEqual({
+        type: 'activity',
+        strongUrls: [strong.url],
+        websiteOutcome: 'OK',
+        rule: 'strong_evidence',
+      });
+    });
+
+    it.each([1, 2, 3])('never closes a priority %s team on a strong-evidence score', async (priority) => {
+      process.env.TEAM_CLOSURE_AUTO_CONFIRM_ENABLED = 'true';
+      const { service, tx } = setup();
+      tx.team.findUnique.mockResolvedValue({ status: TeamStatus.ACTIVE, priority, isFund: false });
+      expect(await service.routeActivityScore('t1', input(98))).toBe('opened');
+      expect(tx.teamClosureCandidate.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ score: 98, source: 'ACTIVITY_SCORECARD' }),
+      });
+      expect(tx.teamClosureCandidate.create.mock.calls[0][0].data.state).toBeUndefined();
+      expect(tx.team.update).not.toHaveBeenCalled();
+    });
+
+    it.each(['L0', 'Rejected'])('changes nothing for a team with access level %s', async (accessLevel) => {
+      process.env.TEAM_CLOSURE_AUTO_CONFIRM_ENABLED = 'true';
+      const { service, tx } = setup();
+      tx.team.findUnique.mockResolvedValue({ status: TeamStatus.ACTIVE, accessLevel, priority: 5 });
+      expect(await service.routeActivityScore('t1', input(98))).toBe('noop');
+      expect(tx.teamClosureCandidate.findMany).not.toHaveBeenCalled();
+      expect(tx.teamClosureCandidate.create).not.toHaveBeenCalled();
+      expect(tx.team.update).not.toHaveBeenCalled();
+    });
+
+    describe('dead-website rule (LAB-3741)', () => {
+      const deadSite = (overrides: Record<string, unknown> = {}) => ({
+        status: TeamStatus.ACTIVE,
+        accessLevel: 'L1',
+        priority: 5,
+        isFund: false,
+        activityScorecard: { consecutiveWebsiteFailures: 3 },
+        ...overrides,
+      });
+      const dead = (score: number) => ({ ...input(score, [weak]), websiteOutcome: 'DNS_FAILURE' });
+      let logSpy: jest.SpyInstance;
+      let errorSpy: jest.SpyInstance;
+      beforeEach(() => {
+        process.env.TEAM_CLOSURE_DEAD_SITE_AUTO_CONFIRM_ENABLED = 'true';
+        logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+        errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      });
+      afterEach(() => {
+        logSpy.mockRestore();
+        errorSpy.mockRestore();
+      });
+
+      it('closes a low-priority team with a dead website and no alive signal in a year, with its signals', async () => {
+        const { service, prisma, tx, cacheService } = setup();
+        tx.team.findUnique.mockResolvedValue(deadSite());
+
+        expect(await service.routeActivityScore('t1', dead(85))).toBe('auto_confirmed');
+
+        expect(mockAlive).toHaveBeenCalledWith(prisma, ['t1'], expect.any(Date), 365);
+        expect(tx.teamClosureCandidate.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            teamUid: 't1',
+            source: 'ACTIVITY_SCORECARD',
+            score: 85,
+            state: TeamClosureCandidateState.CONFIRMED,
+            autoConfirmed: true,
+            reviewedByEmail: 'system',
+            signals: {
+              type: 'activity',
+              strongUrls: [],
+              websiteOutcome: 'DNS_FAILURE',
+              rule: 'dead_site',
+              score: 85,
+              consecutiveWebsiteFailures: 3,
+              priority: 5,
+              aliveWindowDays: 365,
+            },
+          }),
+        });
+        expect(tx.team.update).toHaveBeenCalledWith({ where: { uid: 't1' }, data: { status: TeamStatus.INACTIVE } });
+        expect(cacheService.reset).toHaveBeenCalledTimes(1);
+        expect(logSpy).toHaveBeenCalledWith(
+          'Team auto-closed from activity score: team=t1 rule=dead_site score=85 failures=3 website=DNS_FAILURE priority=5'
+        );
+      });
+
+      it('closes an existing open scorecard candidate', async () => {
+        const { service, tx } = setup();
+        tx.team.findUnique.mockResolvedValue(deadSite({ priority: 99 }));
+        tx.teamClosureCandidate.findMany.mockResolvedValue([
+          { uid: 's-1', state: TeamClosureCandidateState.OPEN, source: 'ACTIVITY_SCORECARD', signals: {} },
+        ]);
+        expect(await service.routeActivityScore('t1', dead(88))).toBe('auto_confirmed');
+        expect(tx.teamClosureCandidate.update).toHaveBeenCalledWith({
+          where: { uid: 's-1' },
+          data: expect.objectContaining({ state: TeamClosureCandidateState.CONFIRMED, autoConfirmed: true }),
+        });
+      });
+
+      it('keeps the team for review while the rule is off, without the alive lookup', async () => {
+        delete process.env.TEAM_CLOSURE_DEAD_SITE_AUTO_CONFIRM_ENABLED;
+        process.env.TEAM_CLOSURE_AUTO_CONFIRM_ENABLED = 'true';
+        const { service, tx } = setup();
+        tx.team.findUnique.mockResolvedValue(deadSite());
+        expect(await service.routeActivityScore('t1', dead(85))).toBe('opened');
+        expect(mockAlive).not.toHaveBeenCalled();
+        expect(tx.team.update).not.toHaveBeenCalled();
+      });
+
+      it.each<[string, Record<string, unknown>, number]>([
+        ['one failed website check', { activityScorecard: { consecutiveWebsiteFailures: 1 } }, 85],
+        ['a score below the minimum', {}, 79],
+        ['priority 2', { priority: 2 }, 90],
+        ['a fund', { isFund: true }, 90],
+      ])('keeps %s for review', async (_label, team, score) => {
+        const { service, tx } = setup();
+        tx.team.findUnique.mockResolvedValue(deadSite(team));
+        expect(await service.routeActivityScore('t1', dead(score))).toBe('opened');
+        expect(tx.team.update).not.toHaveBeenCalled();
+      });
+
+      it('keeps a team with an alive signal in the last year for review', async () => {
+        const { service, tx } = setup();
+        tx.team.findUnique.mockResolvedValue(deadSite());
+        mockAlive.mockResolvedValue(new Map([['t1', { kind: 'news', at: daysAgo(300) }]]));
+        expect(await service.routeActivityScore('t1', dead(85))).toBe('opened');
+        expect(tx.team.update).not.toHaveBeenCalled();
+      });
+
+      it('keeps a team an admin reactivated before for review', async () => {
+        const { service, tx } = setup();
+        tx.team.findUnique.mockResolvedValue(deadSite());
+        tx.teamClosureCandidate.findMany.mockResolvedValue([
+          {
+            uid: 's-1',
+            state: TeamClosureCandidateState.REACTIVATED,
+            source: 'ACTIVITY_SCORECARD',
+            reviewedByEmail: 'system',
+            reviewedAt: daysAgo(400),
+            reactivatedAt: daysAgo(200),
+            signals: { strongUrls: [] },
+          },
+        ]);
+        expect(await service.routeActivityScore('t1', dead(90))).toBe('opened');
+        expect(tx.team.update).not.toHaveBeenCalled();
+      });
+
+      it('keeps the team for review and logs the error when the alive lookup fails', async () => {
+        const { service, tx } = setup();
+        tx.team.findUnique.mockResolvedValue(deadSite());
+        mockAlive.mockRejectedValue(new Error('db down'));
+        expect(await service.routeActivityScore('t1', dead(85))).toBe('opened');
+        expect(tx.team.update).not.toHaveBeenCalled();
+        expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('db down'));
+      });
     });
   });
 

@@ -691,14 +691,18 @@ describe('managing access', () => {
     expect(query.where).toMatchObject({
       name: { contains: 'ali', mode: 'insensitive' },
       deletedAt: null,
-      uid: { not: OWNER },
+      uid: { notIn: [OWNER] },
     });
     expect(query.take).toBe(10);
     expect(query.where.OR).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           policyAssignmentsV2: {
-            some: { policy: { policyPermissions: { some: { permission: { code: { in: ['ai_apps.read', 'ai_apps.write'] } } } } } },
+            some: {
+              policy: {
+                policyPermissions: { some: { permission: { code: { in: ['ai_apps.read', 'ai_apps.write'] } } } },
+              },
+            },
           },
         }),
         expect.objectContaining({

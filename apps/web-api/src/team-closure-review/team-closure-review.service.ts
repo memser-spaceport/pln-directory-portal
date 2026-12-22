@@ -7,8 +7,26 @@ import {
   SYSTEM_REVIEWER,
   activityDismissCooldownDays,
   activityThresholds,
+  deadSiteMinScore,
   isAutoConfirmEnabled,
+  isDeadSiteAutoConfirmEnabled,
 } from './team-closure-config';
+import {
+  ActivityAutoRule,
+  DEAD_SITE_ALIVE_WINDOW_DAYS,
+  DEAD_SITE_RULE,
+  DeadSiteSignals,
+  STRONG_EVIDENCE_RULE,
+  evaluateDeadSiteRule,
+  hasAdminKeptAlive,
+  isProtectedPriority,
+} from './dead-site-rule';
+import { findAliveSignals } from '../team-activity-scorecard/alive-signals';
+import {
+  SCORECARD_CHECKED_TEAM_WHERE,
+  SCORECARD_EXCLUDED_TEAM_WHERE,
+  isScorecardExcludedAccessLevel,
+} from '../team-activity-scorecard/scorecard-checked-teams';
 import {
   ActivityScoreInput,
   activityEvidenceHash,
@@ -22,6 +40,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const STALE_AFFINITY_NOTE = 'Affinity evidence no longer present';
 export const SUPERSEDED_BY_AFFINITY_NOTE = 'Superseded by Affinity evidence';
+export const NOT_CHECKED_ACCESS_LEVEL_NOTE = 'Team access level is not checked (L0 or Rejected)';
 export const staleScoreNote = (score: number) => `Activity score fell below review threshold (${score})`;
 
 export type ClosureReviewRunResult = {
@@ -32,6 +51,10 @@ export type ClosureReviewRunResult = {
   skippedReviewed: number;
   autoConfirmed: number;
   staleClosed: number;
+  /** Open scorecard candidates of L0 or Rejected teams, dismissed by the system. */
+  notCheckedDismissed: number;
+  /** Teams closed by the dead-website rule from their open scorecard candidate. */
+  deadSiteClosed: number;
 };
 
 export type ActivityRouteOutcome = 'auto_confirmed' | 'opened' | 'refreshed' | 'stale_closed' | 'suppressed' | 'noop';
@@ -41,7 +64,9 @@ export type ClosureCandidateListQuery = {
   source?: TeamClosureCandidateSource;
   /** Part of the team name, any case. */
   q?: string;
-  sort?: 'detectedAt' | 'score';
+  /** One team priority. */
+  priority?: number;
+  sort?: 'detectedAt' | 'score' | 'priority';
   page: number;
   pageSize: number;
 };
@@ -69,7 +94,7 @@ const CANDIDATE_SELECT = Prisma.validator<Prisma.TeamClosureCandidateSelect>()({
   reviewNote: true,
   reactivatedAt: true,
   reactivatedByEmail: true,
-  team: { select: { uid: true, name: true, status: true, logo: { select: { url: true } } } },
+  team: { select: { uid: true, name: true, status: true, priority: true, logo: { select: { url: true } } } },
 });
 
 type CandidateRow = Prisma.TeamClosureCandidateGetPayload<{ select: typeof CANDIDATE_SELECT }>;
@@ -88,7 +113,13 @@ const toCandidateResponse = (row: CandidateRow) => ({
   reviewNote: row.reviewNote,
   reactivatedAt: row.reactivatedAt,
   reactivatedByEmail: row.reactivatedByEmail,
-  team: { uid: row.team.uid, name: row.team.name, status: row.team.status, logoUrl: row.team.logo?.url ?? null },
+  team: {
+    uid: row.team.uid,
+    name: row.team.name,
+    status: row.team.status,
+    priority: row.team.priority,
+    logoUrl: row.team.logo?.url ?? null,
+  },
 });
 
 const emptyCounts = (): ClosureOutcomeCounts => ({
@@ -163,6 +194,8 @@ export class TeamClosureReviewService {
           skippedReviewed: 0,
           autoConfirmed: 0,
           staleClosed: 0,
+          notCheckedDismissed: 0,
+          deadSiteClosed: 0,
         };
         const matchedTeamUids = matches.map((entry) => entry.teamUid);
         const now = new Date();
@@ -261,27 +294,167 @@ export class TeamClosureReviewService {
       },
       { timeout: RUN_TX_TIMEOUT_MS, maxWait: RUN_TX_TIMEOUT_MS }
     );
-    if (result.autoConfirmed > 0) await this.cacheService.reset({ service: 'teams' });
+    const scorecard = await this.applyScorecardRules();
+    result.notCheckedDismissed = scorecard.notCheckedDismissed;
+    result.deadSiteClosed = scorecard.deadSiteClosed;
+    if (result.autoConfirmed > 0 || result.deadSiteClosed > 0) await this.cacheService.reset({ service: 'teams' });
     this.logger.log(`Team closure review run: ${JSON.stringify(result)}`);
     return result;
   }
 
   /**
-   * Routes one team's activity score into closure review (design D7). Runs under the review lock so it is
-   * serialized with the Affinity pass.
+   * Scorecard steps of the closure review run (LAB-3741), after the Affinity pass:
+   * - open scorecard candidates of L0 or Rejected teams are dismissed by the system, because those teams are not
+   *   checked;
+   * - while the dead-website rule is enabled, every other open scorecard candidate is checked against it with the
+   *   stored score and website data, so the existing queue closes without AI calls.
+   */
+  private async applyScorecardRules(): Promise<{ notCheckedDismissed: number; deadSiteClosed: number }> {
+    const dismissed = await this.prisma.teamClosureCandidate.updateMany({
+      where: {
+        state: TeamClosureCandidateState.OPEN,
+        source: TeamClosureCandidateSource.ACTIVITY_SCORECARD,
+        team: SCORECARD_EXCLUDED_TEAM_WHERE,
+      },
+      data: {
+        state: TeamClosureCandidateState.DISMISSED,
+        reviewedAt: new Date(),
+        reviewedByEmail: SYSTEM_REVIEWER,
+        reviewNote: NOT_CHECKED_ACCESS_LEVEL_NOTE,
+      },
+    });
+    if (!isDeadSiteAutoConfirmEnabled()) return { notCheckedDismissed: dismissed.count, deadSiteClosed: 0 };
+
+    const minScore = deadSiteMinScore();
+    const open = await this.prisma.teamClosureCandidate.findMany({
+      where: {
+        state: TeamClosureCandidateState.OPEN,
+        source: TeamClosureCandidateSource.ACTIVITY_SCORECARD,
+        score: { gte: minScore },
+        team: { status: TeamStatus.ACTIVE, AND: [SCORECARD_CHECKED_TEAM_WHERE] },
+      },
+      select: {
+        uid: true,
+        teamUid: true,
+        score: true,
+        team: {
+          select: {
+            priority: true,
+            isFund: true,
+            activityScorecard: { select: { consecutiveWebsiteFailures: true, website: true } },
+          },
+        },
+      },
+    });
+    if (open.length === 0) return { notCheckedDismissed: dismissed.count, deadSiteClosed: 0 };
+
+    const history = await this.prisma.teamClosureCandidate.findMany({
+      where: {
+        teamUid: { in: open.map((row) => row.teamUid) },
+        source: TeamClosureCandidateSource.ACTIVITY_SCORECARD,
+        state: { in: [TeamClosureCandidateState.DISMISSED, TeamClosureCandidateState.REACTIVATED] },
+      },
+      select: { teamUid: true, source: true, state: true, reviewedByEmail: true },
+    });
+    const inputFor = (row: typeof open[number], aliveWithinWindow: boolean | undefined) => ({
+      score: row.score as number,
+      consecutiveWebsiteFailures: row.team.activityScorecard?.consecutiveWebsiteFailures ?? 0,
+      websiteOutcome: (row.team.activityScorecard?.website as { outcome?: string } | null)?.outcome ?? null,
+      priority: row.team.priority,
+      isFund: row.team.isFund,
+      adminKeptAlive: hasAdminKeptAlive(history.filter((item) => item.teamUid === row.teamUid)),
+      aliveWithinWindow,
+    });
+    // Everything but the alive signal first, so the year-long lookup covers only the teams that could close.
+    const possible = open.filter((row) => evaluateDeadSiteRule(inputFor(row, false), { minScore }).close);
+    if (possible.length === 0) return { notCheckedDismissed: dismissed.count, deadSiteClosed: 0 };
+    const alive = await this.aliveTeamsWithinDeadSiteWindow(possible.map((row) => row.teamUid));
+
+    let deadSiteClosed = 0;
+    for (const row of possible) {
+      const input = inputFor(row, alive ? alive.has(row.teamUid) : undefined);
+      const decision = evaluateDeadSiteRule(input, { minScore });
+      if (!decision.close) continue;
+      if (await this.closeOpenCandidateOnDeadSite(row.uid, row.teamUid, decision.signals)) {
+        deadSiteClosed++;
+        this.logAutoClose(
+          row.teamUid,
+          DEAD_SITE_RULE,
+          input.score,
+          input.consecutiveWebsiteFailures,
+          input.websiteOutcome,
+          decision.signals.priority
+        );
+      }
+    }
+    return { notCheckedDismissed: dismissed.count, deadSiteClosed };
+  }
+
+  /** Confirms one open scorecard candidate under the review lock, if it is still open and its team still active. */
+  private async closeOpenCandidateOnDeadSite(
+    candidateUid: string,
+    teamUid: string,
+    signals: DeadSiteSignals
+  ): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${TEAM_CLOSURE_REVIEW_LOCK_KEY}))::text`;
+      const candidate = await tx.teamClosureCandidate.findUnique({
+        where: { uid: candidateUid },
+        select: { state: true, signals: true, team: { select: { status: true } } },
+      });
+      if (candidate?.state !== TeamClosureCandidateState.OPEN || candidate.team.status !== TeamStatus.ACTIVE) {
+        return false;
+      }
+      await tx.teamClosureCandidate.update({
+        where: { uid: candidateUid },
+        data: {
+          signals: {
+            ...((candidate.signals as Record<string, unknown> | null) ?? {}),
+            ...signals,
+          } as Prisma.InputJsonValue,
+          state: TeamClosureCandidateState.CONFIRMED,
+          autoConfirmed: true,
+          reviewedAt: new Date(),
+          reviewedByEmail: SYSTEM_REVIEWER,
+        },
+      });
+      await tx.team.update({ where: { uid: teamUid }, data: { status: TeamStatus.INACTIVE } });
+      return true;
+    });
+  }
+
+  /**
+   * Routes one team's activity score into closure review (LAB-3567 design D7, LAB-3741). Runs under the review
+   * lock so it is serialized with the Affinity pass. Two rules close a team without an admin: a score above the
+   * auto threshold with strong evidence, and the dead-website rule. Neither closes a priority 1–3 team.
    */
   async routeActivityScore(teamUid: string, input: ActivityScoreInput): Promise<ActivityRouteOutcome> {
     if (input.score === null || input.score === undefined) return 'noop';
     const score = input.score;
     const thresholds = activityThresholds();
     const autoEnabled = isAutoConfirmEnabled();
+    const deadSiteEnabled = isDeadSiteAutoConfirmEnabled();
+    const minDeadSiteScore = deadSiteMinScore();
     const cooldownMs = activityDismissCooldownDays() * DAY_MS;
+    // The year-long alive lookup runs before the lock, and only when the dead-website rule could apply.
+    const aliveWithinWindow =
+      deadSiteEnabled && score >= minDeadSiteScore ? await this.aliveWithinDeadSiteWindow([teamUid]) : undefined;
 
-    const outcome = await this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${TEAM_CLOSURE_REVIEW_LOCK_KEY}))::text`;
 
-      const team = await tx.team.findUnique({ where: { uid: teamUid }, select: { status: true } });
-      if (!team || team.status !== TeamStatus.ACTIVE) return 'noop' as const;
+      const team = await tx.team.findUnique({
+        where: { uid: teamUid },
+        select: {
+          status: true,
+          accessLevel: true,
+          priority: true,
+          isFund: true,
+          activityScorecard: { select: { consecutiveWebsiteFailures: true } },
+        },
+      });
+      if (!team || team.status !== TeamStatus.ACTIVE) return { outcome: 'noop' as const };
+      if (isScorecardExcludedAccessLevel(team.accessLevel)) return { outcome: 'noop' as const };
 
       const candidates = await tx.teamClosureCandidate.findMany({
         where: { teamUid },
@@ -298,11 +471,11 @@ export class TeamClosureReviewService {
         orderBy: { detectedAt: 'desc' },
       });
       const open = candidates.find((row) => row.state === TeamClosureCandidateState.OPEN);
-      if (open && open.source === TeamClosureCandidateSource.AFFINITY) return 'noop' as const;
+      if (open && open.source === TeamClosureCandidateSource.AFFINITY) return { outcome: 'noop' as const };
 
       const now = new Date();
       if (score < thresholds.review) {
-        if (!open) return 'noop' as const;
+        if (!open) return { outcome: 'noop' as const };
         await tx.teamClosureCandidate.update({
           where: { uid: open.uid },
           data: {
@@ -312,38 +485,68 @@ export class TeamClosureReviewService {
             reviewNote: staleScoreNote(score),
           },
         });
-        return 'stale_closed' as const;
+        return { outcome: 'stale_closed' as const };
       }
 
       const strongUrls = activityStrongUrls(input.evidence);
       const evidenceHash = activityEvidenceHash(strongUrls, input.websiteOutcome);
+      const baseSignals = { type: 'activity', strongUrls, websiteOutcome: input.websiteOutcome ?? null };
       const data = {
         source: TeamClosureCandidateSource.ACTIVITY_SCORECARD,
         score,
-        signals: {
-          type: 'activity',
-          strongUrls,
-          websiteOutcome: input.websiteOutcome ?? null,
-        } as Prisma.InputJsonValue,
+        signals: baseSignals as Prisma.InputJsonValue,
         evidence: buildActivityCandidateEvidence(input) as unknown as Prisma.InputJsonValue,
         evidenceHash,
       };
-      const auto = autoEnabled && score > thresholds.autoConfirm && strongUrls.length > 0;
-      const autoDecision = {
-        state: TeamClosureCandidateState.CONFIRMED,
-        autoConfirmed: true,
-        reviewedAt: now,
-        reviewedByEmail: SYSTEM_REVIEWER,
-      };
+      const failures = team.activityScorecard?.consecutiveWebsiteFailures ?? 0;
+
+      let rule: ActivityAutoRule | null = null;
+      let deadSiteSignals: DeadSiteSignals | null = null;
+      if (
+        autoEnabled &&
+        score > thresholds.autoConfirm &&
+        strongUrls.length > 0 &&
+        !isProtectedPriority(team.priority)
+      ) {
+        rule = STRONG_EVIDENCE_RULE;
+      } else if (deadSiteEnabled) {
+        const decision = evaluateDeadSiteRule(
+          {
+            score,
+            consecutiveWebsiteFailures: failures,
+            websiteOutcome: input.websiteOutcome ?? null,
+            priority: team.priority,
+            isFund: team.isFund,
+            adminKeptAlive: hasAdminKeptAlive(candidates),
+            aliveWithinWindow,
+          },
+          { minScore: minDeadSiteScore }
+        );
+        if (decision.close) {
+          rule = DEAD_SITE_RULE;
+          deadSiteSignals = decision.signals;
+        }
+      }
+      const autoDecision = rule
+        ? {
+            ...data,
+            signals: { ...baseSignals, ...(deadSiteSignals ?? { rule }) } as Prisma.InputJsonValue,
+            state: TeamClosureCandidateState.CONFIRMED,
+            autoConfirmed: true,
+            reviewedAt: now,
+            reviewedByEmail: SYSTEM_REVIEWER,
+          }
+        : null;
+      const closed = { outcome: 'auto_confirmed' as const, rule, failures, priority: team.priority };
 
       if (open) {
-        if (auto) {
-          await tx.teamClosureCandidate.update({ where: { uid: open.uid }, data: { ...data, ...autoDecision } });
+        if (autoDecision) {
+          await tx.teamClosureCandidate.update({ where: { uid: open.uid }, data: autoDecision });
           await tx.team.update({ where: { uid: teamUid }, data: { status: TeamStatus.INACTIVE } });
-          return 'auto_confirmed' as const;
+          return closed;
         }
         await tx.teamClosureCandidate.update({ where: { uid: open.uid }, data });
-        return 'refreshed' as const;
+        return { outcome: 'refreshed' as const };
       }
 
       // An admin's decision on a scorecard candidate holds for the cooldown, unless a new strong source appears.
@@ -359,36 +562,83 @@ export class TeamClosureReviewService {
           ((reviewed.signals as { strongUrls?: string[] } | null)?.strongUrls ?? []).map((url) => url.toLowerCase())
         );
         const hasNewStrongUrl = strongUrls.some((url) => !reviewedUrls.has(url.toLowerCase()));
-        if (now.getTime() - decidedAt < cooldownMs && !hasNewStrongUrl) return 'suppressed' as const;
+        if (now.getTime() - decidedAt < cooldownMs && !hasNewStrongUrl) return { outcome: 'suppressed' as const };
       }
 
-      if (auto) {
-        await tx.teamClosureCandidate.create({ data: { ...data, ...autoDecision, teamUid } });
+      if (autoDecision) {
+        await tx.teamClosureCandidate.create({ data: { ...autoDecision, teamUid } });
         await tx.team.update({ where: { uid: teamUid }, data: { status: TeamStatus.INACTIVE } });
-        return 'auto_confirmed' as const;
+        return closed;
       }
       await tx.teamClosureCandidate.create({ data: { ...data, teamUid } });
-      return 'opened' as const;
+      return { outcome: 'opened' as const };
     });
 
-    if (outcome === 'auto_confirmed') {
+    if (result.outcome === 'auto_confirmed') {
       await this.cacheService.reset({ service: 'teams' });
-      this.logger.log(`Team auto-closed from activity score: team=${teamUid} score=${score}`);
+      this.logAutoClose(teamUid, result.rule, score, result.failures, input.websiteOutcome ?? null, result.priority);
     }
-    return outcome;
+    return result.outcome;
+  }
+
+  /**
+   * Whether each team has any alive signal in the dead-website window. Undefined when the lookup failed: the
+   * rule then never closes the team.
+   */
+  private async aliveWithinDeadSiteWindow(teamUids: string[]): Promise<boolean | undefined> {
+    const alive = await this.aliveTeamsWithinDeadSiteWindow(teamUids);
+    return alive ? teamUids.some((uid) => alive.has(uid)) : undefined;
+  }
+
+  private async aliveTeamsWithinDeadSiteWindow(teamUids: string[]): Promise<Set<string> | undefined> {
+    try {
+      const signals = await findAliveSignals(this.prisma, teamUids, new Date(), DEAD_SITE_ALIVE_WINDOW_DAYS);
+      return new Set(signals.keys());
+    } catch (error) {
+      this.logger.error(
+        `Dead-website alive-signal lookup failed: teams=${teamUids.length} error="${
+          error instanceof Error ? error.message : error
+        }"`
+      );
+      return undefined;
+    }
+  }
+
+  private logAutoClose(
+    teamUid: string,
+    rule: ActivityAutoRule | null,
+    score: number,
+    failures: number,
+    websiteOutcome: string | null,
+    priority: number
+  ) {
+    this.logger.log(
+      `Team auto-closed from activity score: team=${teamUid} rule=${rule} score=${score} failures=${failures} website=${
+        websiteOutcome ?? 'none'
+      } priority=${priority}`
+    );
   }
 
   async list(query: ClosureCandidateListQuery) {
+    const teamWhere: Prisma.TeamWhereInput = {
+      ...(query.q ? { name: { contains: query.q, mode: 'insensitive' } } : {}),
+      ...(query.priority !== undefined ? { priority: query.priority } : {}),
+    };
     const where: Prisma.TeamClosureCandidateWhereInput = {
       state: query.state,
       ...(query.source ? { source: query.source } : {}),
-      ...(query.q ? { team: { name: { contains: query.q, mode: 'insensitive' } } } : {}),
+      ...(Object.keys(teamWhere).length ? { team: teamWhere } : {}),
     };
     const newestFirst: Prisma.TeamClosureCandidateOrderByWithRelationInput[] = [{ detectedAt: 'desc' }, { uid: 'asc' }];
     // Only scorecard candidates have a score. Source goes first (AFFINITY < ACTIVITY_SCORECARD), because
     // Postgres puts NULL scores before all others on DESC.
+    const byScore: Prisma.TeamClosureCandidateOrderByWithRelationInput[] = [{ source: 'desc' }, { score: 'desc' }];
     const orderBy: Prisma.TeamClosureCandidateOrderByWithRelationInput[] =
-      query.sort === 'score' ? [{ source: 'desc' }, { score: 'desc' }, ...newestFirst] : newestFirst;
+      query.sort === 'score'
+        ? [...byScore, ...newestFirst]
+        : query.sort === 'priority'
+        ? [{ team: { priority: 'asc' } }, ...byScore, ...newestFirst]
+        : newestFirst;
     const [rows, total] = await Promise.all([
       this.prisma.teamClosureCandidate.findMany({
         where,

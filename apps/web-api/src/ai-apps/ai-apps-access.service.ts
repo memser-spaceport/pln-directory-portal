@@ -93,7 +93,8 @@ export class AiAppsAccessService {
   async updateAccess(requesterUid: string, uid: string, dto: UpdateAiAppAccessDto): Promise<AiAppAccessSettings> {
     const app = await this.findManageableApp(requesterUid, uid);
     const environment: AiAppTargetEnvironment = dto.environment === 'preview' ? 'preview' : 'prod';
-    const memberUids = Array.from(new Set(dto.memberUids)).filter((memberUid) => memberUid !== app.memberUid);
+    const ownerUids = new Set(await this.aiAppsService.ownerUids(app));
+    const memberUids = Array.from(new Set(dto.memberUids)).filter((memberUid) => !ownerUids.has(memberUid));
     await this.assertWhitelistable(memberUids);
 
     const existing = await this.prisma.aiAppAllowedMember.findMany({
@@ -155,7 +156,7 @@ export class AiAppsAccessService {
       where: {
         name: { contains: search, mode: 'insensitive' },
         deletedAt: null,
-        uid: { not: app.memberUid },
+        uid: { notIn: await this.aiAppsService.ownerUids(app) },
         OR: aiAppsAccessMemberFilter(),
       },
       select: {
