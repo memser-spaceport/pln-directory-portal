@@ -426,11 +426,16 @@ describe('focus areas — creating a team (LAB-3771)', () => {
     { focusAreaUid: SUB_AREA.uid, ancestorAreaUid: SUB_AREA.uid },
   ];
 
-  // The /teams/add form sends its hidden inputs as they are, under `teamFocusAreas`.
   it.each(['focusAreas', 'teamFocusAreas'])('saves the areas sent as %s, with their ancestors', async (field) => {
     const { create, teams } = setup();
     await create('member@example.com', { [field]: [SUB_AREA] });
     expect(teams['team-new']).toMatchObject({ name: 'New team', teamFocusAreas: { createMany: { data: rows } } });
+  });
+
+  it('saves the focusAreas list when teamFocusAreas holds another one', async () => {
+    const { create, teams } = setup();
+    await create('member@example.com', { focusAreas: [SUB_AREA], teamFocusAreas: [AREA] });
+    expect(teams['team-new'].teamFocusAreas.createMany.data).toEqual(rows);
   });
 
   it.each([

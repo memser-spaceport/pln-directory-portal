@@ -693,7 +693,7 @@ export class TeamsService {
     team['membershipSources'] = membershipSourcesWrite(editor, teamData, type);
     team['communityAffiliations'] = communityAffiliationsWrite(editor, teamData, type);
     if (type === 'Create') {
-      // The add-team form sends the areas as `teamFocusAreas`. An edit reads `focusAreas` only (LAB-3770).
+      // A create reads `focusAreas`, or `teamFocusAreas` when it is absent. An edit reads `focusAreas` only (LAB-3770).
       const focusAreas = teamData.focusAreas ?? teamData.teamFocusAreas;
       team['teamFocusAreas'] = await this.createTeamWithFocusAreas(
         { focusAreas: Array.isArray(focusAreas) ? focusAreas : [] },

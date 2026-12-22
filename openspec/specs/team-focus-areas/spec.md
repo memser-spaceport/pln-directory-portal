@@ -32,10 +32,12 @@ How creating a team (LAB-3771) and editing a team (LAB-3770) set the team's focu
 
 `POST /v1/participants-request` SHALL save the focus areas of a new team from a list in `focusAreas` in `newData`, or from `teamFocusAreas` when `focusAreas` is absent or null. Each area SHALL be saved with its ancestors, as an edit does. A request without a list SHALL create the team without focus areas.
 
-#### Scenario: A member picks focus areas for a new team
+#### Scenario: A create request sends focus areas
 
-- **WHEN** a member creates a team with a list of focus areas in `focusAreas` or `teamFocusAreas`
+- **WHEN** a team is created with a focus area list in `focusAreas`, or in `teamFocusAreas` with `focusAreas` absent
 - **THEN** the team has those focus areas
+
+The add-team form does not offer the field today.
 
 #### Scenario: A new team without focus areas
 
