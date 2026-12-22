@@ -1,5 +1,6 @@
 import { InMemoryPrisma, InMemoryTables } from './fixtures/in-memory-prisma';
 import {
+  emailKey,
   eventHostRefs,
   HostMatcher,
   hostKey,
@@ -11,7 +12,7 @@ import {
   pickHostMatch,
   readHostLink,
   readStoredHostLinks,
-  storedCoHostLink,
+  sharesWord,
 } from './pl-event-host-match';
 
 /** LAB-3637: which directory member or team a host or co-host name is (design D2, D3). */
@@ -420,10 +421,34 @@ describe('eventHostRefs and readStoredHostLinks (LAB-3655)', () => {
 
   it('the host link applies while the host name is the one it was saved for, trimmed and ignoring case', () => {
     const stored = { hostLink: { ...JANE, name: 'Jane Doe' } };
-    expect(eventHostRefs(details(' jane DOE', []), stored).host).toEqual({ name: ' jane DOE', link: JANE });
+    expect(eventHostRefs(details(' jane DOE', []), stored).host).toEqual({
+      name: ' jane DOE',
+      link: JANE,
+      emailMatch: null,
+    });
     // A sync or an old write path changed the name: the link no longer applies, the name rule does.
-    expect(eventHostRefs(details('Jane Roe', []), stored).host).toEqual({ name: 'Jane Roe', link: null });
+    expect(eventHostRefs(details('Jane Roe', []), stored).host).toEqual({
+      name: 'Jane Roe',
+      link: null,
+      emailMatch: null,
+    });
     expect(eventHostRefs(details(null, []), stored).host).toBeNull();
+  });
+
+  it('LAB-3755: so does the stored email match, which is read apart from the link', () => {
+    const stored = {
+      hostLink: null,
+      hostEmailMatch: { ...JANE, name: 'Janie Doe' },
+      coHosts: [{ name: 'Al', email: 'al@pl.xyz', link: null, emailMatch: TWIN_1 }],
+    };
+    expect(eventHostRefs(details('janie doe', ['Al', 'Ann']), stored)).toEqual({
+      host: { name: 'janie doe', link: null, emailMatch: JANE },
+      coHosts: [
+        { name: 'Al', link: null, emailMatch: TWIN_1 },
+        { name: 'Ann', link: null, emailMatch: null },
+      ],
+    });
+    expect(eventHostRefs(details('Jane Roe', []), stored).host).toMatchObject({ emailMatch: null });
   });
 
   it('a co-host takes the link of the stored row at its place, else of the first stored row with its name', () => {
@@ -435,19 +460,23 @@ describe('eventHostRefs and readStoredHostLinks (LAB-3655)', () => {
       ],
     };
     expect(eventHostRefs(details(null, ['Alex Twin', 'alex twin', 'Ann']), stored).coHosts).toEqual([
-      { name: 'Alex Twin', link: TWIN_2 },
-      { name: 'alex twin', link: TWIN_1 },
-      { name: 'Ann', link: null },
+      { name: 'Alex Twin', link: TWIN_2, emailMatch: null },
+      { name: 'alex twin', link: TWIN_1, emailMatch: null },
+      { name: 'Ann', link: null, emailMatch: null },
     ]);
     // Moved: Jane is first now, and found by her name.
-    expect(eventHostRefs(details(null, ['Jane Doe']), stored).coHosts).toEqual([{ name: 'Jane Doe', link: JANE }]);
-    expect(storedCoHostLink(stored.coHosts, '  ', 0)).toBeNull();
+    expect(eventHostRefs(details(null, ['Jane Doe']), stored).coHosts).toEqual([
+      { name: 'Jane Doe', link: JANE, emailMatch: null },
+    ]);
+    expect(eventHostRefs(details(null, ['  ']), stored).coHosts).toEqual([
+      { name: '  ', link: null, emailMatch: null },
+    ]);
   });
 
   it('reads nothing from an event with no private details, and ignores links that are not { kind, uid }', () => {
     expect(eventHostRefs(details('Jane Doe', ['Ann']), null)).toEqual({
-      host: { name: 'Jane Doe', link: null },
-      coHosts: [{ name: 'Ann', link: null }],
+      host: { name: 'Jane Doe', link: null, emailMatch: null },
+      coHosts: [{ name: 'Ann', link: null, emailMatch: null }],
     });
     expect(
       readStoredHostLinks({
@@ -456,13 +485,67 @@ describe('eventHostRefs and readStoredHostLinks (LAB-3655)', () => {
       })
     ).toEqual({
       host: null,
+      hostEmailMatch: null,
       coHosts: [
-        { name: 'A', link: null },
-        { name: 'B', link: null },
+        { name: 'A', link: null, emailMatch: null },
+        { name: 'B', link: null, emailMatch: null },
       ],
     });
     // A host link stored with no name is never used.
     expect(readStoredHostLinks({ hostLink: { ...JANE, name: ' ' } }).host).toBeNull();
     expect(readHostLink({ ...JANE, extra: 1 })).toEqual(JANE);
+  });
+});
+
+describe('host emails (LAB-3755)', () => {
+  it('emailKey: trimmed, lower case, without mailto:', () => {
+    expect(emailKey(' MailTo: Events@PL.xyz ')).toBe('events@pl.xyz');
+    expect(emailKey('events@pl.xyz')).toBe('events@pl.xyz');
+    for (const blank of [null, undefined, ' ', 'mailto:']) expect(emailKey(blank)).toBeNull();
+  });
+
+  it('matchEmails reads LIKE characters in an email as plain ones', async () => {
+    const db = new InMemoryPrisma({
+      member: [member('m-1', 'Ann Lee', { email: 'ann\\lee@x.org' })],
+      team: [team('t-1', 'Ann Labs', { contactMethod: 'labs\\ann@x.org' })],
+    }).client();
+    const rows = [
+      { name: 'Ann', email: 'ann\\lee@x.org' },
+      { name: 'Ann', email: 'labs\\ann@x.org' },
+    ];
+    const matches = await HostMatcher.matchEmails(db as any, rows, { members: 'all' });
+    expect([...matches.values()]).toEqual([
+      { kind: 'member', uid: 'm-1' },
+      { kind: 'team', uid: 't-1' },
+    ]);
+  });
+
+  it.each([
+    ['Jane D.', 'Jane Doe'],
+    ['Zac', 'Zachary Stone'],
+    ['Zachary Stone', 'zac'],
+    ['JOSE Garcia', 'José García-López'],
+    ['Protocol Labs Events', 'Protocol Labs'],
+    ['Li', 'Li Wei'],
+    ['李明', '李明 (Ming)'],
+    ['Олег', 'Олег В.'],
+  ])('"%s" and "%s" share a word', (a, b) => {
+    expect(sharesWord(a, b)).toBe(true);
+    expect(sharesWord(b, a)).toBe(true);
+  });
+
+  it.each([
+    ['Vova', 'Volodymyr Koval'],
+    ['Protocol Labs', 'Jane Doe'],
+    // Two letters do not start a longer word, and an initial is not a word.
+    ['Za', 'Zachary Stone'],
+    ['Jane D', 'Bob D'],
+    // The end or the middle of a word does not count.
+    ['Anna', 'Joanna Lee'],
+    ['', 'Jane Doe'],
+    ['!!!', '???'],
+  ])('"%s" and "%s" do not', (a, b) => {
+    expect(sharesWord(a, b)).toBe(false);
+    expect(sharesWord(b, a)).toBe(false);
   });
 });

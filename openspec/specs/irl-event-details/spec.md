@@ -171,7 +171,7 @@ The event list (`GET /v1/irl/events`: `host`, each `coHosts` item) and the event
 
 ### Requirement: A host matches one member or team by exact name
 
-A host or co-host name SHALL match when, after trimming spaces and ignoring case, it equals the name of exactly one visible member or visible team, counted together. No match, or two or more (two members, two teams, or a member and a team), SHALL give `match: null`. There SHALL be no nickname, partial or fuzzy matching. An empty name SHALL give `match: null`.
+A host or co-host with no saved link (LAB-3655) and no visible stored email match (LAB-3755) SHALL match by name when its name, trimmed and ignoring case, equals the name of exactly one visible member or visible team, counted together. No match, or two or more (two members, two teams, or a member and a team), SHALL give `match: null`. There SHALL be no nickname, partial or fuzzy matching. An empty name SHALL give `match: null`.
 
 #### Scenario: Spaces and case
 
@@ -348,3 +348,129 @@ Every row of `GET /v1/irl/events/upcoming` SHALL include `timezone`: the event's
 - **GIVEN** an upcoming event with no zone in a gathering with no zone
 - **WHEN** `GET /v1/irl/events/upcoming` is called
 - **THEN** its row has `timezone` null
+
+### Requirement: A host email links one member or team
+
+On save, a new or changed host or co-host row with an email SHALL be matched to a member or team when the email, trimmed and ignoring case, is the email of exactly one visible record, members and teams counted together, and that record's name shares a word with the typed name. A word of 3 or more letters that starts the other word SHALL count as shared; a single letter SHALL NOT. In any other case the row SHALL have no email match and the name rule applies.
+
+#### Scenario: The display name differs from the profile name
+
+- **GIVEN** a visible member "Jane Doe" with the email `jane@example.org`
+- **WHEN** a directory admin saves an event with host "Janie Doe" and that email
+- **THEN** the host matches Jane
+
+#### Scenario: Two members share the name
+
+- **GIVEN** two visible members "Alex Kim"
+- **WHEN** a directory admin saves an event with host "Alex Kim" and the email of one of them
+- **THEN** the host matches that one
+
+#### Scenario: An organisation with a person's email
+
+- **GIVEN** a visible team "Protocol Labs" and a visible member "Jane Doe"
+- **WHEN** an event is saved with host "Protocol Labs" and Jane's email
+- **THEN** the host matches the team by name
+
+#### Scenario: A person with a team mailbox
+
+- **WHEN** an event is saved with host "Jane Doe" and the contact email of the team "Protocol Labs"
+- **THEN** the host matches Jane by name
+
+#### Scenario: One address, several records
+
+- **GIVEN** an address that two visible teams have, or a member and a team
+- **WHEN** a directory admin saves an event with that address
+- **THEN** the host has no email match, and the name rule applies
+
+#### Scenario: A nickname with no shared word
+
+- **WHEN** a directory admin saves host "Vova" with the email of the member "Volodymyr Koval"
+- **THEN** the host has `match: null`
+
+#### Scenario: An address of a hidden member
+
+- **WHEN** an event is saved with the email of a deleted or rejected member
+- **THEN** there is no email match, and the name rule applies
+
+### Requirement: A team is found by its exact contact email
+
+A team's email SHALL be its `contactMethod` when that is one email and nothing else, trimmed, ignoring case and without `mailto:`. The email's domain, an address inside other text, `jobReferEmail`, `jobReferCcEmails` and `Member.teamEmail` SHALL NOT match. Any caller, a partner key included, SHALL be able to match a team by email.
+
+#### Scenario: The contact email
+
+- **GIVEN** a visible team "Protocol Labs" with `contactMethod` `mailto:Events@pl.xyz`
+- **WHEN** any member saves an event with host "Protocol Labs Events" and the email `events@pl.xyz`
+- **THEN** the host matches the team
+
+#### Scenario: Another address of the same domain
+
+- **WHEN** the email is `someone@pl.xyz`
+- **THEN** the team is not matched by email
+
+### Requirement: Only someone who may look a member's email up links them by it
+
+A member SHALL be matched by email only when the person saving is a directory admin, or typed their own account email, or has `member.contacts.read` and the member shows their email (`showEmail` is `true`), as in global search. A partner key SHALL NOT match a member by email.
+
+#### Scenario: Forum access alone
+
+- **GIVEN** a member with `forum.write` and without `member.contacts.read`
+- **WHEN** they save an event with host "Janie Doe" and Jane's email
+- **THEN** nobody is matched, linked or going
+
+#### Scenario: Their own email
+
+- **WHEN** a member without `member.contacts.read` saves host "Paul P." with their own account email, and their profile name is "Paul Publisher"
+- **THEN** the host matches them
+
+#### Scenario: A partner key
+
+- **WHEN** a partner key upserts, batches or patches an event with host "Janie Doe" and Jane's email
+- **THEN** the host is not matched to Jane
+
+### Requirement: A refused email match is silent
+
+A member the caller may not find SHALL be treated as if no member had that email: they SHALL NOT be matched and SHALL NOT count as a second record of the address. The answers of submit, edit, event read, draft read, My Submissions, the curation API and the MCP tool SHALL be the same as for an unknown address. No read SHALL return the stored email match, and no public read SHALL return a host email.
+
+#### Scenario: A private draft as a probe
+
+- **GIVEN** a member without `member.contacts.read`
+- **WHEN** they save one draft with Jane's email and one with an address nobody has, with the same host name, and read both back
+- **THEN** both answers are the same, apart from the address typed
+
+#### Scenario: A team address that a hidden email shares
+
+- **GIVEN** an address of a visible team that is also the email of a member the caller may not find
+- **WHEN** the caller saves an event with that address and the team's name in the host name
+- **THEN** the host matches the team, as it would if no member had the address
+
+### Requirement: An edit keeps an email match while the row stays the same
+
+The email match SHALL be stored per row, apart from the saved link, and looked up again only when the row's name or email changes, trimmed and ignoring case, with the rights of the person who saves. Any other edit SHALL keep it, whoever makes it. A new host name sent with no email SHALL drop the match, and the email stored before SHALL NOT be used for the new name. Events saved before this change SHALL stay as they are.
+
+#### Scenario: An unrelated edit by someone with fewer rights
+
+- **GIVEN** an event whose host was matched by email by a directory admin
+- **WHEN** its submitter, who could not make that match, changes the description
+- **THEN** the match stays
+
+#### Scenario: A new host name without an email
+
+- **GIVEN** an event whose host "Janie Doe" is matched to Jane by email
+- **WHEN** a `PATCH` sends `hostName` "Jane Other" and no `hostEmail`
+- **THEN** the match is gone, and a later save that sends the same name and the old email does not bring it back
+
+### Requirement: A stored email match comes between the saved link and the name
+
+A read SHALL use a row's saved link first (LAB-3655), then its stored email match while that member or team is visible, then the name rule. A stored host email match SHALL apply only while the host name is the name it was saved for. The match SHALL be the same for every viewer, and SHALL add no query to a read.
+
+#### Scenario: A picked namesake with another email
+
+- **GIVEN** two visible members "Alex Kim"
+- **WHEN** a host "Alex Kim" is picked as the first and sent with the second one's email
+- **THEN** the host matches the first
+
+#### Scenario: The matched member is hidden later
+
+- **GIVEN** a host matched by email to a member who is deleted later, and one other visible member with the host's name
+- **WHEN** the event is read
+- **THEN** the host matches that other member by name

@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import type { PLEventHostLink, PLEventHostMatch } from 'libs/contracts/src/schema/pl-event-details';
-import { directoryVisibleMemberWhere } from '../members/member-visibility';
+import { directoryVisibleMemberWhere, SHOWS_EMAIL_MEMBER_WHERE } from '../members/member-visibility';
 import { PUBLICLY_VISIBLE_TEAM_WHERE } from '../teams/team-public-visibility';
 import { LIVE_TEAM_WHERE } from '../team-viewers/team-lead-where';
 
@@ -17,6 +17,11 @@ import { LIVE_TEAM_WHERE } from '../team-viewers/team-lead-where';
  * `privateDetails` with the name it was saved for). Such a row matches its linked member or team while that one is
  * visible, whatever the name rule says, and matches nobody while it is hidden or gone: no fallback to the name. Rows
  * with no saved link use the name rule.
+ *
+ * LAB-3755: between the two comes the email match. It is decided once, when the event is saved, because only then is it
+ * known who typed the email and whether they may look it up (`HostMatcher.matchEmails`). `privateDetails` keeps the
+ * result (`emailMatch`), and a read uses it while that member or team is visible, else the name rule. A read never
+ * looks at an email.
  */
 
 /** The key a name is compared on: trimmed, lower case. Null for a missing or blank name. */
@@ -51,8 +56,8 @@ export function likeLiteral(text: string): string {
 
 export type HostLink = PLEventHostLink;
 
-/** A host or co-host to match: its name, and its saved link if it has one (LAB-3655). */
-export type HostRef = { name: string | null | undefined; link?: HostLink | null };
+/** A host or co-host to match: its name, its saved link (LAB-3655) and its stored email match (LAB-3755), if any. */
+export type HostRef = { name: string | null | undefined; link?: HostLink | null; emailMatch?: HostLink | null };
 
 /** `member:<uid>` or `team:<uid>`. */
 export function hostLinkKey(link: HostLink): string {
@@ -67,9 +72,66 @@ export function readHostLink(value: unknown): HostLink | null {
   return { kind, uid };
 }
 
+/** The key an email is compared on: trimmed, lower case, without `mailto:`. Null for a missing or blank email. */
+export function emailKey(email: string | null | undefined): string | null {
+  const key = (email ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^mailto:/, '')
+    .trim();
+  return key || null;
+}
+
+/** The words of a name: lower case, without accents, split on anything that is not a letter or a digit. */
+function wordsOf(name: string): string[] {
+  const plain = name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+  // One letter is an initial ("Jane D."), not a word two names can share.
+  return plain.split(/[^\p{L}\p{N}]+/u).filter((word) => [...word].length > 1);
+}
+
 /**
- * The result of `HostMatcher.resolve`: matches of names by key (`hostKey`), and of saved links by `hostLinkKey` (only
- * the visible ones). Read one with `matchOf`.
+ * Whether two names share a word: the same word, or one of 3 or more letters that starts the other ("Zac" and
+ * "Zachary"). It keeps an organisation typed with a person's email, and a person typed with a team's, on their name.
+ */
+export function sharesWord(a: string, b: string): boolean {
+  const starts = (short: string, long: string) => [...short].length >= 3 && long.startsWith(short);
+  return wordsOf(a).some((x) => wordsOf(b).some((y) => x === y || starts(x, y) || starts(y, x)));
+}
+
+/** A host or co-host row whose email is to be looked up on save (LAB-3755). */
+export type HostEmailRow = { name: string; email: string };
+
+/** The key of a row in the result of `HostMatcher.matchEmails`. */
+export function hostEmailRowKey(row: HostEmailRow): string {
+  return JSON.stringify([hostKey(row.name), emailKey(row.email)]);
+}
+
+/**
+ * Which members the person saving an event may find by email. Teams need no right: their contact email is public.
+ * - `all`: a directory admin.
+ * - `shown`: members who show their email, for a caller with `member.contacts.read`, as in global search.
+ * - `own`: only themselves.
+ * - `none`: a partner key, which has no member behind it.
+ */
+export type HostEmailRights = { members: 'all' } | { members: 'shown' | 'own'; ownUid: string } | { members: 'none' };
+
+/** The members `rights` allows to find by email, or null when there are none. */
+function findableMemberWhere(rights: HostEmailRights): Prisma.MemberWhereInput | null {
+  switch (rights.members) {
+    case 'all':
+      return {};
+    case 'shown':
+      return { OR: [{ uid: rights.ownUid }, SHOWS_EMAIL_MEMBER_WHERE] };
+    case 'own':
+      return { uid: rights.ownUid };
+    case 'none':
+      return null;
+  }
+}
+
+/**
+ * The result of `HostMatcher.resolve`: matches of names by key (`hostKey`), and of saved links and stored email matches
+ * by `hostLinkKey` (only the visible ones). Read one with `matchOf`.
  */
 export type HostMatches = {
   byName: Map<string, PLEventHostMatch>;
@@ -82,12 +144,14 @@ function asRef(ref: HostRef | string | null | undefined): HostRef {
 
 /**
  * The match of a host or co-host in a result of `HostMatcher.resolve`. A row with a saved link gets its linked member
- * or team while visible, else null, never the name's match. A row with no link gets the name's match. Null when there
- * is none or the row was not looked up.
+ * or team while visible, else null, never the name's match. A row with no link gets its email match while that one is
+ * visible (LAB-3755), else the name's match. Null when there is none or the row was not looked up.
  */
 export function matchOf(matches: HostMatches | undefined, ref: HostRef | string | null | undefined): PLEventHostMatch {
-  const { name, link } = asRef(ref);
+  const { name, link, emailMatch } = asRef(ref);
   if (link) return matches?.byLink.get(hostLinkKey(link)) ?? null;
+  const byEmail = emailMatch ? matches?.byLink.get(hostLinkKey(emailMatch)) : undefined;
+  if (byEmail) return byEmail;
   const key = hostKey(name);
   return key ? matches?.byName.get(key) ?? null : null;
 }
@@ -104,51 +168,69 @@ export function hostNamesOf(details: { host: { name: string } | null; coHosts: A
   return [details.host?.name ?? '', ...details.coHosts.map((coHost) => coHost.name)];
 }
 
-/** The saved links of an event, read from `privateDetails` (LAB-3655). */
+type NamedHostLink = HostLink & { name: string };
+type StoredCoHost = { name: string; link: HostLink | null; emailMatch: HostLink | null };
+
+/** The saved links (LAB-3655) and email matches (LAB-3755) of an event, read from `privateDetails`. */
 export type StoredHostLinks = {
-  host: (HostLink & { name: string }) | null;
-  coHosts: Array<{ name: string; link: HostLink | null }>;
+  host: NamedHostLink | null;
+  hostEmailMatch: NamedHostLink | null;
+  coHosts: StoredCoHost[];
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** The links `privateDetails` holds: `hostLink` (with the name it was saved for) and `coHosts[].link`. */
+/** A stored link with the host name it was saved for, or null for anything else. */
+function readNamedHostLink(value: unknown): NamedHostLink | null {
+  const link = readHostLink(value);
+  const name = isPlainObject(value) && typeof value.name === 'string' ? value.name : '';
+  return link && hostKey(name) ? { ...link, name } : null;
+}
+
+/**
+ * What `privateDetails` holds: `hostLink` and `hostEmailMatch` (each with the name it was saved for), and `link` and
+ * `emailMatch` of each co-host.
+ */
 export function readStoredHostLinks(privateDetails: unknown): StoredHostLinks {
-  if (!isPlainObject(privateDetails)) return { host: null, coHosts: [] };
-  const host = isPlainObject(privateDetails.hostLink) ? privateDetails.hostLink : null;
-  const hostLink = readHostLink(host);
-  const hostName = typeof host?.name === 'string' ? host.name : '';
+  if (!isPlainObject(privateDetails)) return { host: null, hostEmailMatch: null, coHosts: [] };
   return {
-    host: hostLink && hostKey(hostName) ? { ...hostLink, name: hostName } : null,
+    host: readNamedHostLink(privateDetails.hostLink),
+    hostEmailMatch: readNamedHostLink(privateDetails.hostEmailMatch),
     coHosts: Array.isArray(privateDetails.coHosts)
-      ? privateDetails.coHosts
-          .filter(isPlainObject)
-          .map((row) => ({ name: typeof row.name === 'string' ? row.name : '', link: readHostLink(row.link) }))
+      ? privateDetails.coHosts.filter(isPlainObject).map((row) => ({
+          name: typeof row.name === 'string' ? row.name : '',
+          link: readHostLink(row.link),
+          emailMatch: readHostLink(row.emailMatch),
+        }))
       : [],
   };
 }
 
 /**
- * The saved link of the co-host at `index` named `name`: the stored row at the same place when it has the same name
- * (trimmed, ignoring case), else the first stored row of that name. Null when no stored row has the name.
+ * The stored row of the co-host at `index` named `name`: the row at the same place when it has the same name (trimmed,
+ * ignoring case), else the first stored row of that name. Undefined when no stored row has the name.
  */
-export function storedCoHostLink(
-  stored: Array<{ name: string; link: HostLink | null }>,
+function storedCoHost(
+  stored: StoredCoHost[],
   name: string | null | undefined,
   index: number
-): HostLink | null {
+): StoredCoHost | undefined {
   const key = hostKey(name);
-  if (!key) return null;
-  const row = hostKey(stored[index]?.name) === key ? stored[index] : stored.find((item) => hostKey(item.name) === key);
-  return row?.link ?? null;
+  if (!key) return undefined;
+  return hostKey(stored[index]?.name) === key ? stored[index] : stored.find((item) => hostKey(item.name) === key);
+}
+
+/** `{ kind, uid }` of a stored host link while the host name is still the name it was saved for, else null. */
+export function linkForName(link: NamedHostLink | null, name: string | null | undefined): HostLink | null {
+  return link && hostKey(link.name) === hostKey(name) ? { kind: link.kind, uid: link.uid } : null;
 }
 
 /**
- * The host and the co-hosts of an event to match, each with its saved link. A saved host link counts only while the
- * host name is still the name it was saved for (trimmed, ignoring case): a sync or a write that changed the name
- * without the write path leaves an old link that no longer applies.
+ * The host and the co-hosts of an event to match, each with its saved link and its stored email match. Those of the
+ * host count only while the host name is still the name they were saved for (trimmed, ignoring case): a sync or a write
+ * that changed the name without the write path leaves old ones that no longer apply.
  */
 export function eventHostRefs(
   details: { host: { name: string } | null; coHosts: Array<{ name: string }> },
@@ -156,15 +238,18 @@ export function eventHostRefs(
 ): { host: HostRef | null; coHosts: HostRef[] } {
   const stored = readStoredHostLinks(privateDetails);
   const hostName = details.host?.name;
-  const hostLink = stored.host && hostKey(stored.host.name) === hostKey(hostName) ? stored.host : null;
   return {
     host: details.host
-      ? { name: details.host.name, link: hostLink ? { kind: hostLink.kind, uid: hostLink.uid } : null }
+      ? {
+          name: details.host.name,
+          link: linkForName(stored.host, hostName),
+          emailMatch: linkForName(stored.hostEmailMatch, hostName),
+        }
       : null,
-    coHosts: details.coHosts.map((coHost, index) => ({
-      name: coHost.name,
-      link: storedCoHostLink(stored.coHosts, coHost.name, index),
-    })),
+    coHosts: details.coHosts.map((coHost, index) => {
+      const row = storedCoHost(stored.coHosts, coHost.name, index);
+      return { name: coHost.name, link: row?.link ?? null, emailMatch: row?.emailMatch ?? null };
+    }),
   };
 }
 
@@ -195,11 +280,12 @@ export const HostMatcher = {
    * The matches of every host and co-host, in one members query and one teams query whatever the number of rows. No
    * query when there is nothing to look up. Call it once per response.
    *
-   * A row with a saved link is looked up by its uid (visible only) and not by its name; a row with no link by its name.
-   * Both go in the same query of each kind. The SQL only narrows the rows: `pickHostMatch` decides on the trimmed,
-   * lower-case names in code, so how Prisma compiles `equals` with `mode: 'insensitive'` does not change the result (a
-   * row it returns for another name, or for a link, is dropped). That is `ILIKE`, so the key goes in through
-   * `likeLiteral`. A name stored in the directory with stray spaces is not found by name.
+   * A row with a saved link is looked up by its uid (visible only) and not by its name; a row with no link by its name,
+   * and by the uid of its email match if it has one (LAB-3755). Both go in the same query of each kind. The SQL only
+   * narrows the rows: `pickHostMatch` decides on the trimmed, lower-case names in code, so how Prisma compiles
+   * `equals` with `mode: 'insensitive'` does not change the result (a row it returns for another name, or for a link,
+   * is dropped). That is `ILIKE`, so the key goes in through `likeLiteral`. A name stored in the directory with stray
+   * spaces is not found by name.
    */
   async resolve(db: HostMatchDb, rows: Iterable<HostRef | string | null | undefined>): Promise<HostMatches> {
     const refs = [...rows].map(asRef);
@@ -212,7 +298,12 @@ export const HostMatcher = {
       ),
     ];
     const linked = (kind: HostLink['kind']) => [
-      ...new Set(refs.flatMap((ref) => (ref.link?.kind === kind ? [ref.link.uid] : []))),
+      ...new Set(
+        refs.flatMap((ref) => {
+          const link = ref.link ?? ref.emailMatch;
+          return link?.kind === kind ? [link.uid] : [];
+        })
+      ),
     ];
     const memberUids = linked('member');
     const teamUids = linked('team');
@@ -251,6 +342,72 @@ export const HostMatcher = {
       if (teamUids.includes(row.uid)) {
         matches.byLink.set(`team:${row.uid}`, { kind: 'team', uid: row.uid, image: row.logo?.url ?? null });
       }
+    }
+    return matches;
+  },
+
+  /**
+   * LAB-3755, on save: the member or team each row's email belongs to, by `hostEmailRowKey`. A row is in the result only
+   * when its email is the email of exactly one visible record, members (those `rights` allows) and teams counted
+   * together, and that record's name shares a word with the typed name (`sharesWord`). A team's email is its
+   * `contactMethod` when that is one email and nothing else; never its domain or its job emails.
+   *
+   * A member the caller may not find is left out of the query, so it does not count toward "two or more" either: the
+   * result, and every answer built on it, is the same as when no member has that email.
+   */
+  async matchEmails(db: HostMatchDb, rows: HostEmailRow[], rights: HostEmailRights): Promise<Map<string, HostLink>> {
+    const emails = [...new Set(rows.map((row) => emailKey(row.email)).filter((email): email is string => !!email))];
+    if (!emails.length) return new Map();
+    const findable = findableMemberWhere(rights);
+    // As in `resolve`, the SQL narrows the rows and the code compares the emails.
+    const [members, teams] = (await Promise.all([
+      findable
+        ? db.member.findMany({
+            where: {
+              AND: [
+                visibleMemberWhere(),
+                findable,
+                {
+                  OR: emails.map((email) => ({ email: { equals: likeLiteral(email), mode: 'insensitive' as const } })),
+                },
+              ],
+            },
+            select: { uid: true, name: true, email: true },
+          })
+        : [],
+      db.team.findMany({
+        where: {
+          AND: [
+            VISIBLE_TEAM_WHERE,
+            {
+              OR: emails.map((email) => ({
+                contactMethod: { contains: likeLiteral(email), mode: 'insensitive' as const },
+              })),
+            },
+          ],
+        },
+        select: { uid: true, name: true, contactMethod: true },
+      }),
+    ])) as [
+      Array<{ uid: string; name: string; email: string | null }>,
+      Array<{ uid: string; name: string; contactMethod: string | null }>
+    ];
+    const records = [
+      ...members.map((row) => ({ kind: 'member' as const, uid: row.uid, name: row.name, email: emailKey(row.email) })),
+      ...teams.map((row) => ({
+        kind: 'team' as const,
+        uid: row.uid,
+        name: row.name,
+        email: emailKey(row.contactMethod),
+      })),
+    ];
+
+    const matches = new Map<string, HostLink>();
+    for (const row of rows) {
+      const email = emailKey(row.email);
+      const hits = records.filter((record) => email && record.email === email);
+      if (hits.length !== 1 || !sharesWord(row.name, hits[0].name)) continue;
+      matches.set(hostEmailRowKey(row), { kind: hits[0].kind, uid: hits[0].uid });
     }
     return matches;
   },

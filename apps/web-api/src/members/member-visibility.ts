@@ -49,6 +49,12 @@ export function directoryVisibleMemberWhere(): Prisma.MemberWhereInput {
   };
 }
 
+/**
+ * Members who show their email. A caller with `member.contacts.read` may find a visible member by email only when this
+ * holds: the rule of the global search email lookup, also used when an event host is matched by email (LAB-3755).
+ */
+export const SHOWS_EMAIL_MEMBER_WHERE = { preferences: { path: ['showEmail'], equals: true } };
+
 const ADMIN_ONLY_MEMBER_FIELDS = [
   'deletedAt',
   'deletionReason',

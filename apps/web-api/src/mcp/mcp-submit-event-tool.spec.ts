@@ -335,8 +335,8 @@ describe('MCP submit_event (LAB-3325)', () => {
     expect(images.upload).toHaveBeenCalledWith(expect.objectContaining({ mimetype: 'image/png' }));
     expect(event.logoUid).toBe('img-1');
     expect(event.privateDetails.coHosts).toEqual([
-      { name: 'Ana', email: 'ana@example.com', link: null },
-      { name: 'Filecoin Foundation', email: null, link: { kind: 'team', uid: 't-2' } },
+      { name: 'Ana', email: 'ana@example.com', link: null, emailMatch: null },
+      { name: 'Filecoin Foundation', email: null, link: { kind: 'team', uid: 't-2' }, emailMatch: null },
     ]);
     expect(JSON.stringify(event)).toContain('Doors open');
     expect(JSON.stringify(event)).toContain('https://lu.ma/builders');
@@ -349,6 +349,55 @@ describe('MCP submit_event (LAB-3325)', () => {
     await expect(tool.execute(CTX, { ...ARGS, logo_url: 'http://127.0.0.1/x.png' })).rejects.toThrow(/logo_url/);
     expect(images.upload).not.toHaveBeenCalled();
     expect(db.all('pLEvent')).toHaveLength(0);
+  });
+
+  describe('host_email (LAB-3755)', () => {
+    /** The tool with a member who shows their email; `forumAccess` gives the caller every permission. */
+    const withJane = (permitted: boolean) => {
+      process.env.EVENTS_LOCAL_SUBMIT_ENABLED = 'true';
+      const ctx = setup(permitted);
+      ctx.db.all('member').push({
+        uid: 'm-jane',
+        name: 'Jane Doe',
+        email: 'jane@example.org',
+        preferences: { showEmail: true },
+        isServiceAccount: false,
+        deletedAt: null,
+        memberApproval: { state: 'APPROVED' },
+      });
+      ctx.db.all('team')[0].contactMethod = 'events@pl.xyz';
+      const links = () => ctx.db.all('pLEventAssociation').map((row) => `${row.role}:${row.memberUid}`);
+      return { ...ctx, links };
+    };
+    const args = (email: string) => ({
+      ...ARGS,
+      host_name: 'Janie Doe',
+      host_email: email,
+      co_hosts: [{ name: 'Janie Doe', email }],
+    });
+
+    it('links the member as host and co-host for a caller who may look the email up', async () => {
+      const { tool, links } = withJane(true);
+      await tool.execute(CTX, args('jane@example.org'));
+      expect(links().sort()).toEqual(['CO_HOST:m-jane', 'HOST:m-jane']);
+    });
+
+    it('for another caller a known and an unknown address give the same answer and link nobody', async () => {
+      const answers: string[] = [];
+      for (const email of ['jane@example.org', 'nobody@example.org']) {
+        const { tool, links } = withJane(false);
+        const result: any = await tool.execute(CTX, args(email));
+        answers.push(JSON.stringify(result).split(result.event.uid).join('<uid>'));
+        expect(links()).toEqual([]);
+      }
+      expect(answers[0]).toBe(answers[1]);
+    });
+
+    it("stores a team's contact email as the team, for any caller", async () => {
+      const { tool, db } = withJane(false);
+      await tool.execute(CTX, { ...ARGS, host_name: 'Protocol Events', host_email: 'events@pl.xyz' });
+      expect(db.all('pLEvent')[0].privateDetails.hostEmailMatch).toMatchObject({ kind: 'team', uid: 't-1' });
+    });
   });
 
   it('still sends the event to the events service while the flag is off', async () => {

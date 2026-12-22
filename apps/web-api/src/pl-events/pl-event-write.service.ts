@@ -15,7 +15,7 @@ import {
   PLEventBodyAssociation,
   PLEventBodyFields,
 } from 'libs/contracts/src/schema/pl-event-body';
-import { FORUM_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
+import { FORUM_PERMISSIONS, MEMBER_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
 import { AccessControlV2Service } from '../access-control-v2/services/access-control-v2.service';
 import { LogService } from '../shared/log.service';
 import { PrismaService } from '../shared/prisma.service';
@@ -23,7 +23,7 @@ import { CacheService } from '../utils/cache/cache.service';
 import type { HostLinksBackfillCounts } from 'libs/contracts/src/schema/pl-event-host-links-backfill';
 import { assembleEventDetails } from './pl-event-details.mapper';
 import { hasHostLinkChanges, HostLinkState, hostLinkChanges } from './pl-event-host-links-backfill';
-import { eventHostRefs, HostMatcher, hostRefsList, matchOf } from './pl-event-host-match';
+import { eventHostRefs, HostEmailRights, HostLink, HostMatcher, hostRefsList, matchOf } from './pl-event-host-match';
 import { IrlGatheringPushCandidatesService } from './push/irl-gathering-push-candidates.service';
 import { ensureOnlineGathering } from './pl-event-online-gathering';
 import {
@@ -31,6 +31,7 @@ import {
   eventSlug,
   eventWriteData,
   guestFlagsOfRole,
+  hostEmailRowsToMatch,
   readEventContacts,
   resolveEventDate,
   sentHostLinks,
@@ -112,11 +113,12 @@ export class PLEventWriteService {
       throw new BadRequestException('Only a member can save a draft');
     }
     await this.assertReferencesExist(body);
+    const emailMatches = await this.matchHostEmails(body, null, actor);
 
     const event = await this.prisma.$transaction(async (tx) => {
       // LAB-3655: the picked members and teams that are visible, with their directory names.
       const linkNames = await HostMatcher.visibleLinkNames(tx, sentHostLinks(body));
-      const data = eventWriteData(body, null, linkNames);
+      const data = eventWriteData(body, null, linkNames, emailMatches);
       const contacts = readEventContacts(data.privateDetails);
       const gathering = await this.resolveGathering(data.format, contacts.address, body, tx);
       const timezone = body.timezone ?? gathering.timezone ?? DEFAULT_TIMEZONE;
@@ -165,6 +167,7 @@ export class PLEventWriteService {
     options: UpdateEventOptions = {}
   ): Promise<EventWriteResult> {
     await this.assertReferencesExist(patch);
+    const emailMatches = await this.matchHostEmails(patch, event, actor);
 
     const timezone = patch.timezone === undefined ? event.timezone : patch.timezone;
     const isAllDay = patch.allDay === undefined || patch.allDay === null ? event.isAllDay : patch.allDay;
@@ -179,7 +182,7 @@ export class PLEventWriteService {
     const updated = await this.prisma.$transaction(async (tx) => {
       // LAB-3655: the picked members and teams that are visible, with their directory names.
       const linkNames = await HostMatcher.visibleLinkNames(tx, sentHostLinks(patch));
-      const data = eventWriteData(patch, event, linkNames);
+      const data = eventWriteData(patch, event, linkNames, emailMatches);
       const name = patch.name ?? event.name;
 
       // A member's own event keeps what a submission needs; a draft waits for `submit`.
@@ -345,6 +348,35 @@ export class PLEventWriteService {
     return { startDate, endDate };
   }
 
+  /**
+   * LAB-3755: the members and teams the emails of new and changed host and co-host rows belong to, as far as the actor
+   * may look them up. An email that is not found and one the actor may not look up give the same result and no error.
+   */
+  private async matchHostEmails(
+    body: EventBodyInput,
+    stored: PLEvent | null,
+    actor: EventActor
+  ): Promise<Map<string, HostLink>> {
+    const rows = hostEmailRowsToMatch(body, stored);
+    if (!rows.length) return new Map();
+    return await HostMatcher.matchEmails(this.prisma, rows, await this.hostEmailRights(actor));
+  }
+
+  /** Whom the actor may find by email: the global search rule, plus themselves; a directory admin finds everyone. */
+  private async hostEmailRights(actor: EventActor): Promise<HostEmailRights> {
+    if (actor.kind !== 'member') return { members: 'none' };
+    if (actor.isAdmin) return { members: 'all' };
+    let canReadContacts = false;
+    try {
+      const access = await this.accessControl.hasPermission(actor.memberUid, MEMBER_PERMISSIONS.CONTACTS_READ);
+      canReadContacts = access.allowed === true;
+    } catch (error) {
+      // As in global search: a check that fails gives no right.
+      this.logger.error(`Contacts permission check failed: ${error?.message}`, error?.stack, LOG_CONTEXT);
+    }
+    return { members: canReadContacts ? 'shown' : 'own', ownUid: actor.memberUid };
+  }
+
   /** Members, teams and images a body names must exist; an unknown uid answers 400 before anything is stored. */
   private async assertReferencesExist(body: EventBodyInput): Promise<void> {
     const associations = body.associations ?? [];
@@ -485,11 +517,12 @@ export class PLEventWriteService {
   /**
    * LAB-3638 (design D5): links the host and the co-hosts to the member their name matches (`HostMatcher`: exactly
    * one visible member or team, trimmed, ignoring case) as `HOST` / `CO_HOST`, with `fromHostName: true`. LAB-3655: a
-   * host or co-host with a saved link uses it instead of its name (a visible linked member is linked whatever the name
-   * rule says; a hidden one links nobody), the same match the reads show. A team, or
-   * a name a member and a team share, links nobody. A pair a sent link already has is not linked again. Derived links
-   * that no longer match are deleted (their guest rows go with them); the ones that stay are left alone, so their
-   * guest rows keep `createdAt`. Runs on every create and edit, whoever the actor is (member, MCP, partner key).
+   * host or co-host with a saved link uses it instead of its name (a visible linked member is linked whatever the
+   * name rule says; a hidden one links nobody), and LAB-3755: one with a stored email match uses that while its
+   * member or team is visible. It is the same match the reads show. A team, or a name a member and a team share,
+   * links nobody. A pair a sent link already has is not linked again. Derived links that no longer match are deleted
+   * (their guest rows go with them); the ones that stay are left alone, so their guest rows keep `createdAt`. Runs on
+   * every create and edit, whoever the actor is (member, MCP, partner key).
    */
   private async syncHostLinks(event: PLEvent, tx: Tx): Promise<void> {
     const details = assembleEventDetails(event.additionalInfo, event);

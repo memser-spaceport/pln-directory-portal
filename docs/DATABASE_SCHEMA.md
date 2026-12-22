@@ -145,7 +145,7 @@
     - venueAddress, latitude, longitude: Venue line and position
     - isAllDay: True when the dates carry no time of day
     - registrationUrl, meetingUrl: Links
-    - privateDetails: JSON read only by the submitter, a directory admin and a curator (host and co-host emails, the address parts the gathering was resolved from)
+    - privateDetails: JSON read only by the submitter, a directory admin and a curator (host and co-host emails, the address parts the gathering was resolved from). It also holds the hosts' saved links and email matches; the email matches are never returned
   - Indexes: (status, isDeleted, startDate); GIN on tags; unique (sourceTeamUid, externalId)
   - Metrics:
     - eventsCount: Number of related events

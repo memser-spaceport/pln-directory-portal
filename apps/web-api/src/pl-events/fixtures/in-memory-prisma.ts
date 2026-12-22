@@ -35,6 +35,8 @@
  * as Prisma does. `create` (and `createMany` without `skipDuplicates`) of a row whose unique key is already stored
  * throws a P2002 error, as the database does.
  *
+ * LAB-3755: a JSON column filter with `path` (`{ path: ['showEmail'], equals: true }`); a missing key matches nothing.
+ *
  * LAB-3730: `team.teamFocusAreas` and `team.industryTags`, given inline on the team row, take `some` and a nested `where`.
  */
 
@@ -137,6 +139,7 @@ const OPERATORS = [
   'contains',
   'startsWith',
   'mode',
+  'path',
   'has',
   'hasSome',
 ];
@@ -234,6 +237,11 @@ export class InMemoryPrisma {
   private matchesValue(value: unknown, filter: unknown): boolean {
     if (!isPlainObject(filter)) {
       return same(value, filter);
+    }
+    if ('path' in filter) {
+      const { path, ...rest } = filter;
+      const inside = (path as string[]).reduce((node: unknown, key) => (isPlainObject(node) ? node[key] : null), value);
+      return this.matchesValue(inside, rest);
     }
     const fold = (text: unknown) =>
       typeof text === 'string' && filter.mode === 'insensitive' ? text.toLowerCase() : text;

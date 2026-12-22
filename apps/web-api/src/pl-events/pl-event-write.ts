@@ -5,7 +5,17 @@ import sanitizeHtml from 'sanitize-html';
 import { isDateOnly, PLEventBodyFields } from 'libs/contracts/src/schema/pl-event-body';
 import type { PLEventDetails } from 'libs/contracts/src/schema/pl-event-details';
 import { EVENT_DETAILS_KEY, readEventDetails } from './pl-event-details.mapper';
-import { HostLink, hostKey, hostLinkKey, readHostLink, readStoredHostLinks } from './pl-event-host-match';
+import {
+  emailKey,
+  HostEmailRow,
+  hostEmailRowKey,
+  HostLink,
+  hostKey,
+  hostLinkKey,
+  linkForName,
+  readHostLink,
+  readStoredHostLinks,
+} from './pl-event-host-match';
 
 /**
  * Pure helpers of the event write path (LAB-3325): who the caller is, which status a new event gets, the derived
@@ -134,14 +144,25 @@ export type EventContacts = {
    * details, because older reads return `additionalInfo` as it is and the link must not reveal a hidden member.
    */
   hostLink: (HostLink & { name: string }) | null;
-  /** Co-hosts as the form sent them, with their emails and their saved links (LAB-3655). */
-  coHosts: Array<{ name: string; email: string | null; link: HostLink | null }>;
+  /**
+   * LAB-3755: the member or team `hostEmail` was found to be on save, with the host name it was found for. Apart from
+   * `hostLink`, which the form reads and sends back. No read returns it.
+   */
+  hostEmailMatch: (HostLink & { name: string }) | null;
+  /** Co-hosts as the form sent them: their emails, saved links (LAB-3655) and email matches (LAB-3755). */
+  coHosts: Array<{ name: string; email: string | null; link: HostLink | null; emailMatch: HostLink | null }>;
   /** The address parts the gathering was resolved from. */
   address: { city: string | null; state: string | null; country: string | null };
 };
 
 export function emptyEventContacts(): EventContacts {
-  return { hostEmail: null, hostLink: null, coHosts: [], address: { city: null, state: null, country: null } };
+  return {
+    hostEmail: null,
+    hostLink: null,
+    hostEmailMatch: null,
+    coHosts: [],
+    address: { city: null, state: null, country: null },
+  };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -153,13 +174,20 @@ const text = (value: unknown): string | null => (typeof value === 'string' && va
 export function readEventContacts(stored: unknown): EventContacts {
   if (!isPlainObject(stored)) return emptyEventContacts();
   const address = isPlainObject(stored.address) ? stored.address : {};
+  const links = readStoredHostLinks(stored);
   return {
     hostEmail: text(stored.hostEmail),
-    hostLink: readStoredHostLinks(stored).host,
+    hostLink: links.host,
+    hostEmailMatch: links.hostEmailMatch,
     coHosts: Array.isArray(stored.coHosts)
       ? stored.coHosts
           .filter(isPlainObject)
-          .map((item) => ({ name: text(item.name) ?? '', email: text(item.email), link: readHostLink(item.link) }))
+          .map((item) => ({
+            name: text(item.name) ?? '',
+            email: text(item.email),
+            link: readHostLink(item.link),
+            emailMatch: readHostLink(item.emailMatch),
+          }))
           .filter((item) => item.name)
       : [],
     address: { city: text(address.city), state: text(address.state), country: text(address.country) },
@@ -243,13 +271,61 @@ export function sentHostLinks(body: EventBodyPatch): HostLink[] {
 }
 
 /**
+ * A host or co-host row of a write, and where its email match comes from (LAB-3755): `kept` when the write does not
+ * change the row's name or email, or changes the name and sends no email; undefined when the email is to be looked up.
+ */
+type EmailMatchRow = { name: string | null; email: string | null; kept: HostLink | null | undefined };
+
+/**
+ * LAB-3755: an email is looked up only when its row is new or has another name (trimmed, ignoring case) or another
+ * email than the event has. So an edit of something else keeps the match, also by someone who could not make it, and an
+ * event saved before this rule stays as it is. A new host name sent with no email has no match: the stored email was
+ * typed for the old name. Co-host rows have no id, so a row is the stored one with the same name and email.
+ */
+function emailMatchRows(
+  body: EventBodyPatch,
+  stored: Pick<EventStoredFields, 'hostName' | 'privateDetails'> | null
+): { host: EmailMatchRow; coHosts: EmailMatchRow[] } {
+  const contacts = readEventContacts(stored?.privateDetails);
+  const same = (a: { name: string | null; email: string | null }, b: { name: string | null; email: string | null }) =>
+    hostKey(a.name) === hostKey(b.name) && emailKey(a.email) === emailKey(b.email);
+
+  const name = text(pick(body.hostName, stored?.hostName ?? null));
+  const email = pick(body.hostEmail, contacts.hostEmail);
+  const hostKept = () => {
+    if (same({ name, email }, { name: stored?.hostName ?? null, email: contacts.hostEmail })) {
+      return linkForName(contacts.hostEmailMatch, name);
+    }
+    return body.hostEmail === undefined ? null : undefined;
+  };
+  const coHosts = (body.coHosts ?? []).map((coHost) => {
+    const row = { name: coHost.name, email: coHost.email ?? null };
+    return { ...row, kept: contacts.coHosts.find((old) => same(row, old))?.emailMatch };
+  });
+  return { host: { name, email, kept: hostKept() }, coHosts };
+}
+
+/** LAB-3755: the rows of a write whose email is to be looked up, for `HostMatcher.matchEmails`. */
+export function hostEmailRowsToMatch(
+  body: EventBodyPatch,
+  stored: Pick<EventStoredFields, 'hostName' | 'privateDetails'> | null
+): HostEmailRow[] {
+  const { host, coHosts } = emailMatchRows(body, stored);
+  return [host, ...coHosts].flatMap(({ name, email, kept }) =>
+    kept === undefined && name && email ? [{ name, email }] : []
+  );
+}
+
+/**
  * The `data` of an event write, without the dates, the gathering and the status (the service owns those).
  * `additionalInfo.details` holds the public part that is not a column; `privateDetails` the private part.
+ * `emailMatches` is the `HostMatcher.matchEmails` result of `hostEmailRowsToMatch` for the same body and event.
  */
 export function eventWriteData(
   body: EventBodyPatch,
   stored: EventStoredFields | null,
-  linkNames: ReadonlyMap<string, string> = new Map()
+  linkNames: ReadonlyMap<string, string> = new Map(),
+  emailMatches: ReadonlyMap<string, HostLink> = new Map()
 ): Omit<EventStoredFields, 'additionalInfo' | 'privateDetails'> & {
   type: PLEventType;
   resources: Prisma.InputJsonValue[];
@@ -270,10 +346,16 @@ export function eventWriteData(
   const registrationUrl = pick(body.registrationUrl, stored?.registrationUrl ?? null);
   const websiteURL = pick(body.websiteUrl, stored?.websiteURL ?? null);
 
+  const emailRows = emailMatchRows(body, stored);
+  const emailMatchOf = ({ name, email, kept }: EmailMatchRow): HostLink | null => {
+    if (kept !== undefined) return kept;
+    return (name && email && emailMatches.get(hostEmailRowKey({ name, email }))) || null;
+  };
+  const hostEmailMatch = emailMatchOf(emailRows.host);
   const coHosts =
     body.coHosts === undefined
       ? contacts.coHosts
-      : (body.coHosts ?? []).map((coHost) => ({
+      : (body.coHosts ?? []).map((coHost, index) => ({
           name: coHost.name,
           email: coHost.email ?? null,
           link: keptHostLink(
@@ -282,12 +364,9 @@ export function eventWriteData(
             storedCoHostLinkOnWrite(contacts.coHosts, coHost.name, coHost.link),
             linkNames
           ),
+          emailMatch: emailMatchOf(emailRows.coHosts[index]),
         }));
-  const storedHostLink: HostLink | null =
-    contacts.hostLink && hostKey(contacts.hostLink.name) === hostKey(hostName)
-      ? { kind: contacts.hostLink.kind, uid: contacts.hostLink.uid }
-      : null;
-  const hostLink = keptHostLink(hostName, body.hostLink, storedHostLink, linkNames);
+  const hostLink = keptHostLink(hostName, body.hostLink, linkForName(contacts.hostLink, hostName), linkNames);
   const coHostParties: Party[] =
     body.coHosts === undefined
       ? details.coHosts
@@ -317,6 +396,7 @@ export function eventWriteData(
   const nextContacts: EventContacts = {
     hostEmail: pick(body.hostEmail, contacts.hostEmail),
     hostLink: hostLink && hostName ? { ...hostLink, name: hostName } : null,
+    hostEmailMatch: hostEmailMatch && hostName ? { ...hostEmailMatch, name: hostName } : null,
     coHosts,
     address:
       address === undefined
