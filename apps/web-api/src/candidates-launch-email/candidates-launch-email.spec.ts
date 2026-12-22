@@ -7,7 +7,7 @@ const LINK = 'https://ui.example.com/jobs/candidates?utm_source=job_candidates_a
 const BODY =
   'The Job Board has a new Candidates page. It lists job seekers from outside the PL network. Each person created a job profile and is open to hearing from network teams. You can filter by your open roles, read their CVs and reach out with one message.';
 const JOBS = 'https://ui.example.com/jobs';
-const NONE = 'You get this email because you lead a team in the PL Portfolio. See the PL job board.';
+const NONE = 'You get this email because you are on a team in the PL Portfolio. See the PL job board.';
 const ACME = { uid: 't-acme', name: 'Acme' };
 const BETA = { uid: 't-beta', name: 'Beta' };
 
@@ -100,13 +100,19 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
       });
     });
 
-    it('says they lead a Portfolio team when no team has an open role, and links the job board', () => {
+    it('says they are on a Portfolio team when no team has an open role, and links the job board', () => {
       expect(reason([])).toMatchObject({
         html: NONE,
         linked: 'PL job board',
         href: JOBS,
-        text: `You get this email because you lead a team in the PL Portfolio. See the PL job board (${JOBS}).`,
+        text: `You get this email because you are on a team in the PL Portfolio. See the PL job board (${JOBS}).`,
       });
+    });
+
+    // LAB-3743: founders and recruiters get it too, so no sentence says the reader leads a team.
+    it.each([0, 1, 2])('calls nobody a lead (%d teams with open roles)', (count) => {
+      const { html, text } = candidatesLaunchEmail({ name: 'Jordan', openRoleTeams: [ACME, BETA].slice(0, count) });
+      expect(html + text).not.toMatch(/\b(lead|leads|manage|run)\b/i);
     });
 
     it('has the same text style as the body', () => {

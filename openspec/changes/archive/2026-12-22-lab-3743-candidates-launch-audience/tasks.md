@@ -1,7 +1,8 @@
 ## 1. Audience
 
 - [x] 1.1 Job Aspirants out of the gate; members with no policy stay in
-- [x] 1.2 Recruiting titles listed as `recruiter`; the sending reasons in one constant
+- [x] 1.2 Founder and recruiting titles qualify like the lead mark
+- [x] 1.3 The Candidates page, reach out and CV access use the same role rule; a test pins that the whole audience can open it
 
 ## 2. Run
 
@@ -10,4 +11,4 @@
 
 ## 3. Docs
 
-- [x] 3.1 `AGENTS.md` and the `candidate-pool` spec
+- [x] 3.1 `AGENTS.md` and the `candidate-pool` and `activation-emails` specs

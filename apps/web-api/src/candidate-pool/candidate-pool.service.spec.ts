@@ -3,6 +3,7 @@ jest.mock('../members/members.service', () => ({ MembersService: class MembersSe
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { JobSearchStatus } from '@prisma/client';
 import { CandidatePoolService } from './candidate-pool.service';
+import { candidatesPageRoleWhere } from './candidates-launch-audience';
 
 const LEAD = {
   uid: 'lead-1',
@@ -79,7 +80,7 @@ describe('CandidatePoolService', () => {
     isEmailServiceEnabled.mockReturnValue(false);
   });
 
-  it('denies access to a member who leads no portfolio team', async () => {
+  it('denies access to a member with no role that opens the page', async () => {
     findMemberByEmail.mockResolvedValue(MEMBER);
     await expect(service.access('member@example.com')).resolves.toEqual({ canAccess: false, leadTeams: [] });
   });
@@ -104,8 +105,8 @@ describe('CandidatePoolService', () => {
         },
       ],
     });
-    expect(teamMemberRoleFindMany.mock.calls[0][0].where.teamLead).toBe(true);
-    expect(JSON.stringify(teamMemberRoleFindMany.mock.calls[0][0].where)).toContain('PL Portfolio');
+    // Which roles it reads is run over rows in `candidates-launch-audience.spec.ts`.
+    expect(teamMemberRoleFindMany.mock.calls[0][0].where).toEqual(candidatesPageRoleWhere('lead-1', expect.any(Date)));
     // Written out, not read from `openRolesWhere`: the launch email shares it (LAB-3738) and must not change the page.
     expect(jobOpeningFindMany.mock.calls).toEqual([
       [

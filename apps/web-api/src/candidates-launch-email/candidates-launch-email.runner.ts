@@ -11,7 +11,7 @@ import {
   type ActivationEmailSkipReason,
 } from '../activation-emails/activation-email.service';
 import { isActivationEmailDryRun } from '../activation-emails/activation-emails.constants';
-import { candidatesLaunchSends } from '../candidate-pool/candidates-launch-audience';
+import type { CandidatesLaunchReason } from '../candidate-pool/candidates-launch-audience';
 import {
   CandidatesLaunchAudienceService,
   type CandidatesLaunchMember,
@@ -35,9 +35,9 @@ export type CandidatesLaunchEmailRunOptions = {
 };
 
 /**
- * The one-time Candidates launch email (LAB-3728): one email to each person in the audience, the team lead mark on a
- * selected team and no Job Aspirant policy. A founder or recruiting title alone (`title-only`) and a Job Aspirant with a
- * qualifying role (`job-aspirant`, LAB-3743) are listed as skipped, for an admin to see, and never sent to. Each send goes through
+ * The one-time Candidates launch email (LAB-3728): one email to each person in the audience: the team lead mark, or
+ * a founder or recruiting title, on a selected team, and no Job Aspirant policy (LAB-3743). A Job Aspirant with such a role
+ * is listed as skipped (`job-aspirant`), for an admin to see, and never sent to. Each send goes through
  * `ActivationEmailService.send`, which skips members without an address, opted out or already sent, and records each send
  * under a per-member lock. So a second run, or two at once, never send twice. Started by hand through the service route;
  * there is no cron.
@@ -61,21 +61,20 @@ export class CandidatesLaunchEmailRunner {
     const requested = options.memberUids ? [...new Set(options.memberUids)] : undefined;
     const listed = (await this.audience.list(now, requested)).map((member) => ({
       member,
-      sending: sendingTeams(member),
+      teams: teamsOnce(member),
     }));
     // Read once, for everyone's teams, and before the first email: a failed read then stops the run with nothing sent.
     // Not again per person: a role that opens or closes during the run only makes the sentence a few minutes old, while a
     // read per person would add a query to each email and could fail halfway.
     const openRoleTeamUids = await this.audience.teamsWithOpenRoles([
-      ...new Set(listed.flatMap(({ sending }) => sending.map((team) => team.uid))),
+      ...new Set(listed.flatMap(({ teams }) => teams.map((team) => team.uid))),
     ]);
-    const members = listed.map(({ member, sending }) => ({
+    const members = listed.map(({ member, teams }) => ({
       ...member,
-      openRoleTeams: sending.filter((team) => openRoleTeamUids.has(team.uid)),
+      openRoleTeams: teams.filter((team) => openRoleTeamUids.has(team.uid)),
     }));
-    // The people an admin has to check come first, then the Job Aspirants; the sort keeps the order by name inside each.
-    const order = ['title-only', 'job-aspirant', null];
-    members.sort((a, b) => order.indexOf(a.leftOut) - order.indexOf(b.leftOut));
+    // The Job Aspirants come first; the sort keeps the order by name inside each part.
+    members.sort((a, b) => Number(b.isJobAspirant) - Number(a.isJobAspirant));
     const found = new Set(members.map((member) => member.uid));
 
     const recipients: CandidatesLaunchEmailRecipient[] = [];
@@ -87,8 +86,8 @@ export class CandidatesLaunchEmailRunner {
           outcome.reason ? `:${outcome.reason}` : ''
         }`
       );
-      const { uid, name, teams, leftOut } = member;
-      const variant = leftOut && !getsEmail(outcome) ? null : candidatesLaunchVariant(member.openRoleTeams);
+      const { uid, name, teams, isJobAspirant } = member;
+      const variant = isJobAspirant && !getsEmail(outcome) ? null : candidatesLaunchVariant(member.openRoleTeams);
       recipients.push({ memberUid: uid, name, teams, variant, ...outcome });
     }
 
@@ -105,9 +104,14 @@ export class CandidatesLaunchEmailRunner {
     for (const recipient of recipients) {
       if (recipient.variant && getsEmail(recipient)) variants[recipient.variant] += 1;
     }
+    const audience = recipients.filter((recipient) => recipient.reason !== 'job-aspirant');
+    const having = (reason: CandidatesLaunchReason) =>
+      audience.filter(({ teams }) => teams.some(({ reasons }) => reasons.includes(reason))).length;
+    const reasons = { lead: having('lead'), founder: having('founder'), recruiter: having('recruiter') };
     const response: CandidatesLaunchEmailRunResponse = {
       mode,
-      audience: recipients.length - (skipped['title-only'] ?? 0) - (skipped['job-aspirant'] ?? 0),
+      audience: audience.length,
+      reasons,
       wouldSend: count('would-send'),
       sent: count('sent'),
       skipped,
@@ -121,6 +125,7 @@ export class CandidatesLaunchEmailRunner {
       [
         `candidates-launch run mode=${mode}`,
         `audience=${response.audience}`,
+        `reasons=${JSON.stringify(reasons)}`,
         `wouldSend=${response.wouldSend}`,
         `sent=${response.sent}`,
         `skipped=${JSON.stringify(skipped)}`,
@@ -138,7 +143,7 @@ export class CandidatesLaunchEmailRunner {
     try {
       // For every mode and for `memberUids` too: left out by the rule, or out of the audience since the list was read.
       if (!(await this.audience.includes(member.uid))) {
-        return { status: 'skipped', reason: member.leftOut ?? 'left-audience' };
+        return { status: 'skipped', reason: member.isJobAspirant ? 'job-aspirant' : 'left-audience' };
       }
       const input = this.input(member);
       if (mode === 'dry-run' || mode === 'env-dry-run') {
@@ -190,13 +195,9 @@ export class CandidatesLaunchEmailRunner {
   }
 }
 
-/** The teams they get the email for, each once: today those with the lead mark. A team with only a title does not count. */
-function sendingTeams(member: CandidatesLaunchMember): CandidatesLaunchTeam[] {
-  const sending = new Map<string, CandidatesLaunchTeam>();
-  for (const { uid, name, reasons } of member.teams) {
-    if (candidatesLaunchSends(reasons)) sending.set(uid, { uid, name });
-  }
-  return [...sending.values()];
+/** The teams that qualify them, each once: two roles on one team are one team. */
+function teamsOnce(member: CandidatesLaunchMember): CandidatesLaunchTeam[] {
+  return [...new Map(member.teams.map(({ uid, name }) => [uid, { uid, name }])).values()];
 }
 
 function getsEmail({ status }: Outcome): boolean {

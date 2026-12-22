@@ -41,14 +41,10 @@ export type CandidatesLaunchEmailRunRequest = z.infer<typeof CandidatesLaunchEma
 
 /**
  * Why a listed person gets no email.
- * - `job-aspirant`: they have the Job Aspirant policy; also with the lead mark or a title (LAB-3743).
- * - `title-only`: no current role of theirs on a selected team has the team lead mark, only a founder or recruiting title
- *   they typed themselves (`teams[].reasons`). An admin can set the mark, on the team in `teams`; they are in the next run
- *   then.
+ * - `job-aspirant`: they have the Job Aspirant policy; also with the lead mark or a title (LAB-3743). Holds for people
+ *   named in `memberUids` too. They are not part of the `audience`.
  * - `left-audience`: they were in the audience when the list was read, and not any more when their turn came.
  * - `already-sent`: they got this email before, in any run.
- *
- * The first two hold for people named in `memberUids` too, and those people are not part of the `audience`.
  */
 export const CandidatesLaunchEmailSkipReasonSchema = z.enum([
   'no-email',
@@ -56,14 +52,13 @@ export const CandidatesLaunchEmailSkipReasonSchema = z.enum([
   'service-account',
   'already-sent',
   'job-aspirant',
-  'title-only',
   'left-audience',
 ]);
 export type CandidatesLaunchEmailSkipReason = z.infer<typeof CandidatesLaunchEmailSkipReasonSchema>;
 
 /**
- * Which "why you get this" sentence the email has (LAB-3738), by the open roles of the teams the person leads: one team
- * with an open role, several, or none. A team where they only have a founder or recruiting title does not count.
+ * Which "why you get this" sentence the email has (LAB-3738), by the open roles of the teams that qualify the person (the
+ * lead mark, or a founder or recruiting title): one team with an open role, several, or none.
  */
 export const CandidatesLaunchEmailVariantSchema = z.enum(['one-team', 'several-teams', 'no-open-roles']);
 export type CandidatesLaunchEmailVariant = z.infer<typeof CandidatesLaunchEmailVariantSchema>;
@@ -71,7 +66,10 @@ export type CandidatesLaunchEmailVariant = z.infer<typeof CandidatesLaunchEmailV
 const CandidatesLaunchEmailRecipientSchema = z.object({
   memberUid: z.string(),
   name: z.string(),
-  /** The selected teams that qualify them, by name, with why: the team lead mark, a founder title, a recruiting title. */
+  /**
+   * The selected teams that qualify them, by name, with why: the team lead mark, a founder title, a recruiting title. Each
+   * reason alone is enough. A title is what the member typed, not verified.
+   */
   teams: z.array(
     z.object({
       uid: z.string(),
@@ -81,7 +79,7 @@ const CandidatesLaunchEmailRecipientSchema = z.object({
       role: z.string().nullable(),
     })
   ),
-  /** The email's sentence, for skipped and failed people too. Null for `title-only` and `job-aspirant`: no email. */
+  /** The email's sentence, for skipped and failed people too. Null for `job-aspirant`: no email. */
   variant: CandidatesLaunchEmailVariantSchema.nullable(),
   /** `would-send`: every mode but `send`. */
   status: z.enum(['would-send', 'sent', 'skipped', 'failed']),
@@ -104,10 +102,16 @@ export const CandidatesLaunchEmailRunResponseSchema = z.object({
    */
   mode: z.enum(['dry-run', 'env-dry-run', 'preview', 'send']),
   /**
-   * The people the announcement is for: `recipients` without the `title-only` and `job-aspirant` ones, who are counted in
-   * `skipped`. Equals `wouldSend` + `sent` + `failed` + the other `skipped` counts.
+   * The people the announcement is for: `recipients` without the `job-aspirant` ones, who are counted in `skipped`.
+   * Equals `wouldSend` + `sent` + `failed` + the other `skipped` counts.
    */
   audience: z.number().int(),
+  /** Of the `audience`: how many have each reason on any team. A person with two reasons counts in both. */
+  reasons: z.object({
+    lead: z.number().int(),
+    founder: z.number().int(),
+    recruiter: z.number().int(),
+  }),
   /** Would get the email in a real run; 0 in mode `send`. */
   wouldSend: z.number().int(),
   sent: z.number().int(),
@@ -127,7 +131,7 @@ export const CandidatesLaunchEmailRunResponseSchema = z.object({
   }),
   /** The sent `memberUids` that are not listed in `recipients`; empty for a run over everyone. */
   notInAudience: z.array(z.string()),
-  /** Everyone listed, skipped ones too: `title-only` people first, then `job-aspirant`, then the audience, by name. No addresses. */
+  /** Everyone listed, skipped ones too: `job-aspirant` people first, then the audience, by name. No addresses. */
   recipients: z.array(CandidatesLaunchEmailRecipientSchema),
 });
 export type CandidatesLaunchEmailRunResponse = z.infer<typeof CandidatesLaunchEmailRunResponseSchema>;

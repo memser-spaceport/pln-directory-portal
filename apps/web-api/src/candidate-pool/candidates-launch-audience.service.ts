@@ -6,7 +6,6 @@ import {
   candidatesLaunchReasons,
   candidatesLaunchRecipientWhere,
   candidatesLaunchRoleWhere,
-  candidatesLaunchSends,
   type CandidatesLaunchReason,
 } from './candidates-launch-audience';
 import { openRolesWhere } from './open-roles-where';
@@ -14,8 +13,8 @@ import { openRolesWhere } from './open-roles-where';
 export type CandidatesLaunchMember = {
   uid: string;
   name: string;
-  /** Why the audience rule leaves them out (`job-aspirant` first); null for those who get the email and the modal. */
-  leftOut: 'job-aspirant' | 'title-only' | null;
+  /** A Job Aspirant: listed, but gets neither the email nor the modal. */
+  isJobAspirant: boolean;
   /** The selected teams that qualify them, by name. */
   teams: Array<{ uid: string; name: string; reasons: CandidatesLaunchReason[]; role: string | null }>;
 };
@@ -46,7 +45,7 @@ export class CandidatesLaunchAudienceService {
     return new Set(openings.flatMap(({ teamUid }) => teamUid ?? []));
   }
 
-  /** The dry-run list: the audience and the people it leaves out, or only the given members of it, each once, by name. */
+  /** The dry-run list: the audience and the Job Aspirants it leaves out, or only the given members of it, each once, by name. */
   async list(now = new Date(), memberUids?: string[]): Promise<CandidatesLaunchMember[]> {
     const members = await this.prisma.member.findMany({
       where: { ...(memberUids ? { uid: { in: memberUids } } : {}), ...candidatesLaunchMemberWhere(now) },
@@ -70,9 +69,7 @@ export class CandidatesLaunchAudienceService {
           role,
         }))
         .sort((a, b) => a.name.localeCompare(b.name));
-      const sends = teams.some(({ reasons }) => candidatesLaunchSends(reasons));
-      const leftOut = member.policyAssignmentsV2.length > 0 ? 'job-aspirant' : sends ? null : 'title-only';
-      return { uid: member.uid, name: member.name, leftOut, teams };
+      return { uid: member.uid, name: member.name, isJobAspirant: member.policyAssignmentsV2.length > 0, teams };
     });
   }
 }

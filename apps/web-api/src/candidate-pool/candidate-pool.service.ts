@@ -15,12 +15,12 @@ import {
   CandidatePoolLeadTeam,
   CandidatePoolResponse,
 } from 'libs/contracts/src/schema/candidate-pool';
-import { portfolioTeamRoleWhere } from '../intro-requests/intro-requester-where';
 import { toWireJobSearchStatus } from '../members/job-search-status';
 import { MembersService } from '../members/members.service';
 import { PrismaService } from '../shared/prisma.service';
 import { AwsService } from '../utils/aws/aws.service';
 import { defaultMemberServicesFrom } from '../utils/email/member-services-from';
+import { candidatesPageRoleWhere } from './candidates-launch-audience';
 import { CandidatesLaunchAudienceService } from './candidates-launch-audience.service';
 import { renderPoolReachOutEmail } from './candidate-pool-reach-out-email';
 import { isCandidatesLaunchModalEnabled } from './candidates-launch-modal.constants';
@@ -165,7 +165,7 @@ export class CandidatePoolService {
   }
 
   /**
-   * A current PL Portfolio lead may open a pool Job Aspirant's CV.
+   * Whoever may open the page through a role (a lead, a founder, a recruiter) may open a pool Job Aspirant's CV.
    * Directory admins are already allowed by the CV service before this runs.
    */
   async canViewAspirantCv(viewerUid: string, memberUid: string): Promise<boolean> {
@@ -197,10 +197,16 @@ export class CandidatePoolService {
     };
   }
 
+  /**
+   * The teams whose roles open the page to this member (`candidatesPageRoleWhere`): those they lead, and those where they
+   * have a founder or recruiting title (LAB-3743). The field keeps the name `leadTeams` for the deployed frontend. A team
+   * they lead comes first: the reach-out email names the first one.
+   */
   private async leadTeams(memberUid: string): Promise<CandidatePoolLeadTeam[]> {
     const roles = await this.prisma.teamMemberRole.findMany({
-      where: { memberUid, teamLead: true, ...portfolioTeamRoleWhere(new Date()) },
+      where: candidatesPageRoleWhere(memberUid, new Date()),
       select: { team: { select: { uid: true, name: true } } },
+      orderBy: { teamLead: 'desc' },
     });
     const teams = new Map<string, string>();
     for (const role of roles) {
