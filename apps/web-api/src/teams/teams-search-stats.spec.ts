@@ -97,10 +97,14 @@ describe('TeamsService.searchTeamsStats', () => {
     });
   });
 
-  it('counts each project the set maintains or helps with once, skipping deleted projects', async () => {
+  it('counts each project the set maintains or helps with once, skipping deleted and inactive projects', async () => {
     const { prisma, where } = await stats();
     expect(firstArg(prisma.project.count)).toEqual({
-      where: { isDeleted: false, OR: [{ maintainingTeam: where }, { contributingTeams: { some: where } }] },
+      where: {
+        isDeleted: false,
+        status: 'ACTIVE',
+        OR: [{ maintainingTeam: where }, { contributingTeams: { some: where } }],
+      },
     });
   });
 

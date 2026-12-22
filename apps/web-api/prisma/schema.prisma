@@ -676,6 +676,17 @@ model ProjectContribution {
   project        Project?  @relation(fields: [projectUid], references: [uid])
 }
 
+enum ProjectStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum ProjectActivityProposal {
+  ACTIVE
+  INACTIVE
+  UNCLASSIFIED
+}
+
 model Project {
   id                 Int                   @id @default(autoincrement())
   uid                String                @unique @default(cuid())
@@ -698,6 +709,8 @@ model Project {
   createdAt          DateTime              @default(now())
   updatedAt          DateTime              @updatedAt
   isDeleted          Boolean               @default(false)
+  /// Set only by a directory admin's decision; never by a project save or by the activity check.
+  status             ProjectStatus         @default(ACTIVE)
   isFeatured         Boolean?              @default(false)
   osoProjectName     String?
   projectFocusAreas  ProjectFocusArea[]
@@ -705,6 +718,38 @@ model Project {
   relatedQuestions   DiscoveryQuestion[]   @relation("ProjectRelatedDiscoveryQuestions")
   asks               Ask[]
   tags               String[]
+  activityAssessment ProjectActivityAssessment?
+}
+
+/// Latest activity evidence of a project and the last admin decision on its status. Kept apart from Project so that a
+/// check never changes Project.updatedAt, and because the evidence is for admins only.
+model ProjectActivityAssessment {
+  id                Int                      @id @default(autoincrement())
+  uid               String                   @unique @default(cuid())
+  projectUid        String                   @unique
+  project           Project                  @relation(fields: [projectUid], references: [uid], onDelete: Cascade)
+  proposal          ProjectActivityProposal  @default(UNCLASSIFIED)
+  /// [{ code, detail }]
+  reasons           Json                     @default("[]")
+  /// { github, website, team, createdAt }; null until the first successful check.
+  evidence          Json?
+  /// Counted failures of the website in a row, at least 24 hours apart.
+  websiteFailures   Int                      @default(0)
+  websiteFailedAt   DateTime?
+  /// When the stored evidence was read.
+  checkedAt         DateTime?
+  /// Lease: set while a run works on the project.
+  claimedAt         DateTime?
+  /// Why the latest check could not finish; null when it did.
+  lastError         String?
+  decidedStatus     ProjectStatus?
+  /// The proposal at the time of the decision.
+  decidedOnProposal ProjectActivityProposal?
+  decidedAt         DateTime?
+  decidedByEmail    String?
+  decisionNote      String?                  @db.VarChar(500)
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
 }
 
 model PLEventLocation {
