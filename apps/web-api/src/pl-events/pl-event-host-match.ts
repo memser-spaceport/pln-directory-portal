@@ -18,10 +18,12 @@ import { LIVE_TEAM_WHERE } from '../team-viewers/team-lead-where';
  * visible, whatever the name rule says, and matches nobody while it is hidden or gone: no fallback to the name. Rows
  * with no saved link use the name rule.
  *
- * LAB-3755: between the two comes the email match. It is decided once, when the event is saved, because only then is it
- * known who typed the email and whether they may look it up (`HostMatcher.matchEmails`). `privateDetails` keeps the
- * result (`emailMatch`), and a read uses it while that member or team is visible, else the name rule. A name that is
- * exactly one team keeps it against a member's email, and the other way round. A read never looks at an email.
+ * LAB-3755: a row the name rule leaves open can have an email match. It is decided once, when the event is saved,
+ * because only then is it known who typed the email and whether they may look it up (`HostMatcher.matchEmails`).
+ * `privateDetails` keeps the result (`emailMatch`). By decision the email settles only what the name leaves open: a
+ * name that is exactly one member or team keeps it, whoever the email belongs to. The email match counts when the name
+ * is nobody's, or is shared ("Alex Kim" twice), and while its member or team is visible. A read never looks at an
+ * email.
  */
 
 /** The key a name is compared on: trimmed, lower case. Null for a missing or blank name. */
@@ -133,9 +135,9 @@ const isInitial = (word: string) => [...word].length === 1;
  * Whether the typed host name can be the name of the member whose email was typed. Stricter than `sharesWord`: a wrong
  * match marks a person as going, and an organisation is often typed with a person's email.
  * - The last words are equal ("Bob Smith" and "Robert Smith"); an initial or a title there says nothing.
- * - Or every word of the shorter name fits its own word of the longer one, in any order: the same word, or a single
- *   letter that starts it ("Jane", "Jane D." and "Doe" fit "Jane Doe"). When the typed name is the longer one, the
- *   rest of it may be titles only ("Dr Jane Doe", not "Jane Doe Studio").
+ * - Or every word of the shorter name fits its own word of the longer one, in any order: the same word, or a typed
+ *   single letter that starts it ("Jane", "Jane D." and "Doe" fit "Jane Doe"). When the typed name is the longer one,
+ *   the rest of it may be titles only ("Dr Jane Doe", not "Jane Doe Studio").
  */
 export function fitsMemberName(typedName: string, memberName: string): boolean {
   const typed = personWordsOf(typedName);
@@ -146,9 +148,8 @@ export function fitsMemberName(typedName: string, memberName: string): boolean {
   if (last === member[member.length - 1] && !isInitial(last) && !NAME_TITLES.has(last)) return true;
 
   const typedIsLonger = typed.length > member.length;
-  const shorter = typedIsLonger ? member : typed;
   // Initials and titles alone ("J. D.") are not a name.
-  if (!shorter.some((word) => !isInitial(word) && !NAME_TITLES.has(word))) return false;
+  if (!typed.some((word) => !isInitial(word) && !NAME_TITLES.has(word))) return false;
   const rest = typedIsLonger ? [...typed] : [...member];
   const take = (word: string, fits: (word: string, other: string) => boolean) => {
     const index = rest.findIndex((other) => fits(word, other));
@@ -156,8 +157,12 @@ export function fitsMemberName(typedName: string, memberName: string): boolean {
     return index >= 0;
   };
   // Equal words first, so that an initial does not take the word another one needs.
-  const unequal = shorter.filter((word) => !take(word, (a, b) => a === b));
-  const fitsInitial = (a: string, b: string) => (isInitial(a) && b.startsWith(a)) || (isInitial(b) && a.startsWith(b));
+  const unequal = (typedIsLonger ? member : typed).filter((word) => !take(word, (a, b) => a === b));
+  // Only a typed letter stands for a word: the "L." of a member "Morgan L." does not fit the "Labs" of "Morgan Labs".
+  const fitsInitial = (word: string, other: string) => {
+    const [typedWord, memberWord] = typedIsLonger ? [other, word] : [word, other];
+    return isInitial(typedWord) && memberWord.startsWith(typedWord);
+  };
   if (!unequal.every((word) => take(word, fitsInitial))) return false;
   return !typedIsLonger || rest.every((word) => NAME_TITLES.has(word));
 }
@@ -208,19 +213,17 @@ function asRef(ref: HostRef | string | null | undefined): HostRef {
 
 /**
  * The match of a host or co-host in a result of `HostMatcher.resolve`. A row with a saved link gets its linked member
- * or team while visible, else null, never the name's match. A row with no link gets its email match while that one is
- * visible (LAB-3755), else the name's match. But a name match of the other kind comes before the email: "Lee", a team,
- * with Morgan Lee's email is the team, and "Jane Doe" with the mailbox of "Doe Labs" is Jane. Null when there is none
- * or the row was not looked up.
+ * or team while visible, else null, never the name's match. A row with no link gets the match of its name, and when
+ * the name alone gives none, its email match while that one is visible (LAB-3755). Null when there is none or the row
+ * was not looked up.
  */
 export function matchOf(matches: HostMatches | undefined, ref: HostRef | string | null | undefined): PLEventHostMatch {
   const { name, link, emailMatch } = asRef(ref);
   if (link) return matches?.byLink.get(hostLinkKey(link)) ?? null;
   const key = hostKey(name);
-  const byName = key ? matches?.byName.get(key) ?? null : null;
-  const byEmail = emailMatch ? matches?.byLink.get(hostLinkKey(emailMatch)) : undefined;
-  if (byName && byEmail && byName.kind !== byEmail.kind) return byName;
-  return byEmail ?? byName;
+  const byName = key ? matches?.byName.get(key) : null;
+  if (byName) return byName;
+  return emailMatch ? matches?.byLink.get(hostLinkKey(emailMatch)) ?? null : null;
 }
 
 /** The saved link of a row as the event read returns it: `{ kind, uid }` while that member or team is visible, else null. */

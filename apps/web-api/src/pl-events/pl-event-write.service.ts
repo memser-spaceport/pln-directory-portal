@@ -550,14 +550,14 @@ export class PLEventWriteService {
   }
 
   /**
-   * LAB-3638 (design D5): links the host and the co-hosts to the member their name matches (`HostMatcher`: exactly
-   * one visible member or team, trimmed, ignoring case) as `HOST` / `CO_HOST`, with `fromHostName: true`. LAB-3655: a
-   * host or co-host with a saved link uses it instead of its name (a visible linked member is linked whatever the
-   * name rule says; a hidden one links nobody), and LAB-3755: one with a stored email match uses that while its
-   * member or team is visible. It is the same match the reads show. A team, or a name a member and a team share,
-   * links nobody. A pair a sent link already has is not linked again. Derived links that no longer match are deleted
-   * (their guest rows go with them); the ones that stay are left alone, so their guest rows keep `createdAt`. Runs on
-   * every create and edit, whoever the actor is (member, MCP, partner key).
+   * LAB-3638 (design D5): links the host and the co-hosts to the member their name matches (`HostMatcher`: exactly one
+   * visible member or team, trimmed, ignoring case) as `HOST` / `CO_HOST`, with `fromHostName: true`. LAB-3655: a host
+   * or co-host with a saved link uses it instead of its name (a visible linked member is linked whatever the name rule
+   * says; a hidden one links nobody), and LAB-3755: one whose name alone matches nobody, or several, uses its stored
+   * email match while that member or team is visible. It is the same match the reads show. A match to a team links
+   * nobody. A pair a sent link already has is not linked again. Derived links that no longer match are deleted (their
+   * guest rows go with them); the ones that stay are left alone, so their guest rows keep `createdAt`. Runs on every
+   * create and edit, whoever the actor is (member, MCP, partner key).
    */
   private async syncHostLinks(event: PLEvent, tx: Tx): Promise<void> {
     const details = assembleEventDetails(event.additionalInfo, event);

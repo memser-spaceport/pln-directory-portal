@@ -121,6 +121,8 @@ const tables = () => ({
     // Two rows that differ by case only (the column's unique index is case-sensitive).
     person('m-case-1', 'Casey One', 'casey@example.org'),
     person('m-case-2', 'Casey Two', 'CASEY@example.org'),
+    person('m-morgan-l', 'Morgan L.', 'morgan-l@example.org'),
+    person('m-john', 'John Doe', 'john@example.org'),
     person('m-robert', 'Robert Smith', 'bob@example.org'),
     person('m-maria', 'Maria Garcia-Lopez', 'maria@example.org'),
     person('m-zhang', 'Zhang Wei', 'wei@example.org'),
@@ -376,7 +378,7 @@ describe('host email matches (LAB-3755)', () => {
     expect([await hostOf(uid), links(uid), going(uid)]).toEqual([null, [], []]);
   });
 
-  describe('a name that is exactly one record of the other kind keeps it, also when a word is shared', () => {
+  describe('a name that is exactly one member or team comes before the email', () => {
     const save = (hostName: string, email: string, as = ADMIN) =>
       submit(as, { hostName, hostEmail: email, coHosts: [{ name: hostName, email }] });
 
@@ -384,6 +386,7 @@ describe('host email matches (LAB-3755)', () => {
       ['Morgan Labs', 'morgan@example.org', 'team:t-morgan', [], []],
       ['Lee', 'morgan@example.org', 'team:t-lee', [], []],
       ['Arc', 'archie@example.org', 'team:t-arc', [], []],
+      ['Jane Doe', 'john@example.org', 'member:m-jane', ['CO_HOST:m-jane', 'HOST:m-jane'], ['m-jane:host']],
       ['Jane Doe', 'hello@doe.org', 'member:m-jane', ['CO_HOST:m-jane', 'HOST:m-jane'], ['m-jane:host']],
     ])('"%s" with the email %s is %s', async (name, email, expected, expectedLinks, expectedGoing) => {
       const uid = await save(name, email);
@@ -394,13 +397,27 @@ describe('host email matches (LAB-3755)', () => {
       expect([short(list.host.match), short(list.coHosts[0].match)]).toEqual([expected, expected]);
     });
 
-    it('two records of the same kind: the email still picks', async () => {
+    it('two members of one name: the email picks, until one of them is left', async () => {
       const uid = await save('Alex Kim', 'alex2@example.org');
       expect([await hostOf(uid), await coHostsOf(uid)]).toEqual(['member:m-alex-2', ['member:m-alex-2']]);
       expect(going(uid)).toEqual(['m-alex-2:host']);
-      // One "Alex Kim" is left by name, and the email is the other one's, who has a new name.
+      // The one the email picked has a new name now, so the typed name is exactly the other one.
       member('m-alex-2').name = 'Alexandra Kim';
-      expect(await hostOf(uid)).toBe('member:m-alex-2');
+      expect(await hostOf(uid)).toBe('member:m-alex-1');
+    });
+
+    it('a member and a team of one name: the email picks', async () => {
+      db.all('team').push(org('t-theo', 'Theo Smith', null) as any);
+      const uid = await save('Theo Smith', 'theo@example.org');
+      expect([await hostOf(uid), await coHostsOf(uid)]).toEqual(['member:m-theo', ['member:m-theo']]);
+    });
+
+    it('an edit that turns the email match into another member by name moves the link and the going row', async () => {
+      const uid = await save('J. Doe', 'john@example.org');
+      expect([links(uid), going(uid)]).toEqual([['CO_HOST:m-john', 'HOST:m-john'], ['m-john:host']]);
+      const rows = { name: 'Jane Doe', email: 'john@example.org' };
+      await patch(ADMIN, uid, { hostName: rows.name, hostEmail: rows.email, coHosts: [rows] });
+      expect([links(uid), going(uid)]).toEqual([['CO_HOST:m-jane', 'HOST:m-jane'], ['m-jane:host']]);
     });
 
     /** The team "Lee", hidden: then "Lee" with Morgan Lee's email is Morgan. */
@@ -415,7 +432,7 @@ describe('host email matches (LAB-3755)', () => {
     });
 
     it('an edit that turns the member match into the team removes the link and the going row', async () => {
-      const uid = await save('Morgan L.', 'morgan@example.org');
+      const uid = await save('M. Lee', 'morgan@example.org');
       expect(links(uid)).toEqual(['CO_HOST:m-morgan', 'HOST:m-morgan']);
       expect(going(uid)).toEqual(['m-morgan:host']);
       const rows = { name: 'Lee', email: 'morgan@example.org' };
@@ -437,6 +454,8 @@ describe('host email matches (LAB-3755)', () => {
   describe("a member's email links only a name that fits the profile name", () => {
     it.each([
       ['Morgan Labs', 'morgan@example.org', null],
+      ['Morgan Labs', 'morgan-l@example.org', null],
+      ['Morgan', 'morgan-l@example.org', 'm-morgan-l'],
       ['Lee Foundation', 'morgan@example.org', null],
       ['Morgan Lee Foundation', 'morgan@example.org', null],
       ['Jane Doe Studio', 'jane@example.org', null],

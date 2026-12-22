@@ -82,9 +82,9 @@ export const PLEventDetailsSchema = z.object({
 /**
  * LAB-3637: the directory member or team a host or co-host name matches, or null. Read only: worked out on every read
  * (`pl-event-host-match.ts`), never stored. A name matches when it equals the name of exactly one visible member or
- * team after trimming, ignoring case. A saved link (LAB-3655), then an email match stored on save (LAB-3755), come
- * before the name; a name match of the other kind (team or member) comes before the email match. `image` is the
- * member's photo or the team's logo URL, or null when they have none.
+ * team after trimming, ignoring case. A saved link (LAB-3655) comes before the name, and an email match stored on save
+ * (LAB-3755) is used when the name alone gives no match. `image` is the member's photo or the team's logo URL, or null
+ * when they have none.
  * The frontend builds the link from `kind` and `uid` (`/members/<uid>`, `/teams/<uid>`).
  */
 export const PLEventHostMatchSchema = z

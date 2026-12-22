@@ -45,7 +45,7 @@ On save, a new or changed host or co-host row with an email SHALL be matched to 
 
 ### Requirement: Which typed names fit a member
 
-A member SHALL be matched by email only when the last words of the typed name and the profile name are equal, or when every word of the shorter name fits its own word of the longer one, in any order. Words SHALL be split on spaces and hyphens, ignoring case, accents and dots. A single letter fits a word it starts; no other start of a word fits. A last word that is a single letter or a title SHALL NOT count as an equal last word.
+A member SHALL be matched by email only when the last words of the typed name and the profile name are equal, or when every word of the shorter name fits its own word of the longer one, in any order. Words SHALL be split on spaces and hyphens, ignoring case, accents and dots. A last word that is a single letter or a title SHALL NOT count as an equal last word.
 
 #### Scenario: Another first name
 
@@ -67,9 +67,18 @@ A member SHALL be matched by email only when the last words of the typed name an
 - **WHEN** a directory admin saves host "Zac" with the email of the member "Zachary Stone"
 - **THEN** the host has `match: null`
 
+### Requirement: What a single letter fits
+
+A typed single letter SHALL fit a word of the profile name that it starts. A single letter of the profile name SHALL fit only the same letter. No longer start of a word SHALL fit.
+
+#### Scenario: An initial in the profile name, typed as a word
+
+- **WHEN** a directory admin saves host "Morgan Labs" with the email of the member "Morgan L."
+- **THEN** the host has `match: null`
+
 ### Requirement: Initials alone are not a name
 
-When the last words differ, the shorter of the typed name and the profile name (the typed one when they have as many words) SHALL have at least one word of 2 or more letters that is not a title, or the member SHALL NOT be matched by email.
+When the last words differ, the typed name SHALL have at least one word of 2 or more letters that is not a title, or the member SHALL NOT be matched by email.
 
 #### Scenario: Initials only
 
@@ -206,9 +215,15 @@ The email match SHALL be stored per row, apart from the saved link, and looked u
 - **WHEN** a `PATCH` sends `hostName` "Jane Other" and no `hostEmail`
 - **THEN** the match is gone, and a later save that sends the same name and the old email does not bring it back
 
-### Requirement: A name of the other kind comes before the email match
+### Requirement: The email decides only when the name gives no single match
 
-When a row has no saved link and its name alone matches exactly one visible team while its stored email match is a member, or exactly one visible member while its email match is a team, the row SHALL match by name. A name match of the same kind as the email match SHALL NOT replace it.
+When a row has no saved link and its name alone matches exactly one visible member or team, the row SHALL match that one, whoever the typed email belongs to. The email match SHALL be used only when the name alone matches nobody, or two or more. This is a decision that narrows requirement 3 of LAB-3755 ("prefer an exact email match over a name match").
+
+#### Scenario: The only member of that name, with another member's email
+
+- **GIVEN** one visible member "Jane Doe" and a visible member "John Doe"
+- **WHEN** a directory admin saves an event with host or co-host "Jane Doe" and John's email
+- **THEN** the row matches Jane, only Jane is linked and going, and John is not
 
 #### Scenario: A team named like the person whose email was typed
 
@@ -222,9 +237,9 @@ When a row has no saved link and its name alone matches exactly one visible team
 - **WHEN** an event is saved with host "Jane Doe" and the contact email of the team
 - **THEN** the host matches Jane
 
-### Requirement: A stored email match comes between the saved link and the name
+### Requirement: The order of the saved link, the name and the email match
 
-A read SHALL use a row's saved link first (LAB-3655), then its stored email match while that member or team is visible, then the name rule. The one exception is a name match of the other kind, which comes before the email match. A stored host email match SHALL apply only while the host name is the name it was saved for. The match SHALL be the same for every viewer, and SHALL add no query to a read.
+A read SHALL use a row's saved link first (LAB-3655), then the name rule, then its stored email match while that member or team is visible. A stored host email match SHALL apply only while the host name is the name it was saved for. The match SHALL be the same for every viewer, and SHALL add no query to a read.
 
 #### Scenario: A picked namesake with another email
 
@@ -242,7 +257,7 @@ A read SHALL use a row's saved link first (LAB-3655), then its stored email matc
 
 ### Requirement: A host matches one member or team by exact name
 
-A host or co-host with no saved link (LAB-3655) and no visible stored email match that comes first (LAB-3755) SHALL match by name when its name, trimmed and ignoring case, equals the name of exactly one visible member or visible team, counted together. No match, or two or more (two members, two teams, or a member and a team), SHALL give `match: null`. There SHALL be no nickname, partial or fuzzy matching. An empty name SHALL give `match: null`.
+A host or co-host with no saved link (LAB-3655) SHALL match by name when its name, trimmed and ignoring case, equals the name of exactly one visible member or visible team, counted together. No match, or two or more (two members, two teams, or a member and a team), SHALL give no match by name; the row then has its email match (LAB-3755) or `match: null`. There SHALL be no nickname, partial or fuzzy matching. An empty name SHALL give `match: null`.
 
 #### Scenario: Spaces and case
 

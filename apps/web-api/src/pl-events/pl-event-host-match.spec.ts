@@ -531,7 +531,8 @@ describe('host emails (LAB-3755)', () => {
     ['Jane', 'Jane Doe'],
     ['Jane D.', 'Jane Doe'],
     ['Jane D', 'Jane Doe'],
-    ['Jane Doe', 'Jane D.'],
+    ['Jane D.', 'Jane D'],
+    ['D. Jane', 'Jane D.'],
     ['J. Doe', 'Doe Jane'],
     ['Doe', 'Jane Doe'],
     ['Wei Zhang', 'Zhang Wei'],
@@ -565,12 +566,16 @@ describe('host emails (LAB-3755)', () => {
     // An initial or a suffix in common is not a last name in common.
     ['Jane D', 'Bob D'],
     ['Jane Doe Jr', 'Morgan Lee Jr'],
+    // A letter of the profile name fits only the same letter typed, not a word.
+    ['Morgan Labs', 'Morgan L.'],
+    ['Labs Morgan Dr', 'Morgan L.'],
+    ['Jane Doe', 'Jane D.'],
     // Initials alone, or with a title, are not a name.
     ['J.', 'Jane Doe'],
     ['J. D.', 'Jane Doe'],
     ['Dr J.', 'Jane Dr Doe'],
     ['Dr J.', 'J.'],
-    ['Jane Jr', 'J.'],
+    ['Dr J.', 'Jane'],
     // One word fits one word.
     ['Jane Jane', 'Jane Doe'],
     ['Doe D.', 'Doe Mary'],
