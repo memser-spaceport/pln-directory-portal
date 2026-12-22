@@ -531,12 +531,14 @@ export class TeamsService {
         await this.deleteTeamMemberRoleEntry(toDelete, tx);
       }
 
-      // Handle investor profile updates
+      // Team forms echo the stored investorProfile. A lead without investor-manage must still save the other fields.
       if (investorProfileData) {
         const canManageInvestorProfile =
           requestor?.isDirectoryAdmin === true ||
           requestor?.effectivePermissionCodes?.includes(MEMBER_PERMISSIONS.INVESTOR_MANAGE);
-        await this.updateTeamInvestorProfile(teamUid, investorProfileData, tx, canManageInvestorProfile);
+        if (canManageInvestorProfile) {
+          await this.updateTeamInvestorProfile(teamUid, investorProfileData, tx, true);
+        }
       }
     });
     await this.notificationService.notifyForTeamEditApproval(updatedTeam.name, teamUid, requestorEmail);
