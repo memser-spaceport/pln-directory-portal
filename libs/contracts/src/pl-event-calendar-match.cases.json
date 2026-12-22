@@ -1,0 +1,927 @@
+{
+  "about": "LAB-3751. Which events a calendar holds: the same file lives in pln-directory-portal and pln-directory-portal-v2, and each repo runs its own matcher on it. Change both copies together. The event of a case is { ...baseEvent, ...case.event }, an item of GET /v1/irl/events.",
+  "baseEvent": {
+    "uid": "ev-1",
+    "name": "Builders Night",
+    "slugURL": "builders-night",
+    "type": "IN_PERSON",
+    "startDate": "2030-12-03T18:00:00.000Z",
+    "endDate": "2030-12-03T21:00:00.000Z",
+    "allDay": false,
+    "timezone": "UTC",
+    "format": "IN_PERSON",
+    "accessOption": "OPEN",
+    "tags": [],
+    "isFeatured": false,
+    "logo": null,
+    "banner": null,
+    "host": null,
+    "coHosts": [],
+    "gathering": null,
+    "venue": null,
+    "goingCount": 0,
+    "faces": [],
+    "isGoing": false,
+    "externalId": null,
+    "websiteUrl": null,
+    "location": null,
+    "locationUid": null,
+    "flag": null
+  },
+  "cases": [
+    {
+      "name": "focus: the code matches",
+      "event": {
+        "tags": ["FA4"]
+      },
+      "filters": {
+        "focus": ["FA4"],
+        "city": [],
+        "host": [],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "focus: a lower-case tag with spaces matches",
+      "event": {
+        "tags": [" fa4 "]
+      },
+      "filters": {
+        "focus": ["FA4"],
+        "city": [],
+        "host": [],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "focus: another code does not match",
+      "event": {
+        "tags": ["FA3"]
+      },
+      "filters": {
+        "focus": ["FA4"],
+        "city": [],
+        "host": [],
+        "topic": []
+      },
+      "expected": false
+    },
+    {
+      "name": "focus: the area's name as a tag is a topic, not the area",
+      "event": {
+        "tags": ["Neurotech"]
+      },
+      "filters": {
+        "focus": ["FA4"],
+        "city": [],
+        "host": [],
+        "topic": []
+      },
+      "expected": false
+    },
+    {
+      "name": "focus: any one of the codes is enough",
+      "event": {
+        "tags": ["FA3"]
+      },
+      "filters": {
+        "focus": ["FA1", "FA3"],
+        "city": [],
+        "host": [],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "focus: a second FA tag counts too",
+      "event": {
+        "tags": ["FA1", "FA2"]
+      },
+      "filters": {
+        "focus": ["FA2"],
+        "city": [],
+        "host": [],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "topic: tag case is ignored",
+      "event": {
+        "tags": ["DeFi"]
+      },
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": [],
+        "topic": ["defi"]
+      },
+      "expected": true
+    },
+    {
+      "name": "topic: filter case is ignored",
+      "event": {
+        "tags": ["defi"]
+      },
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": [],
+        "topic": ["DeFi"]
+      },
+      "expected": true
+    },
+    {
+      "name": "topic: spaces around the tag are ignored",
+      "event": {
+        "tags": [" Privacy "]
+      },
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": [],
+        "topic": ["Privacy"]
+      },
+      "expected": true
+    },
+    {
+      "name": "topic: the whole tag is compared, not a part",
+      "event": {
+        "tags": ["AI agents"]
+      },
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": [],
+        "topic": ["AI"]
+      },
+      "expected": false
+    },
+    {
+      "name": "topic: a focus area tag is not a topic",
+      "event": {
+        "tags": ["FA4"]
+      },
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": [],
+        "topic": ["FA4"]
+      },
+      "expected": false
+    },
+    {
+      "name": "topic: a lower-case focus area tag is not a topic",
+      "event": {
+        "tags": ["fa4"]
+      },
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": [],
+        "topic": ["fa4"]
+      },
+      "expected": false
+    },
+    {
+      "name": "topic: FA5 is no focus area, so it is a topic",
+      "event": {
+        "tags": ["FA5"]
+      },
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": [],
+        "topic": ["FA5"]
+      },
+      "expected": true
+    },
+    {
+      "name": "topic: any one of the topics is enough",
+      "event": {
+        "tags": ["DeSci"]
+      },
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": [],
+        "topic": ["DAOs", "DeSci"]
+      },
+      "expected": true
+    },
+    {
+      "name": "city: \"Lisbon, Portugal\" is Lisbon",
+      "event": {
+        "gathering": {
+          "uid": "g-1",
+          "city": "Lisbon, Portugal",
+          "country": "Portugal"
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": ["Lisbon"],
+        "host": [],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "city: \"new york\" matches \"New York\"",
+      "event": {
+        "gathering": {
+          "uid": "g-1",
+          "city": "new york",
+          "country": null
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": ["New York"],
+        "host": [],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "city: \"New York\" matches the filter \"new york\"",
+      "event": {
+        "gathering": {
+          "uid": "g-1",
+          "city": "New York",
+          "country": null
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": ["new york"],
+        "host": [],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "city: spaces around the name are ignored",
+      "event": {
+        "gathering": {
+          "uid": "g-1",
+          "city": "  Lisbon , Portugal",
+          "country": null
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": ["Lisbon"],
+        "host": [],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "city: a filter with a country matches nothing",
+      "event": {
+        "gathering": {
+          "uid": "g-1",
+          "city": "Lisbon, Portugal",
+          "country": null
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": ["Lisbon, Portugal"],
+        "host": [],
+        "topic": []
+      },
+      "expected": false
+    },
+    {
+      "name": "city: another city does not match",
+      "event": {
+        "gathering": {
+          "uid": "g-1",
+          "city": "Berlin",
+          "country": null
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": ["Lisbon"],
+        "host": [],
+        "topic": []
+      },
+      "expected": false
+    },
+    {
+      "name": "city: a part of the name does not match",
+      "event": {
+        "gathering": {
+          "uid": "g-1",
+          "city": "New York",
+          "country": null
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": ["York"],
+        "host": [],
+        "topic": []
+      },
+      "expected": false
+    },
+    {
+      "name": "city: an accent makes another city",
+      "event": {
+        "gathering": {
+          "uid": "g-1",
+          "city": "Zürich",
+          "country": null
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": ["Zurich"],
+        "host": [],
+        "topic": []
+      },
+      "expected": false
+    },
+    {
+      "name": "city: Online is not a city",
+      "event": {
+        "gathering": {
+          "uid": "g-1",
+          "city": "Online",
+          "country": null
+        },
+        "format": "VIRTUAL"
+      },
+      "filters": {
+        "focus": [],
+        "city": ["Online"],
+        "host": [],
+        "topic": []
+      },
+      "expected": false
+    },
+    {
+      "name": "city: online in lower case is not a city",
+      "event": {
+        "gathering": {
+          "uid": "g-1",
+          "city": "online",
+          "country": null
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": ["online"],
+        "host": [],
+        "topic": []
+      },
+      "expected": false
+    },
+    {
+      "name": "city: Others is not a city",
+      "event": {
+        "gathering": {
+          "uid": "g-1",
+          "city": "Others",
+          "country": null
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": ["Others"],
+        "host": [],
+        "topic": []
+      },
+      "expected": false
+    },
+    {
+      "name": "city: \"others, United States\" is not a city",
+      "event": {
+        "gathering": {
+          "uid": "g-1",
+          "city": "others, United States",
+          "country": null
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": ["others"],
+        "host": [],
+        "topic": []
+      },
+      "expected": false
+    },
+    {
+      "name": "city: a name that only starts like Others is a city",
+      "event": {
+        "gathering": {
+          "uid": "g-1",
+          "city": "Otherside",
+          "country": null
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": ["Otherside"],
+        "host": [],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "city: an event with no gathering has none",
+      "event": {
+        "gathering": null
+      },
+      "filters": {
+        "focus": [],
+        "city": ["Lisbon"],
+        "host": [],
+        "topic": []
+      },
+      "expected": false
+    },
+    {
+      "name": "city: a gathering with no name has none",
+      "event": {
+        "gathering": {
+          "uid": "g-1",
+          "city": null,
+          "country": null
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": ["Lisbon"],
+        "host": [],
+        "topic": []
+      },
+      "expected": false
+    },
+    {
+      "name": "city: a virtual event keeps its gathering's city",
+      "event": {
+        "gathering": {
+          "uid": "g-1",
+          "city": "Lisbon",
+          "country": null
+        },
+        "format": "VIRTUAL"
+      },
+      "filters": {
+        "focus": [],
+        "city": ["Lisbon"],
+        "host": [],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "city: any one of the cities is enough",
+      "event": {
+        "gathering": {
+          "uid": "g-1",
+          "city": "Berlin",
+          "country": null
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": ["Lisbon", "Berlin"],
+        "host": [],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "host: the host matches, case ignored",
+      "event": {
+        "host": {
+          "name": "Protocol Labs",
+          "logo": null,
+          "match": null
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": ["protocol labs"],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "host: a co-host matches",
+      "event": {
+        "host": {
+          "name": "Protocol Labs",
+          "logo": null,
+          "match": null
+        },
+        "coHosts": [
+          {
+            "name": "BlueYard",
+            "match": null
+          }
+        ]
+      },
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": ["BlueYard"],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "host: a second co-host matches, case ignored",
+      "event": {
+        "host": {
+          "name": "Protocol Labs",
+          "logo": null,
+          "match": null
+        },
+        "coHosts": [
+          {
+            "name": "BlueYard",
+            "match": null
+          },
+          {
+            "name": "Annex Labs",
+            "match": null
+          }
+        ]
+      },
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": ["ANNEX LABS"],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "host: the host still matches when there are co-hosts",
+      "event": {
+        "host": {
+          "name": "Protocol Labs",
+          "logo": null,
+          "match": null
+        },
+        "coHosts": [
+          {
+            "name": "BlueYard",
+            "match": null
+          }
+        ]
+      },
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": ["Protocol Labs"],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "host: a co-host matches with no main host",
+      "event": {
+        "host": null,
+        "coHosts": [
+          {
+            "name": "BlueYard",
+            "match": null
+          }
+        ]
+      },
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": ["BlueYard"],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "host: spaces around the name are ignored",
+      "event": {
+        "host": {
+          "name": " BlueYard ",
+          "logo": null,
+          "match": null
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": ["BlueYard"],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "host: a part of the name does not match",
+      "event": {
+        "host": {
+          "name": "Protocol Labs",
+          "logo": null,
+          "match": null
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": ["Protocol"],
+        "topic": []
+      },
+      "expected": false
+    },
+    {
+      "name": "host: a comma list is one name",
+      "event": {
+        "host": {
+          "name": "BlueYard, Annex Labs",
+          "logo": null,
+          "match": null
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": ["BlueYard"],
+        "topic": []
+      },
+      "expected": false
+    },
+    {
+      "name": "host: an event with no host has none",
+      "event": {},
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": ["BlueYard"],
+        "topic": []
+      },
+      "expected": false
+    },
+    {
+      "name": "host: any one of the hosts is enough",
+      "event": {
+        "host": {
+          "name": "BlueYard",
+          "logo": null,
+          "match": null
+        }
+      },
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": ["Annex Labs", "BlueYard"],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "several facets: all four match",
+      "event": {
+        "tags": ["FA4", "DeSci"],
+        "gathering": {
+          "uid": "g-1",
+          "city": "Lisbon",
+          "country": "Portugal"
+        },
+        "host": {
+          "name": "Protocol Labs",
+          "logo": null,
+          "match": null
+        },
+        "coHosts": [
+          {
+            "name": "BlueYard",
+            "match": null
+          }
+        ]
+      },
+      "filters": {
+        "focus": ["FA4"],
+        "city": ["Lisbon"],
+        "host": ["BlueYard"],
+        "topic": ["DeSci"]
+      },
+      "expected": true
+    },
+    {
+      "name": "several facets: only the focus area is wrong",
+      "event": {
+        "tags": ["FA4", "DeSci"],
+        "gathering": {
+          "uid": "g-1",
+          "city": "Lisbon",
+          "country": "Portugal"
+        },
+        "host": {
+          "name": "Protocol Labs",
+          "logo": null,
+          "match": null
+        },
+        "coHosts": [
+          {
+            "name": "BlueYard",
+            "match": null
+          }
+        ]
+      },
+      "filters": {
+        "focus": ["FA1"],
+        "city": ["Lisbon"],
+        "host": ["BlueYard"],
+        "topic": ["DeSci"]
+      },
+      "expected": false
+    },
+    {
+      "name": "several facets: only the city is wrong",
+      "event": {
+        "tags": ["FA4", "DeSci"],
+        "gathering": {
+          "uid": "g-1",
+          "city": "Lisbon",
+          "country": "Portugal"
+        },
+        "host": {
+          "name": "Protocol Labs",
+          "logo": null,
+          "match": null
+        },
+        "coHosts": [
+          {
+            "name": "BlueYard",
+            "match": null
+          }
+        ]
+      },
+      "filters": {
+        "focus": ["FA4"],
+        "city": ["Berlin"],
+        "host": ["BlueYard"],
+        "topic": ["DeSci"]
+      },
+      "expected": false
+    },
+    {
+      "name": "several facets: only the host is wrong",
+      "event": {
+        "tags": ["FA4", "DeSci"],
+        "gathering": {
+          "uid": "g-1",
+          "city": "Lisbon",
+          "country": "Portugal"
+        },
+        "host": {
+          "name": "Protocol Labs",
+          "logo": null,
+          "match": null
+        },
+        "coHosts": [
+          {
+            "name": "BlueYard",
+            "match": null
+          }
+        ]
+      },
+      "filters": {
+        "focus": ["FA4"],
+        "city": ["Lisbon"],
+        "host": ["Annex Labs"],
+        "topic": ["DeSci"]
+      },
+      "expected": false
+    },
+    {
+      "name": "several facets: only the topic is wrong",
+      "event": {
+        "tags": ["FA4", "DeSci"],
+        "gathering": {
+          "uid": "g-1",
+          "city": "Lisbon",
+          "country": "Portugal"
+        },
+        "host": {
+          "name": "Protocol Labs",
+          "logo": null,
+          "match": null
+        },
+        "coHosts": [
+          {
+            "name": "BlueYard",
+            "match": null
+          }
+        ]
+      },
+      "filters": {
+        "focus": ["FA4"],
+        "city": ["Lisbon"],
+        "host": ["BlueYard"],
+        "topic": ["DeFi"]
+      },
+      "expected": false
+    },
+    {
+      "name": "several facets: OR inside each, AND across",
+      "event": {
+        "tags": ["FA4", "DeSci"],
+        "gathering": {
+          "uid": "g-1",
+          "city": "Lisbon",
+          "country": "Portugal"
+        },
+        "host": {
+          "name": "Protocol Labs",
+          "logo": null,
+          "match": null
+        },
+        "coHosts": [
+          {
+            "name": "BlueYard",
+            "match": null
+          }
+        ]
+      },
+      "filters": {
+        "focus": ["FA1", "FA4"],
+        "city": ["Berlin", "Lisbon"],
+        "host": [],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "a value counts only in its own facet",
+      "event": {
+        "gathering": {
+          "uid": "g-1",
+          "city": "Berlin",
+          "country": null
+        },
+        "host": {
+          "name": "Lisbon",
+          "logo": null,
+          "match": null
+        },
+        "tags": ["Lisbon"]
+      },
+      "filters": {
+        "focus": [],
+        "city": ["Lisbon"],
+        "host": [],
+        "topic": []
+      },
+      "expected": false
+    },
+    {
+      "name": "empty filters match an event with every facet",
+      "event": {
+        "tags": ["FA4", "DeSci"],
+        "gathering": {
+          "uid": "g-1",
+          "city": "Lisbon",
+          "country": "Portugal"
+        },
+        "host": {
+          "name": "Protocol Labs",
+          "logo": null,
+          "match": null
+        },
+        "coHosts": [
+          {
+            "name": "BlueYard",
+            "match": null
+          }
+        ]
+      },
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": [],
+        "topic": []
+      },
+      "expected": true
+    },
+    {
+      "name": "empty filters match an event with no facet",
+      "event": {},
+      "filters": {
+        "focus": [],
+        "city": [],
+        "host": [],
+        "topic": []
+      },
+      "expected": true
+    }
+  ]
+}
