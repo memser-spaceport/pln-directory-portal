@@ -34,6 +34,8 @@
  * (`memberUid_entityType_entityUid`) matches its fields; `upsert`; `update` and `updateMany` skip `undefined` values,
  * as Prisma does. `create` (and `createMany` without `skipDuplicates`) of a row whose unique key is already stored
  * throws a P2002 error, as the database does.
+ *
+ * LAB-3730: `team.teamFocusAreas` and `team.industryTags`, given inline on the team row, take `some` and a nested `where`.
  */
 
 type Row = Record<string, any>;
@@ -90,6 +92,8 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     dealSubmissionsAsAuthor: { model: 'dealSubmission', local: 'uid', foreign: 'authorTeamUid', many: true },
     dealSubmissionsAsVendor: { model: 'dealSubmission', local: 'uid', foreign: 'vendorTeamUid', many: true },
     logo: { model: 'image', local: 'logoUid', foreign: 'uid' },
+    teamFocusAreas: { model: 'teamFocusArea', local: 'uid', foreign: 'teamUid', many: true },
+    industryTags: { model: 'industryTag', local: 'uid', foreign: 'teamUid', many: true },
     // Given inline on the team row (`[{ title }]`, LAB-3728).
     communityAffiliations: { model: 'communityAffiliation', local: 'uid', foreign: 'teamUid', many: true },
   },
