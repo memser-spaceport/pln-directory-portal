@@ -289,12 +289,13 @@ provider's error type and code, never the agenda text (LAB-3443).
 
 A member saves a named set of All Events filters as a calendar and follows focus areas, cities and other members'
 shared calendars (LAB-3664). The API stores and guards the filters (`focus` FA1..FA4, `city`, `host`, `topic`); it
-does not count events. The frontend runs the All Events filter over a calendar's filters, so its count and next date
-match All Events. Contract: `libs/contracts/src/lib/contract-pl-event-calendars.ts`. Rules:
+does not count a calendar's events. The frontend runs the All Events filter over a calendar's filters, so its count and
+next date match All Events. Contract: `libs/contracts/src/lib/contract-pl-event-calendars.ts`. Rules:
 `openspec/specs/event-calendars/spec.md`. No route is cached.
 
 | Route                                          | Who              | What                                                                                                                                                                                                       |
 | ---------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/irl/events/facets`                    | user token       | `{ cities, hosts }`, each `[{ name, count }]`: every city and host name on visible events, past ones included, highest count first (LAB-3712). Does not depend on the submit flag                          |
 | `GET /v1/irl/calendars/mine`                   | signed-in member | `{ created, followed: { focusAreas, cities, calendars } }`. A followed calendar that is private again, or deleted, is left out                                                                             |
 | `POST /v1/irl/calendars`                       | signed-in member | 201 with the calendar. At most 50 per member. `uid`: 16 random bytes in base64url (22 URL-safe characters)                                                                                                 |
 | `GET /v1/irl/calendars/:uid`                   | by visibility    | `PRIVATE`: owner only (404 to others). `MEMBERS`: any signed-in member (401 signed out). `LINK`: anyone. Errors never carry the name                                                                       |

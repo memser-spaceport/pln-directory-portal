@@ -79,6 +79,7 @@ import { JobOpeningsModule } from './job-openings/job-openings.module';
 import { JobMatchModule } from './job-match/job-match.module';
 import { TeamHiringModule } from './team-hiring/team-hiring.module';
 import { CandidatePoolModule } from './candidate-pool/candidate-pool.module';
+import { CandidatesLaunchEmailModule } from './candidates-launch-email/candidates-launch-email.module';
 import { JobAlertsModule } from './job-alerts/job-alerts.module';
 import { TeamNewsModule } from './team-news/team-news.module';
 import { NetworkOverviewModule } from './network-overview/network-overview.module';
@@ -246,6 +247,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     MemberViewersModule,
     ViewedTeamEmailModule,
     TeamUpdateEmailModule,
+    CandidatesLaunchEmailModule,
     ViewedMemberEmailModule,
     ProfileSuggestionsModule,
   ],

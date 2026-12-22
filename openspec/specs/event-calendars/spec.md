@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Custom event calendars (LAB-3664, Goal LAB-3663): a member saves a named set of All Events filters, shares it privately, with members or by link, and follows focus areas, cities and other members' shared calendars. The backend stores and guards calendars and follows; the frontend counts and lists the matching events with the All Events filter.
+Custom event calendars (LAB-3664, Goal LAB-3663): a member saves a named set of All Events filters, shares it privately, with members or by link, and follows focus areas, cities and other members' shared calendars. The backend stores and guards calendars and follows; the frontend counts and lists the matching events with the All Events filter. The backend also lists every city and host name on visible events, so a calendar can filter by one with no upcoming event (LAB-3712).
 
 ## Requirements
 
@@ -22,7 +22,7 @@ Custom event calendars (LAB-3664, Goal LAB-3663): a member saves a named set of 
 
 ### Requirement: Filters are stored and guarded, not evaluated
 
-Each filter list SHALL be trimmed, without empty values and without repeats ignoring case (first spelling kept), at most 20 values of at most 120 characters. `focus` SHALL hold only `FA1`..`FA4`, upper-cased. A calendar SHALL have at least one value across the four lists. The backend SHALL NOT count events: the frontend runs the All Events filter over these lists.
+Each filter list SHALL be trimmed, without empty values and without repeats ignoring case (first spelling kept), at most 20 values of at most 120 characters. `focus` SHALL hold only `FA1`..`FA4`, upper-cased. A calendar SHALL have at least one value across the four lists. The backend SHALL NOT count a calendar's events: the frontend runs the All Events filter over these lists.
 
 #### Scenario: Normalised filters
 
@@ -33,6 +33,66 @@ Each filter list SHALL be trimmed, without empty values and without repeats igno
 
 - **WHEN** a focus area name, `FA5`, 21 distinct cities or no value at all is sent
 - **THEN** the answer is 400 and nothing is written
+
+### Requirement: Every city and host of visible events can be offered
+
+`GET /v1/irl/events/facets` SHALL need a user token (401 otherwise), take no query, skip the response cache and answer `{ cities, hosts }`, each a list of `{ name, count }` from every approved, not deleted event, whatever its date. It SHALL NOT depend on `EVENTS_LOCAL_SUBMIT_ENABLED` and SHALL be matched before `GET /v1/irl/events/:uid`. It is exempt from `page` + `limit`: the frontend offers the whole list.
+
+#### Scenario: A city with only past events
+
+- **GIVEN** the only events in Cannes have ended
+- **WHEN** a signed-in caller reads the facets
+- **THEN** `cities` has Cannes with the number of those events
+
+#### Scenario: Events that are not visible
+
+- **GIVEN** a deleted event and one that is not approved
+- **WHEN** a signed-in caller reads the facets
+- **THEN** neither adds a city, a host or a count
+
+#### Scenario: Submit flag off
+
+- **GIVEN** `EVENTS_LOCAL_SUBMIT_ENABLED` is off
+- **WHEN** a signed-in caller, and then one without a token, reads the facets
+- **THEN** the first gets 200 and the second 401
+
+### Requirement: Facet names are the names the events list returns
+
+A city SHALL be the event's `gathering.city` in `GET /v1/irl/events`; the gatherings "Online", "Others" and "Test gathering" (a test gathering on prod, any case) and an event with no gathering give none; the hosts of a "Test gathering" event still count. A host SHALL be the event's `host` or one of its `coHosts`, as that list names them; a stored comma list stays one name. A name over 120 characters SHALL be left out, as a calendar filter refuses it. The answer SHALL carry no uid, no host match and no private field.
+
+#### Scenario: A co-host of a past event
+
+- **GIVEN** a past event with the co-host BlueYard
+- **WHEN** the facets are read
+- **THEN** `hosts` has BlueYard
+
+#### Scenario: No place
+
+- **GIVEN** events in the gatherings `online`, `Others, United States` and `test GATHERING`
+- **WHEN** the facets are read
+- **THEN** `cities` has none of them (`Test gathering 2` would stay), and the events' hosts still count
+
+### Requirement: Facets merge spellings by case only
+
+Names that differ only by case SHALL be one entry, as the All Events filter ignores case; names that differ by an accent SHALL stay apart. The entry SHALL keep the spelling used by the most events and, on a tie, the one on the event with the latest start, whatever the row order. `count` SHALL be the number of events that match the name, so an event that repeats a name counts once. Each list SHALL be sorted by count, highest first, then by name A to Z ignoring case.
+
+#### Scenario: Two spellings
+
+- **GIVEN** two events in `Miami` and a later one in `miami`
+- **WHEN** the facets are read
+- **THEN** `cities` has one entry, `Miami`, with count 3
+
+#### Scenario: Host and co-host of one event
+
+- **GIVEN** an event with the host `EigenLayer` and the co-host `Eigenlayer`
+- **WHEN** the facets are read
+- **THEN** `hosts` has one entry for it, with count 1
+
+#### Scenario: Accents
+
+- **GIVEN** an event in `Zurich` and one in `Zürich`
+- **WHEN** the facets are read
+- **THEN** `cities` has both, with count 1 each
 
 ### Requirement: Bodies and queries are parsed in the controller
 

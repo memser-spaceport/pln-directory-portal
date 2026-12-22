@@ -57,6 +57,7 @@ export type InMemoryTables = {
   deal?: Row[];
   dealSubmission?: Row[];
   activationEmailSend?: Row[];
+  jobOpening?: Row[];
   location?: Row[];
   memberApproval?: Row[];
   policyAssignment?: Row[];
@@ -93,6 +94,8 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     logo: { model: 'image', local: 'logoUid', foreign: 'uid' },
     teamFocusAreas: { model: 'teamFocusArea', local: 'uid', foreign: 'teamUid', many: true },
     industryTags: { model: 'industryTag', local: 'uid', foreign: 'teamUid', many: true },
+    // Given inline on the team row (`[{ title }]`, LAB-3728).
+    communityAffiliations: { model: 'communityAffiliation', local: 'uid', foreign: 'teamUid', many: true },
   },
   member: {
     teamMemberRoles: { model: 'teamMemberRole', local: 'uid', foreign: 'memberUid', many: true },
@@ -529,6 +532,7 @@ export class InMemoryPrisma {
       teamMemberRole: this.delegate('teamMemberRole'),
       demoDay: this.delegate('demoDay'),
       activationEmailSend: this.delegate('activationEmailSend'),
+      jobOpening: this.delegate('jobOpening'),
       deal: this.delegate('deal'),
       dealSubmission: this.delegate('dealSubmission'),
       pLEventCalendar: this.delegate('pLEventCalendar'),
