@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Member } from '@prisma/client';
+import { candidateSummarySourceChanged } from '../candidate-ai-summaries/candidate-ai-summaries.events';
 import { AnalyticsService } from '../analytics/service/analytics.service';
 import { CacheService } from '../utils/cache/cache.service';
 import { HuskyRevalidationService } from '../husky/husky-revalidation.service';
@@ -13,6 +15,7 @@ export class MembersHooksService {
     private readonly cacheService: CacheService,
     private readonly huskyRevalidationService: HuskyRevalidationService,
     private readonly forestadminService: ForestAdminService,
+    private readonly eventEmitter: EventEmitter2
   ) {}
 
   /**
@@ -55,6 +58,9 @@ export class MembersHooksService {
     member: Member,
     requestorEmail: string
   ): Promise<void> {
+    // First, so that a failure of the services below cannot skip it (LAB-3740).
+    candidateSummarySourceChanged(this.eventEmitter, { memberUid: member.uid });
+
     // Reset cache for members
     await this.cacheService.reset({ service: 'members' });
 

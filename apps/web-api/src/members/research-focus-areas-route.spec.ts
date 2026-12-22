@@ -34,7 +34,14 @@ describe('GET /v1/members-search/research-focus-areas', () => {
 
   it('passes the raw query to the service', async () => {
     const membersService = { searchMembersResearchFocusAreas: jest.fn().mockResolvedValue({ items: [] }) };
-    const controller = new MemberController(membersService as any, {} as any, {} as any, {} as any, {} as any);
+    const controller = new MemberController(
+      membersService as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any
+    );
     const query = { collection: 'researchers', search: 'ada', researchFocusAreas: ['Public Goods'] };
     expect(await controller.searchMembersResearchFocusAreas({ query } as any)).toEqual({ items: [] });
     expect(membersService.searchMembersResearchFocusAreas).toHaveBeenCalledWith(query);

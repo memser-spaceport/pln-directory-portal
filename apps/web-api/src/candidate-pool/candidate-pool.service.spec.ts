@@ -2,6 +2,7 @@ jest.mock('../members/members.service', () => ({ MembersService: class MembersSe
 
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { JobSearchStatus } from '@prisma/client';
+import { buildSummaryInput, summaryMemberSelect } from '../candidate-ai-summaries/summary-input';
 import { CandidatePoolService } from './candidate-pool.service';
 import { candidatesPageRoleWhere } from './candidates-launch-audience';
 
@@ -48,7 +49,7 @@ function aspirant(overrides: Record<string, unknown> = {}) {
   };
 }
 
-import { CANDIDATES_ANNOUNCEMENT_UI_FLAG } from 'libs/contracts/src/schema/candidate-pool';
+import { CandidatePoolItemSchema, CANDIDATES_ANNOUNCEMENT_UI_FLAG } from 'libs/contracts/src/schema/candidate-pool';
 import { UI_FLAG_KEY_REGEX } from 'libs/contracts/src/schema/ui-flags';
 
 describe('CandidatePoolService', () => {
@@ -175,6 +176,118 @@ describe('CandidatePoolService', () => {
     });
     expect(result.candidates[0].searchText).toContain('libp2p');
     expect(result.candidates[0].completenessScore).toBeGreaterThan(result.candidates[1].completenessScore);
+  });
+
+  describe('the AI summary (LAB-3740)', () => {
+    const saved = process.env.CANDIDATE_AI_SUMMARIES_ENABLED;
+    const POINTS = ['Works on the ledger at N26.'];
+
+    /** A row as the list loads it with the flag on, with a summary made from its present CV or bio. */
+    function withSummary(overrides: Record<string, unknown> = {}, summary: Record<string, unknown> = {}) {
+      const base = aspirant();
+      const row = {
+        ...base,
+        twitterHandler: null,
+        telegramHandler: null,
+        discordHandler: null,
+        blueskyHandler: null,
+        experiences: base.experiences.map((entry) => ({ ...entry, isCurrent: true })),
+        cvImport: { ...base.cvImport, status: 'SUCCEEDED', updatedAt: new Date('2026-02-01T00:00:00.000Z') },
+        ...overrides,
+      };
+      const { input } = buildSummaryInput(row as never, new Date());
+      return {
+        ...row,
+        aiSummary: {
+          source: input?.source,
+          status: 'READY',
+          inputHash: input?.inputHash,
+          brief: 'Backend engineer who works on payment ledgers.',
+          points: input?.source === 'CV' ? POINTS : [],
+          ...summary,
+        },
+      };
+    }
+
+    const listed = async (...rows: unknown[]) => {
+      memberFindMany.mockResolvedValue(rows);
+      return (await service.list('admin@example.com')).candidates;
+    };
+
+    beforeEach(() => {
+      process.env.CANDIDATE_AI_SUMMARIES_ENABLED = 'true';
+      findMemberByEmail.mockResolvedValue(ADMIN);
+    });
+    afterEach(() => {
+      if (saved === undefined) delete process.env.CANDIDATE_AI_SUMMARIES_ENABLED;
+      else process.env.CANDIDATE_AI_SUMMARIES_ENABLED = saved;
+    });
+
+    it('returns only the source, the brief and the points, and the contract accepts it', async () => {
+      const [item] = await listed(withSummary());
+      expect(item.aiSummary).toEqual({
+        source: 'cv',
+        brief: 'Backend engineer who works on payment ledgers.',
+        points: POINTS,
+      });
+      expect(CandidatePoolItemSchema.parse(item)).toEqual(item);
+      expect(item.searchText).not.toContain('payment ledgers');
+    });
+
+    it('returns a bio summary as `profile` with no points', async () => {
+      const [item] = await listed(withSummary({ cvImport: null }, { points: ['Left over.'] }));
+      expect(item.aiSummary).toMatchObject({ source: 'profile', points: [] });
+    });
+
+    it.each([
+      ['the bio changed', { cvImport: null }, { bio: 'I write compilers.' }],
+      ['the CV was removed', {}, { cvImport: null }],
+      ['there is no source any more', { cvImport: null }, { bio: null }],
+    ])('returns null when %s since it was made', async (_label, before, after) => {
+      const row = withSummary(before);
+      expect((await listed(row))[0].aiSummary).not.toBeNull();
+      expect((await listed({ ...row, ...after }))[0].aiSummary).toBeNull();
+    });
+
+    it.each([
+      ['no row', null],
+      ['a run that is not finished', { status: 'RUNNING', brief: null }],
+      ['a failed run', { status: 'FAILED', brief: null }],
+      ['a run that is not finished but has a text', { status: 'RUNNING' }],
+    ])('returns null for %s', async (_label, summary) => {
+      const row = summary ? withSummary({}, summary) : { ...withSummary(), aiSummary: null };
+      expect((await listed(row))[0].aiSummary).toBeNull();
+    });
+
+    it('returns null and does not read the table with the flag off', async () => {
+      process.env.CANDIDATE_AI_SUMMARIES_ENABLED = 'false';
+      expect((await listed(withSummary()))[0].aiSummary).toBeNull();
+      expect(memberFindMany.mock.calls[0][0].select).not.toHaveProperty('aiSummary');
+    });
+
+    it('loads every field the hash is made of', async () => {
+      await listed();
+      const { select } = memberFindMany.mock.calls[0][0];
+      expect(select).toMatchObject(summaryMemberSelect);
+      expect(select.cvImport.select.originalFilename).toBe(true);
+      expect(Object.keys(select.aiSummary.select).sort()).toEqual(['brief', 'inputHash', 'points', 'source', 'status']);
+    });
+
+    it('a broken row loses its summary and does not close the page', async () => {
+      const logged = jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined);
+      const broken = withSummary({ uid: 'broken' });
+      Object.defineProperty(broken.cvImport, 'status', {
+        get: () => {
+          throw new Error('text of the CV');
+        },
+      });
+      const items = await listed(broken, withSummary({ uid: 'fine' }));
+      expect(items.map((item) => [item.uid, item.aiSummary !== null]).sort()).toEqual([
+        ['broken', false],
+        ['fine', true],
+      ]);
+      expect(logged.mock.calls).toEqual([['candidate summary of broken cannot be read: Error']]);
+    });
   });
 
   it('refuses reach-out without access', async () => {

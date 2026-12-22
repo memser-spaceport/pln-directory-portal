@@ -300,3 +300,19 @@ A member with the Job Aspirant policy SHALL NOT get the launch email or the moda
 - **GIVEN** a Job Aspirant with the lead mark on a PL Portfolio team
 - **WHEN** they open the Candidates page
 - **THEN** it is closed to them, unless they are a Directory Admin
+
+### Requirement: CP-10. The AI summary of a candidate
+
+Each item of `GET /v1/candidate-pool` SHALL have `aiSummary`: null, or `source` (`cv` or `profile`), `brief` and `points` (empty for `profile`). It SHALL be null unless `CANDIDATE_AI_SUMMARIES_ENABLED` is on, the summary is ready, and it was made from the member's present CV or bio. It SHALL NOT be part of `searchText`. No other route, member read, MCP tool or agent SHALL return it.
+
+#### Scenario: The bio changed
+
+- **GIVEN** a candidate whose summary was made from their bio
+- **WHEN** the bio is changed and the list is read before a new summary is made
+- **THEN** `aiSummary` is null
+
+#### Scenario: Another reader
+
+- **GIVEN** a candidate with a ready summary
+- **WHEN** `GET /v1/members/:uid` or `GET /v1/members/:uid/cv-imports/latest` is read
+- **THEN** the response has no summary

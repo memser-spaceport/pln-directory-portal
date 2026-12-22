@@ -2,7 +2,7 @@
 
 ## Purpose
 
-A short AI-written summary of a Job Aspirant's skills and experience for the Candidates page (LAB-3740). This spec covers the source of a summary, what is sent to the model, and the checks on the answer. Nothing starts a summary and no route returns one yet.
+A short AI-written summary of a Job Aspirant's skills and experience for the Candidates page (LAB-3740). This spec covers the source of a summary, what is sent to the model, the checks on the answer, and when a summary is made and deleted. Who sees it is CP-10 in `candidate-pool`.
 
 ## Requirements
 
@@ -107,3 +107,65 @@ A summary SHALL be stored in `MemberAiSummary`, one row per member, and not on `
 - **GIVEN** a member with a stored summary
 - **WHEN** the member row is deleted
 - **THEN** the summary row is gone
+
+### Requirement: CAS-10. The switch
+
+Summaries SHALL be started, retried and shown only while `CANDIDATE_AI_SUMMARIES_ENABLED` is `true` (any letter case, spaces around it allowed). It is off by default. The deletion of CAS-13 with a CV change SHALL NOT depend on it.
+
+#### Scenario: Off
+
+- **GIVEN** the flag is unset, empty, `false` or `1`
+- **WHEN** a CV is parsed, a bio is saved or the sweep is due
+- **THEN** no model call is made
+
+### Requirement: CAS-11. What starts a summary
+
+A finished CV parse, successful or not, and a CV removal SHALL start a check of the member at once. A saved profile or experience SHALL start it 30 seconds after the last save. Every 10 minutes a sweep SHALL check all candidates and run at most 20 of them, two at a time. The save SHALL NOT wait for the check or fail with it.
+
+#### Scenario: Several saves
+
+- **GIVEN** a candidate with no CV
+- **WHEN** they save their bio twice within 30 seconds
+- **THEN** one run starts, 30 seconds after the second save
+
+#### Scenario: A change no trigger covers
+
+- **GIVEN** a member who gets the Job Aspirant policy
+- **WHEN** the next sweeps run
+- **THEN** their summary is made
+
+### Requirement: CAS-12. One run for one text
+
+There SHALL be no call when a `READY` summary has the present `inputHash` and prompt version. One run at a time SHALL hold a member, for at most 2 minutes, and only the run that holds the member may store its answer. When the text changed during the call, the run SHALL be repeated once. A new prompt version SHALL keep the shown summary until the next one is ready.
+
+#### Scenario: Two pods
+
+- **GIVEN** a candidate with no summary
+- **WHEN** two pods start at the same time
+- **THEN** one model call is made
+
+#### Scenario: The CV is removed during the call
+
+- **GIVEN** a run that waits for the model
+- **WHEN** the CV is removed
+- **THEN** the answer is not stored
+
+### Requirement: CAS-13. When a summary is deleted
+
+A new or removed CV SHALL delete the summary in the same transaction as the CV change. A check that finds no source SHALL delete it. The sweep SHALL delete the summaries of members who are deleted, rejected or no longer a Job Aspirant. A candidate who is `NOT_LOOKING` SHALL keep it.
+
+#### Scenario: A new CV
+
+- **GIVEN** a candidate with a summary, and the flag off
+- **WHEN** they upload another CV
+- **THEN** the summary is gone before the new CV is parsed
+
+### Requirement: CAS-14. Failures
+
+An answer that the checks reject SHALL be asked for once more in the same run. A failed run SHALL be repeated after 1, 6 and 24 hours, and then not until the text or the prompt version changes. `EMPTY_SUMMARY` SHALL NOT be repeated. Logs SHALL hold the member uid and an error code, never the text of the candidate or of the model.
+
+#### Scenario: The provider is down
+
+- **GIVEN** a model that fails on every call
+- **WHEN** the sweep runs for a week
+- **THEN** four runs were made for that candidate

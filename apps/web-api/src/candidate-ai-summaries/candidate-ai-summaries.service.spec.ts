@@ -1,0 +1,370 @@
+// `ai` ships ESM that this jest config cannot load.
+jest.mock('ai', () => ({ generateObject: jest.fn() }));
+jest.mock('../shared/ai-provider.service', () => ({ AiProviderService: jest.fn() }));
+jest.mock('./summary-generate', () => ({ generateCandidateSummary: jest.fn() }));
+
+import { MemberCvImportStatus } from '@prisma/client';
+import { InMemoryPrisma } from '../pl-events/fixtures/in-memory-prisma';
+import { CANDIDATE_SUMMARY_PROMPT_VERSION, SUMMARY_SWEEP_LIMIT } from './candidate-ai-summaries.constants';
+import { CandidateAiSummariesService } from './candidate-ai-summaries.service';
+import { generateCandidateSummary } from './summary-generate';
+import { buildSummaryInput, SummaryMember } from './summary-input';
+
+type Row = Record<string, any>;
+
+const generate = generateCandidateSummary as jest.Mock;
+const realSetImmediate = global.setImmediate;
+const START = new Date('2026-12-22T12:00:00.000Z');
+const HOUR = 60 * 60 * 1000;
+const SUMMARY = { brief: 'Backend engineer who writes payment services in Go.', points: ['Works on the ledger.'] };
+const GOOD = { ok: true, summary: SUMMARY, model: 'model-1', inputTokens: 900, outputTokens: 60 };
+const bad = (errorCode: string) => ({ ok: false, errorCode, model: 'model-1', inputTokens: 100, outputTokens: 10 });
+
+const POLICY = [{ policy: { code: 'job_aspirant' } }];
+
+function member(overrides: Row = {}): Row {
+  return {
+    uid: 'm1',
+    name: 'Tomasz Wrzesniak',
+    bio: '<p>I write backend services in Go.</p>',
+    linkedinHandler: null,
+    githubHandler: null,
+    twitterHandler: null,
+    telegramHandler: null,
+    discordHandler: null,
+    blueskyHandler: null,
+    deletedAt: null,
+    jobSearchStatus: null,
+    memberApproval: { state: 'APPROVED' },
+    policyAssignmentsV2: POLICY,
+    ...overrides,
+  };
+}
+
+const cv = (overrides: Row = {}): Row => ({
+  uid: 'cv1',
+  memberUid: 'm1',
+  status: MemberCvImportStatus.SUCCEEDED,
+  uploadedAt: START,
+  updatedAt: START,
+  payload: { role: 'Backend Engineer', skills: ['Go', 'Kafka'], experiences: [] },
+  ...overrides,
+});
+
+function setup(members: Row[] = [member()], summaries: Row[] = [], cvs: Row[] = []) {
+  const db = new InMemoryPrisma({ member: members, memberAiSummary: summaries, memberCvImport: cvs });
+  const prisma = db.client() as any;
+  const service = new CandidateAiSummariesService(prisma, {} as never);
+  const row = (memberUid = 'm1') => db.all('memberAiSummary').find((item) => item.memberUid === memberUid);
+  return { db, prisma, service, row };
+}
+
+/** The hash the service works out for a member of the fixtures. */
+function hashOf(of: Row, cvImport: Row | null = null): string {
+  const { input } = buildSummaryInput({ experiences: [], cvImport, ...of } as unknown as SummaryMember, new Date());
+  if (!input) throw new Error('the fixture has no source');
+  return input.inputHash;
+}
+
+const readyRow = (of: Row = member(), overrides: Row = {}): Row => ({
+  memberUid: of.uid,
+  source: 'PROFILE',
+  status: 'READY',
+  inputHash: hashOf(of),
+  promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION,
+  brief: 'The brief that is stored.',
+  points: [],
+  attempts: 0,
+  nextAttemptAt: null,
+  claimToken: null,
+  claimedUntil: null,
+  ...overrides,
+});
+
+describe('CandidateAiSummariesService', () => {
+  beforeEach(() => {
+    jest.useFakeTimers('modern');
+    // Only the clock is faked: the sweep waits on it.
+    global.setImmediate = realSetImmediate;
+    jest.setSystemTime(START);
+    generate.mockReset();
+    generate.mockResolvedValue(GOOD);
+  });
+  afterEach(() => jest.useRealTimers());
+
+  describe('refresh', () => {
+    it('makes and stores the summary of a parsed CV', async () => {
+      const { service, row } = setup([member()], [], [cv()]);
+      await expect(service.refresh('m1')).resolves.toBe('generated');
+      expect(generate).toHaveBeenCalledTimes(1);
+      expect(generate.mock.calls[0][1].source).toBe('CV');
+      expect(row()).toMatchObject({
+        source: 'CV',
+        status: 'READY',
+        inputHash: hashOf(member(), cv()),
+        promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION,
+        ...SUMMARY,
+        model: 'model-1',
+        inputTokens: 900,
+        outputTokens: 60,
+        generatedAt: START,
+        attempts: 0,
+        nextAttemptAt: null,
+        errorCode: null,
+        claimToken: null,
+        claimedUntil: null,
+      });
+    });
+
+    it('makes no call when the text is the same, and one when it changed', async () => {
+      const { service, db } = setup();
+      await service.refresh('m1');
+      await expect(service.refresh('m1')).resolves.toBe('up-to-date');
+      expect(generate).toHaveBeenCalledTimes(1);
+      db.all('member')[0].bio = 'I write compilers.';
+      await expect(service.refresh('m1')).resolves.toBe('generated');
+      expect(generate).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ['not a Job Aspirant', { policyAssignmentsV2: [{ policy: { code: 'other' } }] }],
+      ['not looking', { jobSearchStatus: 'NOT_LOOKING' }],
+      ['rejected', { memberApproval: { state: 'REJECTED' } }],
+      ['deleted', { deletedAt: START }],
+    ])('makes no call for a member who is %s', async (_label, overrides) => {
+      const { service, row } = setup([member(overrides)]);
+      await expect(service.refresh('m1')).resolves.toBe('not-a-candidate');
+      expect(generate).not.toHaveBeenCalled();
+      expect(row()).toBeUndefined();
+    });
+
+    it('deletes the row when the source is gone', async () => {
+      const { service, row } = setup([member({ bio: null })], [readyRow()]);
+      await expect(service.refresh('m1')).resolves.toBe('no-source');
+      expect(row()).toBeUndefined();
+      expect(generate).not.toHaveBeenCalled();
+    });
+
+    it('two runs at the same time make one call', async () => {
+      const { service, row } = setup();
+      const outcomes = await Promise.all([service.refresh('m1'), service.refresh('m1')]);
+      expect(outcomes.sort()).toEqual(['generated', 'running']);
+      expect(generate).toHaveBeenCalledTimes(1);
+      expect(row()?.status).toBe('READY');
+    });
+
+    it('two runs at the same time make one call when a row exists', async () => {
+      const { service } = setup([member()], [readyRow(member(), { inputHash: 'of an older bio' })]);
+      const outcomes = await Promise.all([service.refresh('m1'), service.refresh('m1')]);
+      expect(outcomes.sort()).toEqual(['generated', 'running']);
+      expect(generate).toHaveBeenCalledTimes(1);
+    });
+
+    it('holds the member for 2 minutes, then another run may take over', async () => {
+      const { service, row } = setup();
+      let finish: (value: unknown) => void = () => undefined;
+      generate.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+      const slow = service.refresh('m1');
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(row()).toMatchObject({ status: 'RUNNING', attempts: 1 });
+
+      jest.setSystemTime(START.getTime() + 2 * 60_000 - 1);
+      await expect(service.refresh('m1')).resolves.toBe('running');
+      jest.setSystemTime(START.getTime() + 2 * 60_000);
+      await expect(service.refresh('m1')).resolves.toBe('generated');
+
+      // The slow run comes back last: its claim is gone, so it must not overwrite the newer answer.
+      finish({ ...GOOD, summary: { brief: 'The late answer.', points: [] } });
+      await expect(slow).resolves.toBe('dropped');
+      expect(row()?.brief).toBe(SUMMARY.brief);
+    });
+
+    it('drops the answer when the CV was removed during the call', async () => {
+      const { service, row, db, prisma } = setup([member({ bio: null })], [], [cv()]);
+      generate.mockImplementationOnce(async () => {
+        await prisma.memberAiSummary.deleteMany({ where: { memberUid: 'm1' } });
+        await prisma.memberCvImport.deleteMany({ where: { memberUid: 'm1' } });
+        return GOOD;
+      });
+      await expect(service.refresh('m1')).resolves.toBe('dropped');
+      expect(row()).toBeUndefined();
+      expect(db.all('memberAiSummary')).toEqual([]);
+    });
+
+    it('runs once more when the text changed during the call', async () => {
+      const { service, row, db } = setup();
+      const edited = member({ bio: 'I write compilers.' });
+      generate.mockImplementationOnce(async () => {
+        db.all('member')[0].bio = edited.bio;
+        return GOOD;
+      });
+      const second = { brief: 'Compiler engineer who writes language tools.', points: [] };
+      generate.mockResolvedValueOnce({ ...GOOD, summary: second });
+      await expect(service.refresh('m1')).resolves.toBe('generated');
+      expect(generate).toHaveBeenCalledTimes(2);
+      expect(row()).toMatchObject({ status: 'READY', inputHash: hashOf(edited), ...second });
+    });
+
+    describe('failures', () => {
+      it('asks a second time after a rejected answer and adds the tokens up', async () => {
+        const { service, row } = setup();
+        generate.mockResolvedValueOnce(bad('SCORE_OR_FIT'));
+        await expect(service.refresh('m1')).resolves.toBe('generated');
+        expect(generate).toHaveBeenCalledTimes(2);
+        expect(row()).toMatchObject({ status: 'READY', inputTokens: 1000, outputTokens: 70, errorCode: null });
+      });
+
+      it.each(['MODEL_ERROR', 'MODEL_TIMEOUT', 'EMPTY_SUMMARY'])(
+        'does not ask again at once after %s',
+        async (code) => {
+          const { service, row } = setup();
+          generate.mockResolvedValue(bad(code));
+          await expect(service.refresh('m1')).resolves.toBe('failed');
+          expect(generate).toHaveBeenCalledTimes(1);
+          expect(row()).toMatchObject({ status: 'FAILED', errorCode: code, brief: null, points: [], claimToken: null });
+        }
+      );
+
+      it('waits 1 h, 6 h and 24 h, then stops until the text changes', async () => {
+        const { service, row, db } = setup();
+        generate.mockResolvedValue(bad('MODEL_ERROR'));
+        await expect(service.refresh('m1')).resolves.toBe('failed');
+        for (const hours of [1, 6, 24]) {
+          const failedAt = Date.now();
+          jest.setSystemTime(failedAt + hours * HOUR - 1);
+          await expect(service.refresh('m1')).resolves.toBe('waiting');
+          jest.setSystemTime(failedAt + hours * HOUR);
+          await expect(service.refresh('m1')).resolves.toBe('failed');
+        }
+        expect(generate).toHaveBeenCalledTimes(4);
+        jest.setSystemTime(Date.now() + 1000 * HOUR);
+        await expect(service.refresh('m1')).resolves.toBe('given-up');
+        expect(generate).toHaveBeenCalledTimes(4);
+
+        db.all('member')[0].bio = 'I write compilers.';
+        await expect(service.refresh('m1')).resolves.toBe('failed');
+        expect(row()).toMatchObject({ attempts: 1 });
+      });
+
+      it('gives up at once when the model found no work in the text', async () => {
+        const { service } = setup();
+        generate.mockResolvedValue(bad('EMPTY_SUMMARY'));
+        await service.refresh('m1');
+        jest.setSystemTime(START.getTime() + 1000 * HOUR);
+        await expect(service.refresh('m1')).resolves.toBe('given-up');
+      });
+
+      it('starts again with a new prompt', async () => {
+        const { service } = setup(
+          [member()],
+          [readyRow(member(), { status: 'FAILED', attempts: 4, promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION - 1 })]
+        );
+        await expect(service.refresh('m1')).resolves.toBe('generated');
+      });
+
+      it('logs the uid and the code, never the text of the model', async () => {
+        const { service } = setup();
+        const warn = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+        generate.mockResolvedValue({ ...bad('NAME_IN_TEXT'), rejected: 'Tomasz is great' });
+        await service.refresh('m1');
+        expect(warn.mock.calls).toEqual([['candidate summary of m1 failed: NAME_IN_TEXT, attempt 1']]);
+      });
+    });
+
+    describe('a new prompt over a summary that is shown', () => {
+      const old = () => readyRow(member(), { promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION - 1 });
+
+      it('keeps showing the old one during the call, then replaces it', async () => {
+        const { service, row } = setup([member()], [old()]);
+        let during: Row | undefined;
+        generate.mockImplementationOnce(async () => {
+          during = { ...row() };
+          return GOOD;
+        });
+        await expect(service.refresh('m1')).resolves.toBe('generated');
+        expect(during).toMatchObject({ status: 'READY', brief: 'The brief that is stored.' });
+        expect(row()).toMatchObject({ ...SUMMARY, promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION });
+      });
+
+      it('keeps the old one through every failure and then stops', async () => {
+        const { service, row } = setup([member()], [old()]);
+        generate.mockResolvedValue(bad('MODEL_ERROR'));
+        for (const hours of [0, 1, 6, 24]) {
+          jest.setSystemTime(Date.now() + hours * HOUR);
+          await expect(service.refresh('m1')).resolves.toBe('failed');
+          expect(row()).toMatchObject({ status: 'READY', brief: 'The brief that is stored.' });
+        }
+        jest.setSystemTime(Date.now() + 1000 * HOUR);
+        await expect(service.refresh('m1')).resolves.toBe('up-to-date');
+        expect(generate).toHaveBeenCalledTimes(4);
+      });
+    });
+  });
+
+  describe('sweep', () => {
+    const many = (count: number) =>
+      Array.from({ length: count }, (_, index) =>
+        member({ uid: `m${index}`, bio: `I write service number ${index}.` })
+      );
+
+    it('makes at most 20 a run, two at a time, and the next run goes on', async () => {
+      const { service, db } = setup(many(SUMMARY_SWEEP_LIMIT + 5));
+      let open = 0;
+      let most = 0;
+      generate.mockImplementation(async () => {
+        open += 1;
+        most = Math.max(most, open);
+        await new Promise((resolve) => setImmediate(resolve));
+        open -= 1;
+        return GOOD;
+      });
+      await expect(service.sweep()).resolves.toEqual({ due: 25, outcomes: { generated: 20 } });
+      expect(most).toBe(2);
+      await expect(service.sweep()).resolves.toEqual({ due: 5, outcomes: { generated: 5 } });
+      expect(db.all('memberAiSummary')).toHaveLength(25);
+      await expect(service.sweep()).resolves.toEqual({ due: 0, outcomes: {} });
+    });
+
+    it('deletes the rows of members who left for good and keeps those who are not looking', async () => {
+      const people = [
+        member({ uid: 'stays' }),
+        member({ uid: 'paused', jobSearchStatus: 'NOT_LOOKING' }),
+        member({ uid: 'deleted', deletedAt: START }),
+        member({ uid: 'rejected', memberApproval: { state: 'REJECTED' } }),
+        member({ uid: 'no-policy', policyAssignmentsV2: [] }),
+      ];
+      const { service, db } = setup(
+        people,
+        people.map((person) => readyRow(person))
+      );
+      await service.sweep();
+      expect(db.all('memberAiSummary').map((item) => item.memberUid)).toEqual(['stays', 'paused']);
+      expect(generate).not.toHaveBeenCalled();
+    });
+
+    it('deletes a row with no source left', async () => {
+      const { service, row } = setup([member({ bio: null })], [readyRow()]);
+      await expect(service.sweep()).resolves.toEqual({ due: 1, outcomes: { 'no-source': 1 } });
+      expect(row()).toBeUndefined();
+    });
+
+    it('finishes what a restart cut off, but not while the claim holds', async () => {
+      const claimedUntil = new Date(START.getTime() + 60_000);
+      const { service, row } = setup(
+        [member()],
+        [readyRow(member(), { status: 'RUNNING', brief: null, attempts: 1, claimToken: 'gone', claimedUntil })]
+      );
+      await expect(service.sweep()).resolves.toEqual({ due: 0, outcomes: {} });
+      jest.setSystemTime(claimedUntil);
+      await expect(service.sweep()).resolves.toEqual({ due: 1, outcomes: { generated: 1 } });
+      expect(row()?.status).toBe('READY');
+    });
+
+    it('goes on when one member breaks', async () => {
+      const { service } = setup(many(3));
+      jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined);
+      generate.mockRejectedValueOnce(new Error('db down'));
+      await expect(service.sweep()).resolves.toEqual({ due: 3, outcomes: { generated: 2 } });
+    });
+  });
+});

@@ -6,6 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { MemberCvImportStatus, Prisma } from '@prisma/client';
 import { generateObject } from 'ai';
 import { randomUUID } from 'crypto';
@@ -23,6 +24,7 @@ import { AiProviderService } from '../shared/ai-provider.service';
 import { PrismaService } from '../shared/prisma.service';
 import { LocationTransferService } from '../utils/location-transfer/location-transfer.service';
 import { MembersService } from '../members/members.service';
+import { candidateSummarySourceChanged } from '../candidate-ai-summaries/candidate-ai-summaries.events';
 import { CandidatePoolService } from '../candidate-pool/candidate-pool.service';
 import {
   CV_IMPORT_MAX_TEXT_CHARS,
@@ -59,7 +61,8 @@ export class MemberCvImportsService {
     private readonly membersService: MembersService,
     private readonly locationTransferService: LocationTransferService,
     private readonly cacheService: CacheService,
-    private readonly candidatePoolService: CandidatePoolService
+    private readonly candidatePoolService: CandidatePoolService,
+    private readonly eventEmitter: EventEmitter2
   ) {}
 
   async upload(memberUid: string, file: MulterFile, requestorEmail: string) {
@@ -82,39 +85,43 @@ export class MemberCvImportsService {
 
     const existing = await this.prisma.memberCvImport.findUnique({ where: { memberUid } });
     if (existing) {
-      await this.prisma.memberCvImport.update({
-        where: { memberUid },
-        data: {
-          uid: importUid,
-          status: MemberCvImportStatus.PROCESSING,
-          originalFilename,
-          s3Bucket: bucket,
-          s3Key,
-          fileSizeBytes,
-          uploadedAt,
-          payload: Prisma.DbNull,
-          errorCode: null,
-          errorMessage: null,
-        },
-      });
+      await this.replaceCv(memberUid, (tx) =>
+        tx.memberCvImport.update({
+          where: { memberUid },
+          data: {
+            uid: importUid,
+            status: MemberCvImportStatus.PROCESSING,
+            originalFilename,
+            s3Bucket: bucket,
+            s3Key,
+            fileSizeBytes,
+            uploadedAt,
+            payload: Prisma.DbNull,
+            errorCode: null,
+            errorMessage: null,
+          },
+        })
+      );
       if (existing.s3Key && existing.s3Key !== s3Key) {
         await this.awsService.deleteObjectFromS3(existing.s3Bucket, existing.s3Key).catch((error) => {
           this.logger.error(`Failed to delete previous CV object ${existing.s3Key}: ${error}`);
         });
       }
     } else {
-      await this.prisma.memberCvImport.create({
-        data: {
-          uid: importUid,
-          memberUid,
-          status: MemberCvImportStatus.PROCESSING,
-          originalFilename,
-          s3Bucket: bucket,
-          s3Key,
-          fileSizeBytes,
-          uploadedAt,
-        },
-      });
+      await this.replaceCv(memberUid, (tx) =>
+        tx.memberCvImport.create({
+          data: {
+            uid: importUid,
+            memberUid,
+            status: MemberCvImportStatus.PROCESSING,
+            originalFilename,
+            s3Bucket: bucket,
+            s3Key,
+            fileSizeBytes,
+            uploadedAt,
+          },
+        })
+      );
     }
 
     void this.runParse(memberUid, importUid, file.buffer).catch((error) => {
@@ -183,7 +190,8 @@ export class MemberCvImportsService {
       throw new NotFoundException('No CV import found for this member');
     }
 
-    await this.prisma.memberCvImport.delete({ where: { memberUid } });
+    await this.replaceCv(memberUid, (tx) => tx.memberCvImport.delete({ where: { memberUid } }));
+    candidateSummarySourceChanged(this.eventEmitter, { memberUid, immediate: true });
     await this.awsService.deleteObjectFromS3(row.s3Bucket, row.s3Key).catch((error) => {
       this.logger.error(`Failed to delete CV object ${row.s3Key}: ${error}`);
     });
@@ -423,15 +431,31 @@ export class MemberCvImportsService {
     }
   }
 
+  /**
+   * Changes the stored CV and deletes the AI summary in one transaction (LAB-3740): a summary of a CV must not stay
+   * when the CV is replaced or removed, whether the summaries are on or off.
+   */
+  private async replaceCv(
+    memberUid: string,
+    change: (tx: Prisma.TransactionClient) => Promise<unknown>
+  ): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await change(tx);
+      await tx.memberAiSummary.deleteMany({ where: { memberUid } });
+    });
+  }
+
   private async finishIfCurrent(
     memberUid: string,
     importUid: string,
     data: Prisma.MemberCvImportUpdateInput
   ): Promise<void> {
-    await this.prisma.memberCvImport.updateMany({
+    const { count } = await this.prisma.memberCvImport.updateMany({
       where: { memberUid, uid: importUid },
       data,
     });
+    // Also after a failed parse: the bio is the source then.
+    if (count > 0) candidateSummarySourceChanged(this.eventEmitter, { memberUid, immediate: true });
   }
 
   private async assertCanManage(memberUid: string, requestorEmail: string) {

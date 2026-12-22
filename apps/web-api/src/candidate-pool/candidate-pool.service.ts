@@ -9,12 +9,16 @@ import {
 import { Prisma } from '@prisma/client';
 import {
   CANDIDATES_ANNOUNCEMENT_UI_FLAG,
+  CandidateAiSummary,
   CandidatePoolAccessResponse,
   CandidatePoolAnnouncementResponse,
   CandidatePoolItem,
   CandidatePoolLeadTeam,
   CandidatePoolResponse,
 } from 'libs/contracts/src/schema/candidate-pool';
+import { areCandidateAiSummariesEnabled } from '../candidate-ai-summaries/candidate-ai-summaries.constants';
+import { SummaryMember, summaryMemberSelect } from '../candidate-ai-summaries/summary-input';
+import { shownSummary, ShownSummaryRow, shownSummarySelect } from '../candidate-ai-summaries/summary-read';
 import { toWireJobSearchStatus } from '../members/job-search-status';
 import { MembersService } from '../members/members.service';
 import { PrismaService } from '../shared/prisma.service';
@@ -67,6 +71,8 @@ type AspirantRow = {
   cvImport: { uploadedAt: Date | null; originalFilename: string; payload: Prisma.JsonValue } | null;
 };
 
+type AspirantRowWithSummary = AspirantRow & SummaryMember & { aiSummary: ShownSummaryRow | null };
+
 @Injectable()
 export class CandidatePoolService {
   private readonly logger = new Logger(CandidatePoolService.name);
@@ -110,12 +116,31 @@ export class CandidatePoolService {
     if (!viewer.isDirectoryAdmin && leadTeams.length === 0) {
       throw new ForbiddenException(POOL_FORBIDDEN);
     }
+    const candidates = sortPoolItems(await this.poolItems());
+    return { candidates, leadTeams };
+  }
+
+  private async poolItems(): Promise<CandidatePoolItem[]> {
+    if (!areCandidateAiSummariesEnabled()) {
+      const rows = await this.prisma.member.findMany({ where: eligibleAspirantWhere(), select: aspirantSelect });
+      return rows.map((row) => toItem(row as AspirantRow, null));
+    }
     const rows = await this.prisma.member.findMany({
       where: eligibleAspirantWhere(),
-      select: aspirantSelect,
+      select: aspirantWithSummarySelect,
     });
-    const candidates = sortPoolItems(rows.map((row) => toItem(row as AspirantRow)));
-    return { candidates, leadTeams };
+    const now = new Date();
+    return (rows as unknown as AspirantRowWithSummary[]).map((row) => toItem(row, this.summaryOf(row, now)));
+  }
+
+  /** One broken row must not close the page: that candidate has no summary then. */
+  private summaryOf(row: AspirantRowWithSummary, now: Date): CandidateAiSummary | null {
+    try {
+      return shownSummary(row, row.aiSummary, now);
+    } catch (error) {
+      this.logger.error(`candidate summary of ${row.uid} cannot be read: ${(error as Error)?.name ?? 'unknown error'}`);
+      return null;
+    }
   }
 
   async reachOut(userEmail: string | undefined, memberUid: string, message: string): Promise<{ sent: true }> {
@@ -260,7 +285,15 @@ const aspirantSelect: Prisma.MemberSelect = {
   cvImport: { select: { uploadedAt: true, originalFilename: true, payload: true } },
 };
 
-function toItem(row: AspirantRow): CandidatePoolItem {
+/** The row's own fields and everything the summary's hash is made of (LAB-3740). */
+const aspirantWithSummarySelect = {
+  ...aspirantSelect,
+  ...summaryMemberSelect,
+  cvImport: { select: { ...summaryMemberSelect.cvImport.select, originalFilename: true } },
+  aiSummary: { select: shownSummarySelect },
+};
+
+function toItem(row: AspirantRow, aiSummary: CandidateAiSummary | null): CandidatePoolItem {
   const skills = dedupeSkillTitles([...row.skills.map((skill) => skill.title), ...row.customSkills]);
   const hasCv = Boolean(row.cvImport?.uploadedAt);
   const place = formatPoolLocation(row.location);
@@ -299,6 +332,8 @@ function toItem(row: AspirantRow): CandidatePoolItem {
       ...row.experiences.flatMap((entry) => [entry.title, entry.company, stripToText(entry.description)]),
       ...cvBits(row.cvImport?.payload),
     ]),
+    // Not in `searchText`: a search must find what the person wrote.
+    aiSummary,
   };
 }
 
