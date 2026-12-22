@@ -1,10 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../shared/prisma.service';
 import {
+  JOB_ASPIRANT_ASSIGNMENT_WHERE,
   candidatesLaunchMemberWhere,
   candidatesLaunchReasons,
   candidatesLaunchRecipientWhere,
   candidatesLaunchRoleWhere,
+  candidatesLaunchSends,
   type CandidatesLaunchReason,
 } from './candidates-launch-audience';
 import { openRolesWhere } from './open-roles-where';
@@ -12,11 +14,13 @@ import { openRolesWhere } from './open-roles-where';
 export type CandidatesLaunchMember = {
   uid: string;
   name: string;
+  /** Why the audience rule leaves them out (`job-aspirant` first); null for those who get the email and the modal. */
+  leftOut: 'job-aspirant' | 'title-only' | null;
   /** The selected teams that qualify them, by name. */
   teams: Array<{ uid: string; name: string; reasons: CandidatesLaunchReason[]; role: string | null }>;
 };
 
-/** The audience of the Candidates launch email (LAB-3728) and modal (LAB-3729); the rule is `candidatesLaunchMemberWhere`. */
+/** The audience of the Candidates launch email (LAB-3728) and modal (LAB-3729); the rule is `candidatesLaunchRecipientWhere`. */
 @Injectable()
 export class CandidatesLaunchAudienceService {
   constructor(private readonly prisma: PrismaService) {}
@@ -42,13 +46,14 @@ export class CandidatesLaunchAudienceService {
     return new Set(openings.flatMap(({ teamUid }) => teamUid ?? []));
   }
 
-  /** The whole audience, or only the given members of it, once per person and by name. */
+  /** The dry-run list: the audience and the people it leaves out, or only the given members of it, each once, by name. */
   async list(now = new Date(), memberUids?: string[]): Promise<CandidatesLaunchMember[]> {
     const members = await this.prisma.member.findMany({
       where: { ...(memberUids ? { uid: { in: memberUids } } : {}), ...candidatesLaunchMemberWhere(now) },
       select: {
         uid: true,
         name: true,
+        policyAssignmentsV2: { where: JOB_ASPIRANT_ASSIGNMENT_WHERE, select: { uid: true }, take: 1 },
         teamMemberRoles: {
           where: candidatesLaunchRoleWhere(now),
           select: { teamLead: true, role: true, team: { select: { uid: true, name: true } } },
@@ -56,17 +61,18 @@ export class CandidatesLaunchAudienceService {
       },
       orderBy: [{ name: 'asc' }, { uid: 'asc' }],
     });
-    return members.map((member) => ({
-      uid: member.uid,
-      name: member.name,
-      teams: member.teamMemberRoles
+    return members.map((member) => {
+      const teams = member.teamMemberRoles
         .map(({ teamLead, role, team }) => ({
           uid: team.uid,
           name: team.name,
           reasons: candidatesLaunchReasons({ teamLead, role }),
           role,
         }))
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    }));
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const sends = teams.some(({ reasons }) => candidatesLaunchSends(reasons));
+      const leftOut = member.policyAssignmentsV2.length > 0 ? 'job-aspirant' : sends ? null : 'title-only';
+      return { uid: member.uid, name: member.name, leftOut, teams };
+    });
   }
 }

@@ -100,6 +100,11 @@ function setup(people: Person[], opts: { emailEnabled?: boolean; openings?: Open
     // The variants add up in every run of this file.
     const { variants, wouldSend, sent } = response;
     expect(variants['one-team'] + variants['several-teams'] + variants['no-open-roles']).toBe(wouldSend + sent);
+    // So do the totals: the audience, and the listed people the rule leaves out.
+    const { skipped, audience: total, failed, recipients } = response;
+    const { 'title-only': titleOnly = 0, 'job-aspirant': aspirants = 0, ...others } = skipped;
+    expect(total + titleOnly + aspirants).toBe(recipients.length);
+    expect(wouldSend + sent + failed + Object.values(others).reduce((sum, n) => sum + n, 0)).toBe(total);
     return response;
   };
   return {
@@ -127,6 +132,13 @@ const founder = (uid: string, extra: Record<string, unknown> = {}): Person => ({
   roles: [{ role: 'Founder' }],
   ...extra,
 });
+const recruiter = (uid: string, extra: Record<string, unknown> = {}): Person => ({
+  uid,
+  roles: [{ role: 'Head of Talent' }],
+  ...extra,
+});
+/** The Job Aspirant policy (LAB-3743). */
+const ASPIRANT = { policyAssignmentsV2: [{ uid: 'pa', policy: { code: 'job_aspirant' } }] };
 const statuses = (response: { recipients: Array<{ memberUid: string; status: string; reason: string | null }> }) =>
   response.recipients.map(({ memberUid, status, reason }) => [memberUid, status, reason]);
 
@@ -165,7 +177,6 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
     expect(response).toEqual({
       mode: 'send',
       audience: 1,
-      founderOnly: 0,
       wouldSend: 0,
       sent: 1,
       skipped: {},
@@ -181,7 +192,6 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
             { uid: 't-acme', name: 'Acme', reasons: ['lead', 'founder'], role: 'Founder' },
             { uid: 't-beta', name: 'Beta', reasons: ['lead', 'founder'], role: 'Co-founder' },
           ],
-          founderOnly: false,
           variant: 'no-open-roles',
           status: 'sent',
           reason: null,
@@ -204,13 +214,16 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
     expect(second).toMatchObject({
       sent: 0,
       wouldSend: 0,
-      skipped: { 'already-sent': 2, 'not-lead': 1 },
+      skipped: { 'already-sent': 2, 'title-only': 1 },
       failed: 0,
     });
     expect(mailed()).toHaveLength(2);
     expect(sends()).toHaveLength(2);
     // The dry run says the same.
-    expect(await run({ dryRun: true })).toMatchObject({ wouldSend: 0, skipped: { 'already-sent': 2, 'not-lead': 1 } });
+    expect(await run({ dryRun: true })).toMatchObject({
+      wouldSend: 0,
+      skipped: { 'already-sent': 2, 'title-only': 1 },
+    });
   });
 
   it('never sends twice, however old the first send is', async () => {
@@ -283,9 +296,9 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       { uid: 'ida', roles: [{ role: 'Founder', endDate: ago(1) }] },
     ];
     const { run, mailed } = setup(people);
-    // `dee` has a founder title and no lead mark: not-lead comes before every email-only reason.
+    // `dee` has a founder title and no lead mark: title-only comes before every email-only reason.
     const skips = [
-      ['dee', 'skipped', 'not-lead'],
+      ['dee', 'skipped', 'title-only'],
       ['ann', '', null],
       ['bob', 'skipped', 'no-email'],
       ['cy', 'skipped', 'no-email'],
@@ -297,8 +310,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
     expect(statuses(dry)).toEqual(expected('would-send'));
     expect(dry).toMatchObject({
       audience: 5,
-      founderOnly: 1,
-      skipped: { 'no-email': 2, 'opted-out': 1, 'not-lead': 1 },
+      skipped: { 'no-email': 2, 'opted-out': 1, 'title-only': 1 },
     });
     expect(statuses(await run(ALL))).toEqual(expected('sent'));
     expect(mailed()).toEqual(['ann@example.com', 'eve@example.com']);
@@ -356,16 +368,17 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
     expect(mailed()).toEqual(['bob@example.com']);
   });
 
-  describe('founderOnly', () => {
-    const founderOnly = async (roles: Role[]) => {
+  describe('title-only', () => {
+    const titleOnly = async (roles: Role[]) => {
       const response = await setup([{ uid: 'm', roles }]).run({ dryRun: true });
-      expect(response.founderOnly).toBe(response.recipients[0].founderOnly ? 1 : 0);
-      return response.recipients[0].founderOnly;
+      return response.recipients[0].reason === 'title-only';
     };
 
     it.each<[string, Role[], boolean]>([
       ['a founder with no lead mark', [{ role: 'Founder' }], true],
       ['a founder of two teams with no lead mark', [{ role: 'Founder' }, { team: 't-beta', role: 'Founder' }], true],
+      ['a recruiter with no lead mark', [{ role: 'Recruiter' }], true],
+      ['a recruiter with the lead mark on the same team', [{ teamLead: true, role: 'Recruiter' }], false],
       ['a lead', [{ teamLead: true }], false],
       ['a founder with the lead mark on the same team', [{ teamLead: true, role: 'Founder' }], false],
       ['a founder on one team and a lead on another', [{ role: 'Founder' }, { team: 't-beta', teamLead: true }], false],
@@ -380,27 +393,30 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
         true,
       ],
     ])('%s: %#', async (_label, roles, expected) => {
-      await expect(founderOnly(roles)).resolves.toBe(expected);
+      await expect(titleOnly(roles)).resolves.toBe(expected);
     });
 
-    it('turns false once an admin sets the lead mark', async () => {
+    it('ends once an admin sets the lead mark', async () => {
       const { run, db } = setup([founder('maya')]);
-      expect(await run({ dryRun: true })).toMatchObject({ founderOnly: 1, recipients: [{ founderOnly: true }] });
+      expect(await run({ dryRun: true })).toMatchObject({ audience: 0, recipients: [{ reason: 'title-only' }] });
       db.all('teamMemberRole')[0].teamLead = true;
-      expect(await run({ dryRun: true })).toMatchObject({ founderOnly: 0, recipients: [{ founderOnly: false }] });
+      expect(await run({ dryRun: true })).toMatchObject({ audience: 1, recipients: [{ status: 'would-send' }] });
     });
 
-    it('come first, then the rest, each by name', async () => {
+    it('come first, then the Job Aspirants, then the rest, each by name', async () => {
       const { run } = setup([
         lead('1', { name: 'Ann' }),
         founder('2', { name: 'Zoe' }),
         lead('3', { name: 'Abe' }),
         founder('4', { name: 'Bob', email: null }),
+        lead('5', { name: 'Yan', ...ASPIRANT }),
+        founder('6', { name: 'Cam', ...ASPIRANT }),
+        recruiter('7', { name: 'Kim' }),
       ]);
       const response = await run({ dryRun: true });
-      expect(response.recipients.map(({ name }) => name)).toEqual(['Bob', 'Zoe', 'Abe', 'Ann']);
-      expect(response.recipients[0]).toMatchObject({ founderOnly: true, status: 'skipped', reason: 'not-lead' });
-      expect(response).toMatchObject({ audience: 2, founderOnly: 2 });
+      expect(response.recipients.map(({ name }) => name)).toEqual(['Bob', 'Kim', 'Zoe', 'Cam', 'Yan', 'Abe', 'Ann']);
+      expect(response.recipients[0]).toMatchObject({ variant: null, status: 'skipped', reason: 'title-only' });
+      expect(response).toMatchObject({ audience: 2, skipped: { 'title-only': 3, 'job-aspirant': 2 } });
     });
   });
 
@@ -411,11 +427,10 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       expect(mailed()).toEqual(['ann@example.com']);
       expect(sends()).toEqual(['ann:candidates-launch']);
       expect(statuses(response)).toEqual([
-        ['bob', 'skipped', 'not-lead'],
+        ['bob', 'skipped', 'title-only'],
         ['ann', 'sent', null],
       ]);
-      expect(response).toMatchObject({ audience: 1, founderOnly: 1, sent: 1, skipped: { 'not-lead': 1 } });
-      expect(response.recipients[0]).toMatchObject({ founderOnly: true });
+      expect(response).toMatchObject({ audience: 1, sent: 1, skipped: { 'title-only': 1 } });
     });
 
     it('does not send to a founder-only person named in memberUids either', async () => {
@@ -423,9 +438,9 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       const response = await run({ dryRun: false, memberUids: ['bob'] });
       expect(mailed()).toEqual([]);
       expect(sends()).toEqual([]);
-      expect(statuses(response)).toEqual([['bob', 'skipped', 'not-lead']]);
+      expect(statuses(response)).toEqual([['bob', 'skipped', 'title-only']]);
       // Listed, so not "not in the audience".
-      expect(response).toMatchObject({ audience: 0, founderOnly: 1, sent: 0, notInAudience: [] });
+      expect(response).toMatchObject({ audience: 0, sent: 0, notInAudience: [] });
     });
 
     it('does not send to a person whose lead mark was removed after the list was read', async () => {
@@ -438,11 +453,10 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       });
       const response = await run(ALL);
       expect(statuses(response)).toEqual([
-        ['ann', 'skipped', 'not-lead'],
+        ['ann', 'skipped', 'left-audience'],
         ['bob', 'sent', null],
       ]);
-      // Listed with the mark: not founder-only.
-      expect(response.recipients[0].founderOnly).toBe(false);
+      expect(response).toMatchObject({ audience: 2 });
       expect(mailed()).toEqual(['bob@example.com']);
       expect(sends()).toEqual(['bob:candidates-launch']);
     });
@@ -460,6 +474,62 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
     });
   });
 
+  describe('a Job Aspirant (LAB-3743)', () => {
+    it('is listed with why they qualify and why they are skipped, next to a title-only recruiter', async () => {
+      const { run } = setup([
+        lead('ann', { ...ASPIRANT, roles: [{ teamLead: true, role: 'CTO' }] }),
+        founder('bob', ASPIRANT),
+        recruiter('cy'),
+        lead('dee', { policyAssignmentsV2: [] }),
+      ]);
+      const response = await run({ dryRun: true });
+      const row = (memberUid: string, reasons: string[], role: string | null, rest: Record<string, unknown>) => ({
+        memberUid,
+        name: memberUid,
+        teams: [{ uid: 't-acme', name: 'Acme', reasons, role }],
+        ...rest,
+      });
+      const out = (reason: string) => ({ variant: null, status: 'skipped', reason });
+      expect(response.recipients).toEqual([
+        row('cy', ['recruiter'], 'Head of Talent', out('title-only')),
+        row('ann', ['lead'], 'CTO', out('job-aspirant')),
+        row('bob', ['founder'], 'Founder', out('job-aspirant')),
+        row('dee', ['lead'], null, { variant: 'no-open-roles', status: 'would-send', reason: null }),
+      ]);
+      expect(response).toMatchObject({
+        audience: 1,
+        wouldSend: 1,
+        skipped: { 'title-only': 1, 'job-aspirant': 2 },
+        variants: { 'no-open-roles': 1 },
+      });
+    });
+
+    it('gets nothing in a real run, for everyone or named in memberUids', async () => {
+      const { run, mailed, sends } = setup([lead('ann', ASPIRANT), founder('bob', ASPIRANT), lead('cy')]);
+      const named = await run({ dryRun: false, memberUids: ['ann', 'bob'] });
+      expect(statuses(named)).toEqual([
+        ['ann', 'skipped', 'job-aspirant'],
+        ['bob', 'skipped', 'job-aspirant'],
+      ]);
+      expect(named.notInAudience).toEqual([]);
+      await run(ALL);
+      expect(mailed()).toEqual(['cy@example.com']);
+      expect(sends()).toEqual(['cy:candidates-launch']);
+    });
+
+    it('is skipped when they became one after the list was read', async () => {
+      const { run, mailed, audience, db } = setup([lead('ann')]);
+      const list = audience.list.bind(audience);
+      jest.spyOn(audience, 'list').mockImplementation(async (...args) => {
+        const members = await list(...args);
+        Object.assign(db.all('member')[0], ASPIRANT);
+        return members;
+      });
+      expect(statuses(await run(ALL))).toEqual([['ann', 'skipped', 'left-audience']]);
+      expect(mailed()).toEqual([]);
+    });
+  });
+
   describe('a deleted team', () => {
     it('is left out of the dry run and of a real run for everyone', async () => {
       const { run, mailed, sends } = setup([
@@ -470,7 +540,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       ]);
       const dry = await run({ dryRun: true, allMembers: true });
       expect(statuses(dry)).toEqual([['dee', 'would-send', null]]);
-      expect(dry).toMatchObject({ audience: 1, founderOnly: 0 });
+      expect(dry).toMatchObject({ audience: 1, skipped: {} });
       const response = await run(ALL);
       expect(statuses(response)).toEqual([['dee', 'sent', null]]);
       expect(mailed()).toEqual(['dee@example.com']);
@@ -513,8 +583,8 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       const response = await run(ALL);
       // Both lead only t-acme, so both are gone at the gate.
       expect(statuses(response)).toEqual([
-        ['ann', 'skipped', 'not-lead'],
-        ['bob', 'skipped', 'not-lead'],
+        ['ann', 'skipped', 'left-audience'],
+        ['bob', 'skipped', 'left-audience'],
       ]);
       expect(mailed()).toEqual([]);
       expect(sends()).toEqual([]);
@@ -733,7 +803,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       });
       const response = await run(ALL);
       expect(response).toMatchObject({ sent: 1, variants: { 'no-open-roles': 1 } });
-      expect(response.recipients[0]).toMatchObject({ founderOnly: true, variant: 'no-open-roles' });
+      expect(response.recipients[0]).toMatchObject({ status: 'sent', variant: 'no-open-roles' });
     });
 
     it('reads the openings once for the whole run', async () => {
@@ -756,7 +826,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
     );
   });
 
-  it('logs each result as it happens and a summary with the founderOnly total, without addresses', async () => {
+  it('logs each result as it happens and a summary with the totals, without addresses', async () => {
     const { run, aws } = setup([founder('ann'), lead('bob'), lead('cy')]);
     aws.sendHtmlEmail.mockImplementation(async ({ to }) => {
       // The first result is in the log before the next email goes out.
@@ -764,10 +834,10 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       return { MessageId: 'x' };
     });
     await run(ALL);
-    expect(logs).toContain('candidates-launch (send) member ann: skipped:not-lead');
+    expect(logs).toContain('candidates-launch (send) member ann: skipped:title-only');
     expect(logs).toContain('candidates-launch (send) member cy: sent');
     expect(logs[logs.length - 1]).toBe(
-      'candidates-launch run mode=send audience=2 founderOnly=1 wouldSend=0 sent=2 skipped={"not-lead":1} failed=0 sendUnconfirmed=0 variants={"one-team":0,"several-teams":0,"no-open-roles":2} notInAudience=0'
+      'candidates-launch run mode=send audience=2 wouldSend=0 sent=2 skipped={"title-only":1} failed=0 sendUnconfirmed=0 variants={"one-team":0,"several-teams":0,"no-open-roles":2} notInAudience=0'
     );
     expect(logs.join('\n')).not.toContain('@');
   });

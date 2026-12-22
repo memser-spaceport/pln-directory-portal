@@ -15,7 +15,7 @@ export class CandidatesLaunchEmailServiceController {
 
   /**
    * LAB-3728 (one-time): sends the Candidates launch email to the team leads of the selected teams (the lead mark; a
-   * founder title alone is listed, not sent to). A dry run unless `dryRun` is `false`, and then the body names its scope:
+   * founder or recruiting title alone, and a Job Aspirant, are listed with the reason, not sent to: LAB-3743). A dry run unless `dryRun` is `false`, and then the body names its scope:
    * `memberUids` (a test list) or `allMembers: true`, else 400. `ACTIVATION_EMAIL_DRY_RUN` and `IS_EMAIL_ENABLED` still
    * apply. Nobody gets it twice.
    */

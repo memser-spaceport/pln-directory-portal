@@ -12,14 +12,20 @@ import {
 import { CandidatesLaunchAudienceService } from './candidates-launch-audience.service';
 
 /**
- * LAB-3728: who gets the Candidates launch email and modal (`includes`: the team lead mark on a current role of a selected
- * team) and who is only listed for an admin to mark (`list`: a founder title is enough). The real `where` runs over
- * in-memory rows.
+ * LAB-3728, LAB-3743: who gets the Candidates launch email and modal (`includes`: the team lead mark on a current role of
+ * a selected team, and no Job Aspirant policy) and who is only listed for an admin (`list`: a founder or recruiting title,
+ * and Job Aspirants with a qualifying role). The real `where` runs over in-memory rows.
  */
 
 const NOW = new Date('2026-12-21T12:00:00Z');
 const YESTERDAY = new Date('2026-12-20T12:00:00Z');
 const TOMORROW = new Date('2026-12-22T12:00:00Z');
+
+/** Policy assignments as they hang on a member row. */
+const policies = (...codes: string[]) => ({
+  policyAssignmentsV2: codes.map((code) => ({ uid: code, policy: { code } })),
+});
+const ASPIRANT = policies('job_aspirant');
 
 type Role = { team?: string; teamLead?: boolean; role?: string | null; endDate?: Date | null };
 
@@ -83,6 +89,13 @@ describe('the Candidates launch audience (LAB-3728)', () => {
     ['"FOUNDER"', [{ role: 'FOUNDER' }]],
     ['"CEO & co-founder"', [{ role: 'CEO & co-founder' }]],
     ['a founder role that ends tomorrow', [{ role: 'Founder', endDate: TOMORROW }]],
+    // LAB-3743: each recruiting word, anywhere in the title, in any case.
+    ['"Recruiter"', [{ role: 'Recruiter' }]],
+    ['"Senior tech RECRUITING lead"', [{ role: 'Senior tech RECRUITING lead' }]],
+    ['"HIRING MANAGER"', [{ role: 'HIRING MANAGER' }]],
+    ['"Head of Talent"', [{ role: 'Head of Talent' }]],
+    ['"tALENT partner"', [{ role: 'tALENT partner' }]],
+    ['a recruiter role that ends tomorrow', [{ role: 'Recruiter', endDate: TOMORROW }]],
     ['a founder on a second team', [{ role: 'Engineer' }, { team: 't-beta', role: 'Founder' }]],
     ['a founder on a live team who leads a deleted one', [{ role: 'Founder' }, { team: 't-gone', teamLead: true }]],
     // The mark is on a team outside the Portfolio, the founder title on a Portfolio one: only the title counts.
@@ -102,6 +115,10 @@ describe('the Candidates launch audience (LAB-3728)', () => {
   it.each<[string, Role[]]>([
     ['a member with no lead mark and no role title', [{ role: null }]],
     ['a member with another title', [{ role: 'Founding Engineer' }]],
+    ['an engineer', [{ role: 'Engineer' }]],
+    ['an ended recruiter role', [{ role: 'Recruiter', endDate: YESTERDAY }]],
+    ['a recruiter of a team outside the Portfolio', [{ team: 't-out', role: 'Recruiter' }]],
+    ['a recruiter only on a deleted Portfolio team', [{ team: 't-gone', role: 'Recruiter' }]],
     ['an ended founder role', [{ role: 'Founder', endDate: YESTERDAY }]],
     ['an ended lead role', [{ teamLead: true, endDate: YESTERDAY }]],
     ['a founder of a team outside the Portfolio', [{ team: 't-out', role: 'Founder' }]],
@@ -166,12 +183,61 @@ describe('the Candidates launch audience (LAB-3728)', () => {
       {
         uid: 'm',
         name: 'Maya',
+        leftOut: null,
         teams: [
           { uid: 't-acme', name: 'Acme', reasons: ['lead'], role: null },
           { uid: 't-beta', name: 'Beta', reasons: ['lead', 'founder'], role: 'Founder & CEO' },
         ],
       },
     ]);
+  });
+
+  it.each<[string | null, boolean, string[], string | null]>([
+    ['Recruiter', false, ['recruiter'], 'title-only'],
+    ['HIRING MANAGER', false, ['recruiter'], 'title-only'],
+    ['Head of Talent', false, ['recruiter'], 'title-only'],
+    ['Co-founder', false, ['founder'], 'title-only'],
+    ['Co-Founder, Hiring & Talent', false, ['founder', 'recruiter'], 'title-only'],
+    ['Head of Talent', true, ['lead', 'recruiter'], null],
+    ['Engineer', true, ['lead'], null],
+  ])('says why "%s" (lead mark %s) is listed and why they are left out', async (role, teamLead, reasons, leftOut) => {
+    await expect(setup([{ role, teamLead }]).list(NOW)).resolves.toEqual([
+      { uid: 'm', name: 'Maya', leftOut, teams: [{ uid: 't-acme', name: 'Acme', reasons, role }] },
+    ]);
+  });
+
+  describe('a Job Aspirant (LAB-3743)', () => {
+    it.each<[string, Role[]]>([
+      ['a lead', [{ teamLead: true }]],
+      ['a founder', [{ role: 'Founder' }]],
+      ['a recruiter', [{ role: 'Recruiter' }]],
+      ['a lead of two teams', [{ teamLead: true }, { team: 't-beta', teamLead: true }]],
+    ])('is listed as job-aspirant and gets neither the email nor the modal: %s', async (_label, roles) => {
+      const service = setup(roles, ASPIRANT);
+      await expect(answers(service)).resolves.toEqual([true, false]);
+      expect((await service.list(NOW)).map(({ leftOut }) => leftOut)).toEqual(['job-aspirant']);
+    });
+
+    it('is not listed with no qualifying role', async () => {
+      await expect(answers(setup([{ role: 'Engineer' }], ASPIRANT))).resolves.toEqual([false, false]);
+    });
+
+    it.each<[string, Record<string, unknown>, boolean]>([
+      ['no policy assignments', policies(), true],
+      ['another policy only', policies('pl_infra'), true],
+      ['another policy and Job Aspirant', policies('pl_infra', 'job_aspirant'), false],
+    ])('a lead with %s: %#', async (_label, member, gets) => {
+      const service = setup([{ teamLead: true }], member);
+      await expect(answers(service)).resolves.toEqual([true, gets]);
+      expect((await service.list(NOW))[0].leftOut).toBe(gets ? null : 'job-aspirant');
+    });
+
+    // `none` keeps members with no rows; `some: { NOT }` or `every` would not mean the same.
+    it('is left out by the where clause of the gate itself', () => {
+      expect(candidatesLaunchRecipientWhere(NOW).policyAssignmentsV2).toEqual({
+        none: { policy: { code: 'job_aspirant' } },
+      });
+    });
   });
 
   describe('a deleted team (status INACTIVE)', () => {
@@ -182,7 +248,12 @@ describe('the Candidates launch audience (LAB-3728)', () => {
         { team: 't-gone-out', teamLead: true },
       ]);
       await expect(service.list(NOW)).resolves.toEqual([
-        { uid: 'm', name: 'Maya', teams: [{ uid: 't-acme', name: 'Acme', reasons: ['lead'], role: null }] },
+        {
+          uid: 'm',
+          name: 'Maya',
+          leftOut: null,
+          teams: [{ uid: 't-acme', name: 'Acme', reasons: ['lead'], role: null }],
+        },
       ]);
       await expect(service.list(NOW, ['m'])).resolves.toHaveLength(1);
     });
@@ -221,16 +292,19 @@ describe('the Candidates launch audience (LAB-3728)', () => {
       // Every user of the rule has it: the list, the people shown and the one gate.
       expect(candidatesLaunchRoleWhere(NOW).AND).toContainEqual(team);
       expect(candidatesLaunchRecipientWhere(NOW).teamMemberRoles).toEqual({
-        some: { AND: [team, { teamLead: true }] },
+        some: { AND: [team, { OR: [{ teamLead: true }] }] },
       });
       expect(candidatesLaunchMemberWhere(NOW).teamMemberRoles).toEqual({ some: candidatesLaunchRoleWhere(NOW) });
     });
 
-    it('does not decide who can open the Candidates page: a lead of a deleted Portfolio team keeps it', async () => {
+    it.each([
+      ['a lead of a deleted Portfolio team', 't-gone', {}],
+      ['a Job Aspirant lead of a live one', 't-acme', ASPIRANT],
+    ])('does not decide who can open the Candidates page: %s keeps it', async (_label, teamUid, member) => {
       const tables: InMemoryTables = {
-        member: [{ uid: 'm', name: 'Maya', deletedAt: null, memberApproval: { state: 'APPROVED' } }],
+        member: [{ uid: 'm', name: 'Maya', deletedAt: null, memberApproval: { state: 'APPROVED' }, ...member }],
         team: TEAMS,
-        teamMemberRole: [{ memberUid: 'm', teamUid: 't-gone', teamLead: true, role: null, endDate: null }],
+        teamMemberRole: [{ memberUid: 'm', teamUid, teamLead: true, role: null, endDate: null }],
       };
       const client = new InMemoryPrisma(tables).client();
       const pool = new CandidatePoolService(
@@ -244,7 +318,7 @@ describe('the Candidates launch audience (LAB-3728)', () => {
       );
       await expect(pool.access('m@x.test')).resolves.toEqual({
         canAccess: true,
-        leadTeams: [{ uid: 't-gone', name: 'Gone', openRoles: [] }],
+        leadTeams: [{ uid: teamUid, name: teamUid === 't-gone' ? 'Gone' : 'Acme', openRoles: [] }],
       });
     });
 
@@ -253,10 +327,19 @@ describe('the Candidates launch audience (LAB-3728)', () => {
       afterEach(() => {
         process.env = { ...env };
       });
-      const modal = (roles: Role[]) => {
+      const modal = (roles: Role[], member: Record<string, unknown> = {}) => {
         process.env.CANDIDATES_LAUNCH_MODAL_ENABLED = 'true';
         const tables: InMemoryTables = {
-          member: [{ uid: 'm', name: 'Maya', uiFlags: null, deletedAt: null, memberApproval: { state: 'APPROVED' } }],
+          member: [
+            {
+              uid: 'm',
+              name: 'Maya',
+              uiFlags: null,
+              deletedAt: null,
+              memberApproval: { state: 'APPROVED' },
+              ...member,
+            },
+          ],
           team: TEAMS,
           teamMemberRole: roles.map(({ team = 't-acme', ...role }) => ({
             memberUid: 'm',
@@ -284,6 +367,20 @@ describe('the Candidates launch audience (LAB-3728)', () => {
 
       it('shows for a lead on a deleted and a live team', async () => {
         await expect(modal([{ team: 't-gone', teamLead: true }, { teamLead: true }])).resolves.toEqual({ show: true });
+      });
+
+      // LAB-3743: the modal read goes through the same gate as the email.
+      it('does not show for a Job Aspirant who leads a live team, nor for a title alone', async () => {
+        await expect(modal([{ teamLead: true }], ASPIRANT)).resolves.toEqual({ show: false });
+        await expect(modal([{ role: 'Founder' }])).resolves.toEqual({ show: false });
+        await expect(modal([{ role: 'Recruiter' }])).resolves.toEqual({ show: false });
+      });
+
+      it('shows for a lead of two teams, and not again once they closed it', async () => {
+        const two = [{ teamLead: true }, { team: 't-beta', teamLead: true }];
+        await expect(modal(two)).resolves.toEqual({ show: true });
+        const closed = { uiFlags: { candidates_announcement: true } };
+        await expect(modal(two, closed)).resolves.toEqual({ show: false });
       });
     });
   });
