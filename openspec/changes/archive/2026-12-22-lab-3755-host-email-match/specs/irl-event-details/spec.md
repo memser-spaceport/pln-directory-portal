@@ -2,7 +2,7 @@
 
 ### Requirement: A host email links one member or team
 
-On save, a new or changed host or co-host row with an email SHALL be matched to a member or team when the email, trimmed and ignoring case, is the email of exactly one visible record, members and teams counted together, and that record's name shares a word with the typed name. In any other case the row SHALL have no email match and the name rule applies.
+On save, a new or changed host or co-host row with an email SHALL be matched to a member or team when the email, trimmed and ignoring case, is the email of exactly one visible record, members and teams counted together, and the typed name fits that record's name by the rule for its kind. In any other case the row SHALL have no email match and the name rule applies.
 
 #### Scenario: The display name differs from the profile name
 
@@ -33,7 +33,7 @@ On save, a new or changed host or co-host row with an email SHALL be matched to 
 - **WHEN** a directory admin saves an event with that address
 - **THEN** the host has no email match, and the name rule applies
 
-#### Scenario: A nickname with no shared word
+#### Scenario: A nickname that does not fit the profile name
 
 - **WHEN** a directory admin saves host "Vova" with the email of the member "Volodymyr Koval"
 - **THEN** the host has `match: null`
@@ -43,13 +43,51 @@ On save, a new or changed host or co-host row with an email SHALL be matched to 
 - **WHEN** an event is saved with the email of a deleted or rejected member
 - **THEN** there is no email match, and the name rule applies
 
-### Requirement: Which words two names can share
+### Requirement: Which typed names fit a member
 
-The word check of a host email SHALL be the same for members and teams. Single letters and filler words (at least "the", "and", "of", "a", "an", "for", "foundation", "labs", "lab", "network", "dao", "protocol", "inc", "ltd" and "team") SHALL NOT count as shared. A directory name of filler words only SHALL count as shared when the typed name has all of its words.
+A member SHALL be matched by email only when the last words of the typed name and the profile name are equal, or when every word of the shorter name fits its own word of the longer one, in any order. Words SHALL be split on spaces and hyphens, ignoring case, accents and dots. A single letter fits a word it starts; no other start of a word fits. A last word that is a single letter or a title SHALL NOT count as an equal last word.
+
+#### Scenario: Another first name
+
+- **WHEN** a directory admin saves host "Bob Smith" with the email of the member "Robert Smith"
+- **THEN** the host matches Robert
+
+#### Scenario: A part of the name, or another order
+
+- **WHEN** a directory admin saves host "Jane", "Jane D." or "Doe" with the email of the member "Jane Doe", or "Wei Zhang" with the email of "Zhang Wei"
+- **THEN** the host matches that member
+
+#### Scenario: Only the first name in common
+
+- **WHEN** a directory admin saves host "Jane Smith" with the email of the member "Jane Doe", or "Morgan Labs" with the email of "Morgan Lee" and no team has that name
+- **THEN** the host has `match: null`
+
+#### Scenario: A short first name
+
+- **WHEN** a directory admin saves host "Zac" with the email of the member "Zachary Stone"
+- **THEN** the host has `match: null`
+
+### Requirement: A longer typed name may add only titles
+
+When the typed name has more words than the profile name and the last words differ, its words that fit nothing SHALL be only "dr", "prof", "mr", "mrs", "ms", "jr", "sr", "ii", "iii" or "phd", or the member SHALL NOT be matched by email.
+
+#### Scenario: A title or a suffix
+
+- **WHEN** a directory admin saves host "Dr Jane Doe" or "Jane Doe Jr" with the email of the member "Jane Doe"
+- **THEN** the host matches Jane
+
+#### Scenario: An organisation named after a person
+
+- **WHEN** a directory admin saves host "Morgan Lee Foundation" or "Lee Foundation" with the email of the member "Morgan Lee"
+- **THEN** the host has `match: null`
+
+### Requirement: Which typed names fit a team
+
+A team SHALL be matched by email only when the typed name shares a word with the team name. Single letters and filler words (at least "the", "and", "of", "a", "an", "for", "foundation", "labs", "lab", "network", "dao", "protocol", "inc", "ltd" and "team") SHALL NOT count as shared. A team name of filler words only SHALL count when the typed name has all of its words.
 
 #### Scenario: A filler word in common
 
-- **WHEN** a directory admin saves host "The Graph" with the email of the member "Theo Smith", or host "Ethereum Foundation" with the contact email of the team "Filecoin Foundation"
+- **WHEN** a directory admin saves host "Ethereum Foundation" with the contact email of the team "Filecoin Foundation"
 - **THEN** the host has `match: null`
 
 #### Scenario: A team whose name is filler words
@@ -57,19 +95,14 @@ The word check of a host email SHALL be the same for members and teams. Single l
 - **WHEN** a member saves host "Protocol Labs Events" with the contact email of the team "Protocol Labs"
 - **THEN** the host matches the team
 
-### Requirement: A short first name counts as a shared word
+### Requirement: The start of a team name counts as a shared word
 
-The start of a word SHALL count as shared only when it is the one word typed, single letters aside, has 3 or more letters, is not a filler word, and starts the first word of the directory name.
+For a team, the start of a word SHALL count as shared only when it is the one word typed, has 3 or more letters, is not a filler word, and starts the first word of the team name.
 
-#### Scenario: A short first name
+#### Scenario: A short team name
 
-- **WHEN** a directory admin saves host "Zac" with the email of the member "Zachary Stone"
-- **THEN** the host matches Zachary
-
-#### Scenario: An organisation whose name starts like a person's
-
-- **WHEN** a directory admin saves host "Art Basel" with the email of the member "Arthur Dent"
-- **THEN** the host has `match: null`
+- **WHEN** a member saves host "Proto" with the contact email of the team "Protofire Guild"
+- **THEN** the host matches the team
 
 ### Requirement: A team is found by its exact contact email
 
@@ -164,9 +197,25 @@ The email match SHALL be stored per row, apart from the saved link, and looked u
 - **WHEN** a `PATCH` sends `hostName` "Jane Other" and no `hostEmail`
 - **THEN** the match is gone, and a later save that sends the same name and the old email does not bring it back
 
+### Requirement: A name of the other kind comes before the email match
+
+When a row has no saved link and its name alone matches exactly one visible team while its stored email match is a member, or exactly one visible member while its email match is a team, the row SHALL match by name. A name match of the same kind as the email match SHALL NOT replace it.
+
+#### Scenario: A team named like the person whose email was typed
+
+- **GIVEN** a visible team "Morgan Labs" and a visible member "Morgan Lee"
+- **WHEN** a directory admin saves an event with host "Morgan Labs" and Morgan's email
+- **THEN** the host matches the team, and Morgan is not linked or going
+
+#### Scenario: A person with the mailbox of a team named like them
+
+- **GIVEN** a visible member "Jane Doe" and a visible team "Doe Labs"
+- **WHEN** an event is saved with host "Jane Doe" and the contact email of the team
+- **THEN** the host matches Jane
+
 ### Requirement: A stored email match comes between the saved link and the name
 
-A read SHALL use a row's saved link first (LAB-3655), then its stored email match while that member or team is visible, then the name rule. A stored host email match SHALL apply only while the host name is the name it was saved for. The match SHALL be the same for every viewer, and SHALL add no query to a read.
+A read SHALL use a row's saved link first (LAB-3655), then its stored email match while that member or team is visible, then the name rule. The one exception is a name match of the other kind, which comes before the email match. A stored host email match SHALL apply only while the host name is the name it was saved for. The match SHALL be the same for every viewer, and SHALL add no query to a read.
 
 #### Scenario: A picked namesake with another email
 
@@ -184,7 +233,7 @@ A read SHALL use a row's saved link first (LAB-3655), then its stored email matc
 
 ### Requirement: A host matches one member or team by exact name
 
-A host or co-host with no saved link (LAB-3655) and no visible stored email match (LAB-3755) SHALL match by name when its name, trimmed and ignoring case, equals the name of exactly one visible member or visible team, counted together. No match, or two or more (two members, two teams, or a member and a team), SHALL give `match: null`. There SHALL be no nickname, partial or fuzzy matching. An empty name SHALL give `match: null`.
+A host or co-host with no saved link (LAB-3655) and no visible stored email match that comes first (LAB-3755) SHALL match by name when its name, trimmed and ignoring case, equals the name of exactly one visible member or visible team, counted together. No match, or two or more (two members, two teams, or a member and a team), SHALL give `match: null`. There SHALL be no nickname, partial or fuzzy matching. An empty name SHALL give `match: null`.
 
 #### Scenario: Spaces and case
 

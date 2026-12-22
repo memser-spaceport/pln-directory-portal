@@ -1,9 +1,9 @@
 ## 1. Backend
 
-- [x] 1.1 `HostMatcher.matchEmails`: visible members the caller may find, teams by `contactMethod`, exactly one record, a shared word
+- [x] 1.1 `HostMatcher.matchEmails`: visible members the caller may find, teams by `contactMethod`, exactly one record, a typed name that fits it
 - [x] 1.2 The rights of each actor: member, `member.contacts.read`, directory admin, partner key
 - [x] 1.3 Store the match per row in `privateDetails`; keep it, look it up again or drop it on an edit
-- [x] 1.4 Read order saved link, email match, name, on reads and in the host links sync
+- [x] 1.4 Read order saved link, name of the other kind, email match, name, on reads and in the host links sync
 
 ## 2. Tests
 

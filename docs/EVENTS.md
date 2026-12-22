@@ -162,7 +162,8 @@ Sponsors get no `match`. The existing `name` and `logo` fields do not change.
 - The name match is worked out on every read and never stored, so old events, new events and events synced from the PL
   events app behave the same. A response makes at most one members query and one teams query for all its names, saved
   links and email matches (`pl-event-host-match.ts`).
-- The order for each host and co-host: the saved link, then the stored email match, then the name.
+- The order for each host and co-host: the saved link, then the stored email match, then the name. A name that is
+  exactly one team comes before a member's email, and a name that is exactly one member before a team's.
 
 ### Saved host links (LAB-3655)
 
@@ -181,7 +182,7 @@ older reads that return whole event rows do not show it.
   or more saved rows share its name falls back to the name rule; a real fix needs row ids.
 - Read: a row with a saved link matches that member or team while it is visible, whatever the name rule says, and
   matches nobody while it is hidden or deleted (no fallback to the name). A row with no link uses its email match
-  (below), else the name rule above.
+  (below) or the name rule above.
   Old events have no links. The host links of LAB-3638 (`HOST` / `CO_HOST`, and going rows) follow the same match.
 - `GET /v1/irl/events/:uid` returns each host and co-host's `link` in `details` (`{ kind, uid }` or `null`; `null`
   also while the member or team is hidden). The submitter and a directory admin also get `hostLink` and `coHosts[].link`
@@ -196,12 +197,23 @@ A host or co-host can also be matched by the email typed for it (`hostEmail`, `c
 - The email must be the email of exactly one visible member or team, counted together. A team's email is its
   `contactMethod` when that is one email and nothing else (`mailto:` and case aside). Never its domain, its job emails
   or `Member.teamEmail`. An address two records share matches nobody.
-- The typed name and the directory name must share a word. Single letters and filler words ("the", "and", "of", "for",
-  "foundation", "labs", "network", "dao", "protocol", "inc", "ltd", "team"; the list is `FILLER_WORDS`) do not count. A
-  directory name of filler words only ("Protocol Labs") counts when the typed name has all of them ("Protocol Labs
-  Events"). The start of a word counts when it is the only word typed, has 3 or more letters, and starts the first word
-  of the directory name ("Zac" and "Zachary Stone", but not "Art Basel" and "Arthur Dent"). So "Protocol Labs" with a
-  colleague's email stays the team, and "Vova" with the email of "Volodymyr Koval" stays unlinked.
+- A member links only when the typed name fits the profile name (`fitsMemberName`). Case and accents are ignored, and
+  words are split on spaces and hyphens. One of these is enough:
+
+  - The last words are equal: "Bob Smith" and "Robert Smith". An initial or a title as the last word does not count.
+  - Every word of the shorter name fits its own word of the longer one, in any order; a single letter fits a word it
+    starts. "Jane", "Jane D." and "Doe" fit "Jane Doe", and "Wei Zhang" fits "Zhang Wei". When the typed name is the
+    longer one, its other words may only be dr, prof, mr, mrs, ms, jr, sr, ii, iii or phd: "Dr Jane Doe" fits, "Jane Doe
+    Studio" does not.
+
+  So "Jane Smith" with Jane Doe's email, "Lee Foundation" or "Morgan Labs" with Morgan Lee's, and "Zac" with Zachary
+  Stone's link nobody by email.
+
+- A team links when the typed name and the team name share a word (`sharesWord`). Single letters and filler words
+  ("the", "and", "of", "for", "foundation", "labs", "network", "dao", "protocol", "inc", "ltd", "team"; the list is
+  `FILLER_WORDS`) do not count. A team name of filler words only ("Protocol Labs") counts when the typed name has all of
+  them ("Protocol Labs Events"). The start of a word counts when it is the only word typed, has 3 or more letters, and
+  starts the first word of the team name.
 - Who may link a member this way: a directory admin; anyone with their own account email; a member with
   `member.contacts.read` when the other member shows their email (the rule of the global search email lookup). A
   partner key matches teams by email, and members by name only.
@@ -217,8 +229,11 @@ A host or co-host can also be matched by the email typed for it (`hostEmail`, `c
   `GET /v1/internals/members/:uid`, `INTERNAL_AUTH_TOKEN` only), and the answer of a directory admin's
   `DELETE /v1/irl/locations/:uid/events/:eventUid`.
 - Edit: the match is looked up again only when that row's name or email changes, with the rights of the person who
-  saves (and the submitter's, see above). Any other edit keeps it. A new `hostName` with no `hostEmail` drops it, and the old email is not used for the
-  new name, also when a later save sends it back.
+  saves (and the submitter's, see above). Any other edit keeps it. A new `hostName` with no `hostEmail` drops it, and
+  the old email is not used for the new name, also when a later save sends it back.
+- Read: when the name alone is exactly one record of the other kind (a team against a member's email, or a member
+  against a team's), the name wins: "Lee", a team, with Morgan Lee's email is the team, and Morgan is not going. Two
+  members named "Alex Kim" are the same kind, so there the email picks.
 - Read: a match whose member or team is hidden or deleted later falls back to the name rule.
 - Events saved before LAB-3755 have no email match, and there is no backfill. Someone who signs up later, or a team
   that adds its contact email later, is linked only after the row's name or email is edited. Synced events carry no

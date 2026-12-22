@@ -1,6 +1,7 @@
 import { InMemoryPrisma, InMemoryTables } from './fixtures/in-memory-prisma';
 import {
   emailKey,
+  fitsMemberName,
   eventHostRefs,
   HostEmailRights,
   HostMatcher,
@@ -521,6 +522,59 @@ describe('host emails (LAB-3755)', () => {
     ]);
   });
 
+  it.each([
+    // The last words are equal.
+    ['Bob Smith', 'Robert Smith'],
+    ['Jane Doe', 'Jane Mary Doe'],
+    ['Jane Mary Doe', 'Jane Doe'],
+    // Every word of the shorter name fits a word of the longer one, in any order; one letter fits a word it starts.
+    ['Jane', 'Jane Doe'],
+    ['Jane D.', 'Jane Doe'],
+    ['Jane D', 'Jane Doe'],
+    ['Jane Doe', 'Jane D.'],
+    ['J. Doe', 'Doe Jane'],
+    ['Doe', 'Jane Doe'],
+    ['Wei Zhang', 'Zhang Wei'],
+    ['Maria Garcia', 'Maria Garcia-Lopez'],
+    ['JOSE Garcia', 'José García-López'],
+    ['李明', '李明 (Ming)'],
+    ["Pat O'Neil", 'pat o’neil jones'],
+    // A longer typed name may add titles and suffixes only.
+    ['Dr. Jane Doe', 'Jane Doe'],
+    ['Prof Dr Jane', 'Jane'],
+    ...['Dr', 'Prof', 'Mr', 'Mrs', 'Ms', 'Jr', 'Sr', 'II', 'III', 'PhD', 'Ph.D.'].map((word) => [
+      `Jane Doe ${word}`,
+      'Jane Doe',
+    ]),
+  ])('typed "%s" fits the member "%s"', (typed, name) => {
+    expect(fitsMemberName(typed, name)).toBe(true);
+  });
+
+  it.each([
+    ['Morgan Labs', 'Morgan Lee'],
+    ['Lee Foundation', 'Morgan Lee'],
+    ['Morgan Lee Foundation', 'Morgan Lee'],
+    ['Jane Doe Studio', 'Jane Doe'],
+    ['Jane Doe Dr Studio', 'Jane Doe'],
+    ['Jane Smith', 'Jane Doe'],
+    ['Jane Dr', 'Jane Doe'],
+    ['Zac', 'Zachary Stone'],
+    ['Zachary', 'Zac Stone'],
+    ['Art Basel', 'Arthur Dent'],
+    ['The Graph', 'Theo Smith'],
+    // An initial or a suffix in common is not a last name in common.
+    ['Jane D', 'Bob D'],
+    ['Jane Doe Jr', 'Morgan Lee Jr'],
+    // One word fits one word.
+    ['Jane Jane', 'Jane Doe'],
+    ['Doe D.', 'Doe Mary'],
+    ['', 'Jane Doe'],
+    ['Jane Doe', ''],
+    ['!!!', '???'],
+  ])('typed "%s" does not fit the member "%s"', (typed, name) => {
+    expect(fitsMemberName(typed, name)).toBe(false);
+  });
+
   it('matchEmails finds a member only when every one of the rights allows it, in any order', async () => {
     const db = new InMemoryPrisma({ member: [member('m-1', 'Ann Lee', { email: 'ann@x.org' })], team: [] }).client();
     const found = async (...rights: HostEmailRights[]) =>
@@ -537,6 +591,7 @@ describe('host emails (LAB-3755)', () => {
     ['Jane D.', 'Jane Doe'],
     ['Zac', 'Zachary Stone'],
     ['Zac S.', 'Zachary Stone'],
+    ['Proto', 'Protofire Guild'],
     ['Janie Doe', 'Jane Doe'],
     ['Graph Events', 'The Graph'],
     ['JOSE Garcia', 'José García-López'],

@@ -20,8 +20,8 @@ import { LIVE_TEAM_WHERE } from '../team-viewers/team-lead-where';
  *
  * LAB-3755: between the two comes the email match. It is decided once, when the event is saved, because only then is it
  * known who typed the email and whether they may look it up (`HostMatcher.matchEmails`). `privateDetails` keeps the
- * result (`emailMatch`), and a read uses it while that member or team is visible, else the name rule. A read never
- * looks at an email.
+ * result (`emailMatch`), and a read uses it while that member or team is visible, else the name rule. A name that is
+ * exactly one team keeps it against a member's email, and the other way round. A read never looks at an email.
  */
 
 /** The key a name is compared on: trimmed, lower case. Null for a missing or blank name. */
@@ -85,29 +85,78 @@ export function emailKey(email: string | null | undefined): string | null {
 /** Words many names have. Sharing one says nothing about whose name it is. */
 const FILLER_WORDS = new Set('the and of a an for foundation labs lab network dao protocol inc ltd team'.split(' '));
 
-/** The words of a name: lower case, without accents, split on anything that is not a letter or a digit. */
+/** Lower case, without accents. */
+function plainName(name: string): string {
+  return name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+}
+
+/** The words of a team or host name, split on anything that is not a letter or a digit. */
 function wordsOf(name: string): string[] {
-  const plain = name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
   // One letter is an initial ("Jane D."), not a word two names can share.
-  return plain.split(/[^\p{L}\p{N}]+/u).filter((word) => [...word].length > 1);
+  return plainName(name)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => [...word].length > 1);
 }
 
 /**
- * Whether the typed host name shares a word with the name of a member or team. It keeps an organisation typed with a
- * person's email, and a person typed with a team's, on their name. Filler words ("the", "labs") do not count.
+ * Whether the typed host name shares a word with the name of the team whose email was typed. It keeps a person typed
+ * with a team's mailbox on their own name. Filler words ("the", "labs") do not count.
  * - The same word in both counts.
- * - The start of a word counts when it is all that was typed ("Zac", "Zac S."), has 3 or more letters, and starts the
- *   first word of the directory name ("Zachary Stone"). So "Art Basel" is not "Arthur Dent".
- * - A directory name of filler words only ("Protocol Labs") counts when the typed name has all of them.
+ * - The start of a word counts when it is all that was typed, has 3 or more letters, and starts the first word of the
+ *   team name ("Proto" and "Protofire Guild").
+ * - A team name of filler words only ("Protocol Labs") counts when the typed name has all of them.
  */
-export function sharesWord(typedName: string, directoryName: string): boolean {
+export function sharesWord(typedName: string, teamName: string): boolean {
   const typed = wordsOf(typedName);
-  const directory = wordsOf(directoryName);
+  const directory = wordsOf(teamName);
   const telling = directory.filter((word) => !FILLER_WORDS.has(word));
   if (!telling.length) return directory.length > 0 && directory.every((word) => typed.includes(word));
   if (telling.some((word) => typed.includes(word))) return true;
   const [only, ...others] = typed;
   return !!only && !others.length && !FILLER_WORDS.has(only) && [...only].length >= 3 && directory[0].startsWith(only);
+}
+
+/** Words a typed person's name may have on top of the profile name. */
+const NAME_TITLES = new Set('dr prof mr mrs ms jr sr ii iii phd'.split(' '));
+
+/** The words of a person's name, split on spaces and hyphens; dots and other marks are dropped ("D." is "d"). */
+function personWordsOf(name: string): string[] {
+  return plainName(name)
+    .split(/[\s\p{Pd}]+/u)
+    .map((word) => word.replace(/[^\p{L}\p{N}]/gu, ''))
+    .filter((word) => word);
+}
+
+const isInitial = (word: string) => [...word].length === 1;
+
+/**
+ * Whether the typed host name can be the name of the member whose email was typed. Stricter than `sharesWord`: a wrong
+ * match marks a person as going, and an organisation is often typed with a person's email.
+ * - The last words are equal ("Bob Smith" and "Robert Smith"); an initial or a title there says nothing.
+ * - Or every word of the shorter name fits its own word of the longer one, in any order: the same word, or a single
+ *   letter that starts it ("Jane", "Jane D." and "Doe" fit "Jane Doe"). When the typed name is the longer one, the
+ *   rest of it may be titles only ("Dr Jane Doe", not "Jane Doe Studio").
+ */
+export function fitsMemberName(typedName: string, memberName: string): boolean {
+  const typed = personWordsOf(typedName);
+  const member = personWordsOf(memberName);
+  if (!typed.length || !member.length) return false;
+
+  const last = typed[typed.length - 1];
+  if (last === member[member.length - 1] && !isInitial(last) && !NAME_TITLES.has(last)) return true;
+
+  const typedIsLonger = typed.length > member.length;
+  const rest = typedIsLonger ? [...typed] : [...member];
+  const take = (word: string, fits: (word: string, other: string) => boolean) => {
+    const index = rest.findIndex((other) => fits(word, other));
+    if (index >= 0) rest.splice(index, 1);
+    return index >= 0;
+  };
+  // Equal words first, so that an initial does not take the word another one needs.
+  const unequal = (typedIsLonger ? member : typed).filter((word) => !take(word, (a, b) => a === b));
+  const fitsInitial = (a: string, b: string) => (isInitial(a) && b.startsWith(a)) || (isInitial(b) && a.startsWith(b));
+  if (!unequal.every((word) => take(word, fitsInitial))) return false;
+  return !typedIsLonger || rest.every((word) => NAME_TITLES.has(word));
 }
 
 /** A host or co-host row whose email is to be looked up on save (LAB-3755). */
@@ -157,15 +206,18 @@ function asRef(ref: HostRef | string | null | undefined): HostRef {
 /**
  * The match of a host or co-host in a result of `HostMatcher.resolve`. A row with a saved link gets its linked member
  * or team while visible, else null, never the name's match. A row with no link gets its email match while that one is
- * visible (LAB-3755), else the name's match. Null when there is none or the row was not looked up.
+ * visible (LAB-3755), else the name's match. But a name match of the other kind comes before the email: "Lee", a team,
+ * with Morgan Lee's email is the team, and "Jane Doe" with the mailbox of "Doe Labs" is Jane. Null when there is none
+ * or the row was not looked up.
  */
 export function matchOf(matches: HostMatches | undefined, ref: HostRef | string | null | undefined): PLEventHostMatch {
   const { name, link, emailMatch } = asRef(ref);
   if (link) return matches?.byLink.get(hostLinkKey(link)) ?? null;
-  const byEmail = emailMatch ? matches?.byLink.get(hostLinkKey(emailMatch)) : undefined;
-  if (byEmail) return byEmail;
   const key = hostKey(name);
-  return key ? matches?.byName.get(key) ?? null : null;
+  const byName = key ? matches?.byName.get(key) ?? null : null;
+  const byEmail = emailMatch ? matches?.byLink.get(hostLinkKey(emailMatch)) : undefined;
+  if (byName && byEmail && byName.kind !== byEmail.kind) return byName;
+  return byEmail ?? byName;
 }
 
 /** The saved link of a row as the event read returns it: `{ kind, uid }` while that member or team is visible, else null. */
@@ -361,7 +413,7 @@ export const HostMatcher = {
   /**
    * LAB-3755, on save: the member or team each row's email belongs to, by `hostEmailRowKey`. A row is in the result only
    * when its email is the email of exactly one visible record, members (those every one of `rights` allows) and teams
-   * counted together, and that record's name shares a word with the typed name (`sharesWord`). A team's email is its
+   * counted together, and the typed name fits that record's name (`fitsMemberName`, `sharesWord`). A team's email is its
    * `contactMethod` when that is one email and nothing else; never its domain or its job emails.
    *
    * A member the caller may not find is left out of the query, so it does not count toward "two or more" either: the
@@ -419,7 +471,9 @@ export const HostMatcher = {
     for (const row of rows) {
       const email = emailKey(row.email);
       const hits = records.filter((record) => email && record.email === email);
-      if (hits.length !== 1 || !sharesWord(row.name, hits[0].name)) continue;
+      if (hits.length !== 1) continue;
+      const fits = hits[0].kind === 'member' ? fitsMemberName : sharesWord;
+      if (!fits(row.name, hits[0].name)) continue;
       matches.set(hostEmailRowKey(row), { kind: hits[0].kind, uid: hits[0].uid });
     }
     return matches;
