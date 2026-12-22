@@ -67,6 +67,15 @@ A member SHALL be matched by email only when the last words of the typed name an
 - **WHEN** a directory admin saves host "Zac" with the email of the member "Zachary Stone"
 - **THEN** the host has `match: null`
 
+### Requirement: Initials alone are not a name
+
+When the last words differ, the shorter of the typed name and the profile name (the typed one when they have as many words) SHALL have at least one word of 2 or more letters that is not a title, or the member SHALL NOT be matched by email.
+
+#### Scenario: Initials only
+
+- **WHEN** a directory admin saves host "J." or "J. D." with the email of the member "Jane Doe"
+- **THEN** the host has `match: null`
+
 ### Requirement: A longer typed name may add only titles
 
 When the typed name has more words than the profile name and the last words differ, its words that fit nothing SHALL be only "dr", "prof", "mr", "mrs", "ms", "jr", "sr", "ii", "iii" or "phd", or the member SHALL NOT be matched by email.

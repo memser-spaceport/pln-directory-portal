@@ -441,6 +441,8 @@ describe('host email matches (LAB-3755)', () => {
       ['Morgan Lee Foundation', 'morgan@example.org', null],
       ['Jane Doe Studio', 'jane@example.org', null],
       ['Jane Smith', 'jane@example.org', null],
+      ['J.', 'jane@example.org', null],
+      ['J. D.', 'jane@example.org', null],
       ['Bob Smith', 'bob@example.org', 'm-robert'],
       ['Jane', 'jane@example.org', 'm-jane'],
       ['Jane D.', 'jane@example.org', 'm-jane'],

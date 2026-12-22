@@ -565,6 +565,12 @@ describe('host emails (LAB-3755)', () => {
     // An initial or a suffix in common is not a last name in common.
     ['Jane D', 'Bob D'],
     ['Jane Doe Jr', 'Morgan Lee Jr'],
+    // Initials alone, or with a title, are not a name.
+    ['J.', 'Jane Doe'],
+    ['J. D.', 'Jane Doe'],
+    ['Dr J.', 'Jane Dr Doe'],
+    ['Dr J.', 'J.'],
+    ['Jane Jr', 'J.'],
     // One word fits one word.
     ['Jane Jane', 'Jane Doe'],
     ['Doe D.', 'Doe Mary'],

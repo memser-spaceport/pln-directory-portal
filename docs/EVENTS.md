@@ -202,9 +202,9 @@ A host or co-host can also be matched by the email typed for it (`hostEmail`, `c
 
   - The last words are equal: "Bob Smith" and "Robert Smith". An initial or a title as the last word does not count.
   - Every word of the shorter name fits its own word of the longer one, in any order; a single letter fits a word it
-    starts. "Jane", "Jane D." and "Doe" fit "Jane Doe", and "Wei Zhang" fits "Zhang Wei". When the typed name is the
-    longer one, its other words may only be dr, prof, mr, mrs, ms, jr, sr, ii, iii or phd: "Dr Jane Doe" fits, "Jane Doe
-    Studio" does not.
+    starts. "Jane", "Jane D." and "Doe" fit "Jane Doe", and "Wei Zhang" fits "Zhang Wei". The shorter name needs a full
+    word that is not a title: "J. D." fits nobody. When the typed name is the longer one, its other words may only be
+    dr, prof, mr, mrs, ms, jr, sr, ii, iii or phd: "Dr Jane Doe" fits, "Jane Doe Studio" does not.
 
   So "Jane Smith" with Jane Doe's email, "Lee Foundation" or "Morgan Labs" with Morgan Lee's, and "Zac" with Zachary
   Stone's link nobody by email.

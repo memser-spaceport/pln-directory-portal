@@ -146,6 +146,9 @@ export function fitsMemberName(typedName: string, memberName: string): boolean {
   if (last === member[member.length - 1] && !isInitial(last) && !NAME_TITLES.has(last)) return true;
 
   const typedIsLonger = typed.length > member.length;
+  const shorter = typedIsLonger ? member : typed;
+  // Initials and titles alone ("J. D.") are not a name.
+  if (!shorter.some((word) => !isInitial(word) && !NAME_TITLES.has(word))) return false;
   const rest = typedIsLonger ? [...typed] : [...member];
   const take = (word: string, fits: (word: string, other: string) => boolean) => {
     const index = rest.findIndex((other) => fits(word, other));
@@ -153,7 +156,7 @@ export function fitsMemberName(typedName: string, memberName: string): boolean {
     return index >= 0;
   };
   // Equal words first, so that an initial does not take the word another one needs.
-  const unequal = (typedIsLonger ? member : typed).filter((word) => !take(word, (a, b) => a === b));
+  const unequal = shorter.filter((word) => !take(word, (a, b) => a === b));
   const fitsInitial = (a: string, b: string) => (isInitial(a) && b.startsWith(a)) || (isInitial(b) && a.startsWith(b));
   if (!unequal.every((word) => take(word, fitsInitial))) return false;
   return !typedIsLonger || rest.every((word) => NAME_TITLES.has(word));
