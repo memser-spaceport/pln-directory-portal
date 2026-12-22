@@ -1,6 +1,9 @@
 import { InMemoryPrisma, InMemoryTables } from './fixtures/in-memory-prisma';
 import {
+  emailKey,
+  fitsMemberName,
   eventHostRefs,
+  HostEmailRights,
   HostMatcher,
   hostKey,
   hostNamesOf,
@@ -11,7 +14,7 @@ import {
   pickHostMatch,
   readHostLink,
   readStoredHostLinks,
-  storedCoHostLink,
+  sharesWord,
 } from './pl-event-host-match';
 
 /** LAB-3637: which directory member or team a host or co-host name is (design D2, D3). */
@@ -420,10 +423,34 @@ describe('eventHostRefs and readStoredHostLinks (LAB-3655)', () => {
 
   it('the host link applies while the host name is the one it was saved for, trimmed and ignoring case', () => {
     const stored = { hostLink: { ...JANE, name: 'Jane Doe' } };
-    expect(eventHostRefs(details(' jane DOE', []), stored).host).toEqual({ name: ' jane DOE', link: JANE });
+    expect(eventHostRefs(details(' jane DOE', []), stored).host).toEqual({
+      name: ' jane DOE',
+      link: JANE,
+      emailMatch: null,
+    });
     // A sync or an old write path changed the name: the link no longer applies, the name rule does.
-    expect(eventHostRefs(details('Jane Roe', []), stored).host).toEqual({ name: 'Jane Roe', link: null });
+    expect(eventHostRefs(details('Jane Roe', []), stored).host).toEqual({
+      name: 'Jane Roe',
+      link: null,
+      emailMatch: null,
+    });
     expect(eventHostRefs(details(null, []), stored).host).toBeNull();
+  });
+
+  it('LAB-3755: so does the stored email match, which is read apart from the link', () => {
+    const stored = {
+      hostLink: null,
+      hostEmailMatch: { ...JANE, name: 'Janie Doe' },
+      coHosts: [{ name: 'Al', email: 'al@pl.xyz', link: null, emailMatch: TWIN_1 }],
+    };
+    expect(eventHostRefs(details('janie doe', ['Al', 'Ann']), stored)).toEqual({
+      host: { name: 'janie doe', link: null, emailMatch: JANE },
+      coHosts: [
+        { name: 'Al', link: null, emailMatch: TWIN_1 },
+        { name: 'Ann', link: null, emailMatch: null },
+      ],
+    });
+    expect(eventHostRefs(details('Jane Roe', []), stored).host).toMatchObject({ emailMatch: null });
   });
 
   it('a co-host takes the link of the stored row at its place, else of the first stored row with its name', () => {
@@ -435,19 +462,23 @@ describe('eventHostRefs and readStoredHostLinks (LAB-3655)', () => {
       ],
     };
     expect(eventHostRefs(details(null, ['Alex Twin', 'alex twin', 'Ann']), stored).coHosts).toEqual([
-      { name: 'Alex Twin', link: TWIN_2 },
-      { name: 'alex twin', link: TWIN_1 },
-      { name: 'Ann', link: null },
+      { name: 'Alex Twin', link: TWIN_2, emailMatch: null },
+      { name: 'alex twin', link: TWIN_1, emailMatch: null },
+      { name: 'Ann', link: null, emailMatch: null },
     ]);
     // Moved: Jane is first now, and found by her name.
-    expect(eventHostRefs(details(null, ['Jane Doe']), stored).coHosts).toEqual([{ name: 'Jane Doe', link: JANE }]);
-    expect(storedCoHostLink(stored.coHosts, '  ', 0)).toBeNull();
+    expect(eventHostRefs(details(null, ['Jane Doe']), stored).coHosts).toEqual([
+      { name: 'Jane Doe', link: JANE, emailMatch: null },
+    ]);
+    expect(eventHostRefs(details(null, ['  ']), stored).coHosts).toEqual([
+      { name: '  ', link: null, emailMatch: null },
+    ]);
   });
 
   it('reads nothing from an event with no private details, and ignores links that are not { kind, uid }', () => {
     expect(eventHostRefs(details('Jane Doe', ['Ann']), null)).toEqual({
-      host: { name: 'Jane Doe', link: null },
-      coHosts: [{ name: 'Ann', link: null }],
+      host: { name: 'Jane Doe', link: null, emailMatch: null },
+      coHosts: [{ name: 'Ann', link: null, emailMatch: null }],
     });
     expect(
       readStoredHostLinks({
@@ -456,13 +487,175 @@ describe('eventHostRefs and readStoredHostLinks (LAB-3655)', () => {
       })
     ).toEqual({
       host: null,
+      hostEmailMatch: null,
       coHosts: [
-        { name: 'A', link: null },
-        { name: 'B', link: null },
+        { name: 'A', link: null, emailMatch: null },
+        { name: 'B', link: null, emailMatch: null },
       ],
     });
     // A host link stored with no name is never used.
     expect(readStoredHostLinks({ hostLink: { ...JANE, name: ' ' } }).host).toBeNull();
     expect(readHostLink({ ...JANE, extra: 1 })).toEqual(JANE);
+  });
+});
+
+describe('host emails (LAB-3755)', () => {
+  it('emailKey: trimmed, lower case, without mailto:', () => {
+    expect(emailKey(' MailTo: Events@PL.xyz ')).toBe('events@pl.xyz');
+    expect(emailKey('events@pl.xyz')).toBe('events@pl.xyz');
+    for (const blank of [null, undefined, ' ', 'mailto:']) expect(emailKey(blank)).toBeNull();
+  });
+
+  it('matchEmails reads LIKE characters in an email as plain ones', async () => {
+    const db = new InMemoryPrisma({
+      member: [member('m-1', 'Ann Lee', { email: 'ann\\lee@x.org' })],
+      team: [team('t-1', 'Ann Labs', { contactMethod: 'labs\\ann@x.org' })],
+    }).client();
+    const rows = [
+      { name: 'Ann', email: 'ann\\lee@x.org' },
+      { name: 'Ann', email: 'labs\\ann@x.org' },
+    ];
+    const matches = await HostMatcher.matchEmails(db as any, rows, [{ members: 'all' }]);
+    expect([...matches.values()]).toEqual([
+      { kind: 'member', uid: 'm-1' },
+      { kind: 'team', uid: 't-1' },
+    ]);
+  });
+
+  it.each([
+    // The last words are equal.
+    ['Bob Smith', 'Robert Smith'],
+    ['Jane Doe', 'Jane Mary Doe'],
+    ['Jane Mary Doe', 'Jane Doe'],
+    // Every word of the shorter name fits a word of the longer one, in any order; one letter fits a word it starts.
+    ['Jane', 'Jane Doe'],
+    ['Jane D.', 'Jane Doe'],
+    ['Jane D', 'Jane Doe'],
+    ['Jane D.', 'Jane D'],
+    ['D. Jane', 'Jane D.'],
+    ['J. Doe', 'Doe Jane'],
+    ['Doe', 'Jane Doe'],
+    ['Wei Zhang', 'Zhang Wei'],
+    ['Maria Garcia', 'Maria Garcia-Lopez'],
+    ['JOSE Garcia', 'José García-López'],
+    ['李明', '李明 (Ming)'],
+    ["Pat O'Neil", 'pat o’neil jones'],
+    // A longer typed name may add titles and suffixes only.
+    ['Dr. Jane Doe', 'Jane Doe'],
+    ['Prof Dr Jane', 'Jane'],
+    ...['Dr', 'Prof', 'Mr', 'Mrs', 'Ms', 'Jr', 'Sr', 'II', 'III', 'PhD', 'Ph.D.'].map((word) => [
+      `Jane Doe ${word}`,
+      'Jane Doe',
+    ]),
+  ])('typed "%s" fits the member "%s"', (typed, name) => {
+    expect(fitsMemberName(typed, name)).toBe(true);
+  });
+
+  it.each([
+    ['Morgan Labs', 'Morgan Lee'],
+    ['Lee Foundation', 'Morgan Lee'],
+    ['Morgan Lee Foundation', 'Morgan Lee'],
+    ['Jane Doe Studio', 'Jane Doe'],
+    ['Jane Doe Dr Studio', 'Jane Doe'],
+    ['Jane Smith', 'Jane Doe'],
+    ['Jane Dr', 'Jane Doe'],
+    ['Zac', 'Zachary Stone'],
+    ['Zachary', 'Zac Stone'],
+    ['Art Basel', 'Arthur Dent'],
+    ['The Graph', 'Theo Smith'],
+    // An initial or a suffix in common is not a last name in common.
+    ['Jane D', 'Bob D'],
+    ['Jane Doe Jr', 'Morgan Lee Jr'],
+    // A letter of the profile name fits only the same letter typed, not a word.
+    ['Morgan Labs', 'Morgan L.'],
+    ['Labs Morgan Dr', 'Morgan L.'],
+    ['Jane Doe', 'Jane D.'],
+    // Initials alone, or with a title, are not a name.
+    ['J.', 'Jane Doe'],
+    ['J. D.', 'Jane Doe'],
+    ['Dr J.', 'Jane Dr Doe'],
+    ['Dr J.', 'J.'],
+    ['Dr J.', 'Jane'],
+    // One word fits one word.
+    ['Jane Jane', 'Jane Doe'],
+    ['Doe D.', 'Doe Mary'],
+    ['', 'Jane Doe'],
+    ['Jane Doe', ''],
+    ['!!!', '???'],
+  ])('typed "%s" does not fit the member "%s"', (typed, name) => {
+    expect(fitsMemberName(typed, name)).toBe(false);
+  });
+
+  it('matchEmails finds a member only when every one of the rights allows it, in any order', async () => {
+    const db = new InMemoryPrisma({ member: [member('m-1', 'Ann Lee', { email: 'ann@x.org' })], team: [] }).client();
+    const found = async (...rights: HostEmailRights[]) =>
+      (await HostMatcher.matchEmails(db as any, [{ name: 'Ann', email: 'ann@x.org' }], rights)).size;
+    const own: HostEmailRights = { members: 'own', ownUid: 'm-1' };
+    const other: HostEmailRights = { members: 'own', ownUid: 'm-2' };
+    expect(await found({ members: 'all' }, own)).toBe(1);
+    expect(await found({ members: 'all' }, other)).toBe(0);
+    expect(await found(other, { members: 'all' })).toBe(0);
+    expect(await found({ members: 'none' }, { members: 'all' })).toBe(0);
+  });
+
+  it.each([
+    ['Jane D.', 'Jane Doe'],
+    ['Zac', 'Zachary Stone'],
+    ['Zac S.', 'Zachary Stone'],
+    ['Proto', 'Protofire Guild'],
+    ['Janie Doe', 'Jane Doe'],
+    ['Graph Events', 'The Graph'],
+    ['JOSE Garcia', 'José García-López'],
+    ['Protocol Labs Events', 'Protocol Labs'],
+    ['Li', 'Li Wei'],
+    ['李明', '李明 (Ming)'],
+    ['Олег', 'Олег В.'],
+    // A directory name of filler words only counts when the typed name holds all of it.
+    ['Protocol Labs', 'Protocol Labs'],
+  ])('typed "%s" shares a word with "%s"', (typed, name) => {
+    expect(sharesWord(typed, name)).toBe(true);
+  });
+
+  it.each([
+    ['Vova', 'Volodymyr Koval'],
+    ['Protocol Labs', 'Jane Doe'],
+    // Two letters do not start a longer word, and an initial is not a word.
+    ['Za', 'Zachary Stone'],
+    ['Jane D', 'Bob D'],
+    // The end or the middle of a word does not count.
+    ['Anna', 'Joanna Lee'],
+    ['', 'Jane Doe'],
+    ['Jane Doe', ''],
+    ['!!!', '???'],
+    // Filler words are not shared words, and do not start one.
+    ['The Graph', 'Theo Smith'],
+    ['The Team', 'Theo Smith'],
+    ['The', 'Theo Smith'],
+    ['Ethereum Foundation', 'Filecoin Foundation'],
+    ['Acme Labs', 'Protocol Labs'],
+    ['Protocol Events', 'Protocol Labs'],
+    ...[
+      'the',
+      'and',
+      'of',
+      'an',
+      'for',
+      'foundation',
+      'labs',
+      'lab',
+      'network',
+      'dao',
+      'protocol',
+      'inc',
+      'ltd',
+      'team',
+    ].map((word) => [`Acme ${word}`, `Zenith ${word}`]),
+    // The start of a word counts for the first word of the directory name, when it is all that was typed.
+    ['Art Basel', 'Arthur Dent'],
+    ['Art Foundation', 'Arthur Dent'],
+    ['Sto', 'Zachary Stone'],
+    ['Zachary', 'Zac Stone'],
+  ])('typed "%s" shares no word with "%s"', (typed, name) => {
+    expect(sharesWord(typed, name)).toBe(false);
   });
 });
