@@ -3,6 +3,13 @@ import { z } from 'zod';
 /** The Reach out message cap. The form shows the same limit. */
 export const CANDIDATE_POOL_MESSAGE_MAX = 1000;
 
+/**
+ * The `Member.uiFlags` key for "has seen the Candidates launch modal" (LAB-3729).
+ * The frontend writes it through `PATCH /v1/members/:uid/ui-flags` when the
+ * member closes the modal; the backend only reads it. Matches `UI_FLAG_KEY_REGEX`.
+ */
+export const CANDIDATES_ANNOUNCEMENT_UI_FLAG = 'candidates_announcement';
+
 export const CandidatePoolJobSearchStatusSchema = z.enum(['actively-looking', 'open-to-right-role']);
 
 export const CandidatePoolOpenRoleSchema = z.object({
@@ -11,6 +18,7 @@ export const CandidatePoolOpenRoleSchema = z.object({
 });
 export type CandidatePoolOpenRole = z.infer<typeof CandidatePoolOpenRoleSchema>;
 
+/** A team that opens the page to the caller: one they lead, or where they have a founder or recruiting title (LAB-3743). */
 export const CandidatePoolLeadTeamSchema = z.object({
   uid: z.string(),
   name: z.string(),
@@ -64,3 +72,9 @@ export const CandidatePoolReachOutResponseSchema = z.object({
   sent: z.literal(true),
 });
 export type CandidatePoolReachOutResponse = z.infer<typeof CandidatePoolReachOutResponseSchema>;
+
+/** Candidates launch modal gate (LAB-3729). `show` is false for everyone who should not see it. Never 403 or 404. */
+export const CandidatePoolAnnouncementResponseSchema = z.object({
+  show: z.boolean(),
+});
+export type CandidatePoolAnnouncementResponse = z.infer<typeof CandidatePoolAnnouncementResponseSchema>;
