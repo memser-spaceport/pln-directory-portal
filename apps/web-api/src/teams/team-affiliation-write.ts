@@ -11,8 +11,11 @@ export function canSetCommunityAffiliations(editor: TeamEditor): boolean {
 /**
  * The `communityAffiliations` part of a team create or update (LAB-3763). For anyone but a Directory Admin it is
  * undefined, whatever the request holds: a new team gets no affiliations and an existing team keeps its own.
+ * An admin's request without a list keeps them too, because not every team form sends the field (LAB-3765). An empty
+ * list removes them all.
  */
 export function communityAffiliationsWrite(editor: TeamEditor, teamData: unknown, type: string) {
   if (!canSetCommunityAffiliations(editor)) return undefined;
+  if (!Array.isArray((teamData as { communityAffiliations?: unknown }).communityAffiliations)) return undefined;
   return buildMultiRelationMapping('communityAffiliations', teamData, type);
 }
