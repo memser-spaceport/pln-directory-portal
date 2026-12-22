@@ -75,6 +75,23 @@ describe('findAliveSignals', () => {
     expect(client.teamNewsItem.groupBy.mock.calls[0][0].where.teamUid).toEqual({ in: ['t1'] });
   });
 
+  it('uses one window for every signal type when windowDays is given', async () => {
+    const client = db();
+    client.teamNewsItem.groupBy.mockResolvedValue([{ teamUid: 't1', _max: { eventDate: daysAgo(300) } }]);
+    client.jobOpening.groupBy.mockResolvedValue([{ teamUid: 't2', _max: { lastSeenLive: daysAgo(300) } }]);
+
+    const signals = await findAliveSignals(client as any, ['t1', 't2'], NOW, 365);
+
+    const year = daysAgo(365);
+    expect(client.teamNewsItem.groupBy.mock.calls[0][0].where.eventDate.gte).toEqual(year);
+    expect(client.jobOpening.groupBy.mock.calls[0][0].where.lastSeenLive.gte).toEqual(year);
+    expect(client.teamActivity.findMany.mock.calls[0][0].where.profileUpdatedAt.gte).toEqual(year);
+    expect(client.pLEventGuest.groupBy.mock.calls[0][0].where.createdAt.gte).toEqual(year);
+    expect(client.affinityCompany.findMany.mock.calls[0][0].where.lastContactAt.gte).toEqual(year);
+    expect(signals.get('t1')?.kind).toBe('news');
+    expect(signals.get('t2')?.kind).toBe('job');
+  });
+
   it('keeps the newest signal per team and ignores null rows', async () => {
     const client = db();
     client.teamNewsItem.groupBy.mockResolvedValue([{ teamUid: 't1', _max: { eventDate: daysAgo(90) } }]);

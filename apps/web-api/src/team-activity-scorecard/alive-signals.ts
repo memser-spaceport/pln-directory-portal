@@ -25,14 +25,18 @@ export type AliveSignal = { kind: AliveSignalKind; at: Date };
 
 type Db = Pick<PrismaClient, 'teamNewsItem' | 'jobOpening' | 'teamActivity' | 'pLEventGuest' | 'affinityCompany'>;
 
-const cutoff = (kind: AliveSignalKind, now: Date) => new Date(now.getTime() - ALIVE_SIGNAL_WINDOW_DAYS[kind] * DAY_MS);
-
-/** The newest alive signal per team, for the teams that have one. One query per signal type. */
+/**
+ * The newest alive signal per team, for the teams that have one. One query per signal type. `windowDays`,
+ * when given, replaces every per-kind window (the dead-website rule looks back 365 days for any kind).
+ */
 export async function findAliveSignals(
   db: Db,
   teamUids: string[],
-  now = new Date()
+  now = new Date(),
+  windowDays?: number
 ): Promise<Map<string, AliveSignal>> {
+  const cutoff = (kind: AliveSignalKind) =>
+    new Date(now.getTime() - (windowDays ?? ALIVE_SIGNAL_WINDOW_DAYS[kind]) * DAY_MS);
   const result = new Map<string, AliveSignal>();
   if (teamUids.length === 0) return result;
 
@@ -45,25 +49,25 @@ export async function findAliveSignals(
   const [news, jobs, edits, guests, affinity] = await Promise.all([
     db.teamNewsItem.groupBy({
       by: ['teamUid'],
-      where: { teamUid: { in: teamUids }, eventDate: { gte: cutoff('news', now), lte: now } },
+      where: { teamUid: { in: teamUids }, eventDate: { gte: cutoff('news'), lte: now } },
       _max: { eventDate: true },
     }),
     db.jobOpening.groupBy({
       by: ['teamUid'],
-      where: { teamUid: { in: teamUids }, lastSeenLive: { gte: cutoff('job', now) } },
+      where: { teamUid: { in: teamUids }, lastSeenLive: { gte: cutoff('job') } },
       _max: { lastSeenLive: true },
     }),
     db.teamActivity.findMany({
-      where: { teamUid: { in: teamUids }, profileUpdatedAt: { gte: cutoff('profileEdit', now) } },
+      where: { teamUid: { in: teamUids }, profileUpdatedAt: { gte: cutoff('profileEdit') } },
       select: { teamUid: true, profileUpdatedAt: true },
     }),
     db.pLEventGuest.groupBy({
       by: ['teamUid'],
-      where: { teamUid: { in: teamUids }, createdAt: { gte: cutoff('eventGuest', now) } },
+      where: { teamUid: { in: teamUids }, createdAt: { gte: cutoff('eventGuest') } },
       _max: { createdAt: true },
     }),
     db.affinityCompany.findMany({
-      where: { teamUid: { in: teamUids }, lastContactAt: { gte: cutoff('affinityContact', now) } },
+      where: { teamUid: { in: teamUids }, lastContactAt: { gte: cutoff('affinityContact') } },
       select: { teamUid: true, lastContactAt: true },
     }),
   ]);

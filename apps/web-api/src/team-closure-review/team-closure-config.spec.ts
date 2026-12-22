@@ -3,7 +3,9 @@ import {
   activityDismissCooldownDays,
   activityRescoreDays,
   activityThresholds,
+  deadSiteMinScore,
   isActivityScorecardJobEnabled,
+  isDeadSiteAutoConfirmEnabled,
   isAutoConfirmEnabled,
 } from './team-closure-config';
 
@@ -50,5 +52,23 @@ describe('team-closure-config', () => {
     expect(
       activityThresholds({ TEAM_ACTIVITY_AUTO_CONFIRM_THRESHOLD: '60', TEAM_ACTIVITY_REVIEW_THRESHOLD: '80' })
     ).toEqual({ autoConfirm: 95, review: 50 });
+  });
+
+  it('keeps the dead-website rule off unless "true"', () => {
+    expect(isDeadSiteAutoConfirmEnabled({})).toBe(false);
+    expect(isDeadSiteAutoConfirmEnabled({ TEAM_CLOSURE_DEAD_SITE_AUTO_CONFIRM_ENABLED: '1' })).toBe(false);
+    expect(isDeadSiteAutoConfirmEnabled({ TEAM_CLOSURE_AUTO_CONFIRM_ENABLED: 'true' })).toBe(false);
+    expect(isDeadSiteAutoConfirmEnabled({ TEAM_CLOSURE_DEAD_SITE_AUTO_CONFIRM_ENABLED: ' True ' })).toBe(true);
+  });
+
+  it('reads the dead-website minimum score with a default of 80', () => {
+    expect(deadSiteMinScore({})).toBe(80);
+    expect(deadSiteMinScore({ TEAM_ACTIVITY_DEAD_SITE_MIN_SCORE: '70' })).toBe(70);
+    expect(deadSiteMinScore({ TEAM_ACTIVITY_DEAD_SITE_MIN_SCORE: '101' })).toBe(80);
+    expect(deadSiteMinScore({ TEAM_ACTIVITY_DEAD_SITE_MIN_SCORE: 'x' })).toBe(80);
+    expect(deadSiteMinScore({ TEAM_ACTIVITY_DEAD_SITE_MIN_SCORE: '40' })).toBe(80);
+    expect(deadSiteMinScore({ TEAM_ACTIVITY_DEAD_SITE_MIN_SCORE: '60', TEAM_ACTIVITY_REVIEW_THRESHOLD: '70' })).toBe(
+      80
+    );
   });
 });

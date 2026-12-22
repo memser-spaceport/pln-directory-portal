@@ -35,6 +35,16 @@ const TABS: { value: Tab; label: string }[] = [
   { value: 'SCORECARDS', label: 'Scorecards' },
 ];
 
+const PRIORITY_OPTIONS: { value: string; label: string }[] = [
+  { value: '', label: 'All priorities' },
+  ...[1, 2, 3, 4, 5, 99].map((priority) => ({ value: String(priority), label: `Priority ${priority}` })),
+];
+
+const AUTO_RULE_LABELS: Record<string, string> = {
+  dead_site: 'Auto · dead website',
+  strong_evidence: 'Auto · strong evidence',
+};
+
 const SOURCE_OPTIONS: { value: ClosureCandidateSource | ''; label: string }[] = [
   { value: '', label: 'All sources' },
   { value: 'AFFINITY', label: 'Affinity' },
@@ -83,12 +93,25 @@ const CandidateEvidence: React.FC<{ candidate: ClosureCandidate }> = ({ candidat
   );
 };
 
+const autoLabel = (candidate: ClosureCandidate) =>
+  (candidate.source === 'ACTIVITY_SCORECARD' && candidate.signals.rule && AUTO_RULE_LABELS[candidate.signals.rule]) ||
+  'Auto';
+
 const CandidateSignals: React.FC<{ candidate: ClosureCandidate }> = ({ candidate }) => (
   <div className={s.chips}>
     <span className={s.sourceChip}>{candidate.source === 'AFFINITY' ? 'Affinity' : 'Scorecard'}</span>
-    {candidate.autoConfirmed && <span className={s.autoChip}>Auto</span>}
+    {candidate.autoConfirmed && <span className={s.autoChip}>{autoLabel(candidate)}</span>}
     {candidate.source === 'ACTIVITY_SCORECARD' ? (
-      <span className={s.scoreChip}>{candidate.score ?? '—'}% inactive</span>
+      <>
+        <span className={s.scoreChip}>{candidate.score ?? '—'}% inactive</span>
+        {candidate.signals.rule === 'dead_site' && (
+          <span className={s.chip}>
+            Website failed {candidate.signals.consecutiveWebsiteFailures} checks in a row (
+            {candidate.signals.websiteOutcome ?? '—'}) · Priority {candidate.signals.priority} · No alive signal in{' '}
+            {candidate.signals.aliveWindowDays} days
+          </span>
+        )}
+      </>
     ) : (
       candidate.signals.map((signal, index) => (
         <span key={index} className={s.chip}>
@@ -108,6 +131,7 @@ const ClosureReviewPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [q, setQ] = useState('');
   const [sort, setSort] = useState<ClosureCandidateFilters['sort']>('detectedAt');
+  const [priority, setPriority] = useState('');
   const [page, setPage] = useState(1);
   const [dismissing, setDismissing] = useState<ClosureCandidate | null>(null);
   const [note, setNote] = useState('');
@@ -118,7 +142,15 @@ const ClosureReviewPage: React.FC = () => {
     isLoading: listLoading,
     isError,
     isPreviousData,
-  } = useTeamClosureCandidates(authToken, { state, source: source || null, q, sort, page, pageSize: LIST_PAGE_SIZE });
+  } = useTeamClosureCandidates(authToken, {
+    state,
+    source: source || null,
+    q,
+    priority: priority ? Number(priority) : null,
+    sort,
+    page,
+    pageSize: LIST_PAGE_SIZE,
+  });
   const { data: stats } = useTeamClosureStats(authToken);
   const confirmMutation = useConfirmTeamClosure();
   const dismissMutation = useDismissTeamClosure();
@@ -269,6 +301,22 @@ const ClosureReviewPage: React.FC = () => {
             >
               <option value="detectedAt">Newest first</option>
               <option value="score">Highest score first</option>
+              <option value="priority">Priority</option>
+            </select>
+            <select
+              className={s.select}
+              value={priority}
+              onChange={(e) => {
+                setPriority(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Priority"
+            >
+              {PRIORITY_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
             </select>
             {data && !isPreviousData && (
               <span className={s.muted}>{data.total === 1 ? '1 team' : `${data.total} teams`}</span>
@@ -317,7 +365,9 @@ const ClosureReviewPage: React.FC = () => {
                         >
                           {candidate.team.name}
                         </a>
-                        <div className={s.muted}>{candidate.team.status === 'ACTIVE' ? 'Active' : 'Inactive'}</div>
+                        <div className={s.muted}>
+                          P{candidate.team.priority} · {candidate.team.status === 'ACTIVE' ? 'Active' : 'Inactive'}
+                        </div>
                       </div>
                     </div>
                   </td>
@@ -366,7 +416,12 @@ const ClosureReviewPage: React.FC = () => {
           </table>
         )}
         {tab !== 'SCORECARDS' && data && (
-          <ListPagination key={`${tab}|${source}|${q}|${sort}`} page={page} total={data.total} onPageChange={setPage} />
+          <ListPagination
+            key={`${tab}|${source}|${q}|${priority}|${sort}`}
+            page={page}
+            total={data.total}
+            onPageChange={setPage}
+          />
         )}
       </div>
 
