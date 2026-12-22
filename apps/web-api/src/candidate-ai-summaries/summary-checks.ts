@@ -9,7 +9,7 @@ import {
 } from './candidate-ai-summaries.constants';
 import { knownPhrases, sentText, SummaryInput } from './summary-input';
 import { CvSummaryOutputSchema, ProfileSummaryOutputSchema } from './summary-prompt';
-import { foldAccents, hasContacts, mentionsName } from './summary-text';
+import { exactRanges, foldAccents, hasContacts, mentionsName, Range } from './summary-text';
 
 export type SummaryOutput = { brief: string; points: string[] };
 
@@ -61,14 +61,16 @@ export function checkSummary(raw: unknown, input: SummaryInput): SummaryCheckRes
   const keep = knownPhrases(input.data);
   const sent = sentText(input.data);
   const source = sourceIndex(sent);
+  const names = keep.filter((phrase) => !isClaim(phrase));
   for (const text of [output.brief, ...output.points]) {
     const formatting = FORMATTING.exec(text);
     if (formatting) add('FORMATTING', formatting[0]);
     if (hasContacts(text, keep)) add('CONTACT_DETAILS', text);
     if (mentionsName(text, input.name, keep, sent)) add('MEMBER_NAME', text);
-    for (const pattern of SCORE_OR_FIT) addMatch(pattern, text, 'SCORE_OR_FIT', add);
-    for (const pattern of METRIC_OR_AWARD) addMatch(pattern, text, 'METRIC_OR_AWARD', add);
-    addMatch(GENDERED_PRONOUN, text, 'GENDERED_PRONOUN', add);
+    const inName = exactRanges(text, names);
+    addMatch(SCORE_OR_FIT, text, inName, 'SCORE_OR_FIT', add);
+    addMatch(METRIC_OR_AWARD, text, inName, 'METRIC_OR_AWARD', add);
+    addMatch([GENDERED_PRONOUN], text, inName, 'GENDERED_PRONOUN', add);
     for (const { word, inSource } of SENIORITY) {
       const match = word.exec(foldAccents(text));
       if (match && !inSource.test(source.folded)) add('SENIORITY_NOT_IN_SOURCE', match[0]);
@@ -88,45 +90,78 @@ function parseOutput(raw: unknown, isCv: boolean): SummaryOutput | null {
   return parsed.success ? { brief: parsed.data.brief, points: [] } : null;
 }
 
+/** Adds the first match that is not part of a name: "3M" is an employer, "3M users" is a metric. */
 function addMatch(
-  pattern: RegExp,
+  patterns: RegExp[],
   text: string,
+  inName: Range[],
   code: SummaryCheckCode,
   add: (code: SummaryCheckCode, match: string) => void
 ) {
-  const match = pattern.exec(text);
-  if (match) add(code, match[0]);
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(new RegExp(pattern.source, `${pattern.flags}g`))) {
+      const start = match.index ?? 0;
+      const end = start + match[0].length;
+      if (!inName.some(([a, b]) => a <= start && end <= b)) return add(code, match[0]);
+    }
+  }
 }
 
 const FORMATTING =
   /[\r\n\t]|<\/?[a-z!][^<>]*>|&(?:#\d+|[a-z]+);|\*\*|__|`|\]\(|^\s*(?:[-*•#>]|\d+[.)])\s|^["“'].*["”']$/i;
 
-const SCORE_OR_FIT = [
+const SCORE_CLAIMS = [
   /\d\s*(?:%|percent\b|per cent\b)/i,
-  /%/,
   /\b\d{1,3}(?:\.\d+)?\s*(?:\/|out of)\s*(?:5|10|100)\b/i,
   /\b(?:score|rating|grade)[sd]?\s*(?:of|is|:|=)/i,
-  /\b(?:ten|five) out of (?:ten|five)\b|\b(?:five|5)[- ]stars?\b/i,
-  /\bideal(?:ly)?\b|\bperfect(?:ly)?\b|\bbest[- ](?:candidate|fit|match|hire|choice)\b/i,
+  /\b(?:ten|five) out of (?:ten|five)\b/i,
+  /\b(?:ideal(?:ly)?|perfect(?:ly)?|best)[- ](?:candidate|fit|match|hire|choice|addition|person)\b/i,
   /\b(?:strong|great|good|excellent|natural|solid|right|top|outstanding|exceptional)[- ](?:fit|match|candidate|hire|choice|addition)\b/i,
   /\bfit for\b|\bwell[- ](?:suited|qualified)\b|\bsuit(?:ed|able) (?:for|to)\b|\bqualified for\b/i,
-  /\brecommend(?:s|ed)?\b(?! (?:system|engine|algorithm)s?\b)|\b(?:should|must|worth) (?:be )?(?:hir|interview)(?:e|ed|ing)?\b|\bmust[- ]hire\b|\bhire (?:me|this|the|now|immediately)\b/i,
+  /\brecommended\b(?! (?:system|engine|algorithm)s?\b)/i,
+  // "Models that recommend products" is work, "recommend for the role" is a verdict.
+  /\brecommends?\b(?! (?:(?!hir|interview|candidate|engineer|(?:this|that|for|to|him|her|them|me)\b)[a-z-]+ ){0,2}(?:systems?|engines?|algorithms?|products?|items?|content|movies?|films?|songs?|music|videos?|articles?|news|books?|jobs?|posts?|ads|offers?|recipes?|courses?|places|hotels|restaurants)\b)/i,
+  /\b(?:should|must|worth) (?:be )?(?:hir|interview)(?:e|ed|ing)?\b|\bmust[- ]hire\b|\bhire (?:me|this|the|now|immediately)\b/i,
   /\b(?:world[- ]class|rock ?star|top[- ](?:tier|notch|talent|performer|\d))\b/i,
 ];
+/** Claims in a sentence, and also plain words of a company name ("Ideal Image"). */
+const SCORE_WORDS = [/%/, /\b(?:five|5)[- ]stars?\b/i, /\bideal(?:ly)?\b|\bperfect(?:ly)?\b/i];
+const SCORE_OR_FIT = [...SCORE_CLAIMS, ...SCORE_WORDS];
 
 const NUMBER_WORD =
   '(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|several|many|multiple)';
-const METRIC_OR_AWARD = [
+const HOLDS = '(?:hold(?:s|ing)?|own(?:s|ed|ing)?|has|have|won|earn(?:s|ed)?|receiv(?:es?|ed)|grant(?:s|ed)?)';
+const METRIC_CLAIMS = [
   new RegExp(`\\b(?:\\d+\\+?|${NUMBER_WORD}(?: or more| plus)?)[- ](?:years?|months?|yrs?)\\b`, 'i'),
   /\bdecades?\b|\byears of\b/i,
-  /\b(?:19|20)\d{2}\b/,
   /[$€£¥₹]\s?\d|\b\d[\d.,]*\s?(?:usd|eur|dollars?|euros?)\b/i,
-  /\b\d[\d.,]*\s?(?:x\b|k\b|m\b|bn\b|million|billion|thousand|hundred|users?\b|customers?\b|clients?\b|people\b|engineers?\b|developers?\b|employees\b|members\b|teams?\b)/i,
+  /\b\d[\d.,]*\s?(?:[xkm]|bn)?\+?\s?(?:million|billion|thousand|hundred|users?\b|customers?\b|clients?\b|people\b|engineers?\b|developers?\b|employees\b|members\b|teams?\b)/i,
   /\b(?:millions|billions|thousands|hundreds|dozens) of\b/i,
-  /\baward(?:s|ed)?\b[- ]?(?:winning|winner)?|\bprize\b|\bwon (?:a|an|the|first|second)\b|\bpatents?\b/i,
+  /\baward[- ]?(?:winning|winner)|\bwon (?:a|an|the|first|second)\b/i,
+  new RegExp(`\\b(?:\\d+|${NUMBER_WORD}|${HOLDS}) (?:[\\w-]+ ){0,2}patents?\\b`, 'i'),
 ];
+/** The same for metrics and awards: "3M", "0x Labs", "Award Force", "Class of 1984". */
+const METRIC_WORDS = [
+  /\b(?:19|20)\d{2}\b/,
+  /\b\d[\d.,]*\s?(?:[xkm]|bn)\b/i,
+  /\bawards?\b|\bawarded\b|\bprize\b/i,
+  // Patents as work: a patent attorney drafts them. A bare "patents" is an achievement.
+  new RegExp(
+    `(?<!\\b(?:draft|prosecut|review|search|examin|analy[sz]|research|litigat|licens|manag|fil(?=es?\\b|ing\\b))(?:e[sd]?|s|ing|ed)?` +
+      ` (?:(?!\\d|${NUMBER_WORD}\\b|${HOLDS}\\b)[\\w-]+,? ){0,2})\\bpatents?\\b` +
+      '(?![- ](?:law|lawyers?|attorneys?|agents?|examin\\w*|litigation|prosecution|applications?|search(?:es)?|drafting|filings?|portfolios?|offices?|analy\\w*|data\\w*|strategy)\\b)',
+    'i'
+  ),
+];
+const METRIC_OR_AWARD = [...METRIC_CLAIMS, ...METRIC_WORDS];
 
 const GENDERED_PRONOUN = /\b(?:he|she|his|her|hers|him|himself|herself)\b/i;
+
+/** An employer, title or skill that is a claim itself ("Top candidate, 10/10") is not taken for a name. */
+function isClaim(phrase: string): boolean {
+  if (/^(?:he|she|his|her|hers|him|himself|herself)$/.test(phrase)) return true;
+  return [...SCORE_CLAIMS, ...METRIC_CLAIMS].some((pattern) => pattern.test(phrase));
+}
 
 /** Seniority words of the output, and what in the source allows each. Matched on lower-case text with no accents. */
 const SENIORITY: Array<{ word: RegExp; inSource: RegExp }> = [

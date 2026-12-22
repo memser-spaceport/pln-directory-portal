@@ -114,14 +114,14 @@ function ready(member: SummaryMember, source: MemberAiSummarySource, raw: RawSou
     member.discordHandler,
     member.blueskyHandler,
   ]);
-  const label = (value: string | undefined, max = LABEL_MAX) => cut(redactLabel(value, name), max);
+  const label = (value: string | undefined) => cut(redactLabel(value, name), LABEL_MAX);
 
   const labelled = newestFirst(raw.experiences)
     .slice(0, EXPERIENCES_MAX)
     .map((entry) => ({ ...entry, title: label(entry.title), company: label(entry.company) }));
   const role = label(raw.role);
   const skills = (raw.skills ?? [])
-    .map((skill) => label(skill, SKILL_MAX))
+    .map((skill) => cut(redactLabel(skill, name, 'skill'), SKILL_MAX))
     .filter(Boolean)
     .slice(0, SKILLS_MAX);
   const keep = [role, ...skills, ...labelled.flatMap((entry) => [entry.title, entry.company])].filter(Boolean);

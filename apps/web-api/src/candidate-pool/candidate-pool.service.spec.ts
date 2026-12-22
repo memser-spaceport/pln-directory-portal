@@ -273,6 +273,21 @@ describe('CandidatePoolService', () => {
       expect(Object.keys(select.aiSummary.select).sort()).toEqual(['brief', 'inputHash', 'points', 'source', 'status']);
     });
 
+    it('lets other requests run after every 25 rows, and keeps every row', async () => {
+      let others = 0;
+      let done = false;
+      const tick = () => {
+        if (done) return;
+        others += 1;
+        setImmediate(tick);
+      };
+      setImmediate(tick);
+      const items = await listed(...Array.from({ length: 80 }, (_, index) => withSummary({ uid: `asp-${index}` })));
+      done = true;
+      expect(items).toHaveLength(80);
+      expect(others).toBeGreaterThanOrEqual(3);
+    });
+
     it('a broken row loses its summary and does not close the page', async () => {
       const logged = jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined);
       const broken = withSummary({ uid: 'broken' });

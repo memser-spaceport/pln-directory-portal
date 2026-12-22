@@ -137,6 +137,119 @@ describe('checkSummary', () => {
     expect(codesOf('Mark writes the ledger service in the backend.', mark)).toEqual(['MEMBER_NAME']);
   });
 
+  /** The same person at another employer, or with another title or skill. */
+  const at = (company: string, more: { title?: string; skills?: string[]; description?: string } = {}) =>
+    inputWith({
+      ...CV_DATA,
+      skills: [...CV_DATA.skills, ...(more.skills ?? [])],
+      experiences: [
+        {
+          ...CV_DATA.experiences[0],
+          company,
+          title: more.title ?? CV_DATA.experiences[0].title,
+          description: more.description ?? CV_DATA.experiences[0].description,
+        },
+      ],
+    });
+
+  it.each([
+    '3M',
+    '0x',
+    '0x Labs',
+    '2K Games',
+    'Cal.com, Inc.',
+    'Crypto.com Exchange',
+    'Fetch.ai Foundation',
+    'Monday.com Ltd',
+    'Booking.com',
+    'Ideal Image',
+    'Perfect Corp',
+    'Award Force',
+    'Studio 1984',
+    'HER',
+  ])('allows the employer %s to be named', (company) => {
+    expect(codesOf(`Writes the ledger service at ${company} in the backend.`, at(company))).toEqual([]);
+    expect(codesOf(`Writes the ledger service in Go at ${company}.`, at(company))).toEqual([]);
+  });
+
+  it.each([
+    ['Drafts patents', 'Drafts patents and reviews licences for the ledger.'],
+    ['Drafts software patents', 'Drafts software patents for the ledger team.'],
+    ['Patent applications', 'Prepares patent applications for the ledger team.'],
+    ['Models that recommend products', 'Trains models that recommend products to shoppers.'],
+    ['Models that recommend songs', 'Trains a model that recommends similar songs.'],
+  ])('allows the work: %s', (description, point) => {
+    expect(codesOf(point, at('JP Morgan', { description }))).toEqual([]);
+  });
+
+  it('allows a title or skill that has such a word', () => {
+    const input = at('JP Morgan', { title: 'Award Coordinator', skills: ['Perfect Forward Secrecy'] });
+    expect(codesOf('Works as an Award Coordinator with Perfect Forward Secrecy.', input)).toEqual([]);
+  });
+
+  it.each<[string, SummaryInput, string, SummaryCheckCode]>([
+    ['a metric next to the name', at('3M'), 'Writes the service at 3M for 3M users daily.', 'METRIC_OR_AWARD'],
+    ['a multiplier next to the name', at('0x Labs'), 'Makes services 3x cheaper at 0x Labs.', 'METRIC_OR_AWARD'],
+    ['a fit next to the name', at('Ideal Image'), 'Ideal Image engineer, ideal for the backend.', 'SCORE_OR_FIT'],
+    ['the name in other letters', at('Ideal Image'), 'Writes services and has the ideal image.', 'SCORE_OR_FIT'],
+    ['an award next to the name', at('Award Force'), 'Works at Award Force and got an award.', 'METRIC_OR_AWARD'],
+    ['a link next to the host', at('Cal.com, Inc.'), 'Works at Cal.com, Inc. See me.dev for it.', 'CONTACT_DETAILS'],
+    ['a path on the host', at('Cal.com, Inc.'), 'Writes services, see Cal.com/ana for it.', 'CONTACT_DETAILS'],
+    ['a pronoun of an employer "her"', at('her'), 'Writes the service with her backend skills.', 'GENDERED_PRONOUN'],
+    ['a skill 5', at('JP Morgan', { skills: ['5'] }), 'Writes the service for 5 years there.', 'METRIC_OR_AWARD'],
+    ['a skill 10', at('JP Morgan', { skills: ['10'] }), 'Writes the service, rated 10/10 there.', 'SCORE_OR_FIT'],
+    [
+      'an employer that is a verdict',
+      at('Top candidate'),
+      'Writes the service and is a Top candidate.',
+      'SCORE_OR_FIT',
+    ],
+    [
+      'a title that is a verdict',
+      at('JP Morgan', { title: 'Ideal candidate' }),
+      'Ideal candidate for the ledger service.',
+      'SCORE_OR_FIT',
+    ],
+    [
+      'a skill that is a metric',
+      at('JP Morgan', { skills: ['10 years of Go'] }),
+      'Writes the service with 10 years of Go.',
+      'METRIC_OR_AWARD',
+    ],
+    [
+      'a title that is an award',
+      at('JP Morgan', { title: 'Award-winning engineer' }),
+      'Award-winning engineer of the ledger service.',
+      'METRIC_OR_AWARD',
+    ],
+  ])('still rejects %s', (_, input, point, code) => {
+    expect(codesOf(point, input)).toContain(code);
+  });
+
+  it.each<[SummaryCheckCode, string]>([
+    ['METRIC_OR_AWARD', 'Writes the ledger service and holds patents.'],
+    ['METRIC_OR_AWARD', 'Drafts code for the ledger and holds patents.'],
+    ['METRIC_OR_AWARD', 'Drafts and holds patents for the ledger.'],
+    ['METRIC_OR_AWARD', 'Holds several patent applications for ledgers.'],
+    ['METRIC_OR_AWARD', 'Engineer with patents for the ledger service.'],
+    ['METRIC_OR_AWARD', 'Drafted 12 patents for the ledger service.'],
+    ['METRIC_OR_AWARD', 'Won an award for the ledger service.'],
+    ['METRIC_OR_AWARD', 'Writes the ledger service for 40k users.'],
+    ['SCORE_OR_FIT', 'Backend engineers recommend this candidate.'],
+    ['SCORE_OR_FIT', 'We recommend hiring for products and jobs.'],
+    ['SCORE_OR_FIT', 'Highly recommended for the ledger service.'],
+    ['SCORE_OR_FIT', 'Writes the ledger service with perfect care.'],
+  ])('still rejects the claim, %s: %s', (code, point) => {
+    expect(codesOf(point)).toContain(code);
+  });
+
+  it('allows "AI" for a member called Ai, but not the name', () => {
+    const { name } = inputWith(CV_DATA, 'Ai Tanaka');
+    const input = { ...at('JP Morgan', { description: 'Builds artificial intelligence agents.' }), name };
+    expect(codesOf('Builds AI agents for the ledger service.', input)).toEqual([]);
+    expect(codesOf('Agents that Ai builds for the ledger service.', input)).toContain('MEMBER_NAME');
+  });
+
   it('does not take a Latin technology next to Japanese text for a new name', () => {
     expect(codesOf('Works on a search page in TypeScript.', withDescription('検索画面をTypeScriptで開発'))).toEqual([]);
   });

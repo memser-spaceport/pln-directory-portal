@@ -5,7 +5,11 @@ jest.mock('./summary-generate', () => ({ generateCandidateSummary: jest.fn() }))
 
 import { MemberCvImportStatus } from '@prisma/client';
 import { InMemoryPrisma } from '../pl-events/fixtures/in-memory-prisma';
-import { CANDIDATE_SUMMARY_PROMPT_VERSION, SUMMARY_SWEEP_LIMIT } from './candidate-ai-summaries.constants';
+import {
+  CANDIDATE_SUMMARY_PROMPT_VERSION,
+  SUMMARY_CALLS_PER_DAY,
+  SUMMARY_SWEEP_LIMIT,
+} from './candidate-ai-summaries.constants';
 import { CandidateAiSummariesService } from './candidate-ai-summaries.service';
 import { generateCandidateSummary } from './summary-generate';
 import { buildSummaryInput, SummaryMember } from './summary-input';
@@ -51,12 +55,23 @@ const cv = (overrides: Row = {}): Row => ({
   ...overrides,
 });
 
+/** The fake hands out rows that change later. A real read does not. */
+function structuredCloneOf(row: Row): Row {
+  return { ...row, aiSummary: { ...row.aiSummary } };
+}
+
 function setup(members: Row[] = [member()], summaries: Row[] = [], cvs: Row[] = []) {
   const db = new InMemoryPrisma({ member: members, memberAiSummary: summaries, memberCvImport: cvs });
   const prisma = db.client() as any;
   const service = new CandidateAiSummariesService(prisma, {} as never);
   const row = (memberUid = 'm1') => db.all('memberAiSummary').find((item) => item.memberUid === memberUid);
-  return { db, prisma, service, row };
+  /** When each model call was written down, in hours after START. */
+  const callHours = () =>
+    db
+      .all('memberAiSummaryCall')
+      .map(({ calledAt }) => (calledAt.getTime() - START.getTime()) / HOUR)
+      .sort((a, b) => a - b);
+  return { db, prisma, service, row, callHours };
 }
 
 /** The hash the service works out for a member of the fixtures. */
@@ -75,6 +90,7 @@ const readyRow = (of: Row = member(), overrides: Row = {}): Row => ({
   brief: 'The brief that is stored.',
   points: [],
   attempts: 0,
+  providerFailures: 0,
   nextAttemptAt: null,
   claimToken: null,
   claimedUntil: null,
@@ -225,9 +241,9 @@ describe('CandidateAiSummariesService', () => {
         }
       );
 
-      it('waits 1 h, 6 h and 24 h, then stops until the text changes', async () => {
+      it('waits 1 h, 6 h and 24 h after rejected answers, then stops until the text changes', async () => {
         const { service, row, db } = setup();
-        generate.mockResolvedValue(bad('MODEL_ERROR'));
+        generate.mockResolvedValue(bad('SCORE_OR_FIT'));
         await expect(service.refresh('m1')).resolves.toBe('failed');
         for (const hours of [1, 6, 24]) {
           const failedAt = Date.now();
@@ -236,14 +252,99 @@ describe('CandidateAiSummariesService', () => {
           jest.setSystemTime(failedAt + hours * HOUR);
           await expect(service.refresh('m1')).resolves.toBe('failed');
         }
-        expect(generate).toHaveBeenCalledTimes(4);
+        // Each run asks twice.
+        expect(generate).toHaveBeenCalledTimes(8);
         jest.setSystemTime(Date.now() + 1000 * HOUR);
         await expect(service.refresh('m1')).resolves.toBe('given-up');
-        expect(generate).toHaveBeenCalledTimes(4);
+        expect(generate).toHaveBeenCalledTimes(8);
 
         db.all('member')[0].bio = 'I write compilers.';
         await expect(service.refresh('m1')).resolves.toBe('failed');
         expect(row()).toMatchObject({ attempts: 1 });
+      });
+
+      it.each(['MODEL_ERROR', 'MODEL_TIMEOUT'])(
+        'keeps trying once a day after %s, and makes the summary when the provider is back',
+        async (code) => {
+          const { service, row } = setup();
+          generate.mockResolvedValue(bad(code));
+          await expect(service.refresh('m1')).resolves.toBe('failed');
+          for (const hours of [1, 6, 24, 24, 24, 24, 24]) {
+            const failedAt = Date.now();
+            jest.setSystemTime(failedAt + hours * HOUR - 1);
+            await expect(service.refresh('m1')).resolves.toBe('waiting');
+            jest.setSystemTime(failedAt + hours * HOUR);
+            await expect(service.refresh('m1')).resolves.toBe('failed');
+          }
+          expect(generate).toHaveBeenCalledTimes(8);
+          expect(row()).toMatchObject({ status: 'FAILED', attempts: 0, providerFailures: 8 });
+
+          generate.mockResolvedValue(GOOD);
+          jest.setSystemTime(Date.now() + 24 * HOUR);
+          await expect(service.refresh('m1')).resolves.toBe('generated');
+          expect(row()).toMatchObject({ status: 'READY', attempts: 0, providerFailures: 0, errorCode: null });
+        }
+      );
+
+      it('a provider failure between rejected answers takes and gives back no attempt', async () => {
+        const { service, row } = setup();
+        const states: unknown[] = [];
+        for (const code of ['SCORE_OR_FIT', 'MODEL_ERROR', 'MODEL_ERROR', 'SCORE_OR_FIT']) {
+          generate.mockResolvedValue(bad(code));
+          await expect(service.refresh('m1')).resolves.toBe('failed');
+          const { attempts, providerFailures, nextAttemptAt } = row() as Row;
+          states.push([attempts, providerFailures, (nextAttemptAt.getTime() - Date.now()) / HOUR]);
+          jest.setSystemTime(Date.now() + 48 * HOUR);
+        }
+        expect(states).toEqual([
+          [1, 0, 1],
+          [1, 1, 1],
+          [1, 2, 6],
+          [2, 0, 6],
+        ]);
+      });
+
+      it('counts a run as an attempt when the provider fails after a rejected answer', async () => {
+        const { service, row } = setup();
+        generate.mockResolvedValueOnce(bad('SCORE_OR_FIT')).mockResolvedValueOnce(bad('MODEL_ERROR'));
+        await expect(service.refresh('m1')).resolves.toBe('failed');
+        expect(row()).toMatchObject({ errorCode: 'SCORE_OR_FIT', attempts: 1, providerFailures: 0, inputTokens: 200 });
+      });
+
+      it('an edit starts the provider retries again', async () => {
+        const { service, row, db } = setup();
+        generate.mockResolvedValue(bad('MODEL_ERROR'));
+        await service.refresh('m1');
+        db.all('member')[0].bio = 'I write compilers.';
+        await expect(service.refresh('m1')).resolves.toBe('failed');
+        expect(row()).toMatchObject({ providerFailures: 1 });
+      });
+
+      it('two runs at the same time make one call after a provider failure', async () => {
+        const { service } = setup(
+          [member()],
+          [readyRow(member(), { status: 'FAILED', providerFailures: 1, nextAttemptAt: START })]
+        );
+        generate.mockResolvedValue(bad('MODEL_ERROR'));
+        const outcomes = await Promise.all([service.refresh('m1'), service.refresh('m1')]);
+        expect(outcomes.sort()).toEqual(['failed', 'running']);
+        expect(generate).toHaveBeenCalledTimes(1);
+      });
+
+      it('does not start from a row that another run has changed since it was read', async () => {
+        const { service, row, prisma } = setup(
+          [member()],
+          [readyRow(member(), { status: 'FAILED', providerFailures: 1, nextAttemptAt: START })]
+        );
+        // Another run fails and lets go between the read and the claim. Only its failure count shows that.
+        const read = prisma.member.findFirst;
+        prisma.member.findFirst = async (args: unknown) => {
+          const found = structuredCloneOf(await read(args));
+          Object.assign(row() as Row, { providerFailures: 2, nextAttemptAt: new Date(START.getTime() + 6 * HOUR) });
+          return found;
+        };
+        await expect(service.refresh('m1')).resolves.toBe('running');
+        expect(generate).not.toHaveBeenCalled();
       });
 
       it('gives up at once when the model found no work in the text', async () => {
@@ -267,7 +368,7 @@ describe('CandidateAiSummariesService', () => {
         const warn = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
         generate.mockResolvedValue({ ...bad('NAME_IN_TEXT'), rejected: 'Tomasz is great' });
         await service.refresh('m1');
-        expect(warn.mock.calls).toEqual([['candidate summary of m1 failed: NAME_IN_TEXT, attempt 1']]);
+        expect(warn.mock.calls).toEqual([['candidate summary of m1 failed: NAME_IN_TEXT, run 1']]);
       });
     });
 
@@ -286,9 +387,22 @@ describe('CandidateAiSummariesService', () => {
         expect(row()).toMatchObject({ ...SUMMARY, promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION });
       });
 
-      it('keeps the old one through every failure and then stops', async () => {
+      it('keeps the old one while the provider fails, and goes on trying', async () => {
         const { service, row } = setup([member()], [old()]);
         generate.mockResolvedValue(bad('MODEL_ERROR'));
+        for (const hours of [0, 1, 6, 24, 24, 24]) {
+          jest.setSystemTime(Date.now() + hours * HOUR);
+          await expect(service.refresh('m1')).resolves.toBe('failed');
+          expect(row()).toMatchObject({ status: 'READY', brief: 'The brief that is stored.' });
+        }
+        generate.mockResolvedValue(GOOD);
+        jest.setSystemTime(Date.now() + 24 * HOUR);
+        await expect(service.refresh('m1')).resolves.toBe('generated');
+      });
+
+      it('keeps the old one through every rejected answer and then stops', async () => {
+        const { service, row } = setup([member()], [old()]);
+        generate.mockResolvedValue(bad('SCORE_OR_FIT'));
         for (const hours of [0, 1, 6, 24]) {
           jest.setSystemTime(Date.now() + hours * HOUR);
           await expect(service.refresh('m1')).resolves.toBe('failed');
@@ -296,7 +410,124 @@ describe('CandidateAiSummariesService', () => {
         }
         jest.setSystemTime(Date.now() + 1000 * HOUR);
         await expect(service.refresh('m1')).resolves.toBe('up-to-date');
-        expect(generate).toHaveBeenCalledTimes(4);
+        expect(generate).toHaveBeenCalledTimes(8);
+      });
+    });
+
+    describe('the daily limit of calls', () => {
+      const edit = (db: InMemoryPrisma, index: number) =>
+        (db.all('member')[0].bio = `I write service number ${index}.`);
+
+      it('is 6 in any 24 hours, however often the text changes', async () => {
+        const { service, db, callHours } = setup();
+        // An edit every hour for 3 days.
+        for (let hour = 0; hour < 72; hour += 1) {
+          jest.setSystemTime(START.getTime() + hour * HOUR);
+          edit(db, hour);
+          await service.refresh('m1');
+          const recent = callHours().filter((at) => at > hour - 24);
+          expect(recent.length).toBeLessThanOrEqual(6);
+        }
+        expect(SUMMARY_CALLS_PER_DAY).toBe(6);
+        expect(generate).toHaveBeenCalledTimes(18);
+        expect(db.all('memberAiSummaryCall')).toHaveLength(6);
+      });
+
+      it('skips the member without a change, and the sweep takes them up when a call is free', async () => {
+        const { service, db, row } = setup();
+        for (let index = 0; index < 6; index += 1) {
+          edit(db, index);
+          await expect(service.refresh('m1')).resolves.toBe('generated');
+        }
+        const before = { ...row() };
+        edit(db, 6);
+        await expect(service.refresh('m1')).resolves.toBe('over-limit');
+        expect(row()).toEqual(before);
+        jest.setSystemTime(START.getTime() + 24 * HOUR - 1);
+        await expect(service.sweep()).resolves.toEqual({ due: 0, outcomes: {} });
+        expect(generate).toHaveBeenCalledTimes(6);
+        jest.setSystemTime(START.getTime() + 24 * HOUR);
+        await expect(service.sweep()).resolves.toEqual({ due: 1, outcomes: { generated: 1 } });
+      });
+
+      it('holds when each new CV deletes the summary row', async () => {
+        const { service, prisma, db } = setup([member()], [], [cv()]);
+        for (let index = 0; index < 8; index += 1) {
+          await prisma.memberAiSummary.deleteMany({ where: { memberUid: 'm1' } });
+          db.all('memberCvImport')[0].payload = { role: `Engineer ${index}`, skills: ['Go'], experiences: [] };
+          await service.refresh('m1');
+        }
+        expect(generate).toHaveBeenCalledTimes(6);
+      });
+
+      it('counts the second question of a run, and makes none when it was the last call', async () => {
+        const { service, db, row } = setup();
+        for (let index = 0; index < 5; index += 1) {
+          edit(db, index);
+          await service.refresh('m1');
+        }
+        edit(db, 5);
+        generate.mockResolvedValue(bad('SCORE_OR_FIT'));
+        await expect(service.refresh('m1')).resolves.toBe('failed');
+        expect(generate).toHaveBeenCalledTimes(6);
+        expect(row()).toMatchObject({ status: 'FAILED', errorCode: 'SCORE_OR_FIT', attempts: 1, claimToken: null });
+      });
+
+      it("is each member's own", async () => {
+        const { service, db } = setup([member(), member({ uid: 'm2' })]);
+        for (let index = 0; index < 7; index += 1) {
+          edit(db, index);
+          await service.refresh('m1');
+        }
+        await expect(service.refresh('m2')).resolves.toBe('generated');
+      });
+
+      it('lets go of the member when another run takes the last call first', async () => {
+        const { service, prisma, row } = setup();
+        // The other run takes every slot after this one has read that all are free.
+        const findMany = prisma.memberAiSummaryCall.findMany;
+        prisma.memberAiSummaryCall.findMany = async (args: unknown) => {
+          const calls = await findMany(args);
+          for (let slot = 0; slot < 6; slot += 1) {
+            await prisma.memberAiSummaryCall.create({ data: { memberUid: 'm1', slot, calledAt: START } });
+          }
+          return calls;
+        };
+        await expect(service.refresh('m1')).resolves.toBe('over-limit');
+        expect(generate).not.toHaveBeenCalled();
+        expect(row()).toMatchObject({ claimToken: null, claimedUntil: null, attempts: 0 });
+        prisma.memberAiSummaryCall.findMany = findMany;
+        jest.setSystemTime(START.getTime() + 24 * HOUR);
+        await expect(service.refresh('m1')).resolves.toBe('generated');
+      });
+
+      it('gives an old slot to one run only', async () => {
+        const { service, prisma, db } = setup();
+        await service.refresh('m1');
+        for (let slot = 1; slot < 6; slot += 1) {
+          await prisma.memberAiSummaryCall.create({ data: { memberUid: 'm1', slot, calledAt: START } });
+        }
+        jest.setSystemTime(START.getTime() + 24 * HOUR);
+        const later = new Date();
+        edit(db, 1);
+        const findMany = prisma.memberAiSummaryCall.findMany;
+        prisma.memberAiSummaryCall.findMany = async (args: unknown) => {
+          const calls = (await findMany(args)).map((call: Row) => ({ ...call }));
+          db.all('memberAiSummaryCall').forEach((call) => (call.calledAt = later));
+          return calls;
+        };
+        await expect(service.refresh('m1')).resolves.toBe('over-limit');
+        expect(generate).toHaveBeenCalledTimes(1);
+      });
+
+      it('a provider that is down does not use it up', async () => {
+        const { service } = setup();
+        generate.mockResolvedValue(bad('MODEL_ERROR'));
+        for (let hour = 0; hour < 24 * 7; hour += 1) {
+          jest.setSystemTime(START.getTime() + hour * HOUR);
+          await service.sweep();
+        }
+        expect(generate).toHaveBeenCalledTimes(9);
       });
     });
   });

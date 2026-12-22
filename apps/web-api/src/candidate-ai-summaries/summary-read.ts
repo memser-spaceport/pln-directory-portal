@@ -1,6 +1,12 @@
 import { MemberAiSummarySource, MemberAiSummaryStatus, Prisma } from '@prisma/client';
 import { CandidateAiSummary } from 'libs/contracts/src/schema/candidate-pool';
+import { SUMMARY_SLICE } from './candidate-ai-summaries.constants';
 import { buildSummaryInput, SummaryMember } from './summary-input';
+
+/** Building the input takes CPU time. Await this in a loop over members, so that other requests run in between. */
+export async function letOthersRun(index: number): Promise<void> {
+  if (index % SUMMARY_SLICE === SUMMARY_SLICE - 1) await new Promise((resolve) => setImmediate(resolve));
+}
 
 export const shownSummarySelect = Prisma.validator<Prisma.MemberAiSummarySelect>()({
   source: true,

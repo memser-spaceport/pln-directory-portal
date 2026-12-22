@@ -50,7 +50,7 @@ The data SHALL hold the role, skills and jobs (title, employer, description, whe
 
 ### Requirement: CAS-4. Free text is redacted
 
-HTML, emails, links, phone numbers and handles SHALL be removed from every text. The member's full name SHALL be removed everywhere. A first or last name alone SHALL be replaced in the bio and descriptions, but not inside an employer, title or skill of the member. A nickname or another spelling of the name can remain.
+HTML, emails, links, phone numbers and handles SHALL be removed from every text. The member's full name SHALL be removed everywhere. A first or last name alone SHALL be replaced in the bio and descriptions, but not inside a longer employer, title or skill of the member.
 
 #### Scenario: An employer with the member's surname
 
@@ -162,10 +162,60 @@ A new or removed CV SHALL delete the summary in the same transaction as the CV c
 
 ### Requirement: CAS-14. Failures
 
-An answer that the checks reject SHALL be asked for once more in the same run. A failed run SHALL be repeated after 1, 6 and 24 hours, and then not until the text or the prompt version changes. `EMPTY_SUMMARY` SHALL NOT be repeated. Logs SHALL hold the member uid and an error code, never the text of the candidate or of the model.
+An answer that the checks reject SHALL be asked for once more in the same run. A run with a rejected answer SHALL be repeated after 1, 6 and 24 hours, and after the fourth not until the text or the prompt version changes. `EMPTY_SUMMARY` SHALL NOT be repeated. Logs SHALL hold the member uid and an error code, never the text of the candidate or of the model.
+
+#### Scenario: The answers are bad
+
+- **GIVEN** a model whose answers the checks always reject
+- **WHEN** the sweep runs for a week
+- **THEN** four runs were made for that candidate
+
+### Requirement: CAS-15. The limit of calls
+
+There SHALL be at most 6 model calls for one member in any 24 hours, over all pods, whatever they edit or upload. A second question of the same run counts too. A member with no call left SHALL be skipped with no change to their row, and a later sweep SHALL take them up when a call is free. A new or removed CV SHALL NOT reset the count.
+
+#### Scenario: Many edits
+
+- **GIVEN** a candidate with 6 calls in the last hour
+- **WHEN** they change their bio again
+- **THEN** no call is made and `aiSummary` is null, and the first sweep with a free call makes the summary
+
+### Requirement: CAS-16. The provider fails
+
+A run in which the provider failed (`MODEL_ERROR`, `MODEL_TIMEOUT`) SHALL NOT count as one of the four runs of CAS-14. It SHALL be repeated after 1, 6 and 24 hours, and then every 24 hours for as long as the provider fails. A run in which an answer was rejected before the provider failed counts as a rejected answer.
 
 #### Scenario: The provider is down
 
 - **GIVEN** a model that fails on every call
 - **WHEN** the sweep runs for a week
-- **THEN** four runs were made for that candidate
+- **THEN** nine runs were made for that candidate, one a day after the first three, and the first run after the provider is back makes the summary
+
+### Requirement: CAS-17. The name in an employer, title or skill
+
+An employer, title or skill that is nothing but a part of the member's name SHALL be emptied. A name of one word and a handle of the profile SHALL be removed from every employer, title and skill. A name that is also an ordinary word ("Mark", "Dev") SHALL count as the name only with a capital, "Ai" only in that exact spelling, and never as a whole skill.
+
+#### Scenario: An employer that is only the first name
+
+- **GIVEN** Ana Morgan, with the employer "Ana" and the description "Ana runs the studio"
+- **WHEN** the input is built
+- **THEN** the data has no "Ana"
+
+### Requirement: CAS-18. What the redaction accepts
+
+The redaction is best effort. These SHALL be known limits: a nickname or another spelling of the name; a name with its letters spaced out; a one-word name that is an ordinary word inside a longer employer or title ("Sky" in "Sky Studio"); a handle that is neither on the profile nor written with "@" or a colon; a host name in an employer, title or skill.
+
+#### Scenario: A handle in a sentence
+
+- **GIVEN** a bio with "Telegram anam" and no such handle on the profile
+- **WHEN** the input is built
+- **THEN** "anam" is still in the data
+
+### Requirement: CAS-19. Names that look like a claim
+
+An employer, title or skill of the data, spelled as it is there, SHALL NOT count as a score, metric, award, pronoun or contact detail. Words around it still count, and so does one that is a verdict or metric itself ("Top candidate", "10 years of Go"). Patents and recommendations as the work itself ("drafts patents", "models that recommend products") SHALL be allowed. Holding patents and recommending the person SHALL NOT.
+
+#### Scenario: An employer that looks like a metric
+
+- **GIVEN** a CV with the employer "3M"
+- **WHEN** the model answers with "Works at 3M"
+- **THEN** the answer passes, and "for 3M users" is rejected with `METRIC_OR_AWARD`

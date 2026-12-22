@@ -595,28 +595,25 @@ describe('MemberCvImportsService', () => {
   describe('the AI summary of the candidate (LAB-3740)', () => {
     const CHANGED = ['candidate-summary.source-changed', { memberUid: 'member-1', immediate: true }];
     const stored = { uid: 'import-0', s3Bucket: 'test-uploads', s3Key: 'cvs/import-0.pdf' };
-    /** Writes made while the transaction is open. */
+    /** Writes made through the transaction's own client. */
     let inTransaction: string[];
 
     beforeEach(() => {
       inTransaction = [];
-      let open = false;
-      const note = (name: string) => async () => {
-        if (open) inTransaction.push(name);
-        return {};
+      const note = (name: string, write: jest.Mock) => async (args: unknown) => {
+        inTransaction.push(name);
+        return write(args);
       };
-      cvCreate.mockImplementation(note('cv create'));
-      cvUpdate.mockImplementation(note('cv update'));
-      cvDelete.mockImplementation(note('cv delete'));
-      summaryDeleteMany.mockImplementation(note('summary delete'));
-      transaction.mockImplementation(async (fn: (tx: typeof prisma) => Promise<unknown>) => {
-        open = true;
-        try {
-          return await fn(prisma);
-        } finally {
-          open = false;
-        }
-      });
+      // Not the same object as `prisma`: a write through `this.prisma` would be outside of the transaction.
+      const tx = {
+        memberCvImport: {
+          create: note('cv create', cvCreate),
+          update: note('cv update', cvUpdate),
+          delete: note('cv delete', cvDelete),
+        },
+        memberAiSummary: { deleteMany: note('summary delete', summaryDeleteMany) },
+      };
+      transaction.mockImplementation(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx));
       extractPdfTextMock.mockResolvedValue('');
     });
 

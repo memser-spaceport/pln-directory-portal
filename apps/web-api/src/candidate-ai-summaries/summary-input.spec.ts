@@ -208,6 +208,30 @@ describe('buildSummaryInput: the cap', () => {
   });
 });
 
+describe('toPlainText: the cut of a very long text', () => {
+  it('drops the word the cut goes through', () => {
+    expect(toPlainText(`one two ${'x'.repeat(50_000)}`)).toBe('one two');
+    expect(toPlainText('x'.repeat(50_000))).toBe('');
+  });
+
+  it('keeps a "<" that opens no tag', () => {
+    expect(toPlainText('<b>a</b> 1 < 2 & 3 <4')).toBe('a 1 < 2 & 3 <4');
+  });
+
+  it.each([
+    ['a word of 40,000 characters', `${'x'.repeat(39_998)} ${'y'.repeat(100)}`],
+    ['39,900 times "<"', '<'.repeat(39_900)],
+  ])('takes no time over %s', (_, bio) => {
+    // The best of 5, so that a busy machine does not fail it. The old regex took seconds each time.
+    const times = Array.from({ length: 5 }, () => {
+      const started = process.hrtime.bigint();
+      toPlainText(bio);
+      return Number(process.hrtime.bigint() - started) / 1e6;
+    });
+    expect(Math.min(...times)).toBeLessThan(50);
+  });
+});
+
 describe('redaction', () => {
   const ana = nameMatcher('Ana Morgan', ['https://www.linkedin.com/in/ana-m-99/', 'anabuilds']);
   const prose = (text: string, keep: string[] = [], name = ana) => redactProse(text, name, keep);
@@ -232,6 +256,62 @@ describe('redaction', () => {
     expect(redactLabel('JP Morgan', ana)).toBe('JP Morgan');
     expect(redactLabel('Ana Morgan Consulting', ana)).toBe('Consulting');
     expect(redactLabel('Risk Analyst - Ana Morgan', ana)).toBe('Risk Analyst');
+  });
+
+  it('takes a stored handle out of a label', () => {
+    expect(redactLabel('github anabuilds', ana)).toBe('github');
+    expect(redactLabel('Anabuilds Studio', ana, 'skill')).toBe('Studio');
+  });
+
+  it.each(['Ana', 'ANA', 'morgan', 'Ana.', 'Ana & Ana'])(
+    'empties a label that is only a part of the name: %s',
+    (label) => {
+      expect(redactLabel(label, ana)).toBe('');
+      expect(redactLabel(label, ana, 'skill')).toBe('');
+    }
+  );
+
+  it('takes a name of one word out of a label, but not out of another word', () => {
+    const vitalik = nameMatcher('Vitalik');
+    expect(redactLabel('Vitalik LLC', vitalik)).toBe('LLC');
+    expect(redactLabel('Work for vitalik', vitalik)).toBe('Work for');
+    expect(redactLabel('Vitaliks', vitalik)).toBe('Vitaliks');
+  });
+
+  it('keeps a name that is a word in a longer label, and as a skill', () => {
+    const java = nameMatcher('Java');
+    expect(redactLabel('Java Developer', java)).toBe('Java Developer');
+    expect(redactLabel('Java', java, 'skill')).toBe('Java');
+    expect(redactLabel('Java', java)).toBe('');
+  });
+
+  it('an employer that is only the first name does not keep that name in the descriptions', () => {
+    const { data } = inputOf(
+      member({
+        name: 'Ana Morgan',
+        bio: 'Ana designs apps.',
+        experiences: [{ ...experience('Ana', '2020-01-01'), description: 'Ana runs the studio.' }],
+      })
+    );
+    expect(data).toEqual({
+      bio: 'the candidate designs apps.',
+      experiences: [
+        { title: 'Engineer', company: '', description: 'the candidate runs the studio.', isCurrent: false },
+      ],
+    });
+  });
+
+  it('reads the skills of a CV as skills', () => {
+    const payload = { ...CV_PAYLOAD, skills: ['Java', 'Go'], experiences: [] };
+    const { data } = inputOf(member({ name: 'Java Olsen', cvImport: cvImport('SUCCEEDED', { payload }) }));
+    expect(data).toMatchObject({ skills: ['Java', 'Go'] });
+  });
+
+  it.each([
+    ['Ai Tanaka', 'Builds AI agents. Ai likes it.', 'Builds AI agents. the candidate likes it.'],
+    ['Dev Patel', 'Builds dev tooling. Dev likes it.', 'Builds dev tooling. the candidate likes it.'],
+  ])('%s: %s', (name, text, expected) => {
+    expect(prose(text, [], nameMatcher(name))).toBe(expected);
   });
 
   it('matches a name with other accents and in Japanese', () => {
@@ -279,6 +359,7 @@ describe('redaction', () => {
   it('keeps an employer that is a host name, and drops a link in a label', () => {
     expect(redactLabel('Booking.com', ana)).toBe('Booking.com');
     expect(prose('Search at Booking.com.', ['Booking.com'])).toBe('Search at Booking.com.');
+    expect(prose('Works at Cal.com, not at me.dev.', ['Cal.com, Inc.'])).toBe('Works at Cal.com, not at.');
     expect(redactLabel('Acme https://acme.example/x', ana)).toBe('Acme');
   });
 

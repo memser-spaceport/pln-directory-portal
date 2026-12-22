@@ -18,7 +18,12 @@ import {
 } from 'libs/contracts/src/schema/candidate-pool';
 import { areCandidateAiSummariesEnabled } from '../candidate-ai-summaries/candidate-ai-summaries.constants';
 import { SummaryMember, summaryMemberSelect } from '../candidate-ai-summaries/summary-input';
-import { shownSummary, ShownSummaryRow, shownSummarySelect } from '../candidate-ai-summaries/summary-read';
+import {
+  letOthersRun,
+  shownSummary,
+  ShownSummaryRow,
+  shownSummarySelect,
+} from '../candidate-ai-summaries/summary-read';
 import { toWireJobSearchStatus } from '../members/job-search-status';
 import { MembersService } from '../members/members.service';
 import { PrismaService } from '../shared/prisma.service';
@@ -130,7 +135,12 @@ export class CandidatePoolService {
       select: aspirantWithSummarySelect,
     });
     const now = new Date();
-    return (rows as unknown as AspirantRowWithSummary[]).map((row) => toItem(row, this.summaryOf(row, now)));
+    const items: CandidatePoolItem[] = [];
+    for (const [index, row] of (rows as unknown as AspirantRowWithSummary[]).entries()) {
+      await letOthersRun(index);
+      items.push(toItem(row, this.summaryOf(row, now)));
+    }
+    return items;
   }
 
   /** One broken row must not close the page: that candidate has no summary then. */
@@ -340,7 +350,9 @@ function toItem(row: AspirantRow, aiSummary: CandidateAiSummary | null): Candida
 function cvBits(payload: Prisma.JsonValue | null | undefined): string[] {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
   const record = payload as Record<string, unknown>;
-  const skills = Array.isArray(record.skills) ? record.skills.filter((skill): skill is string => typeof skill === 'string') : [];
+  const skills = Array.isArray(record.skills)
+    ? record.skills.filter((skill): skill is string => typeof skill === 'string')
+    : [];
   const experiences = Array.isArray(record.experiences) ? record.experiences : [];
   const fromJobs = experiences.flatMap((entry) => {
     if (!entry || typeof entry !== 'object') return [];

@@ -60,6 +60,9 @@ describe('who can read a candidate summary', () => {
   it('is a relation and no column of Member, so a member read without a select leaves it out', () => {
     const member = Prisma.dmmf.datamodel.models.find((model) => model.name === 'Member');
     const fields = member?.fields.filter((field) => /summary/i.test(field.name)) ?? [];
-    expect(fields.map(({ name, kind }) => [name, kind])).toEqual([['aiSummary', 'object']]);
+    expect(fields.map(({ name, kind }) => [name, kind])).toEqual([
+      ['aiSummary', 'object'],
+      ['aiSummaryCalls', 'object'],
+    ]);
   });
 });

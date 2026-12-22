@@ -6,6 +6,7 @@ import { AiProviderService } from '../shared/ai-provider.service';
 import { PrismaService } from '../shared/prisma.service';
 import {
   CANDIDATE_SUMMARY_PROMPT_VERSION,
+  SUMMARY_CALLS_PER_DAY,
   SUMMARY_CLAIM_MS,
   SUMMARY_MAX_ATTEMPTS,
   SUMMARY_RETRY_DELAYS_MS,
@@ -14,7 +15,18 @@ import {
 } from './candidate-ai-summaries.constants';
 import { generateCandidateSummary, GenerateSummaryResult } from './summary-generate';
 import { buildSummaryInput, SummaryInput, SummaryMember, summaryMemberSelect } from './summary-input';
-import { attemptsFor, isShown, SummaryRow, summaryRowSelect, summaryState } from './summary-state';
+import { letOthersRun } from './summary-read';
+import {
+  failuresFor,
+  hasCallLeft,
+  isRecentCall,
+  isShown,
+  SummaryCall,
+  SummaryFailures,
+  SummaryRow,
+  summaryRowSelect,
+  summaryState,
+} from './summary-state';
 
 export type RefreshOutcome =
   | 'generated'
@@ -26,12 +38,19 @@ export type RefreshOutcome =
   | 'up-to-date'
   | 'running'
   | 'waiting'
-  | 'given-up';
+  | 'given-up'
+  /** The member had all the calls of the last 24 hours. The sweep takes them up again when one is free. */
+  | 'over-limit';
 
-type SweepRow = SummaryMember & { aiSummary: SummaryRow | null };
+type SweepRow = SummaryMember & { aiSummary: SummaryRow | null; aiSummaryCalls: SummaryCall[] };
 
-/** Members looked at before the sweep lets other requests run. */
-const SWEEP_SLICE = 25;
+const refreshSelect = {
+  ...summaryMemberSelect,
+  aiSummary: { select: summaryRowSelect },
+  aiSummaryCalls: { select: { calledAt: true } },
+};
+
+const PROVIDER_ERRORS = ['MODEL_ERROR', 'MODEL_TIMEOUT'];
 
 /** Makes and stores the AI summaries of the candidates (LAB-3740). It does not look at the flag: its callers do. */
 @Injectable()
@@ -56,7 +75,7 @@ export class CandidateAiSummariesService {
   private async refreshOnce(memberUid: string): Promise<RefreshOutcome> {
     const member = await this.prisma.member.findFirst({
       where: { uid: memberUid, ...eligibleAspirantWhere() },
-      select: { ...summaryMemberSelect, aiSummary: { select: summaryRowSelect } },
+      select: refreshSelect,
     });
     if (!member) return 'not-a-candidate';
     const row: SummaryRow | null = member.aiSummary;
@@ -70,28 +89,41 @@ export class CandidateAiSummariesService {
     }
     const state = summaryState(row, input, now);
     if (state !== 'due') return state;
+    if (!hasCallLeft(member.aiSummaryCalls, now)) return 'over-limit';
 
-    const attempts = attemptsFor(row, input) + 1;
-    const claimToken = await this.claim(memberUid, row, input, attempts, now);
+    const failures = failuresFor(row, input);
+    const claimToken = await this.claim(memberUid, row, input, failures, now);
     if (!claimToken) return 'running';
 
-    const result = await this.generate(input);
-    return this.store(memberUid, claimToken, result, attempts, !!row && isShown(row, input));
+    const result = await this.generate(memberUid, input);
+    if (!result) {
+      // The last free call went to another run after the check above. This run did nothing, so it does not count.
+      await this.prisma.memberAiSummary.updateMany({
+        where: { memberUid, claimToken },
+        data: { claimToken: null, claimedUntil: null, attempts: failures.attempts },
+      });
+      return 'over-limit';
+    }
+    return this.store(memberUid, claimToken, result, failures, !!row && isShown(row, input));
   }
 
-  /** Takes the member for this run, or returns null when another run did. The attempt counts from here on. */
+  /**
+   * Takes the member for this run, or returns null when another run did. The attempt counts from here on, so a run
+   * that never ends counts too.
+   */
   private async claim(
     memberUid: string,
     row: SummaryRow | null,
     input: SummaryInput,
-    attempts: number,
+    failures: SummaryFailures,
     now: Date
   ): Promise<string | null> {
     const claimToken = randomUUID();
     const claim = {
       claimToken,
       claimedUntil: new Date(now.getTime() + SUMMARY_CLAIM_MS),
-      attempts,
+      attempts: failures.attempts + 1,
+      providerFailures: failures.providerFailures,
       nextAttemptAt: null,
     };
     const fresh = {
@@ -122,6 +154,7 @@ export class CandidateAiSummariesService {
         inputHash: row.inputHash,
         promptVersion: row.promptVersion,
         attempts: row.attempts,
+        providerFailures: row.providerFailures,
         claimToken: row.claimToken,
       },
       // A summary that is shown stays as it is while a newer prompt writes the next one.
@@ -130,16 +163,54 @@ export class CandidateAiSummariesService {
     return count === 1 ? claimToken : null;
   }
 
-  /** One call, and a second one when the checks rejected the first answer. */
-  private async generate(input: SummaryInput): Promise<GenerateSummaryResult> {
+  /** One call, and a second one when the checks rejected the first answer. Null when no call is left. */
+  private async generate(memberUid: string, input: SummaryInput): Promise<GenerateSummaryResult | null> {
+    if (!(await this.takeCall(memberUid))) return null;
     const first = await generateCandidateSummary(this.aiProvider, input);
-    if (first.ok || ['MODEL_ERROR', 'MODEL_TIMEOUT', 'EMPTY_SUMMARY'].includes(first.errorCode)) return first;
+    if (first.ok || [...PROVIDER_ERRORS, 'EMPTY_SUMMARY'].includes(first.errorCode)) return first;
+    if (!(await this.takeCall(memberUid))) return first;
     const second = await generateCandidateSummary(this.aiProvider, input);
+    // An answer was rejected, so the run counts as that also when the provider fails after it.
+    const outcome = !second.ok && PROVIDER_ERRORS.includes(second.errorCode) ? first : second;
     return {
-      ...second,
+      ...outcome,
       inputTokens: addTokens(first.inputTokens, second.inputTokens),
       outputTokens: addTokens(first.outputTokens, second.outputTokens),
     };
+  }
+
+  /**
+   * Writes one model call down before it is made, or returns false when the member had all of them. Each of the slots
+   * is used at most once in 24 hours, and only one run can take a slot, so the limit holds with several pods too. The
+   * slots are not in the summary row: a new CV deletes that one.
+   */
+  private async takeCall(memberUid: string): Promise<boolean> {
+    const calls = await this.prisma.memberAiSummaryCall.findMany({
+      where: { memberUid },
+      select: { slot: true, calledAt: true },
+    });
+    const now = new Date();
+    for (let slot = 0; slot < SUMMARY_CALLS_PER_DAY; slot += 1) {
+      const last = calls.find((call) => call.slot === slot);
+      if (!last) {
+        try {
+          await this.prisma.memberAiSummaryCall.create({ data: { memberUid, slot, calledAt: now } });
+          return true;
+        } catch (error) {
+          const code = (error as { code?: string } | null)?.code;
+          // P2003: the member was deleted. P2002: another run took this slot.
+          if (code === 'P2003') return false;
+          if (code !== 'P2002') throw error;
+        }
+      } else if (!isRecentCall(last, now)) {
+        const { count } = await this.prisma.memberAiSummaryCall.updateMany({
+          where: { memberUid, slot, calledAt: last.calledAt },
+          data: { calledAt: now },
+        });
+        if (count === 1) return true;
+      }
+    }
+    return false;
   }
 
   /** Writes the result only while the claim is still ours. A deleted row stays deleted. */
@@ -147,7 +218,7 @@ export class CandidateAiSummariesService {
     memberUid: string,
     claimToken: string,
     result: GenerateSummaryResult,
-    attempts: number,
+    before: SummaryFailures,
     keepShown: boolean
   ): Promise<RefreshOutcome> {
     const now = new Date();
@@ -168,26 +239,39 @@ export class CandidateAiSummariesService {
         points: result.summary.points,
         generatedAt: now,
         attempts: 0,
+        providerFailures: 0,
         nextAttemptAt: null,
         errorCode: null,
       };
     } else {
+      // When the provider fails, the text is not to blame: the run is no attempt, and the retries do not end.
+      const isProviderError = PROVIDER_ERRORS.includes(result.errorCode);
+      const failures: SummaryFailures = isProviderError
+        ? { attempts: before.attempts, providerFailures: before.providerFailures + 1 }
+        : { attempts: before.attempts + 1, providerFailures: 0 };
       // The model found no work in the text: asking again would not change that.
-      const isLast = result.errorCode === 'EMPTY_SUMMARY' || attempts >= SUMMARY_MAX_ATTEMPTS;
-      const nextAttemptAt = isLast ? null : new Date(now.getTime() + SUMMARY_RETRY_DELAYS_MS[attempts - 1]);
-      const failure = { claimToken: null, claimedUntil: null, errorCode: result.errorCode, nextAttemptAt };
+      const isLast = result.errorCode === 'EMPTY_SUMMARY' || failures.attempts >= SUMMARY_MAX_ATTEMPTS;
+      const failedRuns = isProviderError ? failures.providerFailures : failures.attempts;
+      const delay = SUMMARY_RETRY_DELAYS_MS[Math.min(failedRuns, SUMMARY_RETRY_DELAYS_MS.length) - 1];
+      const failure = {
+        ...failures,
+        claimToken: null,
+        claimedUntil: null,
+        errorCode: result.errorCode,
+        nextAttemptAt: isLast ? null : new Date(now.getTime() + delay),
+      };
       if (!keepShown) {
         data = {
           ...released,
           ...failure,
           status: MemberAiSummaryStatus.FAILED,
-          attempts: isLast ? SUMMARY_MAX_ATTEMPTS : attempts,
+          attempts: isLast ? SUMMARY_MAX_ATTEMPTS : failures.attempts,
         };
       } else {
         // The summary of the old prompt is still true. After the last attempt it counts as good for this prompt too.
         data = isLast ? { ...failure, attempts: 0, promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION } : failure;
       }
-      this.logger.warn(`candidate summary of ${memberUid} failed: ${result.errorCode}, attempt ${attempts}`);
+      this.logger.warn(`candidate summary of ${memberUid} failed: ${result.errorCode}, run ${failedRuns}`);
     }
     const { count } = await this.prisma.memberAiSummary.updateMany({ where: { memberUid, claimToken }, data });
     if (count === 0) return 'dropped';
@@ -202,11 +286,11 @@ export class CandidateAiSummariesService {
     await this.prisma.memberAiSummary.deleteMany({ where: { member: leftThePoolWhere() } });
     const members: SweepRow[] = await this.prisma.member.findMany({
       where: eligibleAspirantWhere(),
-      select: { ...summaryMemberSelect, aiSummary: { select: summaryRowSelect } },
+      select: refreshSelect,
     });
     const due: string[] = [];
     for (const [index, member] of members.entries()) {
-      if (index % SWEEP_SLICE === SWEEP_SLICE - 1) await new Promise((resolve) => setImmediate(resolve));
+      await letOthersRun(index);
       try {
         if (this.isDue(member)) due.push(member.uid);
       } catch (error) {
@@ -235,7 +319,9 @@ export class CandidateAiSummariesService {
     const now = new Date();
     const { input } = buildSummaryInput(member, now);
     // A row with no source left is due for its deletion.
-    return input ? summaryState(member.aiSummary, input, now) === 'due' : !!member.aiSummary;
+    if (!input) return !!member.aiSummary;
+    // A member with no call left must not take one of the places of this sweep.
+    return summaryState(member.aiSummary, input, now) === 'due' && hasCallLeft(member.aiSummaryCalls, now);
   }
 }
 

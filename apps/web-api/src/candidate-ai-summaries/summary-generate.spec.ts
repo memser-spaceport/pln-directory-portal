@@ -109,7 +109,7 @@ describe('generateCandidateSummary', () => {
     await expect(generateCandidateSummary(aiProvider, inputOf('backend'))).resolves.toEqual({
       ok: false,
       errorCode: 'SCORE_OR_FIT',
-      rejected: { output: object, violations: [{ code: 'SCORE_OR_FIT', match: 'ideal' }] },
+      rejected: { output: object, violations: [{ code: 'SCORE_OR_FIT', match: 'ideal hire' }] },
       model: 'configured-model',
       inputTokens: null,
       outputTokens: 60,

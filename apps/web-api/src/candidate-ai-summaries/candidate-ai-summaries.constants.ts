@@ -1,5 +1,5 @@
 /** Goes up with every change of the prompt or the output checks. Not part of `inputHash`. */
-export const CANDIDATE_SUMMARY_PROMPT_VERSION = 1;
+export const CANDIDATE_SUMMARY_PROMPT_VERSION = 2;
 
 /** The most characters of candidate data (as JSON) in one call. */
 export const SUMMARY_INPUT_MAX_CHARS = 12_000;
@@ -26,9 +26,19 @@ export const SUMMARY_DEBOUNCE_MS = 30_000;
 export const SUMMARY_CLAIM_MS = 2 * 60 * 1000;
 
 const HOUR_MS = 60 * 60 * 1000;
-/** Waits after the 1st, 2nd and 3rd failed run. After the 4th nothing runs until the input or the prompt changes. */
+/**
+ * Waits after the 1st, 2nd and 3rd failed run. After 4 runs with a rejected answer nothing runs until the input or the
+ * prompt changes. When the provider fails, the last wait repeats without an end.
+ */
 export const SUMMARY_RETRY_DELAYS_MS = [HOUR_MS, 6 * HOUR_MS, 24 * HOUR_MS];
 export const SUMMARY_MAX_ATTEMPTS = SUMMARY_RETRY_DELAYS_MS.length + 1;
+
+/** The most model calls for one member in any 24 hours, whatever they edit or upload. */
+export const SUMMARY_CALLS_PER_DAY = 6;
+export const SUMMARY_CALLS_WINDOW_MS = 24 * HOUR_MS;
+
+/** Members whose text is read in one go before other requests may run. */
+export const SUMMARY_SLICE = 25;
 
 export const SUMMARY_SWEEP_CRON = '*/10 * * * *';
 export const SUMMARY_SWEEP_LIMIT = 20;
