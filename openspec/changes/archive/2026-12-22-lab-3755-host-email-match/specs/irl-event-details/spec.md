@@ -2,7 +2,7 @@
 
 ### Requirement: A host email links one member or team
 
-On save, a new or changed host or co-host row with an email SHALL be matched to a member or team when the email, trimmed and ignoring case, is the email of exactly one visible record, members and teams counted together, and that record's name shares a word with the typed name. A word of 3 or more letters that starts the other word SHALL count as shared; a single letter SHALL NOT. In any other case the row SHALL have no email match and the name rule applies.
+On save, a new or changed host or co-host row with an email SHALL be matched to a member or team when the email, trimmed and ignoring case, is the email of exactly one visible record, members and teams counted together, and that record's name shares a word with the typed name. In any other case the row SHALL have no email match and the name rule applies.
 
 #### Scenario: The display name differs from the profile name
 
@@ -43,6 +43,34 @@ On save, a new or changed host or co-host row with an email SHALL be matched to 
 - **WHEN** an event is saved with the email of a deleted or rejected member
 - **THEN** there is no email match, and the name rule applies
 
+### Requirement: Which words two names can share
+
+The word check of a host email SHALL be the same for members and teams. Single letters and filler words (at least "the", "and", "of", "a", "an", "for", "foundation", "labs", "lab", "network", "dao", "protocol", "inc", "ltd" and "team") SHALL NOT count as shared. A directory name of filler words only SHALL count as shared when the typed name has all of its words.
+
+#### Scenario: A filler word in common
+
+- **WHEN** a directory admin saves host "The Graph" with the email of the member "Theo Smith", or host "Ethereum Foundation" with the contact email of the team "Filecoin Foundation"
+- **THEN** the host has `match: null`
+
+#### Scenario: A team whose name is filler words
+
+- **WHEN** a member saves host "Protocol Labs Events" with the contact email of the team "Protocol Labs"
+- **THEN** the host matches the team
+
+### Requirement: A short first name counts as a shared word
+
+The start of a word SHALL count as shared only when it is the one word typed, single letters aside, has 3 or more letters, is not a filler word, and starts the first word of the directory name.
+
+#### Scenario: A short first name
+
+- **WHEN** a directory admin saves host "Zac" with the email of the member "Zachary Stone"
+- **THEN** the host matches Zachary
+
+#### Scenario: An organisation whose name starts like a person's
+
+- **WHEN** a directory admin saves host "Art Basel" with the email of the member "Arthur Dent"
+- **THEN** the host has `match: null`
+
 ### Requirement: A team is found by its exact contact email
 
 A team's email SHALL be its `contactMethod` when that is one email and nothing else, trimmed, ignoring case and without `mailto:`. The email's domain, an address inside other text, `jobReferEmail`, `jobReferCcEmails` and `Member.teamEmail` SHALL NOT match. Any caller, a partner key included, SHALL be able to match a team by email.
@@ -78,9 +106,25 @@ A member SHALL be matched by email only when the person saving is a directory ad
 - **WHEN** a partner key upserts, batches or patches an event with host "Janie Doe" and Jane's email
 - **THEN** the host is not matched to Jane
 
+### Requirement: An edit of someone else's event needs the submitter's right too
+
+When the person who saves an event is not the member who submitted it, a member SHALL be matched by email only when both of them may look that email up. An event with no submitter, or a deleted one, SHALL match no member by email on such an edit. This SHALL hold on every route that edits an event. Team matches and picked links SHALL NOT need the submitter's right.
+
+#### Scenario: An admin renames a host
+
+- **GIVEN** a member without `member.contacts.read` submitted an event with host "Jane Do" and Jane's email
+- **WHEN** a directory admin changes the host name to "Jane D." and sends the same email
+- **THEN** the submitter's read is the same as for an address nobody has, and Jane is not linked or going
+
+#### Scenario: The submitter may look the email up
+
+- **GIVEN** the submitter has `member.contacts.read` and Jane shows her email
+- **WHEN** a directory admin makes the same edit
+- **THEN** the host matches Jane
+
 ### Requirement: A refused email match is silent
 
-A member the caller may not find SHALL be treated as if no member had that email: they SHALL NOT be matched and SHALL NOT count as a second record of the address. The answers of submit, edit, event read, draft read, My Submissions, the curation API and the MCP tool SHALL be the same as for an unknown address. No read SHALL return the stored email match, and no public read SHALL return a host email.
+A member the caller may not find SHALL be treated as if no member had that email: they SHALL NOT be matched and SHALL NOT count as a second record of the address. The answers of submit, edit, event read, draft read, My Submissions, the curation API and the MCP tool SHALL be the same as for an unknown address.
 
 #### Scenario: A private draft as a probe
 
@@ -94,9 +138,19 @@ A member the caller may not find SHALL be treated as if no member had that email
 - **WHEN** the caller saves an event with that address and the team's name in the host name
 - **THEN** the host matches the team, as it would if no member had the address
 
+### Requirement: Who can read the stored email match
+
+No member, partner or public route SHALL return the stored email match, and no public read SHALL return a host email. The internal routes (`INTERNAL_AUTH_TOKEN` only) and the answer of a directory admin's event `DELETE` return the raw event row, with the match and `hostEmail` in it.
+
+#### Scenario: A signed-out read
+
+- **GIVEN** an event whose host was matched by email
+- **WHEN** a signed-out visitor reads the event or the list
+- **THEN** the answer has the host's `match`, and neither the email nor the stored email match
+
 ### Requirement: An edit keeps an email match while the row stays the same
 
-The email match SHALL be stored per row, apart from the saved link, and looked up again only when the row's name or email changes, trimmed and ignoring case, with the rights of the person who saves. Any other edit SHALL keep it, whoever makes it. A new host name sent with no email SHALL drop the match, and the email stored before SHALL NOT be used for the new name. Events saved before this change SHALL stay as they are.
+The email match SHALL be stored per row, apart from the saved link, and looked up again only when the row's name or email changes, trimmed and ignoring case, with the rights of the person who saves and, when that is someone else, of the submitter. Any other edit SHALL keep it, whoever makes it. A new host name sent with no email SHALL drop the match, and the email stored before SHALL NOT be used for the new name. Events saved before this change SHALL stay as they are.
 
 #### Scenario: An unrelated edit by someone with fewer rights
 

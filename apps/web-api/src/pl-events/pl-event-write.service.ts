@@ -15,11 +15,16 @@ import {
   PLEventBodyAssociation,
   PLEventBodyFields,
 } from 'libs/contracts/src/schema/pl-event-body';
-import { FORUM_PERMISSIONS, MEMBER_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
+import {
+  ADMIN_PERMISSIONS,
+  FORUM_PERMISSIONS,
+  MEMBER_PERMISSIONS,
+} from '../access-control-v2/access-control-v2.constants';
 import { AccessControlV2Service } from '../access-control-v2/services/access-control-v2.service';
 import { LogService } from '../shared/log.service';
 import { PrismaService } from '../shared/prisma.service';
 import { CacheService } from '../utils/cache/cache.service';
+import { isDirectoryAdmin } from '../utils/constants';
 import type { HostLinksBackfillCounts } from 'libs/contracts/src/schema/pl-event-host-links-backfill';
 import { assembleEventDetails } from './pl-event-details.mapper';
 import { hasHostLinkChanges, HostLinkState, hostLinkChanges } from './pl-event-host-links-backfill';
@@ -350,7 +355,10 @@ export class PLEventWriteService {
 
   /**
    * LAB-3755: the members and teams the emails of new and changed host and co-host rows belong to, as far as the actor
-   * may look them up. An email that is not found and one the actor may not look up give the same result and no error.
+   * may look them up. The submitter reads the event too, so on an edit by anyone else a member must be one the
+   * submitter may look up as well: else an admin's edit would tell the submitter whose address it is. Every create and
+   * edit goes through here. An email that is not found and one that may not be looked up give the same result and no
+   * error.
    */
   private async matchHostEmails(
     body: EventBodyInput,
@@ -359,22 +367,49 @@ export class PLEventWriteService {
   ): Promise<Map<string, HostLink>> {
     const rows = hostEmailRowsToMatch(body, stored);
     if (!rows.length) return new Map();
-    return await HostMatcher.matchEmails(this.prisma, rows, await this.hostEmailRights(actor));
+    const rights = [await this.hostEmailRights(actor)];
+    if (stored && !(actor.kind === 'member' && actor.memberUid === stored.submitterUid)) {
+      rights.push(await this.submitterEmailRights(stored.submitterUid));
+    }
+    return await HostMatcher.matchEmails(this.prisma, rows, rights);
   }
 
-  /** Whom the actor may find by email: the global search rule, plus themselves; a directory admin finds everyone. */
+  /** Whom the submitter of an event may find by email. Nobody when a partner key sent it, or they are gone. */
+  private async submitterEmailRights(submitterUid: string | null): Promise<HostEmailRights> {
+    const submitter = submitterUid
+      ? await this.prisma.member.findFirst({
+          where: { uid: submitterUid, deletedAt: null },
+          select: { uid: true, memberRoles: { select: { name: true } } },
+        })
+      : null;
+    if (!submitter) return { members: 'none' };
+    // The rule of the signed-in member: the role, or the permission through a policy.
+    const isAdmin =
+      isDirectoryAdmin({ memberRoles: submitter.memberRoles }) ||
+      (await this.hasRight(submitter.uid, ADMIN_PERMISSIONS.DIRECTORY_FULL));
+    return await this.memberEmailRights(submitter.uid, isAdmin);
+  }
+
   private async hostEmailRights(actor: EventActor): Promise<HostEmailRights> {
     if (actor.kind !== 'member') return { members: 'none' };
-    if (actor.isAdmin) return { members: 'all' };
-    let canReadContacts = false;
+    return await this.memberEmailRights(actor.memberUid, actor.isAdmin);
+  }
+
+  /** Whom a member may find by email: the global search rule, plus themselves; a directory admin finds everyone. */
+  private async memberEmailRights(memberUid: string, isAdmin: boolean): Promise<HostEmailRights> {
+    if (isAdmin) return { members: 'all' };
+    const canReadContacts = await this.hasRight(memberUid, MEMBER_PERMISSIONS.CONTACTS_READ);
+    return { members: canReadContacts ? 'shown' : 'own', ownUid: memberUid };
+  }
+
+  /** Whether a member has a permission. As in global search, a check that fails gives no right. */
+  private async hasRight(memberUid: string, permission: string): Promise<boolean> {
     try {
-      const access = await this.accessControl.hasPermission(actor.memberUid, MEMBER_PERMISSIONS.CONTACTS_READ);
-      canReadContacts = access.allowed === true;
+      return (await this.accessControl.hasPermission(memberUid, permission)).allowed === true;
     } catch (error) {
-      // As in global search: a check that fails gives no right.
-      this.logger.error(`Contacts permission check failed: ${error?.message}`, error?.stack, LOG_CONTEXT);
+      this.logger.error(`Permission check failed (${permission}): ${error?.message}`, error?.stack, LOG_CONTEXT);
+      return false;
     }
-    return { members: canReadContacts ? 'shown' : 'own', ownUid: actor.memberUid };
   }
 
   /** Members, teams and images a body names must exist; an unknown uid answers 400 before anything is stored. */

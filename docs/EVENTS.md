@@ -196,18 +196,28 @@ A host or co-host can also be matched by the email typed for it (`hostEmail`, `c
 - The email must be the email of exactly one visible member or team, counted together. A team's email is its
   `contactMethod` when that is one email and nothing else (`mailto:` and case aside). Never its domain, its job emails
   or `Member.teamEmail`. An address two records share matches nobody.
-- The typed name and the directory name must share a word. A word of 3 or more letters may be the start of the other
-  ("Zac" and "Zachary"). So "Protocol Labs" with a colleague's email stays the team, and "Vova" with the email of
-  "Volodymyr Koval" stays unlinked.
+- The typed name and the directory name must share a word. Single letters and filler words ("the", "and", "of", "for",
+  "foundation", "labs", "network", "dao", "protocol", "inc", "ltd", "team"; the list is `FILLER_WORDS`) do not count. A
+  directory name of filler words only ("Protocol Labs") counts when the typed name has all of them ("Protocol Labs
+  Events"). The start of a word counts when it is the only word typed, has 3 or more letters, and starts the first word
+  of the directory name ("Zac" and "Zachary Stone", but not "Art Basel" and "Arthur Dent"). So "Protocol Labs" with a
+  colleague's email stays the team, and "Vova" with the email of "Volodymyr Koval" stays unlinked.
 - Who may link a member this way: a directory admin; anyone with their own account email; a member with
   `member.contacts.read` when the other member shows their email (the rule of the global search email lookup). A
   partner key matches teams by email, and members by name only.
+- When the person saving is not the submitter (a directory admin or a partner key edits a member's event), a member is
+  linked by email only if the submitter may look that email up too. The submitter reads the event, so an admin's edit
+  must not tell them whose address it is. With no submitter (a partner's event), or a deleted one, no member is linked
+  by email. Teams, and a member the admin picks from the suggestions, are not limited.
 - A match that is not allowed is dropped with no error. That member also does not count as a second record of the
   address. So the caller gets the same answers for a known and an unknown address, in a private draft too.
 - The match is stored in `privateDetails` (`hostEmailMatch` with the host name it was saved for, and `emailMatch` on
-  each co-host row). No route returns it, only the `match` it gives.
+  each co-host row). No member, partner or public route returns it, only the `match` it gives. Two older reads return
+  the raw event row, with `hostEmail` and this match in it: the internal routes (`GET /v1/internals/irl/events/:uid` and
+  `GET /v1/internals/members/:uid`, `INTERNAL_AUTH_TOKEN` only), and the answer of a directory admin's
+  `DELETE /v1/irl/locations/:uid/events/:eventUid`.
 - Edit: the match is looked up again only when that row's name or email changes, with the rights of the person who
-  saves. Any other edit keeps it. A new `hostName` with no `hostEmail` drops it, and the old email is not used for the
+  saves (and the submitter's, see above). Any other edit keeps it. A new `hostName` with no `hostEmail` drops it, and the old email is not used for the
   new name, also when a later save sends it back.
 - Read: a match whose member or team is hidden or deleted later falls back to the name rule.
 - Events saved before LAB-3755 have no email match, and there is no backfill. Someone who signs up later, or a team

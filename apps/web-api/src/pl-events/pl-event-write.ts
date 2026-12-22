@@ -146,7 +146,7 @@ export type EventContacts = {
   hostLink: (HostLink & { name: string }) | null;
   /**
    * LAB-3755: the member or team `hostEmail` was found to be on save, with the host name it was found for. Apart from
-   * `hostLink`, which the form reads and sends back. No read returns it.
+   * `hostLink`, which the form reads and sends back. No member, partner or public route returns it.
    */
   hostEmailMatch: (HostLink & { name: string }) | null;
   /** Co-hosts as the form sent them: their emails, saved links (LAB-3655) and email matches (LAB-3755). */

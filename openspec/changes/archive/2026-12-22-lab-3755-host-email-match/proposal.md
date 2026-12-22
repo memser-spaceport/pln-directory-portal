@@ -4,8 +4,8 @@ A host or co-host links to a LabOS member or team only when the typed name equal
 
 ## What Changes
 
-- On save, the email of a new or changed host or co-host row is looked up. It links the row to a member or team when it is the email of exactly one visible record and that record's name shares a word with the typed name.
-- A member is found by email only by someone who may look that email up: the global search rule (`member.contacts.read`, and the member shows their email), their own account email, or a directory admin. A partner key finds no member by email.
+- On save, the email of a new or changed host or co-host row is looked up. It links the row to a member or team when it is the email of exactly one visible record and that record's name shares a word with the typed name. Filler words ("the", "labs") do not count.
+- A member is found by email only by someone who may look that email up: the global search rule (`member.contacts.read`, and the member shows their email), their own account email, or a directory admin. A partner key finds no member by email. An edit of someone else's event also needs the submitter's right, so it cannot tell them whose address it is.
 - A team is found by its `contactMethod` when that is exactly one email. Never by domain, by job emails or by `Member.teamEmail`.
 - The result is stored in `privateDetails`, apart from the saved links. Reads use the saved link first, then the stored email match, then the name. Reads never look at an email.
 - A dropped or refused match is silent: a caller without the right gets the same answers for a known and an unknown address.

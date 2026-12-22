@@ -2,6 +2,7 @@ import { InMemoryPrisma, InMemoryTables } from './fixtures/in-memory-prisma';
 import {
   emailKey,
   eventHostRefs,
+  HostEmailRights,
   HostMatcher,
   hostKey,
   hostNamesOf,
@@ -513,25 +514,40 @@ describe('host emails (LAB-3755)', () => {
       { name: 'Ann', email: 'ann\\lee@x.org' },
       { name: 'Ann', email: 'labs\\ann@x.org' },
     ];
-    const matches = await HostMatcher.matchEmails(db as any, rows, { members: 'all' });
+    const matches = await HostMatcher.matchEmails(db as any, rows, [{ members: 'all' }]);
     expect([...matches.values()]).toEqual([
       { kind: 'member', uid: 'm-1' },
       { kind: 'team', uid: 't-1' },
     ]);
   });
 
+  it('matchEmails finds a member only when every one of the rights allows it, in any order', async () => {
+    const db = new InMemoryPrisma({ member: [member('m-1', 'Ann Lee', { email: 'ann@x.org' })], team: [] }).client();
+    const found = async (...rights: HostEmailRights[]) =>
+      (await HostMatcher.matchEmails(db as any, [{ name: 'Ann', email: 'ann@x.org' }], rights)).size;
+    const own: HostEmailRights = { members: 'own', ownUid: 'm-1' };
+    const other: HostEmailRights = { members: 'own', ownUid: 'm-2' };
+    expect(await found({ members: 'all' }, own)).toBe(1);
+    expect(await found({ members: 'all' }, other)).toBe(0);
+    expect(await found(other, { members: 'all' })).toBe(0);
+    expect(await found({ members: 'none' }, { members: 'all' })).toBe(0);
+  });
+
   it.each([
     ['Jane D.', 'Jane Doe'],
     ['Zac', 'Zachary Stone'],
-    ['Zachary Stone', 'zac'],
+    ['Zac S.', 'Zachary Stone'],
+    ['Janie Doe', 'Jane Doe'],
+    ['Graph Events', 'The Graph'],
     ['JOSE Garcia', 'José García-López'],
     ['Protocol Labs Events', 'Protocol Labs'],
     ['Li', 'Li Wei'],
     ['李明', '李明 (Ming)'],
     ['Олег', 'Олег В.'],
-  ])('"%s" and "%s" share a word', (a, b) => {
-    expect(sharesWord(a, b)).toBe(true);
-    expect(sharesWord(b, a)).toBe(true);
+    // A directory name of filler words only counts when the typed name holds all of it.
+    ['Protocol Labs', 'Protocol Labs'],
+  ])('typed "%s" shares a word with "%s"', (typed, name) => {
+    expect(sharesWord(typed, name)).toBe(true);
   });
 
   it.each([
@@ -543,9 +559,37 @@ describe('host emails (LAB-3755)', () => {
     // The end or the middle of a word does not count.
     ['Anna', 'Joanna Lee'],
     ['', 'Jane Doe'],
+    ['Jane Doe', ''],
     ['!!!', '???'],
-  ])('"%s" and "%s" do not', (a, b) => {
-    expect(sharesWord(a, b)).toBe(false);
-    expect(sharesWord(b, a)).toBe(false);
+    // Filler words are not shared words, and do not start one.
+    ['The Graph', 'Theo Smith'],
+    ['The Team', 'Theo Smith'],
+    ['The', 'Theo Smith'],
+    ['Ethereum Foundation', 'Filecoin Foundation'],
+    ['Acme Labs', 'Protocol Labs'],
+    ['Protocol Events', 'Protocol Labs'],
+    ...[
+      'the',
+      'and',
+      'of',
+      'an',
+      'for',
+      'foundation',
+      'labs',
+      'lab',
+      'network',
+      'dao',
+      'protocol',
+      'inc',
+      'ltd',
+      'team',
+    ].map((word) => [`Acme ${word}`, `Zenith ${word}`]),
+    // The start of a word counts for the first word of the directory name, when it is all that was typed.
+    ['Art Basel', 'Arthur Dent'],
+    ['Art Foundation', 'Arthur Dent'],
+    ['Sto', 'Zachary Stone'],
+    ['Zachary', 'Zac Stone'],
+  ])('typed "%s" shares no word with "%s"', (typed, name) => {
+    expect(sharesWord(typed, name)).toBe(false);
   });
 });

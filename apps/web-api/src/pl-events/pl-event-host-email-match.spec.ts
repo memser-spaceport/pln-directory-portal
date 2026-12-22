@@ -94,7 +94,11 @@ const PUBLISHER = 'publisher@pl.xyz';
 /** Neither permission. */
 const PLAIN = 'plain@pl.xyz';
 
-const PERMISSIONS: Record<string, string[]> = { 'm-reader': ['member.contacts.read'], 'm-publisher': ['forum.write'] };
+const PERMISSIONS: Record<string, string[]> = {
+  'm-reader': ['member.contacts.read'],
+  'm-publisher': ['forum.write'],
+  'm-policy-admin': ['directory.admin.full'],
+};
 
 const tables = () => ({
   member: [
@@ -117,6 +121,8 @@ const tables = () => ({
     // Two rows that differ by case only (the column's unique index is case-sensitive).
     person('m-case-1', 'Casey One', 'casey@example.org'),
     person('m-case-2', 'Casey Two', 'CASEY@example.org'),
+    person('m-theo', 'Theo Smith', 'theo@example.org'),
+    person('m-arthur', 'Arthur Dent', 'arthur@example.org'),
     person('m-team-email', 'Tess Mail', 'tess@example.org', { teamEmail: 'work@example.org' }),
   ],
   team: [
@@ -130,6 +136,7 @@ const tables = () => ({
     org('t-text', 'Text Guild', 'write to text@example.org'),
     org('t-jobs', 'Jobs Guild', null, { jobReferEmail: 'jobs@example.org', jobReferCcEmails: ['cc@example.org'] }),
     org('t-curator', 'Curator', null),
+    org('t-filecoin', 'Filecoin Foundation', 'hello@filecoin.org'),
   ],
 });
 
@@ -349,6 +356,15 @@ describe('host email matches (LAB-3755)', () => {
     });
   });
 
+  it.each([
+    ['The Graph', 'theo@example.org'],
+    ['Art Basel', 'arthur@example.org'],
+    ['Ethereum Foundation', 'hello@filecoin.org'],
+  ])('"%s" with the email %s links nobody: a filler word or the start of a word is not enough', async (name, email) => {
+    const uid = await submit(ADMIN, { hostName: name, hostEmail: email });
+    expect([await hostOf(uid), links(uid), going(uid)]).toEqual([null, [], []]);
+  });
+
   describe('which emails count', () => {
     it('an address of two visible teams links nobody; a deleted team does not count', async () => {
       expect(await hostFor(ADMIN, 'Shared One Events', 'shared@example.org')).toBeNull();
@@ -363,7 +379,7 @@ describe('host email matches (LAB-3755)', () => {
     });
 
     it('never the domain, an address inside other text, a job email, Member.teamEmail or an L0 team', async () => {
-      expect(await hostFor(ADMIN, 'Protocol Events', 'someone@pl.xyz')).toBeNull();
+      expect(await hostFor(ADMIN, 'Protocol Labs Events', 'someone@pl.xyz')).toBeNull();
       expect(await hostFor(ADMIN, 'Text Events', 'text@example.org')).toBeNull();
       expect(await hostFor(ADMIN, 'Jobs Events', 'jobs@example.org')).toBeNull();
       expect(await hostFor(ADMIN, 'Jobs Events', 'cc@example.org')).toBeNull();
@@ -506,6 +522,119 @@ describe('host email matches (LAB-3755)', () => {
         expect(signedOut).not.toContain('emailMatch');
       }
       expect(JSON.stringify(await read(uid))).not.toContain('emailMatch');
+    });
+  });
+
+  describe("an edit of someone else's event needs the rights of both", () => {
+    /** An event of `as` with a host and a co-host nobody has, then renamed by an admin to a near name with `email`. */
+    const renamed = async (as: string, email: string, name = 'Jane D.') => {
+      const uid = await submit(as, { hostName: 'Jane Do', hostEmail: email, coHosts: [{ name: 'Jane Do', email }] });
+      await patch(ADMIN, uid, { hostName: name, hostEmail: email, coHosts: [{ name, email }] });
+      return uid;
+    };
+
+    /**
+     * Every way someone other than the submitter can change a member's event. All of them reach `updateEvent`, or
+     * `decide`, which looks no email up. MCP and the back office have no event edit.
+     */
+    type Rows = { hostName: string; hostEmail: string; coHosts: Array<{ name: string; email: string }> };
+    const PATHS: Array<[string, (uid: string, rows: Rows) => Promise<unknown>]> = [
+      ['an admin PATCH', (uid, rows) => patch(ADMIN, uid, rows)],
+      ['an admin PATCH that approves', (uid, rows) => patch(ADMIN, uid, { ...rows, status: 'APPROVED' })],
+      ['a partner patch', (uid, rows) => curation.patch('t-curator', uid, rows)],
+      [
+        'a partner patch, then a decision',
+        async (uid, rows) => {
+          await curation.patch('t-curator', uid, rows);
+          await curation.decide(uid, 'APPROVED', null);
+        },
+      ],
+      [
+        'a decision, then an admin PATCH',
+        async (uid, rows) => {
+          await curation.decide(uid, 'APPROVED', null);
+          await patch(ADMIN, uid, rows);
+        },
+      ],
+    ];
+
+    it.each(PATHS)('%s tells a submitter without the right nothing, and links nobody', async (_path, edit) => {
+      const seen = async (email: string) => {
+        const uid = await submit(PLAIN, {
+          hostName: 'Jane Do',
+          hostEmail: email,
+          coHosts: [{ name: 'Jane Do', email }],
+        });
+        await edit(uid, { hostName: 'Jane D.', hostEmail: email, coHosts: [{ name: 'Jane D.', email }] });
+        const mine = (await http().get('/v1/irl/events/mine').set({ 'x-test-email': PLAIN })).body;
+        const answers = [await read(uid, PLAIN), mine];
+        if (stored(uid).status !== 'APPROVED') await curation.decide(uid, 'APPROVED', null);
+        answers.push(await read(uid, PLAIN));
+        expect(JSON.stringify(mine)).toContain(uid);
+        expect([links(uid), going(uid)]).toEqual([[], []]);
+        const { slugURL, locationUid } = stored(uid);
+        db.all('pLEvent').splice(0);
+        let text = JSON.stringify(answers);
+        for (const own of [uid, slugURL, locationUid, email]) text = text.split(own).join('<own>');
+        return text.replace(/"(createdAt|updatedAt|reviewedAt|submittedAt)":"[^"]*"/g, '"$1":"<time>"');
+      };
+      const known = await seen('jane@example.org');
+      expect(known).toContain('Jane D.');
+      expect(known).not.toContain('m-jane');
+      expect(known).toBe(await seen('nobody@example.org'));
+    });
+
+    it('a partner patch links no member by email even when the submitter could', async () => {
+      const uid = await submit(READER, { hostName: 'Jane Do' });
+      await curation.patch('t-curator', uid, { hostName: 'Janie Doe', hostEmail: 'jane@example.org' });
+      expect([await hostOf(uid), links(uid)]).toEqual([null, []]);
+    });
+
+    it('a submitter who may look the address up gets the match of an admin edit', async () => {
+      const uid = await renamed(READER, 'jane@example.org');
+      expect(await hostOf(uid, READER)).toBe('member:m-jane');
+      expect(await coHostsOf(uid, READER)).toEqual(['member:m-jane']);
+      expect(links(uid)).toEqual(['CO_HOST:m-jane', 'HOST:m-jane']);
+      // Not a member who hides their email.
+      expect(await hostOf(await renamed(READER, 'quinn@example.org', 'Quinn Q.'))).toBeNull();
+    });
+
+    it("an admin edit links the submitter's own email, a team, and a link the admin picks", async () => {
+      expect(await hostOf(await renamed(PLAIN, PLAIN, 'Pat P.'))).toBe('member:m-plain');
+      expect(await hostOf(await renamed(PLAIN, 'events@pl.xyz', 'Protocol Labs Events'))).toBe('team:t-pl');
+      // A member has this address too; the submitter may not know, so the team links.
+      expect(await hostOf(await renamed(PLAIN, 'both@example.org', 'Both Events'))).toBe('team:t-both');
+      const uid = await submit(PLAIN, { hostName: 'Jane Do' });
+      // Two members have this name, so only the link can tell them apart.
+      await patch(ADMIN, uid, { hostName: 'Alex Kim', hostLink: { kind: 'member', uid: 'm-alex-2' } });
+      expect(await hostOf(uid, PLAIN)).toBe('member:m-alex-2');
+    });
+
+    it.each([
+      ['the admin role', { memberRoles: [{ name: 'DIRECTORYADMIN' }] }, 'member:m-jane'],
+      ['the admin permission', { uid: 'm-policy-admin' }, 'member:m-jane'],
+      ['another role', { memberRoles: [{ name: 'DEMO_DAY_ADMIN' }] }, null],
+    ])('an admin edit of an event submitted by a member with %s', async (_what, extra, expected) => {
+      const row = person('m-submitter', 'Sam Submitter', 'sam@pl.xyz', { memberRoles: [], ...extra });
+      db.all('member').push(row as any);
+      const uid = await submit(ADMIN, { hostName: 'Jane Do' });
+      stored(uid).submitterUid = row.uid;
+      await patch(ADMIN, uid, { hostName: 'Janie Doe', hostEmail: 'jane@example.org' });
+      expect(await hostOf(uid)).toBe(expected);
+    });
+
+    it.each([
+      ['a partner key', null],
+      ['a deleted member', 'm-deleted'],
+      ['an unknown member', 'm-gone'],
+    ])('an admin edit of an event submitted by %s links no member by email', async (_who, submitterUid) => {
+      member('m-deleted').memberRoles = [{ name: 'DIRECTORYADMIN' }];
+      const uid = await submit(ADMIN, { hostName: 'Jane Do' });
+      stored(uid).submitterUid = submitterUid;
+      await patch(ADMIN, uid, { hostName: 'Janie Doe', hostEmail: 'jane@example.org' });
+      expect([await hostOf(uid), links(uid), going(uid)]).toEqual([null, [], []]);
+      await patch(ADMIN, uid, { hostName: 'Protocol Labs Events', hostEmail: 'events@pl.xyz' });
+      expect(await hostOf(uid)).toBe('team:t-pl');
     });
   });
 
@@ -652,7 +781,7 @@ describe('host email matches (LAB-3755)', () => {
     });
 
     it('is linked to nobody when no one has the name', async () => {
-      const uid = await submit(ADMIN, { hostName: 'Protocol Events', hostEmail: 'events@pl.xyz' });
+      const uid = await submit(ADMIN, { hostName: 'Protocol Labs Events', hostEmail: 'events@pl.xyz' });
       expect(await hostOf(uid)).toBe('team:t-pl');
       db.all('team').find((row) => row.uid === 't-pl')!.accessLevel = 'L0';
       expect(await hostOf(uid)).toBeNull();
@@ -670,7 +799,7 @@ describe('host email matches (LAB-3755)', () => {
     it('upsert, batch and patch link teams by email and members by name only', async () => {
       const team = await curation.upsert('t-curator', 'e-1', {
         ...EVENT,
-        hostName: 'Protocol Events',
+        hostName: 'Protocol Labs Events',
         hostEmail: 'events@pl.xyz',
       });
       expect(await hostOf(team.uid)).toBe('team:t-pl');
@@ -725,7 +854,7 @@ describe('host email matches (LAB-3755)', () => {
         hostName: 'Janie Doe',
         hostEmail: 'jane@example.org',
         coHosts: [
-          { name: 'Protocol Events', email: 'events@pl.xyz' },
+          { name: 'Protocol Labs Events', email: 'events@pl.xyz' },
           { name: 'Zac', email: 'zac@example.org' },
         ],
       });

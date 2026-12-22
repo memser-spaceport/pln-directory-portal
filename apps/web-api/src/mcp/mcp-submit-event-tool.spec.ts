@@ -395,7 +395,7 @@ describe('MCP submit_event (LAB-3325)', () => {
 
     it("stores a team's contact email as the team, for any caller", async () => {
       const { tool, db } = withJane(false);
-      await tool.execute(CTX, { ...ARGS, host_name: 'Protocol Events', host_email: 'events@pl.xyz' });
+      await tool.execute(CTX, { ...ARGS, host_name: 'Protocol Labs Events', host_email: 'events@pl.xyz' });
       expect(db.all('pLEvent')[0].privateDetails.hostEmailMatch).toMatchObject({ kind: 'team', uid: 't-1' });
     });
   });

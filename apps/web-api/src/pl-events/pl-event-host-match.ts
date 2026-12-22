@@ -82,6 +82,9 @@ export function emailKey(email: string | null | undefined): string | null {
   return key || null;
 }
 
+/** Words many names have. Sharing one says nothing about whose name it is. */
+const FILLER_WORDS = new Set('the and of a an for foundation labs lab network dao protocol inc ltd team'.split(' '));
+
 /** The words of a name: lower case, without accents, split on anything that is not a letter or a digit. */
 function wordsOf(name: string): string[] {
   const plain = name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
@@ -90,12 +93,21 @@ function wordsOf(name: string): string[] {
 }
 
 /**
- * Whether two names share a word: the same word, or one of 3 or more letters that starts the other ("Zac" and
- * "Zachary"). It keeps an organisation typed with a person's email, and a person typed with a team's, on their name.
+ * Whether the typed host name shares a word with the name of a member or team. It keeps an organisation typed with a
+ * person's email, and a person typed with a team's, on their name. Filler words ("the", "labs") do not count.
+ * - The same word in both counts.
+ * - The start of a word counts when it is all that was typed ("Zac", "Zac S."), has 3 or more letters, and starts the
+ *   first word of the directory name ("Zachary Stone"). So "Art Basel" is not "Arthur Dent".
+ * - A directory name of filler words only ("Protocol Labs") counts when the typed name has all of them.
  */
-export function sharesWord(a: string, b: string): boolean {
-  const starts = (short: string, long: string) => [...short].length >= 3 && long.startsWith(short);
-  return wordsOf(a).some((x) => wordsOf(b).some((y) => x === y || starts(x, y) || starts(y, x)));
+export function sharesWord(typedName: string, directoryName: string): boolean {
+  const typed = wordsOf(typedName);
+  const directory = wordsOf(directoryName);
+  const telling = directory.filter((word) => !FILLER_WORDS.has(word));
+  if (!telling.length) return directory.length > 0 && directory.every((word) => typed.includes(word));
+  if (telling.some((word) => typed.includes(word))) return true;
+  const [only, ...others] = typed;
+  return !!only && !others.length && !FILLER_WORDS.has(only) && [...only].length >= 3 && directory[0].startsWith(only);
 }
 
 /** A host or co-host row whose email is to be looked up on save (LAB-3755). */
@@ -107,11 +119,11 @@ export function hostEmailRowKey(row: HostEmailRow): string {
 }
 
 /**
- * Which members the person saving an event may find by email. Teams need no right: their contact email is public.
+ * Which members a person may find by email. Teams need no right: their contact email is public.
  * - `all`: a directory admin.
  * - `shown`: members who show their email, for a caller with `member.contacts.read`, as in global search.
  * - `own`: only themselves.
- * - `none`: a partner key, which has no member behind it.
+ * - `none`: a partner key, which has no member behind it, or a submitter who is unknown or deleted.
  */
 export type HostEmailRights = { members: 'all' } | { members: 'shown' | 'own'; ownUid: string } | { members: 'none' };
 
@@ -348,25 +360,26 @@ export const HostMatcher = {
 
   /**
    * LAB-3755, on save: the member or team each row's email belongs to, by `hostEmailRowKey`. A row is in the result only
-   * when its email is the email of exactly one visible record, members (those `rights` allows) and teams counted
-   * together, and that record's name shares a word with the typed name (`sharesWord`). A team's email is its
+   * when its email is the email of exactly one visible record, members (those every one of `rights` allows) and teams
+   * counted together, and that record's name shares a word with the typed name (`sharesWord`). A team's email is its
    * `contactMethod` when that is one email and nothing else; never its domain or its job emails.
    *
    * A member the caller may not find is left out of the query, so it does not count toward "two or more" either: the
    * result, and every answer built on it, is the same as when no member has that email.
    */
-  async matchEmails(db: HostMatchDb, rows: HostEmailRow[], rights: HostEmailRights): Promise<Map<string, HostLink>> {
+  async matchEmails(db: HostMatchDb, rows: HostEmailRow[], rights: HostEmailRights[]): Promise<Map<string, HostLink>> {
     const emails = [...new Set(rows.map((row) => emailKey(row.email)).filter((email): email is string => !!email))];
     if (!emails.length) return new Map();
-    const findable = findableMemberWhere(rights);
+    const wheres = rights.map(findableMemberWhere);
+    const findable = wheres.filter((where): where is Prisma.MemberWhereInput => where !== null);
     // As in `resolve`, the SQL narrows the rows and the code compares the emails.
     const [members, teams] = (await Promise.all([
-      findable
+      findable.length > 0 && findable.length === wheres.length
         ? db.member.findMany({
             where: {
               AND: [
                 visibleMemberWhere(),
-                findable,
+                ...findable,
                 {
                   OR: emails.map((email) => ({ email: { equals: likeLiteral(email), mode: 'insensitive' as const } })),
                 },
