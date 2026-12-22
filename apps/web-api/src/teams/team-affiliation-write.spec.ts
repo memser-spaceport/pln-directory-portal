@@ -237,6 +237,17 @@ describe('community affiliations — editing a team', () => {
     expect(teams['team-1'].communityAffiliations).toEqual(stored);
   });
 
+  it.each([
+    ['without the affiliations field', {}],
+    ['with null instead of a list', { communityAffiliations: null }],
+  ])('keeps the stored affiliations when a Directory Admin saves %s', async (_, sent) => {
+    const { edit, teams } = setup();
+    await edit('admin@example.com', { ...sent, shortDescription: 'Edited' });
+
+    expect(teams['team-1'].communityAffiliations).toEqual([DESCI.uid]);
+    expect(teams['team-1']).toMatchObject({ shortDescription: 'Edited', industryTags: [TAG.uid] });
+  });
+
   it('the team self-update keeps the affiliations', async () => {
     const { teamsService, teams } = setup();
     const tx = teamsService.prisma;

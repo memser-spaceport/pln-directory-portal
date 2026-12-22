@@ -12,6 +12,8 @@ A team's community affiliations SHALL be set or changed only by a Directory Admi
 
 When anyone else sends `communityAffiliations`, the system SHALL ignore the field without an error and SHALL save the rest of the request.
 
+When a Directory Admin edits a team, a list in `communityAffiliations` SHALL replace the stored affiliations, and an empty list SHALL remove them all. A request without a list (the field is absent or null) SHALL keep the stored affiliations.
+
 #### Scenario: A member creates a team
 
 - **GIVEN** an approved member who is not a Directory Admin
@@ -28,6 +30,18 @@ When anyone else sends `communityAffiliations`, the system SHALL ignore the fiel
 
 - **WHEN** a Directory Admin saves a team with a list of community affiliations
 - **THEN** the team has exactly those affiliations
+
+#### Scenario: A Directory Admin saves a form without the field
+
+- **GIVEN** a team with a community affiliation
+- **WHEN** a Directory Admin saves the team and the request has no `communityAffiliations`
+- **THEN** the other fields are saved and the community affiliations stay as they were
+
+#### Scenario: A Directory Admin removes all affiliations
+
+- **GIVEN** a team with a community affiliation
+- **WHEN** a Directory Admin saves the team with an empty `communityAffiliations` list
+- **THEN** the team has no community affiliations
 
 ### Requirement: The MCP communities tool is for Directory Admins
 
