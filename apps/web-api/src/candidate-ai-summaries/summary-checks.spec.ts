@@ -130,6 +130,26 @@ describe('checkSummary', () => {
     expect(codesOf(point, withDescription(description))).toEqual([]);
   });
 
+  describe('a stored handle that is the short form of an employer', () => {
+    const answer = 'Built payments at AcmeLabs.';
+    const withHandle = (company: string): SummaryInput => ({
+      ...inputWith({ ...CV_DATA, experiences: [{ ...CV_DATA.experiences[0], company, description: answer }] }),
+      name: nameMatcher('Ana Morgan', ['@acmelabs']),
+    });
+
+    it('allows it', () => {
+      expect(codesOf(answer, withHandle('AcmeLabs, Inc.'))).toEqual([]);
+    });
+
+    it('rejects it when no employer, title or skill has that word', () => {
+      expect(codesOf(answer, withHandle('Foo'))).toContain('MEMBER_NAME');
+    });
+
+    it('rejects it written as a handle', () => {
+      expect(codesOf('Built payments, on GitHub acmelabs.', withHandle('AcmeLabs, Inc.'))).toContain('MEMBER_NAME');
+    });
+  });
+
   it('allows a word of the data that is also the name', () => {
     const grant = inputWith(CV_DATA, 'Grant Olsen');
     expect(codesOf('Grant writing workshops for the ledger team.', grant)).toEqual([]);

@@ -245,6 +245,17 @@ function replaceName(text: string, pattern: RegExp, replacement: string, keep: s
   return out + text.slice(from);
 }
 
+/**
+ * Stored handles. One that is also a word of a `keep` phrase ("acmelabs" for "AcmeLabs, Inc.") names that employer,
+ * title or skill, unless it is written as a handle.
+ */
+function replaceHandles(text: string, name: NameMatcher, replacement: string, keep: string[]): string {
+  const { handles, platformHandles } = name;
+  if (!handles || !platformHandles) return text;
+  const words = keep.flatMap((phrase) => foldAccents(phrase).match(handles) ?? []);
+  return replaceName(replaceName(text, platformHandles, replacement, keep), handles, replacement, [...keep, ...words]);
+}
+
 function tidy(text: string): string {
   return text
     .replace(/\s+/g, ' ')
@@ -281,7 +292,7 @@ export function redactLabel(
 export function redactProse(value: string | null | undefined, name: NameMatcher, keep: string[]): string {
   let text = stripContacts(toPlainText(value), keep);
   if (name.full) text = replaceName(text, name.full, NAME_PLACEHOLDER, []);
-  if (name.handles) text = replaceName(text, name.handles, ' ', keep);
+  text = replaceHandles(text, name, ' ', keep);
   for (const pattern of [...name.lone, ...name.loneWords]) text = replaceName(text, pattern, NAME_PLACEHOLDER, keep);
   return tidy(text);
 }
@@ -290,7 +301,7 @@ export function redactProse(value: string | null | undefined, name: NameMatcher,
 export function mentionsName(text: string, name: NameMatcher, keep: string[], sent: string): boolean {
   const hits = (pattern: RegExp, allowed: string[]) => replaceName(text, pattern, '', allowed) !== text;
   if (name.full && hits(name.full, [])) return true;
-  if (name.handles && hits(name.handles, keep)) return true;
+  if (replaceHandles(text, name, '', keep) !== text) return true;
   if (name.lone.some((pattern) => hits(pattern, keep))) return true;
   // "Grant writing" by a member called Grant: a word of the data, unless the data never has it.
   const words = new Set(

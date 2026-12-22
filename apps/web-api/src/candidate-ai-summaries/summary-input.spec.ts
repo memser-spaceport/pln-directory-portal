@@ -295,6 +295,13 @@ describe('redaction', () => {
     });
   });
 
+  it('keeps the short form of an employer that is also a stored handle, but not the handle written as one', () => {
+    const acme = nameMatcher('Ana Morgan', ['acmelabs']);
+    expect(prose('Built payments at AcmeLabs.', ['AcmeLabs, Inc.'], acme)).toBe('Built payments at AcmeLabs.');
+    expect(prose('Find me on GitHub acmelabs.', ['AcmeLabs, Inc.'], acme)).toBe('Find me on GitHub.');
+    expect(prose('Built payments at AcmeLabs.', ['Foo'], acme)).toBe('Built payments at.');
+  });
+
   it.each(['Ana', 'ANA', 'morgan', 'Ana.', 'Ana & Ana'])(
     'empties a label that is only a part of the name: %s',
     (label) => {

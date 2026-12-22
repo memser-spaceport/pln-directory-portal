@@ -192,7 +192,7 @@ A run in which the provider failed (`MODEL_ERROR`, `MODEL_TIMEOUT`) SHALL NOT co
 
 ### Requirement: CAS-17. The name in an employer, title or skill
 
-An employer, title or skill that is nothing but a part of the member's name SHALL be emptied. A name of one word SHALL be removed from every employer, title and skill. A handle of the profile SHALL be removed from them only where it is written as one: with "@", in a link, or after the name of a platform ("github anam99"). A name that is also an ordinary word ("Mark", "Dev") SHALL count as the name only with a capital, "Ai" only in that exact spelling, and never as a whole skill.
+An employer, title or skill that is nothing but a part of the member's name SHALL be emptied. A name of one word SHALL be removed from every employer, title and skill. A handle of the profile SHALL be removed from them only where it is written as one: with "@", in a link, or after the name of a platform ("github anam99"). In a bio, a description and an answer, a handle of the profile that is also a whole word of an employer, title or skill as sent SHALL be taken for that word, unless it is written as a handle. A name that is also an ordinary word ("Mark", "Dev") SHALL count as the name only with a capital, "Ai" only in that exact spelling, and never as a whole skill.
 
 #### Scenario: An employer that is only the first name
 
@@ -205,6 +205,12 @@ An employer, title or skill that is nothing but a part of the member's name SHAL
 - **GIVEN** a founder of "AcmeLabs" with the profile handle "acmelabs"
 - **WHEN** the input is built
 - **THEN** the employer is "AcmeLabs"
+
+#### Scenario: The short form of such an employer
+
+- **GIVEN** the employer "AcmeLabs, Inc." and the profile handle "acmelabs"
+- **WHEN** the answer says "Built payments at AcmeLabs."
+- **THEN** it is not rejected for the member's name
 
 ### Requirement: CAS-18. What the redaction accepts
 
