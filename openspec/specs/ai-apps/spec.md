@@ -150,9 +150,37 @@ The member-context skill SHALL tell the app server to refuse a change when the m
 - **WHEN** the member-context response has `isAgent` true and no `agentAccess`
 - **THEN** the skill tells the server to refuse the change
 
+### Requirement: An app can have more than one owner
+
+The system SHALL keep the primary owner on `AiApp.memberUid`. The system SHALL store each additional owner as `AiAppOwner` (`appUid`, `memberUid`, `addedByUid`, `createdAt`), unique on `(appUid, memberUid)`. Every owner SHALL have the same rights, including delete, teardown, and management of owners and app admins. An owner or a directory admin SHALL add or remove any owner. An owner MAY remove themselves. The system SHALL refuse a removal that would leave the app with no owner. When the primary owner is removed, the system SHALL set `AiApp.memberUid` to the oldest remaining co-owner that has no other `AiApp` row with this `appId`. List and detail responses SHALL include `owners: [{ uid, name, image }]`, primary owner first, and SHALL keep `member` as the primary owner. `POST /v1/ai-apps/:uid/owners` and `DELETE /v1/ai-apps/:uid/owners/:memberUid` SHALL return `{ owners }`. An app admin SHALL receive HTTP 403 on those routes. Adding an owner who is an app admin SHALL remove the app admin row. Agent deploy and draft events SHALL record the connected member, not the primary owner. A feedback closing note SHALL be stored as written by the connected member. Deploy-failure, new-comment, and reply notifications SHALL go to every owner except the member who did the action. The system SHALL record an `ACCESS_UPDATED` event when an owner or an app admin is added or removed.
+
+#### Scenario: A co-owner deploys and deletes
+
+- **GIVEN** a member who is a co-owner of an existing app
+- **WHEN** that member deploys from the agent or deletes the app
+- **THEN** the system accepts the change on the same app
+- **AND** the deploy event names the co-owner
+
+#### Scenario: The primary owner is removed
+
+- **GIVEN** an app with a primary owner and one co-owner
+- **WHEN** an owner removes the primary owner
+- **THEN** the co-owner becomes `AiApp.memberUid`
+- **AND** the app still has one owner
+
+#### Scenario: The last owner cannot be removed
+
+- **WHEN** an owner tries to remove the only remaining owner
+- **THEN** the system responds with HTTP 400
+
+#### Scenario: An app admin manages owners
+
+- **WHEN** an app admin calls an owner route
+- **THEN** the system responds with HTTP 403
+
 ### Requirement: An app admin can manage one app
 
-The system SHALL store an app admin as `AiAppAdmin` (`appUid`, `memberUid`, `addedByUid`, `createdAt`), unique on `(appUid, memberUid)`. An app admin SHALL be able to manage access, the production audience, deploys, secrets, deployment keys, logs, feedback, and testing users for that app. An app admin SHALL NOT delete the app or tear down a deployment. Metrics and the auth-gate rollout SHALL stay directory-admin only. Only the owner or a directory admin SHALL grant or revoke an app admin. The owner SHALL NOT be added as an app admin. The member SHALL exist and SHALL NOT be deleted. A connect token for an app admin SHALL deploy, read logs, and edit the owner's existing non-deleted app with that `appId`. The deploy SHALL NOT change `AiApp.memberUid`. List and detail responses SHALL include `canManage` and `canDelete`. `canDelete` SHALL be true only for the owner or a directory admin.
+The system SHALL store an app admin as `AiAppAdmin` (`appUid`, `memberUid`, `addedByUid`, `createdAt`), unique on `(appUid, memberUid)`. An app admin SHALL be able to manage access, the production audience, deploys, secrets, deployment keys, logs, feedback, and testing users for that app. An app admin SHALL NOT delete the app or tear down a deployment. Metrics and the auth-gate rollout SHALL stay directory-admin only. Only an owner or a directory admin SHALL grant or revoke an app admin. An owner SHALL NOT be added as an app admin. The member SHALL exist and SHALL NOT be deleted. A connect token for an app admin SHALL deploy, read logs, and edit the owner's existing non-deleted app with that `appId`. The deploy SHALL NOT change `AiApp.memberUid`. List and detail responses SHALL include `canManage` and `canDelete`. `canDelete` SHALL be true only for an owner or a directory admin.
 
 #### Scenario: An app admin deploys and manages access
 

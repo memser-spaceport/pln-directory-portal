@@ -10,6 +10,7 @@ import {
 } from '../team-closure-review/team-closure-config';
 import { ActivityEvidenceItem, websiteOutcomeClass } from '../team-closure-review/team-activity-routing';
 import { ALIVE_SIGNAL_SCORE, findAliveSignals } from './alive-signals';
+import { SCORECARD_CHECKED_TEAM_WHERE, teamPriority } from './scorecard-checked-teams';
 import { TeamActivityAiService } from './team-activity-ai.service';
 import { FAILURE_OUTCOMES, SUSPICIOUS_OUTCOMES, WebsiteProbeResult, probeWebsite } from './website-probe';
 
@@ -45,6 +46,7 @@ type ClaimedTeam = {
   linkedinHandler: string | null;
   twitterHandler: string | null;
   shortDescription: string | null;
+  priority: number;
   activityScorecard: {
     score: number | null;
     website: Prisma.JsonValue;
@@ -213,7 +215,12 @@ export class TeamActivityScorecardService {
       eligible.sort((a, b) => {
         const at = a.team.activityScorecard?.aiScoredAt?.getTime() ?? 0;
         const bt = b.team.activityScorecard?.aiScoredAt?.getTime() ?? 0;
-        return this.aiTier(a) - this.aiTier(b) || at - bt || (a.team.uid < b.team.uid ? -1 : 1);
+        return (
+          teamPriority(a.team.priority) - teamPriority(b.team.priority) ||
+          this.aiTier(a) - this.aiTier(b) ||
+          at - bt ||
+          (a.team.uid < b.team.uid ? -1 : 1)
+        );
       });
       const cap = activityAiMaxPerRun();
       const toScore = new Set(eligible.slice(0, cap).map((entry) => entry.team.uid));
@@ -384,7 +391,7 @@ export class TeamActivityScorecardService {
     return entry.suspicious && entry.suspicionClass !== seenClass;
   }
 
-  /** Order of AI calls: new suspicion, then never scored, then rescores, so rescores never hold back a new team. */
+  /** Order of AI calls within one priority: new suspicion, then never scored, then rescores, so rescores never hold back a new team. */
   private aiTier(entry: Pending): number {
     const neverScored = !entry.team.activityScorecard?.aiScoredAt;
     if (entry.suspicious && (neverScored || this.hasNewSuspicion(entry))) return 1;
@@ -394,7 +401,8 @@ export class TeamActivityScorecardService {
 
   /**
    * Claims a batch under a short advisory-locked transaction and sets a lease on each row; the slow
-   * network work then runs outside any transaction. Teams with an open Affinity candidate are skipped.
+   * network work then runs outside any transaction. Teams with an open Affinity candidate, and L0 or Rejected
+   * teams, are skipped. Teams go in priority order (1 first), then never checked, then the oldest check.
    */
   private async claim(teamUid?: string): Promise<ClaimedTeam[]> {
     return this.prisma.$transaction(async (tx) => {
@@ -404,6 +412,7 @@ export class TeamActivityScorecardService {
         where: {
           status: TeamStatus.ACTIVE,
           ...(teamUid ? { uid: teamUid } : {}),
+          AND: [SCORECARD_CHECKED_TEAM_WHERE],
           closureCandidates: {
             none: { state: TeamClosureCandidateState.OPEN, source: TeamClosureCandidateSource.AFFINITY },
           },
@@ -413,7 +422,7 @@ export class TeamActivityScorecardService {
             { activityScorecard: { is: { claimedAt: { lt: leaseCutoff } } } },
           ],
         },
-        select: { uid: true, activityScorecard: { select: { checkedAt: true } } },
+        select: { uid: true, priority: true, activityScorecard: { select: { checkedAt: true } } },
       });
       if (candidates.length > MAX_TEAMS_PER_RUN) {
         this.logger.warn(
@@ -422,10 +431,13 @@ export class TeamActivityScorecardService {
           } teams`
         );
       }
-      // Never-checked teams first, then the oldest check.
       const uids = candidates
-        .map((team) => ({ uid: team.uid, checkedAt: team.activityScorecard?.checkedAt?.getTime() ?? -1 }))
-        .sort((a, b) => a.checkedAt - b.checkedAt)
+        .map((team) => ({
+          uid: team.uid,
+          priority: teamPriority(team.priority),
+          checkedAt: team.activityScorecard?.checkedAt?.getTime() ?? -1,
+        }))
+        .sort((a, b) => a.priority - b.priority || a.checkedAt - b.checkedAt)
         .slice(0, MAX_TEAMS_PER_RUN)
         .map((team) => team.uid);
       if (uids.length === 0) return [];
@@ -443,6 +455,7 @@ export class TeamActivityScorecardService {
           linkedinHandler: true,
           twitterHandler: true,
           shortDescription: true,
+          priority: true,
           activityScorecard: {
             select: { score: true, website: true, consecutiveWebsiteFailures: true, aiScoredAt: true },
           },
