@@ -3,7 +3,7 @@ import { SearchResult, SearchResultItem } from 'libs/contracts/src/schema/global
 import { OpenSearchService } from '../opensearch/opensearch.service';
 import { PrismaService } from '../shared/prisma.service';
 import { TeamStatus } from '@prisma/client';
-import { directoryVisibleMemberWhere } from '../members/member-visibility';
+import { directoryVisibleMemberWhere, SHOWS_EMAIL_MEMBER_WHERE } from '../members/member-visibility';
 import { truncate } from '../utils/formatters';
 import { SearchMetrics, classifyError } from '../metrics/search.metrics';
 import { JOB_ASPIRANT_POLICY_CODE } from '../access-control-v2/access-control-v2.constants';
@@ -66,7 +66,7 @@ export class SearchService {
           directoryVisibleMemberWhere(),
           { deletedAt: null },
           { email: { contains: escapeLikePattern(query), mode: 'insensitive' } },
-          { preferences: { path: ['showEmail'], equals: true } },
+          SHOWS_EMAIL_MEMBER_WHERE,
         ],
       },
       select: {

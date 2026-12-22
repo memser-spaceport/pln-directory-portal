@@ -159,9 +159,10 @@ Sponsors get no `match`. The existing `name` and `logo` fields do not change.
   `member.profile.visible` and is not rejected), and a team that is not deleted (`INACTIVE`) and not `L0`. A hidden
   member or team neither matches nor makes a name ambiguous.
 - The match is the same for every viewer, signed in or not.
-- It is worked out on every read and never stored, so old events, new events and events synced from the PL events app
-  behave the same. A response makes at most one members query and one teams query for all its names and saved links
-  (`pl-event-host-match.ts`).
+- The name match is worked out on every read and never stored, so old events, new events and events synced from the PL
+  events app behave the same. A response makes at most one members query and one teams query for all its names, saved
+  links and email matches (`pl-event-host-match.ts`).
+- The order for each host and co-host: the saved link, then the stored email match, then the name.
 
 ### Saved host links (LAB-3655)
 
@@ -179,12 +180,67 @@ older reads that return whole event rows do not show it.
   the MCP tool, which send no links, keep them this way. Known limit: a co-host row whose link is dropped because two
   or more saved rows share its name falls back to the name rule; a real fix needs row ids.
 - Read: a row with a saved link matches that member or team while it is visible, whatever the name rule says, and
-  matches nobody while it is hidden or deleted (no fallback to the name). A row with no link uses the name rule above.
+  matches nobody while it is hidden or deleted (no fallback to the name). A row with no link uses its email match
+  (below), else the name rule above.
   Old events have no links. The host links of LAB-3638 (`HOST` / `CO_HOST`, and going rows) follow the same match.
 - `GET /v1/irl/events/:uid` returns each host and co-host's `link` in `details` (`{ kind, uid }` or `null`; `null`
   also while the member or team is hidden). The submitter and a directory admin also get `hostLink` and `coHosts[].link`
   for the edit form to send back. The list returns `match` only, and the curation list and get give co-hosts as
   `{ name, email }`.
+
+### Host emails (LAB-3755)
+
+A host or co-host can also be matched by the email typed for it (`hostEmail`, `coHosts[].email`; `host_email` and
+`co_hosts[].email` in the MCP tool). This is decided once, when the event is saved, on every write route.
+
+- The email must be the email of exactly one visible member or team, counted together. A team's email is its
+  `contactMethod` when that is one email and nothing else (`mailto:` and case aside). Never its domain, its job emails
+  or `Member.teamEmail`. An address two records share matches nobody.
+- A member links only when the typed name fits the profile name (`fitsMemberName`). Case and accents are ignored, and
+  words are split on spaces and hyphens. One of these is enough:
+
+  - The last words are equal: "Bob Smith" and "Robert Smith". An initial or a title as the last word does not count.
+  - Every word of the shorter name fits its own word of the longer one, in any order; a typed single letter fits a word
+    it starts. "Jane", "Jane D." and "Doe" fit "Jane Doe", and "Wei Zhang" fits "Zhang Wei". A letter in the profile
+    name fits only the same letter: "Morgan Labs" does not fit "Morgan L.". The typed name needs a full word that is
+    not a title: "J. D." fits nobody. When the typed name is the longer one, its other words may only be dr, prof, mr,
+    mrs, ms, jr, sr, ii, iii or phd: "Dr Jane Doe" fits, "Jane Doe Studio" does not.
+
+  So "Jane Smith" with Jane Doe's email, "Lee Foundation" or "Morgan Labs" with Morgan Lee's, and "Zac" with Zachary
+  Stone's link nobody by email.
+
+- A team links when the typed name and the team name share a word (`sharesWord`). Single letters and filler words
+  ("the", "and", "of", "for", "foundation", "labs", "network", "dao", "protocol", "inc", "ltd", "team"; the list is
+  `FILLER_WORDS`) do not count. A team name of filler words only ("Protocol Labs") counts when the typed name has all of
+  them ("Protocol Labs Events"). The start of a word counts when it is the only word typed, has 3 or more letters, and
+  starts the first word of the team name.
+- Who may link a member this way: a directory admin; anyone with their own account email; a member with
+  `member.contacts.read` when the other member shows their email (the rule of the global search email lookup). A
+  partner key matches teams by email, and members by name only.
+- When the person saving is not the submitter (a directory admin or a partner key edits a member's event), a member is
+  linked by email only if the submitter may look that email up too. The submitter reads the event, so an admin's edit
+  must not tell them whose address it is. With no submitter (a partner's event), or a deleted one, no member is linked
+  by email. Teams, and a member the admin picks from the suggestions, are not limited.
+- A match that is not allowed is dropped with no error. That member also does not count as a second record of the
+  address. So the caller gets the same answers for a known and an unknown address, in a private draft too.
+- The match is stored in `privateDetails` (`hostEmailMatch` with the host name it was saved for, and `emailMatch` on
+  each co-host row). No member, partner or public route returns it, only the `match` it gives. Two older reads return
+  the raw event row, with `hostEmail` and this match in it: the internal routes (`GET /v1/internals/irl/events/:uid` and
+  `GET /v1/internals/members/:uid`, `INTERNAL_AUTH_TOKEN` only), and the answer of a directory admin's
+  `DELETE /v1/irl/locations/:uid/events/:eventUid`.
+- Edit: the match is looked up again only when that row's name or email changes, with the rights of the person who
+  saves (and the submitter's, see above). Any other edit keeps it. A new `hostName` with no `hostEmail` drops it, and
+  the old email is not used for the new name, also when a later save sends it back.
+- Decision: the email decides only when the name alone gives no single member or team at the save. "Jane Doe", the only
+  one, with John Doe's email is Jane: no email match is stored, and John is not linked or going. "Lee", a team, with
+  Morgan Lee's email is the team. The email picks between two members named "Alex Kim", and finds the host when nobody
+  has the typed name. This narrows requirement 3 of LAB-3755 ("prefer an exact email match over a name match").
+- Read: a stored email match comes before the name, so the host shown is the one linked and going. A member who gets the
+  typed name later, or a matched member who is renamed, changes nothing until that row is edited. A match whose member
+  or team is hidden or deleted later falls back to the name rule.
+- Events saved before LAB-3755 have no email match, and there is no backfill. Someone who signs up later, or a team
+  that adds its contact email later, is linked only after the row's name or email is edited. Synced events carry no
+  host email.
 
 ## Submit an event
 
@@ -221,7 +277,7 @@ Body fields:
 | `accessOption`                                               |                   | `OPEN`, `INVITE` or `PAID`                                                                                                                                                                          |
 | `description`                                                |                   | Text or HTML. Stored as safe HTML: paragraphs, headings, bold, italic, underline, strikethrough, lists, alignment, line breaks and `http` / `https` links. Every other tag and attribute is dropped |
 | `hostLink`                                                   |                   | `{ kind, uid }` of the member or team picked from the host suggestions, or `null`. See [Saved host links](#saved-host-links-lab-3655)                                                               |
-| `hostEmail`, `coHosts[{ name, email?, link? }]`              |                   | The emails are returned only to the submitter and a directory admin. `link` as `hostLink`                                                                                                           |
+| `hostEmail`, `coHosts[{ name, email?, link? }]`              |                   | The emails go only to the submitter, a directory admin and partner keys with `events:read` (no drafts). They can link the row: [Host emails](#host-emails-lab-3755). `link` as `hostLink`           |
 | `websiteUrl`, `registrationUrl`, `meetingUrl`, `locationUrl` |                   | `http` or `https` only                                                                                                                                                                              |
 | `contactInfos`                                               |                   | Addresses by platform: `{ "twitter": ["https://x.com/pl"] }`                                                                                                                                        |
 | `agenda`                                                     |                   | `{ sessions: [{ name, description?, start_date, end_date, timezone? }], agendaSummary? }`                                                                                                           |

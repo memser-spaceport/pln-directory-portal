@@ -139,7 +139,7 @@ Guest create SHALL store an empty or missing `teamUid` as no team (`null`) inste
 
 ### Requirement: Member hosts are linked to the event when it is saved
 
-Each create and edit of an event through the LabOS write path (submit form, MCP, partner key) SHALL link each host and co-host whose name matches exactly one member under the event read's host match rule: `HOST` for the host, `CO_HOST` for a co-host. A name that matches a team, nobody, or two or more members or teams SHALL link nobody. An edit SHALL drop the links of names that are gone.
+Each create and edit of an event through the LabOS write path (submit form, MCP, partner key) SHALL link each host and co-host that the event read matches to a member (by saved link, email or name, in that order): `HOST` for the host, `CO_HOST` for a co-host. A row that matches a team, nobody, or two or more members or teams SHALL link nobody. An edit SHALL drop the links of matches that are gone.
 
 #### Scenario: Spaces and case in a host name
 
@@ -355,3 +355,23 @@ When a member is added as going to an event (`POST /v1/irl/locations/:uid/guests
 - **GIVEN** Jane, a linked host, marked not going
 - **WHEN** Jane marks going again and the event is then edited and approved again
 - **THEN** Jane is in the going list with the host flag
+
+### Requirement: A member host matched by email is linked and going
+
+A host or co-host with a stored email match to a visible member (LAB-3755) SHALL be linked as `HOST` or `CO_HOST`, and marked going while the event is approved, as one matched by name. When the match is dropped or changes, the link and the guest row that came from it SHALL go. An email that gives no match SHALL mark nobody as going.
+
+#### Scenario: Matched by email
+
+- **WHEN** a directory admin saves an event with host "Janie Doe" and the email of the member "Jane Doe"
+- **THEN** Jane is linked as `HOST` and going
+
+#### Scenario: The host name changes and no email is sent
+
+- **GIVEN** that event
+- **WHEN** the host name is changed to "Jane Other" with no email
+- **THEN** Jane's `HOST` link and guest row are gone
+
+#### Scenario: A contact person's email
+
+- **WHEN** an event is saved with host "Protocol Labs" and Jane's email
+- **THEN** Jane is not linked and not going
