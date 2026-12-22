@@ -38,6 +38,8 @@ const DESCI = { uid: 'ca-desci', title: 'DeSci Community' };
 const AFFILIATIONS = [PORTFOLIO, DESCI];
 const TAG = { uid: 'tag-1', title: 'AI' };
 const SOURCE = { uid: 'ms-1', title: 'Venture Investment' };
+const AREA = { uid: 'fa-1', title: 'Digital Human Rights' };
+const SUB_AREA = { uid: 'fa-2', title: 'Identity' };
 const OTHER_SOURCE = { uid: 'ms-2', title: 'PLVS' };
 
 const approved = { memberApproval: { state: 'APPROVED' }, effectivePermissionCodes: [], teamMemberRoles: [] };
@@ -103,6 +105,14 @@ function setup() {
       }),
       update: jest.fn(async ({ where, data }) => save(teams[where.uid], data)),
       findUnique: jest.fn(async ({ where }) => teams[where.uid] ?? null),
+    },
+    // SUB_AREA sits under AREA.
+    focusAreaHierarchy: {
+      findMany: jest.fn(async ({ where }) =>
+        where.subFocusAreaUid.in.includes(SUB_AREA.uid)
+          ? [{ subFocusAreaUid: SUB_AREA.uid, focusAreaUid: AREA.uid }]
+          : []
+      ),
     },
     teamMemberRole: { create: jest.fn(async ({ data }) => roles.push({ endDate: null, ...data })) },
     communityAffiliation: {
@@ -407,6 +417,39 @@ describe('membership sources — MCP tool', () => {
       tool('update_team_membership_sources', who, { teamUid: 'team-1', membershipSources: [] })
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(teams['team-1'].membershipSources).toEqual([SOURCE.uid]);
+  });
+});
+
+describe('focus areas — creating a team (LAB-3771)', () => {
+  const rows = [
+    { focusAreaUid: SUB_AREA.uid, ancestorAreaUid: AREA.uid },
+    { focusAreaUid: SUB_AREA.uid, ancestorAreaUid: SUB_AREA.uid },
+  ];
+
+  // The /teams/add form sends its hidden inputs as they are, under `teamFocusAreas`.
+  it.each(['focusAreas', 'teamFocusAreas'])('saves the areas sent as %s, with their ancestors', async (field) => {
+    const { create, teams } = setup();
+    await create('member@example.com', { [field]: [SUB_AREA] });
+    expect(teams['team-new']).toMatchObject({ name: 'New team', teamFocusAreas: { createMany: { data: rows } } });
+  });
+
+  it.each([
+    ['an empty list', { focusAreas: [], teamFocusAreas: [] }],
+    ['null', { focusAreas: null }],
+    ['a string', { focusAreas: SUB_AREA.uid }],
+    ['no field', {}],
+  ])('creates the team without areas when the request has %s', async (_, sent) => {
+    const { create, teams } = setup();
+    await create('member@example.com', sent);
+    expect(teams['team-new']).toMatchObject({ name: 'New team', industryTags: [TAG.uid] });
+    expect(teams['team-new'].teamFocusAreas?.createMany).toBeUndefined();
+  });
+
+  it('still refuses an investor profile from a member without the permission for it', async () => {
+    const { create } = setup();
+    await expect(
+      create('member@example.com', { focusAreas: [SUB_AREA], investorProfile: { typicalCheckSize: 1 } })
+    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
 

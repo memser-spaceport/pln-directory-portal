@@ -598,7 +598,7 @@ export class TeamsService {
    * @param teamUid - The unique identifier for the team (used for updates)
    * @param teamData - Raw team data to be formatted
    * @param tx - Transaction client for atomic operations
-   * @param type - Operation type ('create' or 'update')
+   * @param type - Operation type ('Create' or 'Update')
    * @param editor - The signed-in member who saves the team; decides who may set membership sources and community affiliations
    * @returns - Formatted team data for Prisma query
    */
@@ -611,6 +611,8 @@ export class TeamsService {
         investInStartupStages?: string[];
         investInFundTypes?: string[];
       };
+      focusAreas?: unknown;
+      teamFocusAreas?: unknown;
     },
     tx: Prisma.TransactionClient,
     type: string,
@@ -690,8 +692,13 @@ export class TeamsService {
     team['technologies'] = buildMultiRelationMapping('technologies', teamData, type);
     team['membershipSources'] = membershipSourcesWrite(editor, teamData, type);
     team['communityAffiliations'] = communityAffiliationsWrite(editor, teamData, type);
-    if (type === 'create') {
-      team['teamFocusAreas'] = await this.createTeamWithFocusAreas(teamData, tx);
+    if (type === 'Create') {
+      // The add-team form sends the areas as `teamFocusAreas`. An edit reads `focusAreas` only (LAB-3770).
+      const focusAreas = teamData.focusAreas ?? teamData.teamFocusAreas;
+      team['teamFocusAreas'] = await this.createTeamWithFocusAreas(
+        { focusAreas: Array.isArray(focusAreas) ? focusAreas : [] },
+        tx
+      );
     }
     if (teamUid) {
       team['teamFocusAreas'] = await this.updateTeamWithFocusAreas(teamUid, teamData, tx);
@@ -708,6 +715,7 @@ export class TeamsService {
       this.logger.info(
         `Processing investor profile for team creation/update: ${JSON.stringify(teamData.investorProfile)}`
       );
+      // No caller passes 'create'. Both create and update save the profile later, after a permission check.
       if (type === 'create') {
         team['investorProfile'] = {
           create: {
