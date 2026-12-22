@@ -316,6 +316,9 @@ export const MAX_COMMENTS_PER_FEEDBACK = 200;
 /** Response shape across all AI Apps endpoints: `memberUid` replaced by `member`. */
 type WithMember<T extends { memberUid: string }> = Omit<T, 'memberUid'> & { member: AiAppMember | null };
 
+/** One owner as list and detail responses return them. */
+export type AiAppOwnerView = { uid: string; name: string; image: string | null };
+
 /** What is actually serving traffic — independent of whether the LATEST deploy succeeded. */
 type AiAppServing = 'latest' | 'previous' | 'none';
 
@@ -999,7 +1002,7 @@ export class AiAppsService {
     }
     await this.assertCanViewApp(memberUid, app);
 
-    if (memberUid !== app.memberUid) {
+    if (!(await this.isOwner(memberUid, app))) {
       const updated = await this.prisma.$executeRaw`
         UPDATE "AiApp" SET "viewCount" = "viewCount" + 1
         WHERE uid = ${uid} AND status <> 'DELETED'
@@ -1023,7 +1026,7 @@ export class AiAppsService {
    */
   async listApps(
     requesterUid?: string
-  ): Promise<Array<ApiAiApp<AiApp> & { canManage?: boolean; canDelete?: boolean }>> {
+  ): Promise<Array<ApiAiApp<AiApp> & { owners: AiAppOwnerView[]; canManage?: boolean; canDelete?: boolean }>> {
     // One admin lookup for the requester, then a per-row creator compare —
     // never a per-row query.
     const isAdmin = !!requesterUid && (await this.isRequesterDirectoryAdmin(requesterUid));
@@ -1038,13 +1041,16 @@ export class AiAppsService {
     const wau = await this.weeklyActiveUsersByApp(settled.map((app) => app.uid));
     const targets = await this.loadTargetRows(settled.map((app) => app.uid));
     const managed = requesterUid ? await this.managedAppUids(requesterUid) : new Set<string>();
+    const owned = requesterUid ? await this.ownedAppUids(requesterUid) : new Set<string>();
     const previewVisible = await this.previewVisibleUids(requesterUid, settled, isAdmin, managed);
+    const ownersByApp = await this.ownersByApps(settled);
     return withMembers.map((app, index) => {
-      const isOwner = !!requesterUid && settled[index].memberUid === requesterUid;
+      const isOwner = !!requesterUid && owned.has(settled[index].uid);
       const canManage = isAdmin || isOwner || managed.has(settled[index].uid);
       const canDelete = isAdmin || isOwner;
       return {
         ...this.toApiApp(app, canManage, wau.get(settled[index].uid) ?? 0, targets.get(settled[index].uid) ?? []),
+        owners: ownersByApp.get(settled[index].uid) ?? (app.member ? [app.member] : []),
         ...(requesterUid ? { canManage, canDelete } : {}),
         canViewPreview: previewVisible.has(settled[index].uid),
       };
@@ -1061,7 +1067,7 @@ export class AiAppsService {
   async getApp(
     uid: string,
     requesterUid?: string
-  ): Promise<ApiAiApp<AiApp> & { canManage?: boolean; canDelete?: boolean }> {
+  ): Promise<ApiAiApp<AiApp> & { owners: AiAppOwnerView[]; canManage?: boolean; canDelete?: boolean }> {
     // The admin-set readable path (LAB-3236) names the app as well as its uid, so a shared `/apps/<path>` link
     // resolves for PL Infra members too.
     let app =
@@ -1078,12 +1084,19 @@ export class AiAppsService {
     const weeklyActiveUsers = wau.get(app.uid) ?? 0;
     const targets = (await this.loadTargetRows([app.uid])).get(app.uid) ?? [];
     const canViewPreview = await this.canViewPreview(requesterUid, app);
+    const owners = (await this.ownersByApps([app])).get(app.uid) ?? (result.member ? [result.member] : []);
     if (!requesterUid) {
-      return { ...this.toApiApp(result, false, weeklyActiveUsers, targets), canViewPreview };
+      return { ...this.toApiApp(result, false, weeklyActiveUsers, targets), owners, canViewPreview };
     }
     const canManage = await this.canManageApp(requesterUid, app);
     const canDelete = await this.isCreatorOrDirectoryAdmin(requesterUid, app);
-    return { ...this.toApiApp(result, canManage, weeklyActiveUsers, targets), canManage, canDelete, canViewPreview };
+    return {
+      ...this.toApiApp(result, canManage, weeklyActiveUsers, targets),
+      owners,
+      canManage,
+      canDelete,
+      canViewPreview,
+    };
   }
 
   /** Updates dashboard metadata only; this never invokes the sandbox runner or starts a deploy. */
@@ -1110,7 +1123,7 @@ export class AiAppsService {
     if (!app || app.status === 'DELETED') {
       throw new NotFoundException(`AI App not found: ${uid}`);
     }
-    if (ownerOnly && app.memberUid !== requesterUid) {
+    if (ownerOnly && !(await this.isOwner(requesterUid, app))) {
       await this.assertConnectedCanManage(
         requesterUid,
         app,
@@ -1987,15 +2000,19 @@ export class AiAppsService {
       },
     });
     const [withAuthor] = await this.withMember([feedback]);
-    if (isComment && app.memberUid !== memberUid) {
-      await this.notifyFeedbackConversation(app, { ...feedback, hasPins: true }, app.memberUid, {
-        ...AI_APPS_NOTIFICATION_MESSAGES.commentNew(
-          app.name,
-          withAuthor.member?.name ?? null,
-          extras.pins?.[0]?.note || sanitized
-        ),
-        trigger: AI_APPS_NOTIFICATION_TRIGGERS.COMMENT_NEW,
-      });
+    if (isComment) {
+      const owners = await this.ownerUids(app);
+      for (const ownerUid of owners) {
+        if (ownerUid === memberUid) continue;
+        await this.notifyFeedbackConversation(app, { ...feedback, hasPins: true }, ownerUid, {
+          ...AI_APPS_NOTIFICATION_MESSAGES.commentNew(
+            app.name,
+            withAuthor.member?.name ?? null,
+            extras.pins?.[0]?.note || sanitized
+          ),
+          trigger: AI_APPS_NOTIFICATION_TRIGGERS.COMMENT_NEW,
+        });
+      }
     }
     return withAuthor;
   }
@@ -2067,7 +2084,7 @@ export class AiAppsService {
     const { updated, from } = await this.applyFeedbackStatus(app.uid, feedbackUid, status);
     if (note) {
       await this.prisma.aiAppFeedbackComment.create({
-        data: { feedbackUid, memberUid: app.memberUid, text: note, kind: 'CLOSING_NOTE' },
+        data: { feedbackUid, memberUid: requesterUid, text: note, kind: 'CLOSING_NOTE' },
       });
       const feedback = await this.prisma.aiAppFeedback.findUnique({
         where: { uid: feedbackUid },
@@ -2083,7 +2100,7 @@ export class AiAppsService {
           });
           repliers.forEach((r) => recipients.add(r.memberUid));
         }
-        recipients.delete(app.memberUid);
+        recipients.delete(requesterUid);
         const item = { ...feedback, hasPins: feedback._count.pins > 0 };
         for (const recipientUid of recipients) {
           if (!(await this.canReadItem(recipientUid, app, feedback))) continue;
@@ -2116,8 +2133,12 @@ export class AiAppsService {
   async listOwnAppsForMcp(
     memberUid: string
   ): Promise<Array<Pick<AiApp, 'uid' | 'appId' | 'name' | 'status' | 'feedbackEnabled' | 'createdAt' | 'updatedAt'>>> {
+    const owned = [...(await this.ownedAppUids(memberUid))];
     return this.prisma.aiApp.findMany({
-      where: { memberUid, status: { not: 'DELETED' } },
+      where: {
+        status: { not: 'DELETED' },
+        OR: [{ memberUid }, ...(owned.length ? [{ uid: { in: owned } }] : [])],
+      },
       orderBy: { updatedAt: 'desc' },
       select: {
         uid: true,
@@ -2205,7 +2226,7 @@ export class AiAppsService {
     if (!app || app.status === 'DELETED') {
       throw new NotFoundException(`AI App not found among your apps: ${appUid}`);
     }
-    if (app.memberUid !== memberUid && !(await this.isAppAdmin(memberUid, app.uid))) {
+    if (!(await this.isOwner(memberUid, app)) && !(await this.isAppAdmin(memberUid, app.uid))) {
       throw new NotFoundException(`AI App not found among your apps: ${appUid}`);
     }
     return app;
@@ -2468,7 +2489,9 @@ export class AiAppsService {
       throw new NotFoundException(`AI App not found: ${appUid}`);
     }
     if (!(await this.canManageApp(requesterUid, app))) {
-      throw new ForbiddenException('Only the app creator, an app admin, or a directory admin can update feedback status');
+      throw new ForbiddenException(
+        'Only the app creator, an app admin, or a directory admin can update feedback status'
+      );
     }
     return (await this.applyFeedbackStatus(app.uid, feedbackUid, status)).updated;
   }
@@ -2520,7 +2543,11 @@ export class AiAppsService {
       select: COMMENT_PUBLIC_SELECT,
     });
 
-    const recipients = new Set([feedback.memberUid, app.memberUid, ...earlier.map((c) => c.memberUid)]);
+    const recipients = new Set([
+      feedback.memberUid,
+      ...(await this.ownerUids(app)),
+      ...earlier.map((c) => c.memberUid),
+    ]);
     recipients.delete(requesterUid);
     const item = { ...feedback, hasPins: feedback._count.pins > 0 };
     for (const recipientUid of recipients) {
@@ -2711,12 +2738,56 @@ export class AiAppsService {
     }
   }
 
-  /** True when the requester created the app or is a directory admin. */
-  async isCreatorOrDirectoryAdmin(requesterUid: string, app: Pick<AiApp, 'memberUid'>): Promise<boolean> {
-    if (app.memberUid === requesterUid) {
+  /** True when the requester owns the app or is a directory admin. */
+  async isCreatorOrDirectoryAdmin(requesterUid: string, app: Pick<AiApp, 'uid' | 'memberUid'>): Promise<boolean> {
+    if (await this.isOwner(requesterUid, app)) {
       return true;
     }
     return this.isRequesterDirectoryAdmin(requesterUid);
+  }
+
+  /** True when the member is the primary owner or a co-owner of this app. */
+  async isOwner(memberUid: string, app: Pick<AiApp, 'uid' | 'memberUid'>): Promise<boolean> {
+    if (app.memberUid === memberUid) {
+      return true;
+    }
+    const table = this.ownerTable();
+    if (!table?.findUnique) {
+      return false;
+    }
+    const row = await table.findUnique({
+      where: { appUid_memberUid: { appUid: app.uid, memberUid } },
+      select: { memberUid: true },
+    });
+    return !!row;
+  }
+
+  /** App uids this member owns, as primary owner or co-owner. */
+  async ownedAppUids(memberUid: string): Promise<Set<string>> {
+    const primary = this.prisma.aiApp.findMany
+      ? await this.prisma.aiApp.findMany({
+          where: { memberUid, status: { not: 'DELETED' } },
+          select: { uid: true, memberUid: true },
+        })
+      : [];
+    const table = this.ownerTable();
+    const extra = table ? await table.findMany({ where: { memberUid }, select: { appUid: true } }) : [];
+    return new Set([
+      ...primary.filter((row) => row.memberUid === memberUid).map((row) => row.uid),
+      ...extra.map((row: { appUid: string }) => row.appUid),
+    ]);
+  }
+
+  /** Primary owner first, then co-owners in the order they were added. */
+  async ownerUids(app: Pick<AiApp, 'uid' | 'memberUid'>): Promise<string[]> {
+    const table = this.ownerTable();
+    const rows = table
+      ? await table.findMany({ where: { appUid: app.uid }, orderBy: { createdAt: 'asc' }, select: { memberUid: true } })
+      : [];
+    return [
+      app.memberUid,
+      ...rows.map((row: { memberUid: string }) => row.memberUid).filter((uid) => uid !== app.memberUid),
+    ];
   }
 
   /**
@@ -2730,14 +2801,29 @@ export class AiAppsService {
     return this.isAppAdmin(requesterUid, app.uid);
   }
 
-  /** App uids this member may manage without owning them. Empty when the table is absent (specs). */
+  /** App uids this member may manage without being the primary owner. Empty when the tables are absent (specs). */
   async managedAppUids(memberUid: string): Promise<Set<string>> {
-    const table = this.adminTable();
-    if (!table) {
-      return new Set();
-    }
-    const rows = await table.findMany({ where: { memberUid }, select: { appUid: true } });
-    return new Set(rows.map((row: { appUid: string }) => row.appUid));
+    const adminTable = this.adminTable();
+    const ownerTable = this.ownerTable();
+    const [admins, owners] = await Promise.all([
+      adminTable ? adminTable.findMany({ where: { memberUid }, select: { appUid: true } }) : Promise.resolve([]),
+      ownerTable ? ownerTable.findMany({ where: { memberUid }, select: { appUid: true } }) : Promise.resolve([]),
+    ]);
+    return new Set([
+      ...admins.map((row: { appUid: string }) => row.appUid),
+      ...owners.map((row: { appUid: string }) => row.appUid),
+    ]);
+  }
+
+  private ownerTable(): {
+    findMany: (args: any) => Promise<any[]>;
+    findUnique: (args: any) => Promise<any | null>;
+    create: (args: any) => Promise<any>;
+    delete: (args: any) => Promise<any>;
+    deleteMany: (args: any) => Promise<any>;
+  } | null {
+    const table = (this.prisma as any).aiAppOwner;
+    return table?.findMany ? table : null;
   }
 
   private adminTable(): {
@@ -2778,7 +2864,7 @@ export class AiAppsService {
     app: Pick<AiApp, 'uid' | 'memberUid'>,
     message: string
   ): Promise<void> {
-    if (app.memberUid === requesterUid || (await this.isAppAdmin(requesterUid, app.uid))) {
+    if ((await this.isOwner(requesterUid, app)) || (await this.isAppAdmin(requesterUid, app.uid))) {
       return;
     }
     throw new ForbiddenException(message);
@@ -3073,29 +3159,31 @@ export class AiAppsService {
     if (!AI_APPS_S3_BUCKET) {
       throw new InternalServerErrorException('AI_APPS_S3_BUCKET is not configured');
     }
+    const actorUid = memberUid;
+    let ownerUid = memberUid;
     if (!scope) {
       const administered = await this.administeredAppByAppId(memberUid, dto.appId);
       if (administered) {
-        return this.deploy(administered.memberUid, dto, file, agentClient, scope);
+        ownerUid = administered.memberUid;
       }
     }
 
     const publicPaths = this.publicPathsForUpload(dto.publicPaths);
-    await this.assertAppIdNotReserved(memberUid, dto.appId);
-    await this.assertAppIdNotClaimedByAnotherMember(memberUid, dto.appId);
+    await this.assertAppIdNotReserved(ownerUid, dto.appId);
+    await this.assertAppIdNotClaimedByAnotherMember(ownerUid, dto.appId);
 
     // Block a second concurrent deploy: if a deploy is already in flight for this
     // app (from another agent run or a member-triggered deploy), reject before we
     // overwrite its bundle/status. First-ever deploys have no row yet, so skip.
     const existing = await this.prisma.aiApp.findUnique({
-      where: { memberUid_appId: { memberUid, appId: dto.appId } },
+      where: { memberUid_appId: { memberUid: ownerUid, appId: dto.appId } },
     });
     const environment = this.resolveTargetEnvironment(dto.environment, scope);
     if (scope && (!existing || existing.uid !== scope.appUid)) {
       throw new ForbiddenException('This deployment key cannot access that app');
     }
     if (environment === 'preview') {
-      return this.deployDev(memberUid, dto, file, agentClient, existing);
+      return this.deployDev(ownerUid, dto, file, agentClient, existing, actorUid);
     }
     if (existing) {
       this.assertNoDeployInProgress(existing);
@@ -3110,56 +3198,57 @@ export class AiAppsService {
     const app = await this.claimingAppId(
       dto.appId,
       this.prisma.aiApp.upsert({
-      where: { memberUid_appId: { memberUid, appId: dto.appId } },
-      create: {
-        memberUid,
-        appId: dto.appId,
-        name: dto.name,
-        description: dto.description,
-        status: 'DEPLOYING',
-        deploymentId: dto.deploymentId,
-        s3Key,
-        url,
-        httpUrl,
-        host,
-        kitVersion: dto.kitVersion ?? null,
-        agentClient: agentClient ?? null,
-        agentModel: dto.agentModel ?? null,
-        tags: dto.tags ?? [],
-        database: dto.database ? { enabled: true, type: dto.database.type } : Prisma.DbNull,
-        publicPaths: publicPaths ?? [],
-        // New apps are open to all PL Infra members unless the member chose
-        // PRIVATE at deploy time.
-        access: dto.access ?? 'OPEN',
-      },
-      update: {
-        name: dto.name,
-        description: dto.description,
-        status: 'DEPLOYING',
-        deploymentId: dto.deploymentId,
-        s3Key,
-        url,
-        httpUrl,
-        host,
-        tags: this.tagsForUpload(existing, dto.tags),
-        publicPaths,
-        // Absent → kept, so a LabOS access change survives redeploys.
-        access: dto.access,
-        // Upload metadata reflects the LAST upload — cleared when a client
-        // that sends nothing (older kit) redeploys, so it never goes stale.
-        kitVersion: dto.kitVersion ?? null,
-        agentClient: agentClient ?? null,
-        agentModel: dto.agentModel ?? null,
-        // Same "reflects the last upload" rule applies to database provisioning
-        // — the kit resends `database` on every deploy once the member opts in.
-        database: dto.database ? { enabled: true, type: dto.database.type } : Prisma.DbNull,
-        notes: null,
-      },
-    }));
+        where: { memberUid_appId: { memberUid: ownerUid, appId: dto.appId } },
+        create: {
+          memberUid: ownerUid,
+          appId: dto.appId,
+          name: dto.name,
+          description: dto.description,
+          status: 'DEPLOYING',
+          deploymentId: dto.deploymentId,
+          s3Key,
+          url,
+          httpUrl,
+          host,
+          kitVersion: dto.kitVersion ?? null,
+          agentClient: agentClient ?? null,
+          agentModel: dto.agentModel ?? null,
+          tags: dto.tags ?? [],
+          database: dto.database ? { enabled: true, type: dto.database.type } : Prisma.DbNull,
+          publicPaths: publicPaths ?? [],
+          // New apps are open to all PL Infra members unless the member chose
+          // PRIVATE at deploy time.
+          access: dto.access ?? 'OPEN',
+        },
+        update: {
+          name: dto.name,
+          description: dto.description,
+          status: 'DEPLOYING',
+          deploymentId: dto.deploymentId,
+          s3Key,
+          url,
+          httpUrl,
+          host,
+          tags: this.tagsForUpload(existing, dto.tags),
+          publicPaths,
+          // Absent → kept, so a LabOS access change survives redeploys.
+          access: dto.access,
+          // Upload metadata reflects the LAST upload — cleared when a client
+          // that sends nothing (older kit) redeploys, so it never goes stale.
+          kitVersion: dto.kitVersion ?? null,
+          agentClient: agentClient ?? null,
+          agentModel: dto.agentModel ?? null,
+          // Same "reflects the last upload" rule applies to database provisioning
+          // — the kit resends `database` on every deploy once the member opts in.
+          database: dto.database ? { enabled: true, type: dto.database.type } : Prisma.DbNull,
+          notes: null,
+        },
+      })
+    );
 
-    await this.auditUploadedPublicPaths(memberUid, existing, app);
+    await this.auditUploadedPublicPaths(actorUid, existing, app);
     const eventContext = { appUid: app.uid, appId: dto.appId, deploymentId: dto.deploymentId };
-    await this.recordEvent('DEPLOY_STARTED', memberUid, eventContext);
+    await this.recordEvent('DEPLOY_STARTED', actorUid, eventContext);
 
     try {
       await this.awsService.uploadFileToS3(
@@ -3170,14 +3259,14 @@ export class AiAppsService {
     } catch (error) {
       const message = `Deploy failed: ${(error as Error).message}`;
       // Bundle never reached storage — nothing was built, a build-log story.
-      await this.failDeploy(app, memberUid, eventContext, message, 'build');
+      await this.failDeploy(app, actorUid, eventContext, message, 'build');
       throw new BadGatewayException('Failed to store the app bundle');
     }
 
     // Apps that went through the draft flow keep their stored secrets across
     // agent-initiated redeploys.
     return this.startDeployAttempt(
-      memberUid,
+      actorUid,
       app,
       dto.deploymentId,
       s3Key,
@@ -3206,28 +3295,30 @@ export class AiAppsService {
     if (!AI_APPS_S3_BUCKET) {
       throw new InternalServerErrorException('AI_APPS_S3_BUCKET is not configured');
     }
+    const actorUid = memberUid;
+    let ownerUid = memberUid;
     if (!scope) {
       const administered = await this.administeredAppByAppId(memberUid, dto.appId);
       if (administered) {
-        return this.registerDraft(administered.memberUid, dto, file, agentClient, scope);
+        ownerUid = administered.memberUid;
       }
     }
 
     const publicPaths = this.publicPathsForUpload(dto.publicPaths);
-    await this.assertAppIdNotReserved(memberUid, dto.appId);
-    await this.assertAppIdNotClaimedByAnotherMember(memberUid, dto.appId);
+    await this.assertAppIdNotReserved(ownerUid, dto.appId);
+    await this.assertAppIdNotClaimedByAnotherMember(ownerUid, dto.appId);
 
     // Don't clobber an in-flight deploy's bundle/status by re-registering the app
     // as a DRAFT while it's mid-deploy.
     const existing = await this.prisma.aiApp.findUnique({
-      where: { memberUid_appId: { memberUid, appId: dto.appId } },
+      where: { memberUid_appId: { memberUid: ownerUid, appId: dto.appId } },
     });
     const environment = this.resolveTargetEnvironment(dto.environment, scope);
     if (scope && (!existing || existing.uid !== scope.appUid)) {
       throw new ForbiddenException('This deployment key cannot access that app');
     }
     if (environment === 'preview') {
-      return this.registerDevDraft(memberUid, dto, file, agentClient, existing);
+      return this.registerDevDraft(ownerUid, dto, file, agentClient, existing, actorUid);
     }
     if (existing) {
       this.assertNoDeployInProgress(existing);
@@ -3250,47 +3341,48 @@ export class AiAppsService {
     const app = await this.claimingAppId(
       dto.appId,
       this.prisma.aiApp.upsert({
-      where: { memberUid_appId: { memberUid, appId: dto.appId } },
-      create: {
-        memberUid,
-        appId: dto.appId,
-        name: dto.name,
-        description: dto.description,
-        status: 'DRAFT',
-        deploymentId: dto.deploymentId,
-        s3Key,
-        requiredEnvVars: dto.requiredEnvVars,
-        kitVersion: dto.kitVersion ?? null,
-        agentClient: agentClient ?? null,
-        agentModel: dto.agentModel ?? null,
-        tags: dto.tags ?? [],
-        database: dto.database ? { enabled: true, type: dto.database.type } : Prisma.DbNull,
-        publicPaths: publicPaths ?? [],
-        // New apps are open to all PL Infra members unless the member chose
-        // PRIVATE at deploy time.
-        access: dto.access ?? 'OPEN',
-      },
-      update: {
-        name: dto.name,
-        description: dto.description,
-        status: 'DRAFT',
-        deploymentId: dto.deploymentId,
-        s3Key,
-        requiredEnvVars: dto.requiredEnvVars,
-        tags: this.tagsForUpload(existing, dto.tags),
-        publicPaths,
-        // Absent → kept, so a LabOS access change survives redeploys.
-        access: dto.access,
-        kitVersion: dto.kitVersion ?? null,
-        agentClient: agentClient ?? null,
-        agentModel: dto.agentModel ?? null,
-        database: dto.database ? { enabled: true, type: dto.database.type } : Prisma.DbNull,
-        notes: null,
-      },
-    }));
+        where: { memberUid_appId: { memberUid: ownerUid, appId: dto.appId } },
+        create: {
+          memberUid: ownerUid,
+          appId: dto.appId,
+          name: dto.name,
+          description: dto.description,
+          status: 'DRAFT',
+          deploymentId: dto.deploymentId,
+          s3Key,
+          requiredEnvVars: dto.requiredEnvVars,
+          kitVersion: dto.kitVersion ?? null,
+          agentClient: agentClient ?? null,
+          agentModel: dto.agentModel ?? null,
+          tags: dto.tags ?? [],
+          database: dto.database ? { enabled: true, type: dto.database.type } : Prisma.DbNull,
+          publicPaths: publicPaths ?? [],
+          // New apps are open to all PL Infra members unless the member chose
+          // PRIVATE at deploy time.
+          access: dto.access ?? 'OPEN',
+        },
+        update: {
+          name: dto.name,
+          description: dto.description,
+          status: 'DRAFT',
+          deploymentId: dto.deploymentId,
+          s3Key,
+          requiredEnvVars: dto.requiredEnvVars,
+          tags: this.tagsForUpload(existing, dto.tags),
+          publicPaths,
+          // Absent → kept, so a LabOS access change survives redeploys.
+          access: dto.access,
+          kitVersion: dto.kitVersion ?? null,
+          agentClient: agentClient ?? null,
+          agentModel: dto.agentModel ?? null,
+          database: dto.database ? { enabled: true, type: dto.database.type } : Prisma.DbNull,
+          notes: null,
+        },
+      })
+    );
 
-    await this.auditUploadedPublicPaths(memberUid, existing, app);
-    await this.recordEvent('DRAFT_CREATED', memberUid, {
+    await this.auditUploadedPublicPaths(actorUid, existing, app);
+    await this.recordEvent('DRAFT_CREATED', actorUid, {
       appUid: app.uid,
       appId: dto.appId,
       deploymentId: dto.deploymentId,
@@ -3355,7 +3447,8 @@ export class AiAppsService {
     dto: DeployAppDto,
     file: Express.Multer.File,
     agentClient: string | null | undefined,
-    existing: AiApp | null
+    existing: AiApp | null,
+    actorUid = memberUid
   ): Promise<ApiAiApp<AiApp> & DeployAcceptedFields> {
     const table = this.targetTable();
     if (!table) throw new InternalServerErrorException('AI App targets are not available');
@@ -3367,7 +3460,7 @@ export class AiAppsService {
       if (current) this.assertNoDeployInProgress(current);
     }
     const app = await this.ensureAppShell(memberUid, dto, { publicPaths }, agentClient, existing);
-    await this.auditUploadedPublicPaths(memberUid, existing, app);
+    await this.auditUploadedPublicPaths(actorUid, existing, app);
     const s3Key = buildAppS3Key(dto.appId, dto.deploymentId);
     const target = await table.upsert({
       where: { appUid_environment: { appUid: app.uid, environment: 'preview' } },
@@ -3412,7 +3505,7 @@ export class AiAppsService {
       const message = `Deploy failed: ${(error as Error).message}`;
       await this.failDeploy(
         app,
-        memberUid,
+        actorUid,
         { appUid: app.uid, appId: dto.appId, deploymentId: dto.deploymentId },
         message,
         'build',
@@ -3420,14 +3513,14 @@ export class AiAppsService {
       );
       throw new BadGatewayException('Failed to store the app bundle');
     }
-    await this.recordEvent('DEPLOY_STARTED', memberUid, {
+    await this.recordEvent('DEPLOY_STARTED', actorUid, {
       appUid: app.uid,
       appId: dto.appId,
       deploymentId: dto.deploymentId,
       message: 'environment=preview',
     });
     return this.startDeployAttempt(
-      memberUid,
+      actorUid,
       app,
       dto.deploymentId,
       s3Key,
@@ -3442,7 +3535,8 @@ export class AiAppsService {
     dto: RegisterDraftDto,
     file: Express.Multer.File,
     agentClient: string | null | undefined,
-    existing: AiApp | null
+    existing: AiApp | null,
+    actorUid = memberUid
   ): Promise<ApiAiApp<AiApp> & { appPageUrl: string; missingEnvVars: string[] }> {
     const table = this.targetTable();
     if (!table) throw new InternalServerErrorException('AI App targets are not available');
@@ -3465,7 +3559,7 @@ export class AiAppsService {
       throw new BadGatewayException('Failed to store the app bundle');
     }
     const app = await this.ensureAppShell(memberUid, dto, { publicPaths }, agentClient, existing);
-    await this.auditUploadedPublicPaths(memberUid, existing, app);
+    await this.auditUploadedPublicPaths(actorUid, existing, app);
     const previous = await table.findUnique({
       where: { appUid_environment: { appUid: app.uid, environment: 'preview' } },
     });
@@ -3496,7 +3590,7 @@ export class AiAppsService {
         notes: null,
       },
     });
-    await this.recordEvent('DRAFT_CREATED', memberUid, {
+    await this.recordEvent('DRAFT_CREATED', actorUid, {
       appUid: app.uid,
       appId: dto.appId,
       deploymentId: dto.deploymentId,
@@ -4410,7 +4504,7 @@ export class AiAppsService {
       ...eventContext,
       message: environment === 'preview' ? `preview: ${notes}` : notes,
     });
-    await this.notifyDeployFailed(app);
+    await this.notifyDeployFailed(app, actorUid);
     return true;
   }
 
@@ -4471,7 +4565,7 @@ export class AiAppsService {
       ...eventContext,
       message: environment === 'preview' ? `preview: ${notes}` : notes,
     });
-    await this.notifyDeployFailed(app);
+    await this.notifyDeployFailed(app, actorUid);
     return true;
   }
 
@@ -4529,24 +4623,30 @@ export class AiAppsService {
     }
   }
 
-  private async notifyDeployFailed(app: Pick<AiApp, 'uid' | 'name' | 'memberUid'>): Promise<void> {
-    try {
-      await this.pushNotifications.create({
-        category: PushNotificationCategory.AI_APP,
-        ...AI_APPS_NOTIFICATION_MESSAGES.deployFailed(app.name),
-        link: aiAppDetailPath(app.uid),
-        recipientUid: app.memberUid,
-        isPublic: false,
-        metadata: {
-          eventType: 'ai_app_deploy',
-          appUid: app.uid,
-          trigger: AI_APPS_NOTIFICATION_TRIGGERS.DEPLOY_FAILED,
-        },
-      });
-    } catch (error) {
-      this.logger.warn(
-        `AI App deploy-failed notification failed for ${app.uid}: ${error instanceof Error ? error.message : error}`
-      );
+  private async notifyDeployFailed(app: Pick<AiApp, 'uid' | 'name' | 'memberUid'>, actorUid?: string): Promise<void> {
+    const owners = await this.ownerUids(app);
+    for (const recipientUid of owners) {
+      if (actorUid && recipientUid === actorUid) continue;
+      try {
+        await this.pushNotifications.create({
+          category: PushNotificationCategory.AI_APP,
+          ...AI_APPS_NOTIFICATION_MESSAGES.deployFailed(app.name),
+          link: aiAppDetailPath(app.uid),
+          recipientUid,
+          isPublic: false,
+          metadata: {
+            eventType: 'ai_app_deploy',
+            appUid: app.uid,
+            trigger: AI_APPS_NOTIFICATION_TRIGGERS.DEPLOY_FAILED,
+          },
+        });
+      } catch (error) {
+        this.logger.warn(
+          `AI App deploy-failed notification failed for ${app.uid} → ${recipientUid}: ${
+            error instanceof Error ? error.message : error
+          }`
+        );
+      }
     }
   }
 
@@ -4651,7 +4751,9 @@ export class AiAppsService {
     const app = await this.prisma.aiApp.findUnique({ where: { uid } });
     if (!app || app.status === 'DELETED') throw new NotFoundException(`AI App not found: ${uid}`);
     if (!(await this.canManageApp(memberUid, app))) {
-      throw new ForbiddenException('Only the app creator, an app admin, or a directory admin can create a deployment key');
+      throw new ForbiddenException(
+        'Only the app creator, an app admin, or a directory admin can create a deployment key'
+      );
     }
     const table = this.deployKeyTable();
     if (!table) throw new InternalServerErrorException('Deployment keys are not available');
@@ -4705,7 +4807,9 @@ export class AiAppsService {
     const app = await this.prisma.aiApp.findUnique({ where: { uid } });
     if (!app || app.status === 'DELETED') throw new NotFoundException(`AI App not found: ${uid}`);
     if (!(await this.canManageApp(memberUid, app))) {
-      throw new ForbiddenException('Only the app creator, an app admin, or a directory admin can revoke a deployment key');
+      throw new ForbiddenException(
+        'Only the app creator, an app admin, or a directory admin can revoke a deployment key'
+      );
     }
     const table = this.deployKeyTable();
     const key = table ? await table.findUnique({ where: { uid: keyUid } }) : null;
@@ -4868,7 +4972,7 @@ export class AiAppsService {
       throw new NotFoundException(`AI App not found: ${uid}`);
     }
     await this.requireOwnerOrDirectoryAdmin(requesterUid, app);
-    if (memberUid === app.memberUid) {
+    if (await this.isOwner(memberUid, app)) {
       throw new BadRequestException('The app owner is already an admin');
     }
     const member = await this.prisma.member.findUnique({
@@ -4887,6 +4991,7 @@ export class AiAppsService {
       throw new ConflictException('That member is already an app admin');
     }
     await table.create({ data: { appUid: app.uid, memberUid, addedByUid: requesterUid } });
+    await this.recordAccessUpdated(requesterUid, app, `App admin added: ${memberUid}`);
     return this.listAdmins(requesterUid, uid);
   }
 
@@ -4904,7 +5009,153 @@ export class AiAppsService {
       throw new NotFoundException('App admin not found');
     }
     await table!.delete({ where: { appUid_memberUid: { appUid: app.uid, memberUid } } });
+    await this.recordAccessUpdated(requesterUid, app, `App admin removed: ${memberUid}`);
     return this.listAdmins(requesterUid, uid);
+  }
+
+  async addOwner(requesterUid: string, uid: string, memberUid: string) {
+    const app = await this.prisma.aiApp.findUnique({ where: { uid } });
+    if (!app || app.status === 'DELETED') {
+      throw new NotFoundException(`AI App not found: ${uid}`);
+    }
+    await this.requireOwnerOrDirectoryAdmin(requesterUid, app);
+    if (await this.isOwner(memberUid, app)) {
+      throw new ConflictException('That member is already an owner');
+    }
+    const member = await this.prisma.member.findUnique({
+      where: { uid: memberUid },
+      select: { uid: true, deletedAt: true },
+    });
+    if (!member || member.deletedAt) {
+      throw new BadRequestException('Member not found');
+    }
+    const table = this.ownerTable();
+    if (!table) {
+      throw new InternalServerErrorException('App owners are not available');
+    }
+    await this.prisma.$transaction(async (tx) => {
+      const adminTable = (tx as any).aiAppAdmin;
+      if (adminTable?.findUnique) {
+        const admin = await adminTable.findUnique({
+          where: { appUid_memberUid: { appUid: app.uid, memberUid } },
+        });
+        if (admin) {
+          await adminTable.delete({ where: { appUid_memberUid: { appUid: app.uid, memberUid } } });
+        }
+      }
+      await (tx as any).aiAppOwner.create({ data: { appUid: app.uid, memberUid, addedByUid: requesterUid } });
+    });
+    await this.recordAccessUpdated(requesterUid, app, `Owner added: ${memberUid}`);
+    return { owners: (await this.ownersByApps([app])).get(app.uid) ?? [] };
+  }
+
+  async removeOwner(requesterUid: string, uid: string, memberUid: string) {
+    const app = await this.prisma.aiApp.findUnique({ where: { uid } });
+    if (!app || app.status === 'DELETED') {
+      throw new NotFoundException(`AI App not found: ${uid}`);
+    }
+    await this.requireOwnerOrDirectoryAdmin(requesterUid, app);
+    if (!(await this.isOwner(memberUid, app))) {
+      throw new NotFoundException('App owner not found');
+    }
+    const owners = await this.ownerUids(app);
+    if (owners.length < 2) {
+      throw new BadRequestException('An app must keep at least one owner');
+    }
+    if (memberUid !== app.memberUid) {
+      await this.ownerTable()!.delete({ where: { appUid_memberUid: { appUid: app.uid, memberUid } } });
+    } else {
+      await this.promotePrimaryOwner(app);
+    }
+    await this.recordAccessUpdated(requesterUid, app, `Owner removed: ${memberUid}`);
+    const fresh = (await this.prisma.aiApp.findUnique({ where: { uid: app.uid } })) ?? app;
+    return { owners: (await this.ownersByApps([fresh])).get(fresh.uid) ?? [] };
+  }
+
+  /**
+   * Moves `AiApp.memberUid` to the oldest co-owner that has no other row with
+   * this appId. A leftover DELETED row would break `@@unique([memberUid, appId])`.
+   */
+  private async promotePrimaryOwner(app: AiApp): Promise<void> {
+    const table = this.ownerTable();
+    if (!table) {
+      throw new InternalServerErrorException('App owners are not available');
+    }
+    const coOwners = await table.findMany({
+      where: { appUid: app.uid },
+      orderBy: { createdAt: 'asc' },
+    });
+    let successor: string | null = null;
+    for (const row of coOwners) {
+      const conflict = await this.prisma.aiApp.findUnique({
+        where: { memberUid_appId: { memberUid: row.memberUid, appId: app.appId } },
+        select: { uid: true },
+      });
+      if (!conflict) {
+        successor = row.memberUid;
+        break;
+      }
+    }
+    if (!successor) {
+      throw new ConflictException('No remaining owner can take the primary owner slot');
+    }
+    const nextOwner = successor;
+    await this.prisma.$transaction(async (tx) => {
+      await (tx as any).aiAppOwner.delete({
+        where: { appUid_memberUid: { appUid: app.uid, memberUid: nextOwner } },
+      });
+      const updated = await tx.aiApp.updateMany({
+        where: { uid: app.uid, memberUid: app.memberUid },
+        data: { memberUid: nextOwner },
+      });
+      if (updated.count !== 1) {
+        throw new ConflictException('The app owners changed; try again');
+      }
+    });
+  }
+
+  private async ownersByApps(apps: Array<Pick<AiApp, 'uid' | 'memberUid'>>): Promise<Map<string, AiAppOwnerView[]>> {
+    const result = new Map<string, AiAppOwnerView[]>();
+    if (!apps.length) {
+      return result;
+    }
+    const table = this.ownerTable();
+    const extra = table
+      ? await table.findMany({
+          where: { appUid: { in: apps.map((app) => app.uid) } },
+          orderBy: { createdAt: 'asc' },
+        })
+      : [];
+    const extraByApp = new Map<string, string[]>();
+    for (const row of extra) {
+      const list = extraByApp.get(row.appUid) ?? [];
+      list.push(row.memberUid);
+      extraByApp.set(row.appUid, list);
+    }
+    const memberUids = Array.from(
+      new Set([...apps.map((app) => app.memberUid), ...extra.map((row: { memberUid: string }) => row.memberUid)])
+    );
+    const members =
+      memberUids.length && this.prisma.member?.findMany
+        ? await this.prisma.member.findMany({
+            where: { uid: { in: memberUids } },
+            select: { uid: true, name: true, image: { select: { url: true } } },
+          })
+        : [];
+    const byUid = new Map(
+      members.map((member) => [member.uid, { uid: member.uid, name: member.name, image: member.image?.url ?? null }])
+    );
+    for (const app of apps) {
+      const uids = [app.memberUid, ...(extraByApp.get(app.uid) ?? []).filter((uid) => uid !== app.memberUid)];
+      result.set(
+        app.uid,
+        uids.flatMap((uid) => {
+          const member = byUid.get(uid);
+          return member ? [member] : [];
+        })
+      );
+    }
+    return result;
   }
 
   private async adminViews(rows: Array<{ memberUid: string; addedByUid: string; createdAt: Date }>) {

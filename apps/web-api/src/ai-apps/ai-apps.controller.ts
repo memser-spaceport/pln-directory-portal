@@ -69,6 +69,7 @@ import {
   AiAppAccessCandidatesQueryDto,
   AiAppAccessCheckQueryDto,
   AddAiAppAdminDto,
+  AddAiAppOwnerDto,
   UpdateAiAppAccessDto,
   UpdateAiAppPublicPathsDto,
 } from './dto/ai-app-access.dto';
@@ -811,6 +812,26 @@ export class AiAppsController {
   async removeAdmin(@Param('uid') uid: string, @Param('memberUid') adminUid: string, @Req() req: any) {
     const memberUid = await this.resolveMemberUid(req);
     return this.aiAppsService.removeAdmin(memberUid, uid, adminUid);
+  }
+
+  /** Additional owners of one app. Owner or directory admin only. */
+  @NoCache()
+  @Post(':uid/owners')
+  @UseGuards(UserTokenCheckGuard, RbacGuard)
+  @RequirePermissions(READ)
+  @UsePipes(ZodValidationPipe)
+  async addOwner(@Param('uid') uid: string, @Body() body: AddAiAppOwnerDto, @Req() req: any) {
+    const memberUid = await this.resolveMemberUid(req);
+    return this.aiAppsService.addOwner(memberUid, uid, body.memberUid);
+  }
+
+  @NoCache()
+  @Delete(':uid/owners/:memberUid')
+  @UseGuards(UserTokenCheckGuard, RbacGuard)
+  @RequirePermissions(READ)
+  async removeOwner(@Param('uid') uid: string, @Param('memberUid') ownerUid: string, @Req() req: any) {
+    const memberUid = await this.resolveMemberUid(req);
+    return this.aiAppsService.removeOwner(memberUid, uid, ownerUid);
   }
 
   /** Production audience lists (policies, permissions, named members). App admin, owner, or directory admin. */
