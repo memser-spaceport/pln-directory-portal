@@ -44,10 +44,21 @@ function parse<T>(schema: { safeParse: (input: unknown) => any }, input: unknown
 /**
  * Event calendars and calendar follows (LAB-3664). Every route answers per viewer, so none is cached. `mine` is
  * declared before `:uid`, so the static path is matched first.
+ *
+ * `GET /v1/irl/events/facets` (LAB-3712) is here and not with the event form lookups: those answer 404 while
+ * `EVENTS_LOCAL_SUBMIT_ENABLED` is off, and calendars do not depend on that flag.
  */
 @Controller()
 export class PLEventCalendarsController {
   constructor(private readonly memberService: MembersService, private readonly calendars: PLEventCalendarsService) {}
+
+  /** The same answer for every signed-in caller, so the token is enough: no member is read. */
+  @Api(server.route.getPLEventFacets)
+  @UseGuards(UserTokenValidation)
+  @NoCache()
+  async getFacets() {
+    return await this.calendars.facets();
+  }
 
   @Api(server.route.getMyPLEventCalendars)
   @UseGuards(UserTokenValidation)
