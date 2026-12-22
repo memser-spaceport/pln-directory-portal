@@ -3,11 +3,12 @@ import { MembersModule } from '../members/members.module';
 import { SharedModule } from '../shared/shared.module';
 import { CandidatePoolController } from './candidate-pool.controller';
 import { CandidatePoolService } from './candidate-pool.service';
+import { CandidatesLaunchAudienceService } from './candidates-launch-audience.service';
 
 @Module({
   imports: [SharedModule, forwardRef(() => MembersModule)],
   controllers: [CandidatePoolController],
-  providers: [CandidatePoolService],
-  exports: [CandidatePoolService],
+  providers: [CandidatePoolService, CandidatesLaunchAudienceService],
+  exports: [CandidatePoolService, CandidatesLaunchAudienceService],
 })
 export class CandidatePoolModule {}

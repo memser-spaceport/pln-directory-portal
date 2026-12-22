@@ -17,6 +17,7 @@ import { CacheService } from '../utils/cache/cache.service';
 import { AskService } from '../asks/asks.service';
 import { HuskyRevalidationService } from '../husky/husky-revalidation.service';
 import { CREATE, UPDATE } from '../utils/constants';
+import { pickProjectFields } from './project-save-fields';
 @Injectable()
 export class ProjectsService {
   constructor(
@@ -31,29 +32,23 @@ export class ProjectsService {
   async createProject(project: Prisma.ProjectUncheckedCreateInput, userEmail: string) {
     try {
       const member: any = await this.getMemberInfo(userEmail);
-      delete (project as any).id;
-      delete (project as any).uid;
-      delete (project as any).score;
-      if (!this.memberService.checkIfAdminUser(member)) {
-        delete project.isFeatured;
-        delete project.isDeleted;
-      }
       const { contributingTeams, contributions, focusAreas }: any = project;
-      project.createdBy = member.uid;
-      project['projectFocusAreas'] = { ...(await this.createProjectWithFocusAreas(focusAreas, this.prisma)) };
-      delete project['focusAreas'];
       const result = await this.prisma.project.create({
         data: {
-          ...project,
+          ...pickProjectFields(project),
+          createdBy: member.uid,
+          projectFocusAreas: { ...(await this.createProjectWithFocusAreas(focusAreas, this.prisma)) },
           contributingTeams: {
             connect: contributingTeams?.map((team) => {
               return { uid: team.uid };
             }),
           },
           contributions: {
-            create: contributions?.map((contribution) => {
-              return contribution;
-            }),
+            create: contributions
+              ?.filter((contribution) => contribution.memberUid && !contribution.isDeleted)
+              .map((contribution) => {
+                return { memberUid: contribution.memberUid };
+              }),
           },
         },
       });
@@ -67,14 +62,6 @@ export class ProjectsService {
   async updateProjectByUid(uid: string, project: Prisma.ProjectUncheckedUpdateInput, userEmail: string) {
     try {
       const member: any = await this.getMemberInfo(userEmail);
-      delete (project as any).id;
-      delete (project as any).uid;
-      delete (project as any).score;
-      delete (project as any).createdBy;
-      if (!this.memberService.checkIfAdminUser(member)) {
-        delete project.isFeatured;
-        delete project.isDeleted;
-      }
       const existingData: any = await this.getProjectByUid(uid);
       const contributingTeamsUid = existingData?.contributingTeams?.map((team) => team.uid) || [];
       await this.isMemberAllowedToEdit(
@@ -86,22 +73,22 @@ export class ProjectsService {
       const contributionsToCreate: any = [];
       const contributionUidsToDelete: any = [];
       contributions?.map((contribution) => {
-        if (!contribution.uid) {
-          contributionsToCreate.push(contribution);
-        }
-        if (contribution.isDeleted) {
+        if (contribution.uid && contribution.isDeleted) {
           contributionUidsToDelete.push({ uid: contribution.uid });
+        }
+        if (!contribution.uid && !contribution.isDeleted) {
+          contributionsToCreate.push({ memberUid: contribution.memberUid });
         }
       });
       return await this.prisma.$transaction(async (tx) => {
-        project['projectFocusAreas'] = { ...(await this.updateProjectWithFocusAreas(uid, focusAreas, tx)) };
-        delete project['focusAreas'];
+        const projectFocusAreas = { ...(await this.updateProjectWithFocusAreas(uid, focusAreas, tx)) };
         const result = await tx.project.update({
           where: {
             uid,
           },
           data: {
-            ...project,
+            ...pickProjectFields(project),
+            projectFocusAreas,
             contributingTeams: {
               disconnect: contributingTeamsUid?.map((uid) => {
                 return { uid };

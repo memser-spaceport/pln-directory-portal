@@ -6,21 +6,24 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { JobOpeningStatus, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import {
+  CANDIDATES_ANNOUNCEMENT_UI_FLAG,
   CandidatePoolAccessResponse,
+  CandidatePoolAnnouncementResponse,
   CandidatePoolItem,
   CandidatePoolLeadTeam,
   CandidatePoolResponse,
 } from 'libs/contracts/src/schema/candidate-pool';
-import { portfolioTeamRoleWhere } from '../intro-requests/intro-requester-where';
-import { HIDDEN_JOB_OPENING_STATUSES } from '../job-openings/job-openings-query.service';
 import { toWireJobSearchStatus } from '../members/job-search-status';
 import { MembersService } from '../members/members.service';
 import { PrismaService } from '../shared/prisma.service';
 import { AwsService } from '../utils/aws/aws.service';
 import { defaultMemberServicesFrom } from '../utils/email/member-services-from';
+import { candidatesPageRoleWhere } from './candidates-launch-audience';
+import { CandidatesLaunchAudienceService } from './candidates-launch-audience.service';
 import { renderPoolReachOutEmail } from './candidate-pool-reach-out-email';
+import { isCandidatesLaunchModalEnabled } from './candidates-launch-modal.constants';
 import {
   buildSearchText,
   completenessScore,
@@ -31,6 +34,7 @@ import {
   stripToText,
   yearsOfWork,
 } from './candidate-pool.logic';
+import { openRolesWhere } from './open-roles-where';
 
 const POOL_FORBIDDEN = 'You cannot open the candidate pool';
 
@@ -41,6 +45,8 @@ type Viewer = {
   role: string | null;
   isDirectoryAdmin: boolean;
 };
+
+type PageRole = { teamLead: boolean; team: { uid: string; name: string } };
 
 type AspirantRow = {
   uid: string;
@@ -68,14 +74,34 @@ export class CandidatePoolService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly membersService: MembersService,
-    private readonly awsService: AwsService
+    private readonly awsService: AwsService,
+    private readonly launchAudience: CandidatesLaunchAudienceService
   ) {}
 
   async access(userEmail: string | undefined): Promise<CandidatePoolAccessResponse> {
     const viewer = await this.findViewer(userEmail);
     if (!viewer) return { canAccess: false, leadTeams: [] };
-    const leadTeams = await this.leadTeams(viewer.uid);
-    return { canAccess: viewer.isDirectoryAdmin || leadTeams.length > 0, leadTeams };
+    const roles = await this.pageRoles(viewer.uid);
+    // Members type their own title (LAB-3743): keep a trace of who gets in by one alone. The uid only.
+    if (!viewer.isDirectoryAdmin && roles.length > 0 && !roles.some((role) => role.teamLead)) {
+      this.logger.log(`candidate pool access by role title only: ${viewer.uid}`);
+    }
+    return { canAccess: viewer.isDirectoryAdmin || roles.length > 0, leadTeams: await this.withOpenRoles(roles) };
+  }
+
+  /**
+   * The Candidates launch modal (LAB-3729): the switch is on (`CANDIDATES_LAUNCH_MODAL_ENABLED`), the member is in the
+   * launch audience and has not closed it yet. While the switch is off nothing is read from the database.
+   */
+  async announcement(userEmail: string | undefined): Promise<CandidatePoolAnnouncementResponse> {
+    if (!isCandidatesLaunchModalEnabled()) return { show: false };
+    const viewer = await this.findViewer(userEmail);
+    if (!viewer) return { show: false };
+    const row = await this.prisma.member.findUnique({ where: { uid: viewer.uid }, select: { uiFlags: true } });
+    if (!row) return { show: false };
+    const flags = (row.uiFlags as Record<string, unknown> | null) ?? {};
+    if (flags[CANDIDATES_ANNOUNCEMENT_UI_FLAG] === true) return { show: false };
+    return { show: await this.launchAudience.includes(viewer.uid) };
   }
 
   async list(userEmail: string | undefined): Promise<CandidatePoolResponse> {
@@ -145,7 +171,7 @@ export class CandidatePoolService {
   }
 
   /**
-   * A current PL Portfolio lead may open a pool Job Aspirant's CV.
+   * Whoever may open the page through a role (`candidatesPageRoleWhere`) may open a pool Job Aspirant's CV.
    * Directory admins are already allowed by the CV service before this runs.
    */
   async canViewAspirantCv(viewerUid: string, memberUid: string): Promise<boolean> {
@@ -177,23 +203,31 @@ export class CandidatePoolService {
     };
   }
 
-  private async leadTeams(memberUid: string): Promise<CandidatePoolLeadTeam[]> {
-    const roles = await this.prisma.teamMemberRole.findMany({
-      where: { memberUid, teamLead: true, ...portfolioTeamRoleWhere(new Date()) },
-      select: { team: { select: { uid: true, name: true } } },
+  /** The roles that open the page to this member. A team they lead comes first: the reach-out email names the first one. */
+  private pageRoles(memberUid: string): Promise<PageRole[]> {
+    return this.prisma.teamMemberRole.findMany({
+      where: candidatesPageRoleWhere(memberUid, new Date()),
+      select: { teamLead: true, team: { select: { uid: true, name: true } } },
+      orderBy: { teamLead: 'desc' },
     });
+  }
+
+  /**
+   * The teams of those roles: the ones they lead, and the ones where they have a founder or recruiting title (LAB-3743).
+   * The field keeps the name `leadTeams` for the deployed frontend.
+   */
+  private async leadTeams(memberUid: string): Promise<CandidatePoolLeadTeam[]> {
+    return this.withOpenRoles(await this.pageRoles(memberUid));
+  }
+
+  private async withOpenRoles(roles: PageRole[]): Promise<CandidatePoolLeadTeam[]> {
     const teams = new Map<string, string>();
     for (const role of roles) {
       if (role.team) teams.set(role.team.uid, role.team.name);
     }
     if (teams.size === 0) return [];
     const openings = await this.prisma.jobOpening.findMany({
-      where: {
-        teamUid: { in: [...teams.keys()] },
-        inactiveAt: null,
-        publishedAt: { not: null },
-        status: { notIn: HIDDEN_JOB_OPENING_STATUSES as JobOpeningStatus[] },
-      },
+      where: openRolesWhere([...teams.keys()]),
       select: { uid: true, roleTitle: true, teamUid: true },
       orderBy: { publishedAt: 'desc' },
     });

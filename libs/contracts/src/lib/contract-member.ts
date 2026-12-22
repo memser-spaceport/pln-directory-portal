@@ -16,6 +16,7 @@ import {
   MemberInvestorSettingResponseSchema,
   UiFlagsSchema,
   UiFlagsPatchSchema,
+  ProfileSuggestionsResponseSchema,
 } from '../schema';
 import { getAPIVersionAsPath } from '../utils/versioned-path';
 
@@ -79,6 +80,14 @@ export const apiMembers = contract.router({
       200: ResponseMemberWithRelationsSchema,
     },
     summary: 'Get a member',
+  },
+  getMemberSuggestions: {
+    method: 'GET',
+    path: `${getAPIVersionAsPath('1')}/members/:uid/suggestions`,
+    responses: {
+      200: ProfileSuggestionsResponseSchema,
+    },
+    summary: 'Up to 3 public member profiles similar to this one, the same for every visitor',
   },
   modifyMemberPreference: {
     method: 'PATCH',

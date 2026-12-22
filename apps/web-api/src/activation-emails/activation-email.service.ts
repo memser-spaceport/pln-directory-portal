@@ -10,11 +10,12 @@ import { PrismaService } from '../shared/prisma.service';
 import { ANALYTICS_EVENTS } from '../utils/constants';
 import { AwsService } from '../utils/aws/aws.service';
 import { DEFAULT_MEMBER_SERVICES_EMAIL, defaultMemberServicesFrom } from '../utils/email/member-services-from';
-import { maskEmail } from '../utils/mask-email';
+import { maskEmail, redactEmails } from '../utils/mask-email';
 import { hasActivationEmailTokenSecret, issueActivationEmailStopToken } from './activation-email-token.util';
 import {
   ACTIVATION_EMAIL_GAP_DAYS,
   F1_REPEAT_DAYS,
+  GAP_EXEMPT_KINDS,
   J3_REPEAT_DAYS,
   M1_REPEAT_DAYS,
   TEAM_UPDATE_REPEAT_DAYS,
@@ -49,7 +50,11 @@ export type ActivationEmailSkipReason =
 export type ActivationEmailResult =
   | { status: 'sent' }
   | { status: 'skipped'; reason: ActivationEmailSkipReason }
-  | { status: 'failed' }
+  /**
+   * `reason: 'send-unconfirmed'` (the Candidates launch only): SES may have sent it and the claim is kept, so a rerun does
+   * not send twice. Left out for every other failure: the claim is released and a rerun tries again.
+   */
+  | { status: 'failed'; reason?: 'send-unconfirmed' }
   /** `ACTIVATION_EMAIL_DRY_RUN` on: logged only. */
   | { status: 'dry-run' }
   /** `IS_EMAIL_ENABLED` off: rendered to a local preview file only. */
@@ -82,6 +87,8 @@ export interface ActivationEmailInput {
   interBold?: boolean;
   /** The logo at the left, over left-aligned text (`emailShell`'s `logoAlign`; "update your team" only, LAB-3661). */
   logoAlign?: 'left';
+  /** The rows show another picture on a phone (`emailShell`'s `phoneSwap`; the Candidates launch only, LAB-3728). */
+  phoneSwap?: boolean;
   /** Extra PostHog properties for `activation-email-sent` (F1: viewerCount, investorCount, missing). */
   trackProperties?: Record<string, string | number | boolean | string[] | null>;
 }
@@ -93,8 +100,9 @@ type Recipient = { uid: string; email: string };
 /**
  * The one way to send an activation email (LAB-3399, rules from LAB-3506). Checks, in order, right before the
  * send: an email to send to, the member's preference, came back since `notSeenSince`, the 90-day pause after a
- * profile update (profile prompts only), then the cap (LAB-3566): the 7-day gap across every kind and the email's
- * own repeat window, claimed under a per-member lock before SES is called and released again when SES fails.
+ * profile update (profile prompts only), then the cap (LAB-3566): the 7-day gap across every kind (not for
+ * `GAP_EXEMPT_KINDS`) and the email's own repeat window, claimed under a per-member lock before SES is called and
+ * released again when SES fails.
  *
  * `ACTIVATION_EMAIL_DRY_RUN` (on unless `false`) only logs; `IS_EMAIL_ENABLED` off only writes a preview. Neither
  * claims the slot. Without `ACTIVATION_EMAIL_TOKEN_SECRET` anything but a dry run throws: no email goes out
@@ -152,6 +160,7 @@ export class ActivationEmailService {
         from: defaultMemberServicesFrom(DEFAULT_MEMBER_SERVICES_EMAIL),
         to: [recipient.email],
         bcc: labosBcc(recipient.email, input.kind),
+        ...(input.kind === 'candidates-launch' ? { maxRetries: 0 } : {}),
         subject: email.subject,
         html: email.html,
         text: email.text,
@@ -162,6 +171,12 @@ export class ActivationEmailService {
       });
     } catch (error) {
       this.logger.error(`activation email ${input.kind} to member ${input.memberUid} failed: ${errorText(error)}`);
+      if (input.kind === 'candidates-launch' && maybeSent(error)) {
+        this.logger.error(
+          `activation email ${input.kind} to member ${input.memberUid}: SES may have sent it; claim ${claimUid} kept`
+        );
+        return { status: 'failed', reason: 'send-unconfirmed' };
+      }
       await this.prisma.activationEmailSend.deleteMany({ where: { uid: claimUid } }).catch((deleteError) => {
         this.logger.error(`could not release activation email claim ${claimUid}: ${errorText(deleteError)}`);
       });
@@ -243,11 +258,13 @@ export class ActivationEmailService {
 
   /**
    * Capped by either rule (LAB-3566):
-   * - the gap: any activation email to this member, of any kind, on today's UTC date or the 6 before it;
+   * - the gap: any activation email to this member, of any kind, on today's UTC date or the 6 before it; not checked for
+   *   `GAP_EXEMPT_KINDS`;
    * - the email's own repeat window: M1 and J3 to this member in the last 30 UTC dates, "update your team" in the last 14
    *   UTC dates, whatever the team; F1 about the same team to this member in the last 14 days (a send about another team
    *   does not block F1); T2 about the same team, or T3 about the same viewed member, to this member, ever; and any T2
-   *   or T3 to this member in the last 30 UTC dates (`TEAM_MEMBER_FALLBACK_REPEAT_DAYS`, LAB-3624).
+   *   or T3 to this member in the last 30 UTC dates (`TEAM_MEMBER_FALLBACK_REPEAT_DAYS`, LAB-3624); the Candidates launch
+   *   to this member, ever (LAB-3728).
    */
   private async capped(
     db: Pick<PrismaService, 'activationEmailSend'>,
@@ -255,10 +272,13 @@ export class ActivationEmailService {
     now: Date
   ): Promise<boolean> {
     const repeat = repeatWhere(input, now);
+    const gap = GAP_EXEMPT_KINDS.includes(input.kind)
+      ? null
+      : { sentAt: { gte: utcDateWindowStart(now, ACTIVATION_EMAIL_GAP_DAYS) } };
     const recent = await db.activationEmailSend.findFirst({
       where: {
         memberUid: input.memberUid,
-        OR: [{ sentAt: { gte: utcDateWindowStart(now, ACTIVATION_EMAIL_GAP_DAYS) } }, ...(repeat ? [repeat] : [])],
+        OR: [...(gap ? [gap] : []), ...(repeat ? [repeat] : [])],
       },
       select: { uid: true },
     });
@@ -337,6 +357,7 @@ export function renderActivationEmail(input: ActivationEmailInput, stopUrl: stri
       rawRows: [input.html(stopUrl)],
       interBold: input.interBold,
       logoAlign: input.logoAlign,
+      phoneSwap: input.phoneSwap,
       stopUrl,
       activationPreferencesUrl: activationPreferencesUrl(),
     }),
@@ -378,6 +399,9 @@ function repeatWhere(input: ActivationEmailInput, now: Date): Prisma.ActivationE
       return {
         OR: [{ kind: 'viewed-member', aboutMemberUid: input.aboutMemberUid ?? undefined }, ...fallbackWindow(now)],
       };
+    case 'candidates-launch':
+      // Once per member, ever (LAB-3728): the row of the first send is the record, whatever the run.
+      return { kind: 'candidates-launch' };
   }
 }
 
@@ -391,6 +415,88 @@ function apiBase(): string {
   return (process.env.WEB_API_BASE_URL || '').replace(/\/+$/, '');
 }
 
+/**
+ * Without email addresses: SES names the recipient in some of its errors, and no address belongs in the logs. Never
+ * throws, whatever was thrown: aws-sdk v2 gives `message: null` and a numeric `code` for a 4xx or 5xx with an empty or
+ * HTML body, and this runs in the catch before the claim is released or kept (LAB-3728).
+ */
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  try {
+    const { message, code } = (error ?? {}) as { message?: unknown; code?: unknown };
+    return redactEmails(String(message || code || error));
+  } catch {
+    return 'unreadable error';
+  }
+}
+
+/**
+ * Whether SES may have the email, so the Candidates launch keeps its claim: a missed email is better than two.
+ *
+ * Not sent, claim released: an error before SES was reached (no credentials, no connection, a refused certificate)
+ * and a 4xx (SES refused it: throttling, bad request). Maybe sent: a 2xx or 3xx (SES accepted it and the body was late
+ * or unreadable), a 5xx, a timeout, a lost connection or any other socket error once connected. Any other error did not
+ * come from a request (no region, bad parameters, a mail that could not be built), so it is not sent.
+ *
+ * aws-sdk v2 overwrites the Node `code` of a socket error with `NetworkingError`, and that with `UnknownEndpoint` whenever
+ * the error has a numeric errno, also for a `read` or `write` after the request left. So the syscall tells whether there
+ * was a connection, and a refused certificate is told by its message, only when there is no HTTP status.
+ */
+const NOT_CONNECTED_CODES = [
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  // A certificate SES's host presented and Node refused, in the TLS handshake before the request was sent.
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+];
+const CERTIFICATE_REFUSED_MESSAGE =
+  /^(self[- ]signed certificate|certificate has expired|certificate is not yet valid|unable to verify the first certificate|unable to get (local )?issuer certificate|Hostname\/IP does not match certificate's altnames)/i;
+const CONNECT_TIMEOUT_MESSAGE = /without establishing a connection/i;
+/** TLS could not be agreed (version, cipher, a host that speaks no TLS): Node fails the queued request as a `write`. */
+const TLS_HANDSHAKE_MESSAGE = /^write EPROTO\b/;
+/** The steps before a connection exists. */
+const CONNECT_SYSCALLS = ['connect', 'getaddrinfo'];
+/** What aws-sdk v2 calls an error of the request itself. */
+const REQUEST_ERROR_CODES = ['TimeoutError', 'NetworkingError', 'UnknownEndpoint', 'ECONNRESET'];
+
+function maybeSent(error: unknown): boolean {
+  try {
+    return readMaybeSent(error);
+  } catch {
+    // An error object that cannot be read (a throwing getter): not clear, so keep the claim.
+    return true;
+  }
+}
+
+function readMaybeSent(error: unknown): boolean {
+  const { statusCode, code, syscall, message, errors, originalError } = (error ?? {}) as {
+    statusCode?: unknown;
+    code?: unknown;
+    syscall?: unknown;
+    message?: unknown;
+    errors?: unknown;
+    originalError?: { code?: unknown; syscall?: unknown; message?: unknown };
+  };
+  const codes = [code, originalError?.code];
+  // Before the status: a 500 on this error comes from the credentials endpoint, not from SES.
+  if (codes.includes('CredentialsError')) return false;
+  if (typeof statusCode === 'number') return statusCode < 400 || statusCode >= 500;
+  // Node 20+ tries every address of a host and throws one AggregateError with no syscall of its own.
+  if (Array.isArray(errors) && errors.length && errors.every((each) => each?.syscall === 'connect')) return false;
+  if (TLS_HANDSHAKE_MESSAGE.test(String(originalError?.message ?? message))) return false;
+  const step = syscall ?? originalError?.syscall;
+  if (typeof step === 'string') return !CONNECT_SYSCALLS.includes(step) && REQUEST_ERROR_CODES.includes(String(code));
+  if (codes.some((value) => typeof value === 'string' && NOT_CONNECTED_CODES.includes(value))) return false;
+  if (typeof message === 'string') {
+    if (CERTIFICATE_REFUSED_MESSAGE.test(message)) return false;
+    if (CONNECT_TIMEOUT_MESSAGE.test(message)) return false;
+  }
+  return REQUEST_ERROR_CODES.includes(String(code));
 }

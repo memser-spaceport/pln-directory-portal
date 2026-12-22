@@ -17,6 +17,7 @@ import { ParticipantsRequestService } from '../participants-request/participants
 import { CacheService } from '../utils/cache/cache.service';
 import { MembersService } from '../members/members.service';
 import { isDirectoryAdmin } from '../utils/constants';
+import { pickColumns } from '../utils/helper/helper';
 
 @Injectable()
 export class MemberExperiencesService {
@@ -113,7 +114,9 @@ export class MemberExperiencesService {
     try {
       // Callers authorize first (the route via assertSelfOrAdmin on the stored owner, the MCP tool via
       // its own() check); the body's memberUid is ignored below so it can never move the record.
-      const { memberUid, ...experienceData } = updateMemberExperiencedto;
+      const { memberUid, ...fields } = updateMemberExperiencedto;
+      // An edit saves the experience's own columns.
+      const experienceData = pickColumns(fields, Prisma.MemberExperienceScalarFieldEnum);
 
       // Trim title and company fields if they exist
       const trimmedExperienceData = {

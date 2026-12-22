@@ -3,6 +3,7 @@ import { ApiParam } from '@nestjs/swagger';
 import { Api, ApiDecorator, initNestServer } from '@ts-rest/nest';
 import { ApiOkResponseFromZod } from '../decorators/api-response-from-zod';
 import { ProjectsService } from './projects.service';
+import { parseProjectBody } from './project-save-fields';
 import { PrismaQueryBuilder } from '../utils/prisma-query-builder';
 import { prismaQueryableFieldsFromZod } from '../utils/prisma-queryable-fields-from-zod';
 import { apiProjects } from '../../../../libs/contracts/src/lib/contract-project';
@@ -48,18 +49,16 @@ export class ProjectsController {
   }
 
   @Api(server.route.createProject)
-  @UsePipes(ZodValidationPipe)
   @UseGuards(UserTokenValidation)
   async create(@Body() body: CreateProjectDto, @Req() request): Promise<any> {
-    const { uid, ...data } = body;
+    const data = parseProjectBody(CreateProjectDto, body);
     return await this.projectsService.createProject(data as any, request.userEmail);
   }
 
   @Api(server.route.modifyProject)
-  @UsePipes(ZodValidationPipe)
   @UseGuards(UserTokenValidation)
   update(@Param('uid') uid: string, @Body() body: UpdateProjectDto, @Req() request) {
-    const { uid: _uid, ...data } = body;
+    const data = parseProjectBody(UpdateProjectDto, body);
     return this.projectsService.updateProjectByUid(uid, data as any, request.userEmail);
   }
 
