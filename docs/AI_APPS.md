@@ -107,6 +107,8 @@ The `pollToken` and `deployToken` are held in agent memory only and never writte
 | GET    | `/v1/ai-apps/:uid/public-paths`  | `UserTokenCheckGuard`+`RbacGuard` | `ai_apps.read`/`write` + creator/directory-admin (checked in service) | Public path patterns: `{ publicPaths, publicPathsGateReady }` |
 | PUT    | `/v1/ai-apps/:uid/public-paths`  | `UserTokenCheckGuard`+`RbacGuard` | `ai_apps.read`/`write` + creator/directory-admin (checked in service) | Replace the whole list: `{ publicPaths: string[] }` (`[]` clears); 400 whose `message` names each invalid pattern and why; audited as `PUBLIC_PATHS_UPDATED` when it changes |
 | GET    | `/v1/ai-apps/:uid/access/candidates` | `UserTokenCheckGuard`+`RbacGuard` | `ai_apps.read`/`write` + creator/directory-admin (checked in service) | Member name search for the whitelist picker (`?search=`, 10 results) with `hasAiAppsAccess` + `alreadyAdded` flags |
+| POST   | `/v1/ai-apps/:uid/owners` | `UserTokenCheckGuard`+`RbacGuard` | `ai_apps.read`/`write` + owner/directory-admin (checked in service) | Add a co-owner: `{ memberUid }`. Returns `{ owners }`. An app admin who is added as an owner loses the admin row |
+| DELETE | `/v1/ai-apps/:uid/owners/:memberUid` | `UserTokenCheckGuard`+`RbacGuard` | `ai_apps.read`/`write` + owner/directory-admin (checked in service) | Remove an owner. At least one owner must remain. Removing the primary owner promotes the oldest eligible co-owner |
 | GET    | `/v1/ai-apps/:uid/events`        | `UserTokenCheckGuard`+`RbacGuard` | `ai_apps.read`/`write` | Full event/status history for one app (404 if app missing, 403 if private and not viewable) |
 | GET    | `/v1/ai-apps/:uid/live`          | `UserTokenCheckGuard`+`RbacGuard` | `ai_apps.read`/`write` | Liveness probe: one server-side reachability check of the app URL → `{ live }`; gateway timeouts AND 404 count as down (the ingress 404s until a first deploy's route is ready). The LabOS detail page polls it so the iframe never shows a raw gateway/404 error |
 | PATCH  | `/v1/ai-apps/:uid`               | `UserTokenCheckGuard`+`RbacGuard` | `ai_apps.write`   | Edit display metadata (`name`/`description`/`prd`) without redeploying; JSON **or** multipart (`file` = Markdown/HTML PRD, stored in S3) |
@@ -265,7 +267,7 @@ The backend (creator or directory admin only) first checks every name in `requir
 
 ### Delete request
 
-`DELETE /v1/ai-apps/:uid` (member JWT, `ai_apps.write`; **creator or directory admin only** — the service 403s anyone else, same `isCreatorOrDirectoryAdmin` gate as the member deploy). The backend looks up the app by `uid`, calls the runner to tear it down, then marks the record `DELETED`:
+`DELETE /v1/ai-apps/:uid` (member JWT, `ai_apps.write`; **any owner or directory admin** — the service 403s anyone else, same `isCreatorOrDirectoryAdmin` gate as the member deploy). The backend looks up the app by `uid`, calls the runner to tear it down, then marks the record `DELETED`:
 
 ```
 DELETE <AI_APPS_RUNNER_URL>/apps/<appId>
@@ -961,7 +963,7 @@ enum AiAppStatus { IN_DEVELOPMENT  DRAFT  DEPLOYING  READY  ERROR  DELETING  DEL
 
 model AiApp {
   uid          String  @unique
-  memberUid    String          // owner (no FK relation; resolved in service)
+  memberUid    String          // primary owner (no FK relation; resolved in service). Extra owners live in AiAppOwner
   appId        String          // business key, unique per owner
   name         String
   description  String?
@@ -1047,7 +1049,9 @@ model AiAppEvent {            // append-only audit log — one row per event, ne
 
 Apps are **lazy-created on first deploy** — there is no registration form. (A draft registration counts: it upserts the same record with status `DRAFT`.)
 
-**Response shape:** every AI Apps endpoint (`list`, detail, `events`, and the `deploy` result) returns the owner as `member: { uid, name, image }` and omits the raw `memberUid` (the uid lives in `member.uid`, so it isn't duplicated). `memberUid` remains a column on the DB models above. The detail endpoint additionally returns `canManage` — whether the requesting member is the creator or a directory admin — computed server-side so the UI never compares member uids from a possibly stale login cookie.
+**Response shape:** every AI Apps endpoint (`list`, detail, `events`, and the `deploy` result) returns the primary owner as `member: { uid, name, image }` and omits the raw `memberUid` (the uid lives in `member.uid`, so it isn't duplicated). `memberUid` remains a column on the DB models above. List and detail also return `owners: [{ uid, name, image }]`, primary owner first. The detail endpoint additionally returns `canManage` and `canDelete` — computed server-side so the UI never compares member uids from a possibly stale login cookie.
+
+**Owners:** an app always has at least one owner. `AiApp.memberUid` is the primary owner because deploy lookup, `@@unique([memberUid, appId])`, and deployment keys use it. Extra owners live in `AiAppOwner`. Every owner has the same rights, including delete, teardown, and management of owners and app admins. An owner or a directory admin can add or remove any owner. An owner can remove themselves. Removing the primary owner promotes the oldest remaining co-owner that has no other row with this `appId`. App admins keep their current permissions and cannot delete the app or manage owners.
 
 **Deployment block & failure-detail gating:** every app response (list, detail, deploy/metadata/delete results) replaces the raw `failureStream` column with a `deployment` object:
 
@@ -1112,7 +1116,7 @@ of growing a new category per event:
   - Rows saved while the app is `OPEN` start stamped. The open broadcast already
     covered those members, so a later switch to `PRIVATE` doesn't ping them.
 - **Deploy failure** (`trigger: 'deploy_failed'`) — private notification to the app's
-  **owner only** (`recipientUid: app.memberUid`), sent from every place a deploy can
+  **owners** (every owner except the member who deployed), sent from every place a deploy can
   fail: `failDeploy` (S3 upload failure, hard runner error, a 2xx body reporting
   `status: "failed"`, a timeout the orchestrator record reports failed or can't
   confirm, a concurrent-deploy conflict, secrets/database injection

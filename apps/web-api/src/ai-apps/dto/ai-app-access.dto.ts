@@ -30,6 +30,12 @@ export const AddAiAppAdminSchema = z.object({
 
 export class AddAiAppAdminDto extends createZodDto(AddAiAppAdminSchema) {}
 
+export const AddAiAppOwnerSchema = z.object({
+  memberUid: z.string().trim().min(1).max(200),
+});
+
+export class AddAiAppOwnerDto extends createZodDto(AddAiAppOwnerSchema) {}
+
 /** Query of `GET /v1/ai-apps/access-check` — called by a deployed app's auth sidecar on every request. */
 export const AiAppAccessCheckQuerySchema = z.object({
   appId: z.string().trim().min(1).max(200),
