@@ -171,7 +171,7 @@ The event list (`GET /v1/irl/events`: `host`, each `coHosts` item) and the event
 
 ### Requirement: A host matches one member or team by exact name
 
-A host or co-host with no saved link (LAB-3655) SHALL match by name when its name, trimmed and ignoring case, equals the name of exactly one visible member or visible team, counted together. No match, or two or more (two members, two teams, or a member and a team), SHALL give no match by name; the row then has its email match (LAB-3755) or `match: null`. There SHALL be no nickname, partial or fuzzy matching. An empty name SHALL give `match: null`.
+A host or co-host with no saved link (LAB-3655) and no visible stored email match (LAB-3755) SHALL match by name when its name, trimmed and ignoring case, equals the name of exactly one visible member or visible team, counted together. No match, or two or more (two members, two teams, or a member and a team), SHALL give `match: null`. There SHALL be no nickname, partial or fuzzy matching. An empty name SHALL give `match: null`.
 
 #### Scenario: Spaces and case
 
@@ -566,7 +566,7 @@ The email match SHALL be stored per row, apart from the saved link, and looked u
 
 ### Requirement: The email decides only when the name gives no single match
 
-When a row has no saved link and its name alone matches exactly one visible member or team, the row SHALL match that one, whoever the typed email belongs to. The email match SHALL be used only when the name alone matches nobody, or two or more. This is a decision that narrows requirement 3 of LAB-3755 ("prefer an exact email match over a name match").
+When the email of a row is looked up on save and its name alone matches exactly one visible member or team, a match of the email to another one SHALL NOT be stored, and the row matches by name. The email match SHALL be stored when the name alone matches nobody, or two or more, or the same one. This is a decision that narrows requirement 3 of LAB-3755 ("prefer an exact email match over a name match").
 
 #### Scenario: The only member of that name, with another member's email
 
@@ -586,15 +586,27 @@ When a row has no saved link and its name alone matches exactly one visible memb
 - **WHEN** an event is saved with host "Jane Doe" and the contact email of the team
 - **THEN** the host matches Jane
 
-### Requirement: The order of the saved link, the name and the email match
+### Requirement: A stored email match comes between the saved link and the name
 
-A read SHALL use a row's saved link first (LAB-3655), then the name rule, then its stored email match while that member or team is visible. A stored host email match SHALL apply only while the host name is the name it was saved for. The match SHALL be the same for every viewer, and SHALL add no query to a read.
+A read SHALL use a row's saved link first (LAB-3655), then its stored email match while that member or team is visible, then the name rule. A stored host email match SHALL apply only while the host name is the name it was saved for. The match SHALL be the same for every viewer, and SHALL add no query to a read.
 
 #### Scenario: A picked namesake with another email
 
 - **GIVEN** two visible members "Alex Kim"
 - **WHEN** a host "Alex Kim" is picked as the first and sent with the second one's email
 - **THEN** the host matches the first
+
+#### Scenario: Someone gets the typed name later
+
+- **GIVEN** a host "Jane Doe" matched by email to John Doe while no visible member was named "Jane Doe"
+- **WHEN** a member "Jane Doe" joins and the event is read, or is saved with that row unchanged
+- **THEN** the host is still John, who is the one linked and going
+
+#### Scenario: The picked namesake is renamed
+
+- **GIVEN** a host "Alex Kim" matched by email to one of two members of that name
+- **WHEN** that member changes their profile name and the event is read
+- **THEN** the host is still that member
 
 #### Scenario: The matched member is hidden later
 

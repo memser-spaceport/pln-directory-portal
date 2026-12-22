@@ -397,13 +397,53 @@ describe('host email matches (LAB-3755)', () => {
       expect([short(list.host.match), short(list.coHosts[0].match)]).toEqual([expected, expected]);
     });
 
-    it('two members of one name: the email picks, until one of them is left', async () => {
+    /** Reads, links and going rows of a host and co-host row all say `memberUid`, now and after an unrelated edit. */
+    const expectStays = async (uid: string, memberUid: string) => {
+      for (const edit of [false, true]) {
+        if (edit) await patch(ADMIN, uid, { name: 'New name' });
+        expect([await hostOf(uid), await coHostsOf(uid)]).toEqual([`member:${memberUid}`, [`member:${memberUid}`]]);
+        expect([links(uid), going(uid)]).toEqual([
+          [`CO_HOST:${memberUid}`, `HOST:${memberUid}`],
+          [`${memberUid}:host`],
+        ]);
+      }
+    };
+
+    it('two members of one name: the email picks, and the pick stays when that member is renamed', async () => {
       const uid = await save('Alex Kim', 'alex2@example.org');
-      expect([await hostOf(uid), await coHostsOf(uid)]).toEqual(['member:m-alex-2', ['member:m-alex-2']]);
-      expect(going(uid)).toEqual(['m-alex-2:host']);
-      // The one the email picked has a new name now, so the typed name is exactly the other one.
+      await expectStays(uid, 'm-alex-2');
       member('m-alex-2').name = 'Alexandra Kim';
-      expect(await hostOf(uid)).toBe('member:m-alex-1');
+      await expectStays(uid, 'm-alex-2');
+    });
+
+    it('a member who gets the typed name after the save does not replace the one the email found', async () => {
+      member('m-jane').deletedAt = new Date('2026-01-01');
+      const uid = await save('Jane Doe', 'john@example.org');
+      await expectStays(uid, 'm-john');
+      member('m-jane').deletedAt = null;
+      await expectStays(uid, 'm-john');
+    });
+
+    it('the name wins at the save: the email of another member is not stored', async () => {
+      const uid = await save('Jane Doe', 'john@example.org');
+      expect(JSON.stringify(stored(uid).privateDetails)).not.toContain('m-john');
+      await expectStays(uid, 'm-jane');
+    });
+
+    it('each row is settled on its own: a name that wins leaves the email match of another row', async () => {
+      const uid = await submit(ADMIN, {
+        hostName: 'Jane Doe',
+        hostEmail: 'john@example.org',
+        coHosts: [{ name: 'Bob Smith', email: 'bob@example.org' }],
+      });
+      expect([await hostOf(uid), await coHostsOf(uid)]).toEqual(['member:m-jane', ['member:m-robert']]);
+      expect(links(uid)).toEqual(['CO_HOST:m-robert', 'HOST:m-jane']);
+    });
+
+    it('a name and an email of the same member are stored, so a later namesake does not unlink them', async () => {
+      const uid = await save('Jane Doe', 'jane@example.org');
+      db.all('member').push(person('m-jane-2', 'Jane Doe', 'jane2@example.org') as any);
+      await expectStays(uid, 'm-jane');
     });
 
     it('a member and a team of one name: the email picks', async () => {
@@ -420,15 +460,15 @@ describe('host email matches (LAB-3755)', () => {
       expect([links(uid), going(uid)]).toEqual([['CO_HOST:m-jane', 'HOST:m-jane'], ['m-jane:host']]);
     });
 
-    /** The team "Lee", hidden: then "Lee" with Morgan Lee's email is Morgan. */
-    const hideLee = (hidden: boolean) => {
-      db.all('team').find((row) => row.uid === 't-lee')!.accessLevel = hidden ? 'L0' : 'L1';
-    };
-
-    it('the name of a hidden team does not count', async () => {
+    it('a team that is visible only after the save does not replace the member the email found', async () => {
+      const team = db.all('team').find((row) => row.uid === 't-lee')!;
+      team.accessLevel = 'L0';
       const uid = await save('Lee', 'morgan@example.org');
-      hideLee(true);
-      expect(await hostOf(uid)).toBe('member:m-morgan');
+      team.accessLevel = 'L1';
+      await expectStays(uid, 'm-morgan');
+      // Typed again with another email, the row is looked up again and the team wins.
+      await patch(ADMIN, uid, { hostEmail: 'nobody@example.org' });
+      expect([await hostOf(uid), links(uid)]).toEqual(['team:t-lee', ['CO_HOST:m-morgan']]);
     });
 
     it('an edit that turns the member match into the team removes the link and the going row', async () => {
@@ -439,15 +479,6 @@ describe('host email matches (LAB-3755)', () => {
       await patch(ADMIN, uid, { hostName: rows.name, hostEmail: rows.email, coHosts: [rows] });
       expect([await hostOf(uid), await coHostsOf(uid)]).toEqual(['team:t-lee', ['team:t-lee']]);
       expect([links(uid), going(uid)]).toEqual([[], []]);
-    });
-
-    it('an unrelated edit repairs an event whose member was linked in place of the team', async () => {
-      hideLee(true);
-      const uid = await save('Lee', 'morgan@example.org');
-      expect(going(uid)).toEqual(['m-morgan:host']);
-      hideLee(false);
-      await patch(ADMIN, uid, { name: 'New name' });
-      expect([await hostOf(uid), links(uid), going(uid)]).toEqual(['team:t-lee', [], []]);
     });
   });
 

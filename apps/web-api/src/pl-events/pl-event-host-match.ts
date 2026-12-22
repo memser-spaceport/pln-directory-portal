@@ -18,12 +18,11 @@ import { LIVE_TEAM_WHERE } from '../team-viewers/team-lead-where';
  * visible, whatever the name rule says, and matches nobody while it is hidden or gone: no fallback to the name. Rows
  * with no saved link use the name rule.
  *
- * LAB-3755: a row the name rule leaves open can have an email match. It is decided once, when the event is saved,
- * because only then is it known who typed the email and whether they may look it up (`HostMatcher.matchEmails`).
- * `privateDetails` keeps the result (`emailMatch`). By decision the email settles only what the name leaves open: a
- * name that is exactly one member or team keeps it, whoever the email belongs to. The email match counts when the name
- * is nobody's, or is shared ("Alex Kim" twice), and while its member or team is visible. A read never looks at an
- * email.
+ * LAB-3755: a row can have an email match. It is decided once, when the event is saved, because only then is it known
+ * who typed the email and whether they may look it up (`HostMatcher.matchEmails`). By decision the email settles only
+ * what the name leaves open: when the name is exactly one other member or team at the save, no email match is stored.
+ * `privateDetails` keeps the result (`emailMatch`), and a read uses it before the name while that member or team is
+ * visible, so the host shown is the one linked and going. A read never looks at an email.
  */
 
 /** The key a name is compared on: trimmed, lower case. Null for a missing or blank name. */
@@ -213,17 +212,16 @@ function asRef(ref: HostRef | string | null | undefined): HostRef {
 
 /**
  * The match of a host or co-host in a result of `HostMatcher.resolve`. A row with a saved link gets its linked member
- * or team while visible, else null, never the name's match. A row with no link gets the match of its name, and when
- * the name alone gives none, its email match while that one is visible (LAB-3755). Null when there is none or the row
- * was not looked up.
+ * or team while visible, else null, never the name's match. A row with no link gets its email match while that one is
+ * visible (LAB-3755), else the name's match. Null when there is none or the row was not looked up.
  */
 export function matchOf(matches: HostMatches | undefined, ref: HostRef | string | null | undefined): PLEventHostMatch {
   const { name, link, emailMatch } = asRef(ref);
   if (link) return matches?.byLink.get(hostLinkKey(link)) ?? null;
+  const byEmail = emailMatch ? matches?.byLink.get(hostLinkKey(emailMatch)) : undefined;
+  if (byEmail) return byEmail;
   const key = hostKey(name);
-  const byName = key ? matches?.byName.get(key) : null;
-  if (byName) return byName;
-  return emailMatch ? matches?.byLink.get(hostLinkKey(emailMatch)) ?? null : null;
+  return key ? matches?.byName.get(key) ?? null : null;
 }
 
 /** The saved link of a row as the event read returns it: `{ kind, uid }` while that member or team is visible, else null. */
@@ -422,6 +420,8 @@ export const HostMatcher = {
    * counted together, and the typed name fits that record's name (`fitsMemberName`, `sharesWord`). A team's email is its
    * `contactMethod` when that is one email and nothing else; never its domain or its job emails.
    *
+   * A name that is exactly one member or team wins over the email of another one: that row is not in the result.
+   *
    * A member the caller may not find is left out of the query, so it does not count toward "two or more" either: the
    * result, and every answer built on it, is the same as when no member has that email.
    */
@@ -481,6 +481,19 @@ export const HostMatcher = {
       const fits = hits[0].kind === 'member' ? fitsMemberName : sharesWord;
       if (!fits(row.name, hits[0].name)) continue;
       matches.set(hostEmailRowKey(row), { kind: hits[0].kind, uid: hits[0].uid });
+    }
+    if (!matches.size) return matches;
+
+    // The email decides only what the name leaves open. Settled here and not on a read, so that a name that becomes
+    // someone's later does not replace the member who is linked and going.
+    const { byName } = await HostMatcher.resolve(
+      db,
+      rows.map((row) => row.name)
+    );
+    for (const row of rows) {
+      const named = byName.get(hostKey(row.name) ?? '');
+      const found = matches.get(hostEmailRowKey(row));
+      if (named && found && hostLinkKey(named) !== hostLinkKey(found)) matches.delete(hostEmailRowKey(row));
     }
     return matches;
   },

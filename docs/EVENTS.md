@@ -162,8 +162,7 @@ Sponsors get no `match`. The existing `name` and `logo` fields do not change.
 - The name match is worked out on every read and never stored, so old events, new events and events synced from the PL
   events app behave the same. A response makes at most one members query and one teams query for all its names, saved
   links and email matches (`pl-event-host-match.ts`).
-- The order for each host and co-host: the saved link, then the name when it is exactly one member or team, then the
-  stored email match.
+- The order for each host and co-host: the saved link, then the stored email match, then the name.
 
 ### Saved host links (LAB-3655)
 
@@ -181,8 +180,8 @@ older reads that return whole event rows do not show it.
   the MCP tool, which send no links, keep them this way. Known limit: a co-host row whose link is dropped because two
   or more saved rows share its name falls back to the name rule; a real fix needs row ids.
 - Read: a row with a saved link matches that member or team while it is visible, whatever the name rule says, and
-  matches nobody while it is hidden or deleted (no fallback to the name). A row with no link uses the name rule
-  above, then its email match (below).
+  matches nobody while it is hidden or deleted (no fallback to the name). A row with no link uses its email match
+  (below), else the name rule above.
   Old events have no links. The host links of LAB-3638 (`HOST` / `CO_HOST`, and going rows) follow the same match.
 - `GET /v1/irl/events/:uid` returns each host and co-host's `link` in `details` (`{ kind, uid }` or `null`; `null`
   also while the member or team is hidden). The submitter and a directory admin also get `hostLink` and `coHosts[].link`
@@ -232,12 +231,13 @@ A host or co-host can also be matched by the email typed for it (`hostEmail`, `c
 - Edit: the match is looked up again only when that row's name or email changes, with the rights of the person who
   saves (and the submitter's, see above). Any other edit keeps it. A new `hostName` with no `hostEmail` drops it, and
   the old email is not used for the new name, also when a later save sends it back.
-- Decision: the email decides only when the name alone gives no single member or team. "Jane Doe", the only one, with
-  John Doe's email is Jane, and John is not linked or going. "Lee", a team, with Morgan Lee's email is the team. The
-  email picks between two members named "Alex Kim", and finds the host when nobody has the typed name. This narrows
-  requirement 3 of LAB-3755 ("prefer an exact email match over a name match").
-- Read: the name is looked at on every read, so an email match gives way when the typed name later becomes the name of
-  exactly one member or team. A match whose member or team is hidden or deleted later is not used.
+- Decision: the email decides only when the name alone gives no single member or team at the save. "Jane Doe", the only
+  one, with John Doe's email is Jane: no email match is stored, and John is not linked or going. "Lee", a team, with
+  Morgan Lee's email is the team. The email picks between two members named "Alex Kim", and finds the host when nobody
+  has the typed name. This narrows requirement 3 of LAB-3755 ("prefer an exact email match over a name match").
+- Read: a stored email match comes before the name, so the host shown is the one linked and going. A member who gets the
+  typed name later, or a matched member who is renamed, changes nothing until that row is edited. A match whose member
+  or team is hidden or deleted later falls back to the name rule.
 - Events saved before LAB-3755 have no email match, and there is no backfill. Someone who signs up later, or a team
   that adds its contact email later, is linked only after the row's name or email is edited. Synced events carry no
   host email.
