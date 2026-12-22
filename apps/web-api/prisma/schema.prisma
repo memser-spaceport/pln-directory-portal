@@ -247,6 +247,8 @@ model Member {
   notificationSetting                NotificationSetting?
   /// Activation-email signals (LAB-3506), kept off Member so no member read returns them.
   activity                           MemberActivity?
+  /// AI summary for the Candidates page (LAB-3740), kept off Member so no member read returns it.
+  aiSummary                          MemberAiSummary?
   linkedinProfile                    LinkedInProfile?
   accessLevel                        String?
   role                               String?
@@ -1158,6 +1160,41 @@ model MemberCvImport {
   errorMessage     String?
   createdAt        DateTime             @default(now())
   updatedAt        DateTime             @updatedAt
+}
+
+enum MemberAiSummarySource {
+  CV
+  PROFILE
+}
+
+enum MemberAiSummaryStatus {
+  RUNNING
+  READY
+  FAILED
+}
+
+/// The AI-written summary of one candidate (LAB-3740). `inputHash` is the hash of what was sent to the model:
+/// a reader shows the summary only while the hash of the current input is the same.
+model MemberAiSummary {
+  memberUid     String                @id
+  member        Member                @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
+  source        MemberAiSummarySource
+  status        MemberAiSummaryStatus
+  inputHash     String
+  promptVersion Int
+  brief         String?
+  points        String[]              @default([])
+  model         String?
+  generatedAt   DateTime?
+  inputTokens   Int?
+  outputTokens  Int?
+  attempts      Int                   @default(0)
+  nextAttemptAt DateTime?
+  errorCode     String?
+  claimToken    String?
+  claimedUntil  DateTime?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
 }
 
 enum RecommendationRunStatus {
