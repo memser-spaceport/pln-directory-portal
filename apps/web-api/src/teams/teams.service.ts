@@ -21,7 +21,7 @@ import { ForestAdminService } from '../utils/forest-admin/forest-admin.service';
 import { MembersService } from '../members/members.service';
 import { LogService } from '../shared/log.service';
 import { buildMultiRelationMapping, buildRelationMapping, copyObj } from '../utils/helper/helper';
-import { communityAffiliationsWrite, TeamEditor } from './team-affiliation-write';
+import { communityAffiliationsWrite, membershipSourcesWrite, TeamEditor } from './team-affiliation-write';
 import { normalizeBlueskyHandler, normalizeCrunchbaseHandler } from './team-handle-normalizer';
 import { syncTeamLocations } from './team-locations';
 import {
@@ -599,7 +599,7 @@ export class TeamsService {
    * @param teamData - Raw team data to be formatted
    * @param tx - Transaction client for atomic operations
    * @param type - Operation type ('create' or 'update')
-   * @param editor - The signed-in member who saves the team; decides who may set community affiliations
+   * @param editor - The signed-in member who saves the team; decides who may set membership sources and community affiliations
    * @returns - Formatted team data for Prisma query
    */
   async formatTeam(
@@ -688,7 +688,7 @@ export class TeamsService {
     team['fundingStage'] = buildRelationMapping('fundingStage', teamData);
     team['industryTags'] = buildMultiRelationMapping('industryTags', teamData, type);
     team['technologies'] = buildMultiRelationMapping('technologies', teamData, type);
-    team['membershipSources'] = buildMultiRelationMapping('membershipSources', teamData, type);
+    team['membershipSources'] = membershipSourcesWrite(editor, teamData, type);
     team['communityAffiliations'] = communityAffiliationsWrite(editor, teamData, type);
     if (type === 'create') {
       team['teamFocusAreas'] = await this.createTeamWithFocusAreas(teamData, tx);
