@@ -102,6 +102,8 @@ export function emailShell(
      * outline lines up with the text. Without it the logo is centred, as in every other email.
      */
     logoAlign?: 'left';
+    /** The rows use `swapOnPhone` (LAB-3728). Without it the page's CSS stays as it is in every other email. */
+    phoneSwap?: boolean;
   } & EmailFooterLinks
 ): string {
   return `<!DOCTYPE html>
@@ -121,7 +123,7 @@ export function emailShell(
         .email-pad-wide { padding-left: 24px !important; padding-right: 24px !important; }
         .email-card { padding: 16px !important; }
         .email-button-full { width: 100% !important; }
-        .email-button-full a { display: block !important; }
+        .email-button-full a { display: block !important; }${args.phoneSwap ? PHONE_SWAP_CSS : ''}
       }
     </style>
   </head>
@@ -157,6 +159,20 @@ ${
   </body>
 </html>
 `;
+}
+
+const PHONE_SWAP_CSS = `
+        .email-desktop-only { display: none !important; }
+        .email-phone-only { display: block !important; max-height: none !important; }`;
+
+/**
+ * One block for the 640px column and another for a phone (LAB-3728). Needs `emailShell`'s `phoneSwap`. A client that
+ * drops the media query keeps the inline styles, so it shows only the desktop block; Outlook for Windows, which ignores
+ * `display: none` on some elements, never gets the phone block.
+ */
+export function swapOnPhone(rawDesktop: string, rawPhone: string): string {
+  return `<div class="email-desktop-only">${rawDesktop}</div>
+<!--[if !mso]><!-- --><div class="email-phone-only" style="display: none; max-height: 0; overflow: hidden;">${rawPhone}</div><!--<![endif]-->`;
 }
 
 /** The left logo's cell (`emailShell`'s `logoAlign: 'left'`): the mark, 2.5px inside the image, starts at 60px. */

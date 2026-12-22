@@ -21,6 +21,11 @@ export class CandidatePoolController {
     return this.candidatePoolService.access(request['userEmail']);
   }
 
+  @Get('announcement')
+  announcement(@Req() request: Request) {
+    return this.candidatePoolService.announcement(request['userEmail']);
+  }
+
   @Get()
   list(@Req() request: Request) {
     return this.candidatePoolService.list(request['userEmail']);
