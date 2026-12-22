@@ -24,6 +24,7 @@ import { LogService } from '../shared/log.service';
 import { DEFAULT_MEMBER_ROLES, MemberRole, isDirectoryAdmin } from '../utils/constants';
 import { hashFileName } from '../utils/hashing';
 import { buildMultiRelationMapping, copyObj } from '../utils/helper/helper';
+import { saveContribution } from './project-contribution-update';
 import { CacheService } from '../utils/cache/cache.service';
 import { MembersHooksService } from './members.hooks.service';
 import { toPreferencePatch } from './member-preferences';
@@ -1702,10 +1703,7 @@ export class MembersService {
           ...(contribution.role && { role: contribution.role.trim() }),
         };
 
-        return tx.projectContribution.update({
-          where: { uid: contribution.uid },
-          data: { ...trimmedContribution },
-        });
+        return saveContribution(tx, trimmedContribution);
       });
       await Promise.all(updatePromises);
     }
