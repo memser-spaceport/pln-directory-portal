@@ -5,6 +5,8 @@ import type { CalendarChange } from './pl-event-calendar-changes';
 
 type Db = Prisma.TransactionClient;
 
+type RecipientChange = Pick<CalendarChange, 'before' | 'after' | 'changedAt' | 'ownMemberUids'>;
+
 const hasFilters = ({ focus, city, host, topic }: CalendarFilters) =>
   [focus, city, host, topic].some((values) => values.length > 0);
 
@@ -15,25 +17,22 @@ const hasFilters = ({ focus, city, host, topic }: CalendarFilters) =>
  *
  * A calendar matches on the event as it was or as it is, so the followers of the city it left hear of the move.
  * Never in it: the event's own people, members the directory does not show, deleted or Rejected ones, and anyone who
- * subscribed after `detectedAt`.
+ * subscribed after the change was made (`changedAt`, not when the scan found it).
  */
-export async function calendarChangeRecipients(
-  db: Db,
-  changes: CalendarChange[],
-  detectedAt: Date
-): Promise<Set<string>[]> {
-  const matches = (change: CalendarChange, filters: CalendarFilters) =>
+export async function calendarChangeRecipients(db: Db, changes: RecipientChange[]): Promise<Set<string>[]> {
+  if (!changes.length) return [];
+  const matches = (change: RecipientChange, filters: CalendarFilters) =>
     // Empty filters match every event: a calendar always has one value, so such a row is broken, not "everything".
     hasFilters(filters) &&
     [change.before, change.after].some((state) => !!state && matchesCalendar(state.facets, filters));
 
   const [calendars, targets] = await Promise.all([
     db.pLEventCalendar.findMany({
-      where: { createdAt: { lte: detectedAt } },
       select: {
         uid: true,
         ownerUid: true,
         ownerNotified: true,
+        createdAt: true,
         visibility: true,
         focus: true,
         city: true,
@@ -55,7 +54,9 @@ export async function calendarChangeRecipients(
     const shared = matching.filter((calendar) => calendar.visibility !== PLEventCalendarVisibility.PRIVATE);
     return {
       change,
-      owners: matching.filter((calendar) => calendar.ownerNotified).map((calendar) => calendar.ownerUid),
+      owners: matching
+        .filter((calendar) => calendar.ownerNotified && calendar.createdAt <= change.changedAt)
+        .map((calendar) => calendar.ownerUid),
       followed: [
         ...targets.filter((target) => {
           const filters = followToFilters(target);
@@ -72,39 +73,81 @@ export async function calendarChangeRecipients(
   const follows = followed.size
     ? await db.follow.findMany({
         where: {
-          createdAt: { lte: detectedAt },
           OR: [FollowEntityType.FOCUS_AREA, FollowEntityType.CITY, FollowEntityType.EVENT_CALENDAR].map(
             (entityType) => ({ entityType, entityUid: { in: uidsOf(entityType) } })
           ),
         },
-        select: { memberUid: true, entityType: true, entityUid: true },
+        select: { memberUid: true, entityType: true, entityUid: true, createdAt: true },
       })
     : [];
   const ownerOf = new Map(calendars.map((calendar) => [calendar.uid, calendar.ownerUid]));
-  const followers = new Map<string, string[]>();
+  const followers = new Map<string, { memberUid: string; createdAt: Date }[]>();
   for (const follow of follows) {
     // An owner's choice is `ownerNotified`; a stray follow of their own calendar must not bring the notices back.
     if (follow.entityType === FollowEntityType.EVENT_CALENDAR && ownerOf.get(follow.entityUid) === follow.memberUid) {
       continue;
     }
-    followers.set(followKey(follow), [...(followers.get(followKey(follow)) ?? []), follow.memberUid]);
+    const others = followers.get(followKey(follow));
+    if (others) others.push(follow);
+    else followers.set(followKey(follow), [follow]);
   }
 
   const candidates = perChange.map(({ change, owners, followed }) => {
-    const members = new Set([...owners, ...followed.flatMap((target) => followers.get(followKey(target)) ?? [])]);
+    const following = followed
+      .flatMap((target) => followers.get(followKey(target)) ?? [])
+      .filter((follow) => follow.createdAt <= change.changedAt);
+    const members = new Set([...owners, ...following.map((follow) => follow.memberUid)]);
     change.ownMemberUids.forEach((uid) => members.delete(uid));
     return members;
   });
-  const all = [...new Set(candidates.flatMap((members) => [...members]))];
-  if (!all.length) return candidates;
-  const allowed = await db.member.findMany({
+  const allowed = await notifiable(db, [...new Set(candidates.flatMap((members) => [...members]))]);
+  return candidates.map((members) => new Set([...members].filter((uid) => allowed.has(uid))));
+}
+
+/** Those of `uids` the directory shows: not deleted, not Rejected. */
+async function notifiable(db: Db, uids: string[]): Promise<Set<string>> {
+  if (!uids.length) return new Set();
+  const members = await db.member.findMany({
     where: {
-      uid: { in: all },
+      uid: { in: uids },
       deletedAt: null,
       AND: [directoryVisibleMemberWhere(), { OR: [{ accessLevel: null }, { accessLevel: { not: 'Rejected' } }] }],
     },
     select: { uid: true },
   });
-  const allowedUids = new Set(allowed.map((member) => member.uid));
-  return candidates.map((members) => new Set([...members].filter((uid) => allowedUids.has(uid))));
+  return new Set(members.map((member) => member.uid));
+}
+
+/** Those of `uids` who may be told and still have a calendar that tells them something: for a summary sent late. */
+export async function membersWithCalendars(db: Db, uids: string[]): Promise<Set<string>> {
+  const allowed = await notifiable(db, uids);
+  if (!allowed.size) return allowed;
+  const memberUid = { in: [...allowed] };
+  const [owned, follows] = await Promise.all([
+    db.pLEventCalendar.findMany({
+      where: { ownerUid: memberUid, ownerNotified: true },
+      select: { ownerUid: true },
+    }),
+    db.follow.findMany({
+      where: {
+        memberUid,
+        entityType: { in: [FollowEntityType.FOCUS_AREA, FollowEntityType.CITY, FollowEntityType.EVENT_CALENDAR] },
+      },
+      select: { memberUid: true, entityType: true, entityUid: true },
+    }),
+  ]);
+  const calendarUids = follows.flatMap((row) =>
+    row.entityType === FollowEntityType.EVENT_CALENDAR ? [row.entityUid] : []
+  );
+  const shared = await db.pLEventCalendar.findMany({
+    where: { uid: { in: calendarUids }, visibility: { not: PLEventCalendarVisibility.PRIVATE } },
+    select: { uid: true, ownerUid: true },
+  });
+  const ownerOf = new Map(shared.map((calendar) => [calendar.uid, calendar.ownerUid]));
+  const following = follows.filter((row) => {
+    if (row.entityType !== FollowEntityType.EVENT_CALENDAR) return true;
+    const ownerUid = ownerOf.get(row.entityUid);
+    return !!ownerUid && ownerUid !== row.memberUid;
+  });
+  return new Set([...owned.map((row) => row.ownerUid), ...following.map((row) => row.memberUid)]);
 }

@@ -388,10 +388,21 @@ While in-app is on, `PLEventCalendarScanJob` scans every minute (LAB-3751):
    `PLEventCalendarNotice` per member and change, 5 per member and UTC day, then one summary. Changes stay in
    `PLEventCalendarChange` for 90 days.
 4. **Send** (`pl-event-calendar-notice.ts`), after the commit. `sentAt` is set first, so a failed notice is lost, never
-   doubled.
+   doubled. Claims a stopped pod left are sent for 30 minutes, after the member and the event are checked again; one that
+   is not true any more gets `skippedAt`.
 
-An advisory lock lets one instance scan. The first scan, and one more than 6 hours after the last, only fills the
-snapshot. **Never put a calendar's name, uid or owner in a notice:** a private calendar's name is its owner's only.
+Only who subscribed before the change was made is told (`changedAt`: the event's last edit, or its gathering's when the
+gathering was renamed; the scan's time for a row gone from the database). A row keeps only its last edit, so an unrelated
+edit between the change and the scan moves that time forward. Two things have no stored time at all and count as they are
+at the scan: an owner who turns their notices back on, and an owner who edits a calendar's filters.
+
+The hosts of an event are left out by its `HOST` / `CO_HOST` links and `isHost` guests. An event pulled from the events
+service has no host links until the backfill or an edit makes them, so until then its hosts are told about it like anyone
+else. The pull does not run while `EVENTS_LOCAL_SUBMIT_ENABLED` is on.
+
+An advisory lock lets one instance scan. The first scan, and one more than 30 minutes after the last
+(`CALENDAR_SCAN_MAX_GAP_MS`), only fills the snapshot, so an outage or the switch gives no backlog. **Never
+put a calendar's name, uid or owner in a notice:** a private calendar's name is its owner's only.
 
 `pl-event-calendar-scan.spec.ts` runs in memory. To run it on Postgres too, migrate an empty local database whose name ends
 in `_test` and set `EVENT_CALENDAR_TEST_DATABASE_URL` to it: its tables are emptied before each test.

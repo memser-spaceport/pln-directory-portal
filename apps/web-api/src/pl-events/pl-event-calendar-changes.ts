@@ -30,6 +30,7 @@ export type CalendarSnapshot = {
   eventUid: string;
   state: CalendarEventState;
   eventUpdatedAt: Date;
+  gatheringUid: string | null;
   gathering: string | null;
   gatheringTimezone: string | null;
   endsAt: Date;
@@ -66,6 +67,8 @@ export type CalendarChange = {
   fields: CalendarChangeField[];
   before: CalendarEventState | null;
   after: CalendarEventState | null;
+  /** When it was made (`changedAtOf`): whoever subscribed later is not told. */
+  changedAt: Date;
   /** Never told about it: the submitter and the event's hosts, as they are and as they were. */
   ownMemberUids: string[];
 };
@@ -106,6 +109,7 @@ export function snapshotOf(event: CalendarScanEvent): CalendarSnapshot {
     eventUid: event.uid,
     state,
     eventUpdatedAt: event.updatedAt,
+    gatheringUid: event.location?.uid ?? null,
     gathering: event.location?.location ?? null,
     gatheringTimezone: event.location?.timezone ?? null,
     endsAt: endOf(state),
@@ -118,13 +122,19 @@ function uids(values: (string | null)[]): string[] {
 }
 
 /** The first and last day as a page shows them, in the event's zone. */
-function shownDays(state: CalendarEventState): string {
+export function shownDays(state: CalendarEventState): { first: moment.Moment; last: moment.Moment } {
   const zone = zoneOf(state.timezone);
+  const first = moment.tz(state.startDate, zone);
   const end = moment.tz(state.endDate, zone);
   // A timed event that ends at midnight ends on the day before.
-  const lastDay = state.isAllDay ? end : end.subtract(1, 'millisecond');
-  return `${moment.tz(state.startDate, zone).format('YYYY-MM-DD')} ${lastDay.format('YYYY-MM-DD')}`;
+  const last = state.isAllDay ? end : end.subtract(1, 'millisecond');
+  return { first, last: last.isBefore(first) ? first : last };
 }
+
+const daysKey = (state: CalendarEventState) => {
+  const { first, last } = shownDays(state);
+  return `${first.format('YYYY-MM-DD')} ${last.format('YYYY-MM-DD')}`;
+};
 
 /**
  * An all-day event has only days. A timed one starts at an instant: another time zone alone (its gathering's, or a more
@@ -133,7 +143,7 @@ function shownDays(state: CalendarEventState): string {
 function changedWhen(before: CalendarEventState, after: CalendarEventState): 'date' | 'time' | null {
   const sameInstants = before.startDate === after.startDate && before.endDate === after.endDate;
   if (!before.isAllDay && !after.isAllDay && sameInstants) return null;
-  if (shownDays(before) !== shownDays(after)) return 'date';
+  if (daysKey(before) !== daysKey(after)) return 'date';
   return before.isAllDay && after.isAllDay ? null : 'time';
 }
 
@@ -149,6 +159,21 @@ export function changedFields(before: CalendarEventState, after: CalendarEventSt
   if (when) fields.push(when);
   if (shownWhere(before) !== shownWhere(after)) fields.push('place');
   return fields;
+}
+
+/**
+ * When an update was made: the event's last edit, or the gathering's when the gathering was renamed (or got another
+ * zone) and that is what a page shows differently. When both did, the later one. The rows keep only their last edit, so
+ * an unrelated edit made since moves the time forward.
+ */
+function changedAtOf(known: CalendarSnapshot, current: CalendarSnapshot, event: CalendarScanEvent): Date {
+  const renamed =
+    known.gatheringUid === current.gatheringUid &&
+    (known.gathering !== current.gathering || known.gatheringTimezone !== current.gatheringTimezone);
+  if (!renamed || !event.location) return event.updatedAt;
+  const withOldGathering = { ...current.state, city: known.state.city, timezone: known.state.timezone };
+  const byEvent = changedFields(known.state, withOldGathering).length > 0;
+  return byEvent && event.updatedAt > event.location.updatedAt ? event.updatedAt : event.location.updatedAt;
 }
 
 /**
@@ -177,6 +202,8 @@ export function decideCalendarChange(
         fields: [],
         before: known.state,
         after: null,
+        // A row gone from the database left no time.
+        changedAt: event?.updatedAt ?? now,
         ownMemberUids: uids([...known.ownMemberUids, ...(current?.ownMemberUids ?? [])]),
       },
       snapshot: 'drop',
@@ -197,6 +224,7 @@ export function decideCalendarChange(
       fields,
       before: known?.state ?? null,
       after: current.state,
+      changedAt: known ? changedAtOf(known, current, event) : event.updatedAt,
       ownMemberUids: uids([...(known?.ownMemberUids ?? []), ...current.ownMemberUids]),
     },
     snapshot: { save: current },

@@ -2,7 +2,8 @@ import { PLEventCalendarChangeKind, PushNotificationCategory } from '@prisma/cli
 import moment from 'moment-timezone';
 import type { CreatePushNotificationDto } from '../push-notifications/push-notifications.service';
 import { displayCity, eventDates } from '../team-update-email/team-update-email.event';
-import { CalendarChangeField, CalendarEventState, shownState, zoneOf } from './pl-event-calendar-changes';
+import { CalendarChangeField, CalendarEventState, shownDays, shownState, zoneOf } from './pl-event-calendar-changes';
+import { normalizeText } from './pl-event-places';
 
 /**
  * The in-app notices about events in a member's calendars (LAB-3751). All copy is here.
@@ -26,6 +27,20 @@ function days(state: CalendarEventState): string {
   return eventDates({ ...state, startDate: new Date(state.startDate), endDate: new Date(state.endDate) });
 }
 
+/** The days with their year, for an event that moved to another one: "Apr 10–12, 2028", "Dec 30, 2027 – Jan 2, 2028". */
+function daysWithYear(state: CalendarEventState): string {
+  const { first, last } = shownDays(state);
+  return first.year() === last.year()
+    ? `${days(state)}, ${first.year()}`
+    : `${first.format('MMM D, YYYY')} – ${last.format('MMM D, YYYY')}`;
+}
+
+function otherYear(change: CalendarNoticeChange): boolean {
+  if (!change.before || !change.after) return false;
+  const [was, is] = [shownDays(change.before), shownDays(change.after)];
+  return was.first.year() !== is.first.year() || was.last.year() !== is.last.year();
+}
+
 /** "9:00 AM – 6:00 PM (UTC+1)", in the event's zone. */
 function times(state: CalendarEventState): string {
   const zone = zoneOf(state.timezone);
@@ -39,11 +54,22 @@ function times(state: CalendarEventState): string {
   return `${start.format('h:mm A')} – ${end.format('h:mm A')} (UTC${offset})`;
 }
 
+/** Whether `text` has the words of `part` in a row; case and accents aside. "Berliner Allee" does not name Berlin. */
+function hasWords(text: string, part: string): boolean {
+  const words = (value: string) =>
+    ` ${normalizeText(value)
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim()} `;
+  return words(text).includes(words(part));
+}
+
 /** " in Lisbon", " at Rua X 1, Lisbon", " online", or nothing. */
 function where(state: CalendarEventState, withAddress: boolean): string {
   if (state.online) return ' online';
-  if (withAddress && state.address) return ` at ${state.address}`;
   const city = displayCity(state.city);
+  if (withAddress && state.address) {
+    return ` at ${state.address}${city && !hasWords(state.address, city) ? `, ${city}` : ''}`;
+  }
   return city ? ` in ${city}` : '';
 }
 
@@ -61,7 +87,8 @@ function texts(change: CalendarNoticeChange): { title: string; description: stri
         description: `It was planned for ${days(state)}${where(state, false)}.`,
       };
     case PLEventCalendarChangeKind.UPDATED: {
-      const when = change.fields.includes('time') && !state.isAllDay ? `${days(state)}, ${times(state)}` : days(state);
+      const day = otherYear(change) ? daysWithYear(state) : days(state);
+      const when = change.fields.includes('time') && !state.isAllDay ? `${day}, ${times(state)}` : day;
       return {
         title: `${state.name} has a new ${list(change.fields)}`,
         description: `Now ${when}${where(state, change.fields.includes('place'))}.`,

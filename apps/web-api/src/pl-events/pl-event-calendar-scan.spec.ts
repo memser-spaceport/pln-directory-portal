@@ -100,6 +100,10 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
   /** Notices as `member: title`, sorted. */
   const told = () => sent.map((dto) => `${dto.recipientUid}: ${dto.title}`).sort();
   const scan = (minutes: number) => scanner.scan(at(minutes));
+  /** Scans often enough between two moments that the next one is no gap. */
+  async function keepScanning(from: number, to: number) {
+    for (let minutes = from + 30; minutes < to; minutes += 30) await scan(minutes);
+  }
 
   /** A follower of Lisbon, and the first, silent scan. */
   async function started() {
@@ -190,6 +194,40 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       await edit('e', 1, dates(then));
       await scan(4);
       expect(told()).toEqual(field ? [`ann: Event e has a new ${field}`] : []);
+    });
+
+    it.each([
+      ['Rua X 1', 'Now Apr 10 at Rua X 1, Berlin.'],
+      ['Rua X 1, 10115 BERLIN', 'Now Apr 10 at Rua X 1, 10115 BERLIN.'],
+      ['Berliner Allee 2, Hamburg', 'Now Apr 10 at Berliner Allee 2, Hamburg, Berlin.'],
+    ])('a new city with the address %s is named', async (venueAddress, description) => {
+      await event('e', { venueAddress });
+      await started();
+      await edit('e', 1, { locationUid: 'berlin' });
+      await scan(4);
+      expect(sent.map((dto) => dto.description)).toEqual([description]);
+    });
+
+    it.each([
+      ['2028-04-10T09:00:00Z', '2028-04-10T17:00:00Z', 'Now Apr 10, 2028 in Lisbon.'],
+      ['2028-04-10T09:00:00Z', '2028-04-12T17:00:00Z', 'Now Apr 10–12, 2028 in Lisbon.'],
+      ['2027-12-30T09:00:00Z', '2028-01-02T17:00:00Z', 'Now Dec 30, 2027 – Jan 2, 2028 in Lisbon.'],
+      // Midnight in Lisbon: the last day is still Dec 31, 2027.
+      ['2027-12-31T09:00:00Z', '2028-01-01T00:00:00Z', 'Now Dec 31 in Lisbon.'],
+    ])('the year is shown when it is another one: %s to %s', async (start, end, description) => {
+      await event('e');
+      await started();
+      await edit('e', 1, { startDate: new Date(start), endDate: new Date(end) });
+      await scan(4);
+      expect(sent.map((dto) => dto.description)).toEqual([description]);
+    });
+
+    it('the year is shown when only the first day was in another one', async () => {
+      await event('e', { startDate: new Date('2027-12-30T09:00:00Z'), endDate: new Date('2028-01-02T17:00:00Z') });
+      await started();
+      await edit('e', 1, { startDate: new Date('2028-01-01T09:00:00Z') });
+      await scan(4);
+      expect(sent.map((dto) => dto.description)).toEqual(['Now Jan 1–2, 2028 in Lisbon.']);
     });
 
     it('an event moved online says so', async () => {
@@ -295,9 +333,9 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       await started();
       await follow('ann', 'CITY', 'New York');
       await edit('open', 15 * 60, { isDeleted: true });
-      await scan(5 * 60);
-      await scan(10 * 60);
-      await scanner.scan(new Date('2027-03-02T01:10:00Z'));
+      await keepScanning(0, 15 * 60 + 10);
+      expect(sent).toEqual([]);
+      await scan(15 * 60 + 10);
       expect(told()).toEqual(['ann: Event open is cancelled']);
     });
 
@@ -351,16 +389,16 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       return scan(minutes);
     }
 
-    it('of 6 hours still tells what happened in it', async () => {
-      expect(await changesAfter(6 * 60)).toMatchObject({ outcome: 'scanned', changes: 3, sent: 3 });
+    it('of 30 minutes, as a restart, still tells what happened in it', async () => {
+      expect(await changesAfter(30)).toMatchObject({ outcome: 'scanned', changes: 3, sent: 3 });
     });
 
     it('of more tells nothing, then or later, and tells the next change', async () => {
-      expect(await changesAfter(6 * 60 + 1)).toMatchObject({ outcome: 'refilled', changes: 0, sent: 0 });
-      await scan(6 * 60 + 2);
+      expect(await changesAfter(31)).toMatchObject({ outcome: 'refilled', changes: 0, sent: 0 });
+      await scan(32);
       expect(sent).toEqual([]);
-      await edit('fresh', 6 * 60 + 3, { locationUid: 'berlin' });
-      await scan(6 * 60 + 6);
+      await edit('fresh', 33, { locationUid: 'berlin' });
+      await scan(36);
       expect(told()).toEqual(['ann: Event fresh has a new place']);
     });
 
@@ -469,16 +507,99 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       expect(told()).toEqual(['guest: Event e is cancelled', 'speaker: Event e is cancelled']);
     });
 
-    it('nobody who subscribed, or made the calendar, after the change was detected', async () => {
-      await member('late');
-      await member('intime');
-      await scan(0);
-      await event('e', { updatedAt: at(1) });
-      await follow('intime', 'CITY', 'Lisbon', at(4));
-      await follow('late', 'CITY', 'Lisbon', at(4.1));
-      await calendar('c', 'late', { createdAt: at(4.1) });
-      await scan(4);
-      expect(told()).toEqual(['intime: New event: Event e']);
+    describe('only who subscribed before the change, not before the scan that found it', () => {
+      it('a new event: not who followed, or made a calendar, after it was published', async () => {
+        await member('before');
+        await member('late');
+        await member('owner');
+        await member('earlyowner');
+        await scan(0);
+        await event('e', { updatedAt: at(1) });
+        await follow('before', 'CITY', 'Lisbon', at(1));
+        await calendar('early', 'earlyowner', { createdAt: at(0.9) });
+        await follow('late', 'CITY', 'Lisbon', at(2.5));
+        await calendar('c', 'owner', { createdAt: at(3), visibility: 'LINK' });
+        await follow('late', 'EVENT_CALENDAR', 'c', at(3.5));
+        await scan(4);
+        expect(told()).toEqual(['before: New event: Event e', 'earlyowner: New event: Event e']);
+      });
+
+      it('a move while no scan ran: not who followed the new city after it', async () => {
+        await event('e');
+        await started();
+        await edit('e', 1, { locationUid: 'berlin' });
+        await member('ben');
+        await member('late');
+        await follow('ben', 'CITY', 'Berlin', at(0.5));
+        await follow('late', 'CITY', 'Berlin', at(15));
+        await scan(25);
+        expect(told()).toEqual(['ann: Event e has a new place', 'ben: Event e has a new place']);
+      });
+
+      it('each change of one scan has its own time', async () => {
+        await member('mid');
+        await scan(0);
+        await event('early', { updatedAt: at(1) });
+        await event('later', { updatedAt: at(5) });
+        await follow('mid', 'CITY', 'Lisbon', at(3));
+        await scan(8);
+        expect(told()).toEqual(['mid: New event: Event later']);
+      });
+
+      it.each<[string, number, number, string[]]>([
+        ['followed between an old edit of the event and the rename', 3, 2, ['ann', 'mid']],
+        ['followed after the rename, before a tag edit of the event', 1, 4, ['ann']],
+      ])('a renamed gathering counts from the rename: %s', async (_what, renamed, tagged, names) => {
+        await event('e');
+        await started();
+        await member('mid');
+        await follow('mid', 'FOCUS_AREA', 'FA4', at(2.5));
+        await db().pLEventLocation.update({
+          where: { uid: 'lisbon' },
+          data: { location: 'Porto', updatedAt: at(renamed) },
+        });
+        await edit('e', tagged, { tags: ['FA4', 'other'] });
+        await scan(8);
+        expect(told()).toEqual(names.map((uid) => `${uid}: Event e has a new place`));
+      });
+
+      it('a rename and then a new date: who followed between them is told', async () => {
+        await event('e');
+        await started();
+        await member('mid');
+        await follow('mid', 'FOCUS_AREA', 'FA4', at(2.5));
+        await db().pLEventLocation.update({ where: { uid: 'lisbon' }, data: { location: 'Porto', updatedAt: at(1) } });
+        await edit('e', 4, { endDate: new Date('2027-04-12T17:00:00Z') });
+        await scan(8);
+        expect(told()).toEqual(['ann: Event e has a new date and place', 'mid: Event e has a new date and place']);
+      });
+
+      it('an event that moved counts from its own edit, not from an edit of the gathering it moved to', async () => {
+        await event('e');
+        await started();
+        await member('mid');
+        await follow('mid', 'FOCUS_AREA', 'FA4', at(2.5));
+        await edit('e', 1, { locationUid: 'berlin' });
+        await db().pLEventLocation.update({ where: { uid: 'berlin' }, data: { flag: 'x', updatedAt: at(4) } });
+        await scan(8);
+        expect(told()).toEqual(['ann: Event e has a new place']);
+      });
+
+      it('a cancelled event: not who followed after it; one gone from the database has no time but now', async () => {
+        await event('deleted');
+        await event('gone');
+        await started();
+        await member('late');
+        await follow('late', 'CITY', 'Lisbon', at(2));
+        await edit('deleted', 1, { isDeleted: true });
+        await db().pLEvent.delete({ where: { uid: 'gone' } });
+        await scan(4);
+        expect(told()).toEqual([
+          'ann: Event deleted is cancelled',
+          'ann: Event gone is cancelled',
+          'late: Event gone is cancelled',
+        ]);
+      });
     });
   });
 
@@ -615,8 +736,8 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       expect(sent.filter((dto) => dto.recipientUid === 'new')).toHaveLength(2);
       expect(summaries('new')).toBe(0);
 
-      // 14 hours after 10:00 is midnight UTC; scans in between keep the gap short.
-      for (const hour of [5, 10, 13.9]) await scan(hour * 60);
+      // 14 hours after 10:00 is midnight UTC.
+      await keepScanning(16, 14 * 60 + 3);
       sent = [];
       await add('d1', 14 * 60);
       await scan(14 * 60 + 3);
@@ -654,14 +775,116 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       expect(told()).toEqual(['ann: New event: Event e']);
     });
 
-    it('claims left for more than 6 hours are dropped', async () => {
-      await started();
-      await event('e', { updatedAt: at(1) });
+    /** A pod that stopped after storing its claims, before sending one. */
+    async function stoppedScan(minutes: number) {
       const stopped = new PLEventCalendarScanService(db(), push as any);
       jest.spyOn(stopped as any, 'deliver').mockResolvedValue(0);
-      await stopped.scan(at(4));
-      await scan(6 * 60 + 5);
+      await stopped.scan(at(minutes));
       expect(sent).toEqual([]);
+    }
+
+    it.each([
+      [30, 1],
+      [31, 0],
+    ])('claims left for %i minutes: %i sent', async (minutes, count) => {
+      await started();
+      await event('e', { updatedAt: at(1) });
+      await stoppedScan(4);
+      await scan(4 + minutes);
+      expect(sent).toHaveLength(count);
+    });
+
+    it.each<[string, () => Promise<unknown>]>([
+      ['the member stopped following', () => db().follow.deleteMany({ where: { memberUid: 'ann' } })],
+      ['the member is deleted', () => db().member.update({ where: { uid: 'ann' }, data: { deletedAt: at(5) } })],
+      [
+        'the member is Rejected',
+        () => db().member.update({ where: { uid: 'ann' }, data: { accessLevel: 'Rejected' } }),
+      ],
+      [
+        'the member is not shown any more',
+        () => db().memberApproval.updateMany({ where: { memberUid: 'ann' }, data: { state: 'REJECTED' } }),
+      ],
+      ['the event is deleted', () => edit('e', 5, { isDeleted: true })],
+      ['the event waits for review again', () => edit('e', 5, { status: 'PENDING' })],
+      ['the event is gone', () => db().pLEvent.delete({ where: { uid: 'e' } })],
+      [
+        'the member hosts it now',
+        () =>
+          db().pLEventAssociation.create({
+            data: { eventUid: 'e', entityType: 'MEMBER', memberUid: 'ann', role: 'HOST' },
+          }),
+      ],
+    ])('a left claim is skipped, for good, when %s; the other one goes', async (what, change) => {
+      await started();
+      await member('bob');
+      await follow('bob', 'CITY', 'Lisbon');
+      await event('e', { updatedAt: at(1) });
+      await event('other', { updatedAt: at(1) });
+      await stoppedScan(4);
+      await change();
+      await scan(6);
+      await scan(6.5);
+      // A row gone from the database is a cancelled event too, told at once: only the left claims count here.
+      const of = (uid: string) =>
+        sent
+          .filter((dto) => dto.recipientUid === uid && dto.metadata.change === 'NEW')
+          .map((dto) => dto.metadata.eventUid);
+      const aboutEvent = /^the event/.test(what);
+      const aboutHost = /hosts/.test(what);
+      expect(of('ann').sort()).toEqual(aboutEvent || aboutHost ? ['other'] : []);
+      expect(of('bob').sort()).toEqual(aboutEvent ? ['other'] : ['e', 'other']);
+      expect(await db().pLEventCalendarNotice.count({ where: { sentAt: null, skippedAt: null } })).toBe(0);
+    });
+
+    it("a left claim of an owner, or of a calendar's follower, follows the calendar as it is", async () => {
+      for (const uid of ['on', 'off', 'fan', 'lost']) await member(uid);
+      await calendar('kept', 'on', { visibility: 'LINK' });
+      await calendar('closed', 'off', { visibility: 'LINK' });
+      await follow('fan', 'EVENT_CALENDAR', 'kept');
+      await follow('lost', 'EVENT_CALENDAR', 'closed');
+      await scan(0);
+      await event('e', { updatedAt: at(1) });
+      await stoppedScan(4);
+      await calendars.unfollow('off', { type: 'EVENT_CALENDAR', value: 'closed' });
+      await calendars.update('closed', 'off', { visibility: 'PRIVATE' });
+      await scan(5);
+      expect(told()).toEqual(['fan: New event: Event e', 'on: New event: Event e']);
+    });
+
+    it('a left claim about a cancelled event is skipped when the event is back, and sent when it is not', async () => {
+      await event('back');
+      await event('off');
+      await started();
+      await edit('back', 1, { isDeleted: true });
+      await edit('off', 1, { isDeleted: true });
+      await stoppedScan(4);
+      await edit('back', 5, { isDeleted: false });
+      await scan(6);
+      expect(told()).toEqual(['ann: Event off is cancelled']);
+    });
+
+    it('a left summary goes only to a member who still has a calendar', async () => {
+      await started();
+      await member('bob');
+      await member('own');
+      await member('elsewhere', { accessLevel: 'Rejected' });
+      await follow('bob', 'CITY', 'Lisbon');
+      await calendar('c', 'own');
+      for (const uid of ['off', 'fan', 'lost']) await member(uid);
+      await calendar('closed', 'off', { visibility: 'LINK' });
+      await calendar('open', 'elsewhere', { visibility: 'LINK' });
+      await follow('lost', 'EVENT_CALENDAR', 'closed');
+      await follow('fan', 'EVENT_CALENDAR', 'open');
+      for (let i = 0; i < 6; i += 1) await event(`e${i}`, { updatedAt: at(1) });
+      await stoppedScan(4);
+      await db().follow.deleteMany({ where: { memberUid: 'bob' } });
+      await calendars.unfollow('off', { type: 'EVENT_CALENDAR', value: 'closed' });
+      await calendars.update('closed', 'off', { visibility: 'PRIVATE' });
+      await scan(5);
+      const summaries = sent.filter((dto) => dto.metadata.change === 'SUMMARY').map((dto) => dto.recipientUid);
+      expect(summaries.sort()).toEqual(['ann', 'fan', 'own']);
+      expect(sent).toHaveLength(18);
     });
 
     it('forgets rows older than 90 days', async () => {
@@ -697,7 +920,7 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
     ] as const) {
       await edit(uid, DAY, change);
     }
-    for (let hour = 5; hour < 24; hour += 5) await scan(hour * 60);
+    await keepScanning(4, DAY + 3);
     await scan(DAY + 3);
     expect(new Set(sent.map((dto) => dto.metadata.change))).toEqual(
       new Set(['NEW', 'SUMMARY', 'CANCELLED', 'UPDATED'])

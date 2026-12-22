@@ -63,7 +63,7 @@ A change SHALL be told once the event's last edit is 2 minutes old, with the val
 
 ### Requirement: No backlog
 
-The first scan, and a scan more than 6 hours after the last one, SHALL only store what it finds and tell nobody, then or later. After a shorter gap the changes made in it SHALL be told.
+The first scan, and a scan more than 30 minutes after the last one (switched off, an outage), SHALL only store what it finds and tell nobody, then or later. After a shorter gap the changes made in it SHALL be told.
 
 #### Scenario: Switched on
 
@@ -73,7 +73,7 @@ The first scan, and a scan more than 6 hours after the last one, SHALL only stor
 
 ### Requirement: Who is told about a change
 
-A change SHALL be told to the members who follow a matching focus area, city, or `MEMBERS` or `LINK` calendar, and to the owners of matching calendars who are subscribed to their own. A calendar matches on the event as it was or as it is. It SHALL NOT be told to the event's submitter, its hosts and co-hosts, a member the directory does not show, a deleted or Rejected member, or anyone who subscribed after it was found.
+A change SHALL be told to the members who follow a matching focus area, city, or `MEMBERS` or `LINK` calendar, and to the owners of matching calendars who are subscribed to their own. A calendar matches on the event as it was or as it is. It SHALL NOT be told to the event's submitter, its hosts and co-hosts, a member the directory does not show, a deleted or Rejected member, or anyone who subscribed after the change was made.
 
 #### Scenario: Moved event
 
@@ -85,6 +85,32 @@ A change SHALL be told to the members who follow a matching focus area, city, or
 - **GIVEN** a member follows a calendar that its owner has made `PRIVATE`
 - **WHEN** a matching event is added
 - **THEN** the owner is told and the follower is not
+
+#### Scenario: Subscribed between the change and the scan
+
+- **GIVEN** an event is published at 10:01 and the next scan that can tell it is at 10:04
+- **WHEN** a member follows its city, or makes a matching calendar, at 10:02
+- **THEN** they are not told about it
+
+### Requirement: The time of a change
+
+A change SHALL count from the event's last edit; from the gathering's last edit when the gathering was renamed or got another time zone and that is what differs; and from the scan when the event is gone from the database.
+
+#### Scenario: Renamed gathering, then a tag edit
+
+- **GIVEN** a gathering is renamed at 10:01 and one of its events gets a tag at 10:04
+- **WHEN** a member follows the event's focus area at 10:02
+- **THEN** they are not told about the new place
+
+### Requirement: A notice sent late is checked again
+
+A notice that an instance stored and did not send SHALL be sent by a later scan within 30 minutes. Before that the member SHALL be checked again, and the event: a member who would not be told any more, an event that is not visible any more, and a cancelled event that is back SHALL be skipped for good.
+
+#### Scenario: Unfollowed meanwhile
+
+- **GIVEN** an instance stopped before it sent a notice
+- **WHEN** the member unfollows the calendar before the next scan
+- **THEN** the notice is not sent
 
 ### Requirement: One notice per change and member
 

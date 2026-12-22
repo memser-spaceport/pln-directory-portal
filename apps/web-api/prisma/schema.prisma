@@ -935,6 +935,8 @@ model PLEventCalendarSnapshot {
   eventUid          String   @id
   /// What a notice shows and what calendars match on (`CalendarEventState`).
   state             Json
+  /// Tells a renamed gathering from a move to another one.
+  gatheringUid      String?
   /// `PLEvent.updatedAt`, `PLEventLocation.location` and `.timezone` when read: while they are the same, the event is
   /// not read again.
   eventUpdatedAt    DateTime
@@ -964,6 +966,8 @@ model PLEventCalendarChange {
   /// `CalendarEventState` before (null for NEW) and after (null for CANCELLED).
   before     Json?
   after      Json?
+  /// When it was made, as far as the rows tell. Nobody who subscribed after this is told about it.
+  changedAt  DateTime
   detectedAt DateTime
   notices    PLEventCalendarNotice[]
 
@@ -985,6 +989,8 @@ model PLEventCalendarNotice {
   createdAt DateTime
   /// Set just before the notice is handed over, so no notice is sent twice.
   sentAt    DateTime?
+  /// Set instead of `sentAt` when a claim a stopped pod left is not true any more.
+  skippedAt DateTime?
 
   @@unique([memberUid, dedupeKey])
   @@index([createdAt])

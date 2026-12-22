@@ -12,6 +12,7 @@ CREATE TABLE "PLEventCalendarSnapshot" (
     "eventUid" TEXT NOT NULL,
     "state" JSONB NOT NULL,
     "eventUpdatedAt" TIMESTAMP(3) NOT NULL,
+    "gatheringUid" TEXT,
     "gathering" TEXT,
     "gatheringTimezone" TEXT,
     "endsAt" TIMESTAMP(3) NOT NULL,
@@ -28,6 +29,7 @@ CREATE TABLE "PLEventCalendarChange" (
     "fields" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "before" JSONB,
     "after" JSONB,
+    "changedAt" TIMESTAMP(3) NOT NULL,
     "detectedAt" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "PLEventCalendarChange_pkey" PRIMARY KEY ("uid")
@@ -42,6 +44,7 @@ CREATE TABLE "PLEventCalendarNotice" (
     "position" INTEGER NOT NULL,
     "createdAt" TIMESTAMP(3) NOT NULL,
     "sentAt" TIMESTAMP(3),
+    "skippedAt" TIMESTAMP(3),
 
     CONSTRAINT "PLEventCalendarNotice_pkey" PRIMARY KEY ("uid")
 );

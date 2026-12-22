@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { PLEventStatus, Prisma } from '@prisma/client';
+import { PLEventCalendarChangeKind, PLEventStatus, Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { chunk } from 'lodash';
 import { PushNotificationsService } from '../push-notifications/push-notifications.service';
@@ -15,19 +15,21 @@ import {
   snapshotOf,
 } from './pl-event-calendar-changes';
 import { calendarChangeNotice, CalendarNoticeChange, calendarSummaryNotice } from './pl-event-calendar-notice';
-import { calendarChangeRecipients } from './pl-event-calendar-recipients';
+import { calendarChangeRecipients, membersWithCalendars } from './pl-event-calendar-recipients';
 import { VISIBLE_PL_EVENT_WHERE, visiblePLEventSql } from './pl-event-visibility';
 
 type Tx = Prisma.TransactionClient;
 
 const MINUTE_MS = 60_000;
-const HOUR_MS = 60 * MINUTE_MS;
-const DAY_MS = 24 * HOUR_MS;
+const DAY_MS = 24 * 60 * MINUTE_MS;
 
 /** An edit is told once it is this old, so a submission and its quick fixes are one notice. */
 export const CALENDAR_SCAN_QUIET_MS = 2 * MINUTE_MS;
-/** After a longer gap (switched off, an outage) the scan only learns the events: nobody gets a backlog. */
-export const CALENDAR_SCAN_MAX_GAP_MS = 6 * HOUR_MS;
+/**
+ * After a longer gap (switched off, an outage) the scan only learns the events, and claims left from before it are
+ * dropped: nobody gets a backlog. A restart on deploy is shorter.
+ */
+export const CALENDAR_SCAN_MAX_GAP_MS = 30 * MINUTE_MS;
 /** Notices about single changes per member and UTC day; the next one is the summary, and then none. */
 export const CALENDAR_NOTICES_PER_DAY = 5;
 const KEEP_MS = 90 * DAY_MS;
@@ -191,11 +193,12 @@ export class PLEventCalendarScanService {
         fields: change.fields,
         before: jsonOrNone(change.before),
         after: jsonOrNone(change.after),
+        changedAt: change.changedAt,
         detectedAt: now,
       })),
     });
 
-    const recipients = await calendarChangeRecipients(tx, soonest, now);
+    const recipients = await calendarChangeRecipients(tx, soonest);
     const members = [...new Set(recipients.flatMap((uids) => [...uids]))];
     if (!members.length) return;
     const today = now.toISOString().slice(0, 10);
@@ -233,26 +236,42 @@ export class PLEventCalendarScanService {
   }
 
   /**
-   * Sends the claims not sent yet: this scan's, and those a stopped pod left. `sentAt` is set first and only once, so
-   * two pods never send one twice; a notice that fails after that is lost, which is better than a double.
+   * Sends the claims not sent yet: this scan's, and those a stopped pod left, unless they are not true any more.
+   * `sentAt` is set first and only once, so two pods never send one twice; a notice that fails after that is lost, which
+   * is better than a double.
    */
   private async deliver(now: Date): Promise<number> {
     const waiting = await this.prisma.pLEventCalendarNotice.findMany({
-      where: { sentAt: null, createdAt: { gte: new Date(now.getTime() - CALENDAR_SCAN_MAX_GAP_MS) } },
+      where: {
+        sentAt: null,
+        skippedAt: null,
+        createdAt: { gte: new Date(now.getTime() - CALENDAR_SCAN_MAX_GAP_MS) },
+      },
       orderBy: [{ createdAt: 'asc' }, { position: 'asc' }],
-      select: { uid: true, memberUid: true, changeUid: true },
+      select: { uid: true, memberUid: true, changeUid: true, createdAt: true },
     });
     if (!waiting.length) return 0;
     const changeUids = [...new Set(waiting.flatMap((row) => (row.changeUid ? [row.changeUid] : [])))];
     const changes = await this.prisma.pLEventCalendarChange.findMany({ where: { uid: { in: changeUids } } });
     const changeByUid = new Map(changes.map((row) => [row.uid, row as unknown as CalendarNoticeChange]));
 
+    // This scan's own claims carry its time and were checked in it.
+    const left = waiting.filter((row) => row.createdAt.getTime() !== now.getTime());
+    const outdated = await this.outdated(left, changeByUid, now);
+    if (outdated.size) {
+      await this.prisma.pLEventCalendarNotice.updateMany({
+        where: { uid: { in: [...outdated] }, sentAt: null },
+        data: { skippedAt: now },
+      });
+    }
+
     let sent = 0;
     for (const { uid, memberUid, changeUid } of waiting) {
+      if (outdated.has(uid)) continue;
       const change = changeUid ? changeByUid.get(changeUid) : null;
       if (change === undefined) continue;
       const taken = await this.prisma.pLEventCalendarNotice.updateMany({
-        where: { uid, sentAt: null },
+        where: { uid, sentAt: null, skippedAt: null },
         data: { sentAt: now },
       });
       if (!taken.count) continue;
@@ -266,6 +285,46 @@ export class PLEventCalendarScanService {
       }
     }
     return sent;
+  }
+
+  /**
+   * The claims left by a stopped pod that must not be sent now: the member would not be told any more (unfollowed,
+   * turned their calendar off, hidden, deleted, Rejected, a host now), the event is not visible any more, or a cancelled
+   * one is back.
+   */
+  private async outdated(
+    left: { uid: string; memberUid: string; changeUid: string | null }[],
+    changeByUid: Map<string, CalendarNoticeChange>,
+    now: Date
+  ): Promise<Set<string>> {
+    if (!left.length) return new Set();
+    const changes = [...new Set(left.map((row) => row.changeUid))].flatMap((uid) => {
+      const change = uid && changeByUid.get(uid);
+      return change ? [change] : [];
+    });
+    const events = await this.prisma.pLEvent.findMany({
+      where: { ...VISIBLE_PL_EVENT_WHERE, uid: { in: changes.map((change) => change.eventUid) } },
+      select: CALENDAR_SCAN_EVENT_SELECT,
+    });
+    const visible = new Map(events.map((event) => [event.uid, snapshotOf(event as CalendarScanEvent)]));
+    const current = changes.filter(
+      (change) => visible.has(change.eventUid) === (change.kind !== PLEventCalendarChangeKind.CANCELLED)
+    );
+    const recipients = await calendarChangeRecipients(
+      this.prisma,
+      // Who subscribed in time was settled in the claim; `now` asks who is subscribed still.
+      current.map((change) => ({
+        ...change,
+        changedAt: now,
+        ownMemberUids: visible.get(change.eventUid)?.ownMemberUids ?? [],
+      }))
+    );
+    const recipientsOf = new Map(current.map((change, index) => [change.uid, recipients[index]]));
+    const summaries = left.filter((row) => !row.changeUid).map((row) => row.memberUid);
+    const summarized = await membersWithCalendars(this.prisma, summaries);
+    const holds = ({ memberUid, changeUid }: { memberUid: string; changeUid: string | null }) =>
+      changeUid ? !!recipientsOf.get(changeUid)?.has(memberUid) : summarized.has(memberUid);
+    return new Set(left.filter((row) => !holds(row)).map((row) => row.uid));
   }
 
   /** Once a day. Notices go with their change; the summaries have none. */
