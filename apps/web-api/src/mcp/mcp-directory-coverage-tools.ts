@@ -5,6 +5,7 @@ import { ParticipantsRequestService } from '../participants-request/participants
 import { PrismaService } from '../shared/prisma.service';
 import { MembersService } from '../members/members.service';
 import { ProjectsService } from '../projects/projects.service';
+import { canSetCommunityAffiliations } from '../teams/team-affiliation-write';
 import { TeamEnrichmentService } from '../team-enrichment/team-enrichment.service';
 import { TeamsService } from '../teams/teams.service';
 import { McpActorContext, McpToolDef } from './mcp-tools';
@@ -139,7 +140,9 @@ export function directoryCoverageTools(deps: {
     },
     {
       name: 'update_team_communities',
-      description: 'Replace the community affiliation tags on a team you lead. Titles must already exist in LabOS.',
+      description:
+        'Replace the community affiliation tags on a team. Directory admins only, the same as the team page. ' +
+        'Titles must already exist in LabOS.',
       visibility: 'always',
       keepUnknownArgs: true,
       inputSchema: {
@@ -148,8 +151,10 @@ export function directoryCoverageTools(deps: {
       },
       execute: async (ctx, args = {}) => {
         refuseUnknown(args, ['teamUid', 'communities']);
+        if (!canSetCommunityAffiliations({ isDirectoryAdmin: isAdmin(ctx) })) {
+          throw new ForbiddenException('Only directory admins can edit community affiliations');
+        }
         const teamUid = requiredUid(args, 'teamUid');
-        await assertTeamLead(teams, ctx, teamUid);
         if (!Array.isArray(args.communities)) throw new BadRequestException('communities must be a list');
         const titles = args.communities.map((title) => String(title).trim()).filter(Boolean);
         const uids = await titlesToUids(prisma, 'communityAffiliation', titles, 'communities');
