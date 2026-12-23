@@ -12,6 +12,8 @@ export const summaryRowSelect = Prisma.validator<Prisma.MemberAiSummarySelect>()
   status: true,
   inputHash: true,
   promptVersion: true,
+  brief: true,
+  points: true,
   attempts: true,
   providerFailures: true,
   nextAttemptAt: true,
@@ -24,6 +26,8 @@ export type SummaryRow = {
   status: MemberAiSummaryStatus;
   inputHash: string;
   promptVersion: number;
+  brief: string | null;
+  points: string[];
   /** Runs that ended with a rejected answer, or did not end. */
   attempts: number;
   /** Runs in a row in which the provider failed. They do not count as attempts. */

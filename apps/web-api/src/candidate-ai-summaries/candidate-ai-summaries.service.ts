@@ -15,6 +15,7 @@ import {
   SUMMARY_SWEEP_CONCURRENCY,
   SUMMARY_SWEEP_LIMIT,
 } from './candidate-ai-summaries.constants';
+import { checkSummary } from './summary-checks';
 import { generateCandidateSummary, GenerateSummaryResult } from './summary-generate';
 import { buildSummaryInput, SummaryInput, SummaryMember, summaryMemberSelect } from './summary-input';
 import { logInfo } from './summary-log';
@@ -110,7 +111,7 @@ export class CandidateAiSummariesService {
       });
       return 'over-limit';
     }
-    return this.store(memberUid, claimToken, result, failures, !!row && isShown(row, input));
+    return this.store(memberUid, claimToken, result, failures, row && isShown(row, input) ? { row, input } : null);
   }
 
   /**
@@ -265,13 +266,16 @@ export class CandidateAiSummariesService {
     return false;
   }
 
-  /** Writes the result only while the claim is still ours. A deleted row stays deleted. */
+  /**
+   * Writes the result only while the claim is still ours. A deleted row stays deleted. `shown` is the summary of an older
+   * prompt that candidates still see.
+   */
   private async store(
     memberUid: string,
     claimToken: string,
     result: GenerateSummaryResult,
     before: SummaryFailures,
-    keepShown: boolean
+    shown: { row: SummaryRow; input: SummaryInput } | null
   ): Promise<RefreshOutcome> {
     const now = new Date();
     const released = {
@@ -312,16 +316,30 @@ export class CandidateAiSummariesService {
         errorCode: result.errorCode,
         nextAttemptAt: isLast ? null : new Date(now.getTime() + delay),
       };
-      if (!keepShown) {
+      if (!shown) {
         data = {
           ...released,
           ...failure,
           status: MemberAiSummaryStatus.FAILED,
           attempts: isLast ? SUMMARY_MAX_ATTEMPTS : failures.attempts,
         };
+      } else if (!isLast) {
+        data = failure;
+      } else if (
+        checkSummary({ brief: shown.row.brief, points: shown.row.points }, shown.input).violations.length === 0
+      ) {
+        // The summary of the old prompt passes the checks of this one, so after the last attempt it counts as good for it.
+        data = { ...failure, attempts: 0, promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION };
       } else {
-        // The summary of the old prompt is still true. After the last attempt it counts as good for this prompt too.
-        data = isLast ? { ...failure, attempts: 0, promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION } : failure;
+        data = {
+          ...released,
+          ...failure,
+          status: MemberAiSummaryStatus.FAILED,
+          promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION,
+          attempts: SUMMARY_MAX_ATTEMPTS,
+          brief: null,
+          points: [],
+        };
       }
       this.logger.warn(`candidate summary of ${memberUid} failed: ${result.errorCode}, run ${failedRuns}`);
     }

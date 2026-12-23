@@ -14,9 +14,11 @@ const JOB_VERBS = (
   'produced documents documented edits edited translates translated mentors mentored supervises supervised directs ' +
   'directed oversees oversaw owns owned processes processed reports reported optimises optimised optimizes optimized ' +
   'models modelled programs programmed configures configured serves served sells sold drafts drafted draws drew ' +
-  'conducts conducted performs performed provides provided focuses focused specialises specialised specializes ' +
-  'specialized contributes contributed collaborates collaborated is was'
+  'conducts conducted performs performed provides provided' +
+  ' contributes contributed collaborates collaborated is was'
 ).split(' ');
+/** The past forms are common openings that do not say that the job is over: "Focused on pipelines at X". */
+const PRESENT_ONLY = ['focuses', 'specialises', 'specializes'];
 /** Done once: "Founded the design team at X" is right in the past about a present job too. */
 const ONE_TIME_VERBS = (
   'creates created launches launched starts started founds founded joins joined moves moved migrates migrated ' +
@@ -24,7 +26,7 @@ const ONE_TIME_VERBS = (
 ).split(' ');
 
 const every2nd = (verbs: string[], from: 0 | 1) => verbs.filter((_, index) => index % 2 === from);
-const PRESENT = new Set(every2nd([...JOB_VERBS, ...ONE_TIME_VERBS], 0));
+const PRESENT = new Set([...every2nd([...JOB_VERBS, ...ONE_TIME_VERBS], 0), ...PRESENT_ONLY]);
 const PAST_OF_JOB = new Set(every2nd(JOB_VERBS, 1));
 const PAST = new Set([...PAST_OF_JOB, ...every2nd(ONE_TIME_VERBS, 1)]);
 
@@ -107,5 +109,15 @@ export function wrongTense(point: string, experiences: SummaryExperience[]): Ten
 }
 
 /** "Using support skills": it names a skill and says nothing. "Using Go" and "skilled in Go" are facts. */
-export const SKILL_FILLER =
-  /\b(?:using|utili[sz]ing|applying|leveraging|demonstrating|showcasing) (?:(?!and\b|or\b)[\p{L}\p{N}+#./-]+ ){1,3}(?:skills|expertise|abilities|know-how|knowledge)(?=[.,;]|$| (?:and|at|for|to|in|on|while|as|from|when|with)\b)/iu;
+const SKILL_FILLER =
+  /\b(?:using|utili[sz]ing|applying|leveraging|demonstrating|showcasing) (?:(?!and\b|or\b)[\p{L}\p{N}+#./-]+ ){1,3}(?:skills|expertise|abilities|know-how)(?=[.,;]|$| (?:and|at|for|to|in|on|while|as|from|when|with)\b)/giu;
+
+/** The first filler of `text`. A name that ends with such a word ("Claude Skills") is a fact when the data has it. */
+export function skillFiller(text: string, knownNames: string[]): string | null {
+  const inNames = exactRanges(text, knownNames);
+  for (const match of text.matchAll(SKILL_FILLER)) {
+    const end = (match.index ?? 0) + match[0].length;
+    if (!inNames.some(([from, to]) => from < end && end <= to)) return match[0];
+  }
+  return null;
+}

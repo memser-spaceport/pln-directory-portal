@@ -2,7 +2,7 @@ import { DEV_ANSWERS } from './eval/dev-answers';
 import { checkSummary } from './summary-checks';
 import { SummaryExperience } from './summary-input';
 import { buildSummaryPrompt } from './summary-prompt';
-import { SKILL_FILLER, wrongTense } from './summary-tense';
+import { skillFiller, wrongTense } from './summary-tense';
 import { nameMatcher } from './summary-text';
 
 const job = (company: string, isCurrent: boolean, description = ''): SummaryExperience => ({
@@ -23,6 +23,7 @@ describe('an ended job in the present tense', () => {
     'As an analyst at Brindlewood Freight, writes SQL reports.',
     'Data analyst who writes SQL reports at Brindlewood Freight.',
     'Launches delivery reports at Brindlewood Freight.',
+    'Focuses on delivery reports at Brindlewood Freight.',
     'Currently an analyst at Brindlewood Freight.',
     'Now an analyst at Brindlewood Freight.',
     'Analyst at Brindlewood Freight, now on the routes team.',
@@ -43,6 +44,7 @@ describe('an ended job in the present tense', () => {
     'Writes integrations with the Brindlewood Freight API.',
     'Writes reports at Saltmarsh, as at Brindlewood Freight.',
     'Writes SQL reports on delivery times.',
+    'Led a team at Brindlewood Freight until 2022.',
   ])('passes: %s', (point) => {
     expect(codeOf(point)).toBeUndefined();
   });
@@ -77,6 +79,13 @@ describe('a current job in the past tense', () => {
     'Pipelines built in Airflow at Saltmarsh.',
     'Built Airflow pipelines for shipping data.',
     'Worked at Brindlewood Freight, then at Saltmarsh.',
+    'Focused on shipping pipelines at Saltmarsh.',
+    'Specialized in Airflow at Saltmarsh.',
+    'Specialised in Airflow at Saltmarsh.',
+    'Has led the pipelines team at Saltmarsh.',
+    'Leads the pipelines team at Saltmarsh.',
+    'Worked in retail; builds Airflow pipelines at Saltmarsh.',
+    'Managed services engineer who runs the pipelines at Saltmarsh.',
   ])('passes: %s', (point) => {
     expect(codeOf(point)).toBeUndefined();
   });
@@ -111,7 +120,7 @@ describe('filler', () => {
     'Answers tickets, applying customer service expertise.',
     'Answers tickets utilizing Support Skills',
   ])('rejects: %s', (point) => {
-    expect(point).toMatch(SKILL_FILLER);
+    expect(skillFiller(point, ['Support', 'Quality assurance'])).not.toBeNull();
   });
 
   it.each([
@@ -119,10 +128,26 @@ describe('filler', () => {
     'Skilled in support and quality assurance.',
     'Builds a job search using a skills taxonomy.',
     'Builds agents using shared knowledge bases.',
+    'Builds private payments using zero knowledge at Aztec.',
+    'Builds private payments using zero knowledge and Rust.',
     'Builds dashboards using Tableau and teaches writing skills.',
     'Writes tests using Go and teaches skills.',
   ])('passes: %s', (point) => {
-    expect(point).not.toMatch(SKILL_FILLER);
+    expect(skillFiller(point, [])).toBeNull();
+  });
+
+  it.each([
+    ['Builds voice apps using Alexa Skills for smart homes.', 'Alexa Skills'],
+    ['Builds agents using Claude Skills and MCP.', 'Claude Skills'],
+    ['Builds agents using the Claude Skills.', 'Claude Skills'],
+  ])('passes a name of the data: %s', (point, name) => {
+    expect(skillFiller(point, [name])).toBeNull();
+    expect(skillFiller(point, ['Claude', 'Alexa'])).not.toBeNull();
+  });
+
+  it('finds filler after such a name', () => {
+    const point = 'Builds agents using Claude Skills and answers tickets using support skills.';
+    expect(skillFiller(point, ['Claude Skills'])).toBe('using support skills');
   });
 });
 

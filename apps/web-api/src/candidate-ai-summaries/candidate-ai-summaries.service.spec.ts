@@ -565,16 +565,53 @@ describe('CandidateAiSummariesService', () => {
         await expect(service.refresh('m1')).resolves.toBe('generated');
       });
 
-      it('keeps the old one through every rejected answer and then stops', async () => {
-        const { service, row } = setup([member()], [old()]);
+      const rejectFourRuns = async (service: CandidateAiSummariesService, afterEach: () => void) => {
         generate.mockResolvedValue(bad('SCORE_OR_FIT'));
         for (const hours of [0, 1, 6, 24]) {
+          afterEach();
           jest.setSystemTime(Date.now() + hours * HOUR);
           await expect(service.refresh('m1')).resolves.toBe('failed');
-          expect(row()).toMatchObject({ status: 'READY', brief: 'The brief that is stored.' });
         }
         jest.setSystemTime(Date.now() + 1000 * HOUR);
+      };
+
+      it('keeps an old one that passes the checks through every rejected answer and then stops', async () => {
+        const { service, row } = setup([member()], [old()]);
+        const isOldShown = () => expect(row()).toMatchObject({ status: 'READY', brief: 'The brief that is stored.' });
+        await rejectFourRuns(service, isOldShown);
+        isOldShown();
+        expect(row()).toMatchObject({ promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION, attempts: 0 });
         await expect(service.refresh('m1')).resolves.toBe('up-to-date');
+        expect(generate).toHaveBeenCalledTimes(8);
+      });
+
+      // The two differ only in the tense of the point.
+      const oldCvSummary = (points: string[]) => {
+        const job = { title: 'Analyst', company: 'Saltmarsh', description: 'Runs pipelines in Go.', isCurrent: true };
+        const parsed = cv({ payload: { role: 'Analyst', skills: ['Go'], experiences: [job] } });
+        const text = { brief: 'Analyst who runs pipelines in Go.', points };
+        const row = { ...old(), ...text, source: 'CV', inputHash: hashOf(member(), parsed) };
+        return { ...setup([member()], [row], [parsed]), text };
+      };
+
+      it('keeps the points of an old one that passes the checks', async () => {
+        const { service, row, text } = oldCvSummary(['Works at Saltmarsh on pipelines in Go.']);
+        await rejectFourRuns(service, () => expect(row()).toMatchObject({ status: 'READY', ...text }));
+        expect(row()).toMatchObject({ status: 'READY', ...text, promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION });
+      });
+
+      it('drops an old one with a wrong tense after the last rejected answer, and stops', async () => {
+        const { service, row, text } = oldCvSummary(['Worked at Saltmarsh on pipelines in Go.']);
+        await rejectFourRuns(service, () => expect(row()).toMatchObject({ status: 'READY', ...text }));
+        expect(row()).toMatchObject({
+          status: 'FAILED',
+          brief: null,
+          points: [],
+          promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION,
+          errorCode: 'SCORE_OR_FIT',
+          claimToken: null,
+        });
+        await expect(service.refresh('m1')).resolves.toBe('given-up');
         expect(generate).toHaveBeenCalledTimes(8);
       });
     });
@@ -685,14 +722,24 @@ describe('CandidateAiSummariesService', () => {
         expect(generate).toHaveBeenCalledTimes(1);
       });
 
-      it('a provider that is down does not use it up', async () => {
+      it('holds while the provider is down for a week, with a quick retry in each run', async () => {
         const { service } = setup();
-        generate.mockResolvedValue(bad('MODEL_ERROR'));
+        const calls: number[] = [];
+        generate.mockImplementation(async () => {
+          calls.push(Date.now());
+          return { ...bad('MODEL_ERROR'), isRetryable: true };
+        });
         for (let hour = 0; hour < 24 * 7; hour += 1) {
           jest.setSystemTime(START.getTime() + hour * HOUR);
-          await service.sweep();
+          const sweep = service.sweep();
+          for (let tick = 0; tick < 5; tick += 1) await new Promise((resolve) => realSetImmediate(resolve));
+          jest.advanceTimersByTime(SUMMARY_QUICK_RETRY_MS);
+          await sweep;
         }
-        expect(generate).toHaveBeenCalledTimes(9);
+        // Nine runs of two calls.
+        expect(calls).toHaveLength(18);
+        const inOneDay = calls.map((from) => calls.filter((at) => at >= from && at < from + 24 * HOUR).length);
+        expect(Math.max(...inOneDay)).toBe(6);
       });
     });
   });

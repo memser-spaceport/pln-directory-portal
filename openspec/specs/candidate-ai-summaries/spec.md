@@ -104,7 +104,7 @@ The prompt SHALL ask for the present tense for a job with `isCurrent: true`, the
 
 - names an ended employer, and no current one, with a present-tense verb of the person, "currently" or "now" (`ENDED_JOB_IN_PRESENT`);
 - names a current employer, and no ended one, with a past-tense verb of the person (`CURRENT_JOB_IN_PAST`). Work that is done once ("founded", "launched") is allowed, and so is finished work when the candidate describes that job in the past tense themselves, but "worked at" is not;
-- has filler such as "using support skills" (`SKILL_FILLER`).
+- has filler such as "using support skills" (`SKILL_FILLER`), unless the words are a skill, title or employer of the data ("Claude Skills").
 
 An employer with an ended and a current job SHALL be skipped. The brief SHALL NOT be checked for these. The checks read verbs of a fixed list that are tied to the employer ("at X", "for X", "X's"), so they miss a point that names no employer.
 
@@ -190,7 +190,7 @@ A finished CV parse, successful or not, and a CV removal SHALL start a check of 
 
 ### Requirement: CAS-12. One run for one text
 
-There SHALL be no call when a `READY` summary has the present `inputHash` and prompt version. One run at a time SHALL hold a member, for at most 2 minutes, and only the run that holds the member may store its answer. When the text changed during the call, the run SHALL be repeated once. A new prompt version SHALL keep the shown summary until the next one is ready.
+There SHALL be no call when a `READY` summary has the present `inputHash` and prompt version. One run at a time SHALL hold a member, for at most 2 minutes, and only the run that holds the member may store its answer. When the text changed during the call, the run SHALL be repeated once. A new prompt version SHALL keep the shown summary until the next one is ready. When all four runs of CAS-14 end with a rejected answer, the old summary SHALL stay only if it passes the present checks; else it is deleted from the row and the row is `FAILED`.
 
 #### Scenario: Two pods
 
@@ -254,7 +254,7 @@ When the provider is busy or cannot be reached (429, 5xx, a lost connection), th
 
 ### Requirement: CAS-17. The name in an employer, title or skill
 
-An employer, title or skill that is nothing but a part of the member's name SHALL be emptied. A name of one word SHALL be removed from every employer, title and skill. The full name SHALL be removed also when the profile name has more parts than the CV: a title ("Dr.") or suffix ("Jr.", "III", "PhD") is no part of the name, and the first name with either surname, each part of a surname with a hyphen, and a surname with its particle ("de la Cruz") count as the full name, in any order. A handle of the profile SHALL be removed from them only where it is written as one: with "@", in a link, or after the name of a platform ("github anam99"). In a bio, a description and an answer, a handle of the profile that is also a whole word of an employer, title or skill as sent SHALL be taken for that word, unless it is written as a handle. A name that is also an ordinary word ("Mark", "Dev") SHALL count as the name only with a capital, "Ai" only in that exact spelling, and never as a whole skill.
+An employer, title or skill that is nothing but a part of the member's name SHALL be emptied. A name of one word SHALL be removed from every employer, title and skill. The full name SHALL be removed also when the profile name has more parts than the CV: a title ("Dr.") or suffix ("Jr.", "III", "PhD") is no part of the name, and the first name with either surname, each part of a surname with a hyphen (also written with a space or as one word), and a surname with its particle ("de la Cruz") count as the full name, in any order. A handle of the profile SHALL be removed from them only where it is written as one: with "@", in a link, or after the name of a platform ("github anam99"). In a bio, a description and an answer, a handle of the profile that is also a whole word of an employer, title or skill as sent SHALL be taken for that word, unless it is written as a handle. A name that is also an ordinary word ("Mark", "Dev") SHALL count as the name only with a capital, "Ai" only in that exact spelling, and never as a whole skill.
 
 #### Scenario: An employer that is only the first name
 

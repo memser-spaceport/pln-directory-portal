@@ -9,7 +9,7 @@ import {
 } from './candidate-ai-summaries.constants';
 import { knownPhrases, sentText, SummaryInput } from './summary-input';
 import { CvSummaryOutputSchema, ProfileSummaryOutputSchema } from './summary-prompt';
-import { SKILL_FILLER, wrongTense } from './summary-tense';
+import { skillFiller, wrongTense } from './summary-tense';
 import { exactRanges, foldAccents, hasContacts, mentionsName, Range } from './summary-text';
 
 export type SummaryOutput = { brief: string; points: string[] };
@@ -85,8 +85,8 @@ export function checkSummary(raw: unknown, input: SummaryInput): SummaryCheckRes
   for (const point of output.points) {
     const tense = wrongTense(point, input.data.experiences);
     if (tense) add(tense.code, tense.match);
-    const filler = SKILL_FILLER.exec(point);
-    if (filler) add('SKILL_FILLER', filler[0]);
+    const filler = skillFiller(point, names);
+    if (filler) add('SKILL_FILLER', filler);
   }
   return { output, violations };
 }
