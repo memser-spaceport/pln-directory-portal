@@ -129,6 +129,15 @@ const NOT_A_LONE_NAME = new Set(
   )
 );
 
+/** Before a name. They are no part of it, so "Dr. Ana Morgan" is Ana Morgan. */
+const TITLES = new Set('dr mr mrs ms mx miss prof professor doctor sir rev'.split(' '));
+
+/** After a name. "Ma", "Ba" and "Ms" are surnames too, so they are not here. */
+const SUFFIXES = new Set('jr sr ii iii iv phd dphil md mba msc bsc esq cpa cfa pmp dr prof'.split(' '));
+
+/** Beyond this many parts a name is not matched in pairs. It keeps the pattern small on a hostile name. */
+const MAX_NAME_UNITS = 12;
+
 const EXTRA_FOLDS: Record<string, string> = { ø: 'o', Ø: 'O', ł: 'l', Ł: 'L', đ: 'd', Đ: 'D', ı: 'i' };
 
 /** Accents off, with every character in its old place, so a match can be cut out of the original text. */
@@ -159,17 +168,21 @@ export type NameMatcher = {
 };
 
 export function nameMatcher(name: string, handles: Array<string | null | undefined> = []): NameMatcher {
-  const tokens = foldAccents(toPlainText(name))
-    .replace(/\([^)]*\)/g, ' ')
-    .split(/[\s,|/]+/)
-    .map((token) => token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
-    .filter(Boolean);
+  const tokens = withoutTitles(
+    foldAccents(toPlainText(name))
+      .replace(/\([^)]*\)/g, ' ')
+      .split(/[\s,|/]+/)
+      .map((token) => token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+      .filter(Boolean)
+  );
 
   const orders: string[][] = [];
   if (tokens.length > 1) {
     const first = tokens[0];
     const last = tokens[tokens.length - 1];
-    orders.push(tokens, [first, last], [last, first]);
+    // The longest forms first: a pair must not take a part of the full name and leave the rest.
+    orders.push(tokens, [...tokens.slice(1), first], [last, ...tokens.slice(0, -1)]);
+    orders.push([first, last], [last, first], ...namePairs(tokens));
   }
   const alternatives = orders.flatMap((order) => {
     const latin = isLatin(order.join(''));
@@ -210,6 +223,49 @@ export function nameMatcher(name: string, handles: Array<string | null | undefin
     handles: handleNames.length ? new RegExp(anyHandle, 'giu') : null,
     platformHandles: handleNames.length ? new RegExp(`(?<=${PLATFORM}[\\s:/(-]{1,3})${anyHandle}`, 'giu') : null,
   };
+}
+
+const isOneOf = (words: Set<string>, token: string) => words.has(token.replace(/\./g, '').toLowerCase());
+
+/** The name without "Dr." before it and "Jr." or "PhD" after it. At least one word stays. */
+function withoutTitles(tokens: string[]): string[] {
+  let from = 0;
+  let to = tokens.length;
+  while (to - from > 1 && isOneOf(TITLES, tokens[from])) from += 1;
+  while (to - from > 1 && isOneOf(SUFFIXES, tokens[to - 1])) to -= 1;
+  return tokens.slice(from, to);
+}
+
+/**
+ * The parts of a name that name the person in pairs, in both orders: the first name with each surname, and neighbours
+ * ("Ana Morgan", "Morgan Lopez" and "Ana Lopez" of Ana Morgan Lopez). A particle stays with its surname, so "de la" is
+ * never a pair of its own. Of a double name with a hyphen each part counts too.
+ */
+function namePairs(tokens: string[]): string[][] {
+  const units: string[][][] = [];
+  let particles: string[] = [];
+  for (const token of tokens) {
+    if (NOT_A_LONE_NAME.has(token.toLowerCase())) {
+      particles.push(token);
+      continue;
+    }
+    // An initial alone tells nothing: "J Smith" is made above, "R Smith" of J. R. Smith is not needed.
+    if (token.length < 2 && isLatin(token)) continue;
+    const parts = token.split(/[-\u2010-\u2015]/).filter((part) => part.length > 1);
+    const forms = [[token], ...(parts.length > 1 ? parts.map((part) => [part]) : [])];
+    units.push(particles.length ? [[...particles, token], ...forms] : forms);
+    particles = [];
+  }
+  const pairs: string[][] = [];
+  const add = (a: string[][], b: string[][]) => {
+    for (const left of a) for (const right of b) pairs.push([...left, ...right], [...right, ...left]);
+  };
+  const used = units.slice(0, MAX_NAME_UNITS);
+  for (let index = 1; index < used.length; index += 1) {
+    add(used[0], used[index]);
+    if (index > 1) add(used[index - 1], used[index]);
+  }
+  return pairs.sort((a, b) => b.join('').length - a.join('').length);
 }
 
 export type Range = [number, number];
@@ -277,14 +333,18 @@ export function redactLabel(
 ): string {
   const plain = toPlainText(value);
   // A company called "Booking.com" keeps its name; a link with a path or a scheme does not.
-  let text = stripContacts(plain, plain.match(BARE_HOST) ?? []);
+  const withName = stripContacts(plain, plain.match(BARE_HOST) ?? []);
+  let text = withName;
   if (name.full) text = replaceName(text, name.full, '', []);
   if (name.platformHandles) text = replaceName(text, name.platformHandles, '', []);
   if (name.isOneWord) for (const pattern of name.lone) text = replaceName(text, pattern, '', []);
   // The skill "Java" of a member called Java is the language.
   const parts = kind === 'skill' ? name.lone : [...name.lone, ...name.loneWords];
   const rest = parts.reduce((left, pattern) => replaceName(left, pattern, '', []), text);
-  if (!/[\p{L}\p{N}]/u.test(rest)) return '';
+  // "Dr. Morgan" and "Morgan, PhD" are nothing but the name too. "MBA" alone is not: no name was taken out of it.
+  const words = rest.match(/[\p{L}\p{N}.]*[\p{L}\p{N}]/gu) ?? [];
+  if (rest !== withName ? words.every((word) => isOneOf(TITLES, word) || isOneOf(SUFFIXES, word)) : !words.length)
+    return '';
   return tidy(text).replace(/^[\s,.;:|/-]+|[\s,;:|/-]+$/g, '');
 }
 
