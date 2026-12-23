@@ -16,7 +16,10 @@ import {
   CandidatePoolLeadTeam,
   CandidatePoolResponse,
 } from 'libs/contracts/src/schema/candidate-pool';
-import { areCandidateAiSummariesEnabled } from '../candidate-ai-summaries/candidate-ai-summaries.constants';
+import {
+  candidateSummaryScope,
+  isInCandidateSummaryScope,
+} from '../candidate-ai-summaries/candidate-ai-summaries.constants';
 import { SummaryMember, summaryMemberSelect } from '../candidate-ai-summaries/summary-input';
 import {
   letOthersRun,
@@ -126,7 +129,8 @@ export class CandidatePoolService {
   }
 
   private async poolItems(): Promise<CandidatePoolItem[]> {
-    if (!areCandidateAiSummariesEnabled()) {
+    // Nobody is in scope when the flag is off or the member list is empty.
+    if (candidateSummaryScope().length === 0) {
       const rows = await this.prisma.member.findMany({ where: eligibleAspirantWhere(), select: aspirantSelect });
       return rows.map((row) => toItem(row as AspirantRow, null));
     }
@@ -143,8 +147,12 @@ export class CandidatePoolService {
     return items;
   }
 
-  /** One broken row must not close the page: that candidate has no summary then. */
+  /**
+   * Null for a member who is not on the list, also when a summary is stored. One broken row must not close the page:
+   * that candidate has no summary then.
+   */
   private summaryOf(row: AspirantRowWithSummary, now: Date): CandidateAiSummary | null {
+    if (!isInCandidateSummaryScope(row.uid)) return null;
     try {
       return shownSummary(row, row.aiSummary, now);
     } catch (error) {

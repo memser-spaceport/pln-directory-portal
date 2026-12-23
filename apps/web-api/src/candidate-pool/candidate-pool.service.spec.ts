@@ -179,7 +179,7 @@ describe('CandidatePoolService', () => {
   });
 
   describe('the AI summary (LAB-3740)', () => {
-    const saved = process.env.CANDIDATE_AI_SUMMARIES_ENABLED;
+    const saved = { ...process.env };
     const POINTS = ['Works on the ledger at N26.'];
 
     /** A row as the list loads it with the flag on, with a summary made from its present CV or bio. */
@@ -216,11 +216,11 @@ describe('CandidatePoolService', () => {
 
     beforeEach(() => {
       process.env.CANDIDATE_AI_SUMMARIES_ENABLED = 'true';
+      process.env.CANDIDATE_AI_SUMMARIES_MEMBER_UIDS = 'all';
       findMemberByEmail.mockResolvedValue(ADMIN);
     });
     afterEach(() => {
-      if (saved === undefined) delete process.env.CANDIDATE_AI_SUMMARIES_ENABLED;
-      else process.env.CANDIDATE_AI_SUMMARIES_ENABLED = saved;
+      process.env = { ...saved };
     });
 
     it('returns only the source, the brief and the points, and the contract accepts it', async () => {
@@ -242,6 +242,11 @@ describe('CandidatePoolService', () => {
     it.each([
       ['the bio changed', { cvImport: null }, { bio: 'I write compilers.' }],
       ['the CV was removed', {}, { cvImport: null }],
+      [
+        'another CV took its place',
+        {},
+        { cvImport: { status: 'SUCCEEDED', updatedAt: new Date(), payload: { role: 'Designer', skills: ['Figma'] } } },
+      ],
       ['there is no source any more', { cvImport: null }, { bio: null }],
     ])('returns null when %s since it was made', async (_label, before, after) => {
       const row = withSummary(before);

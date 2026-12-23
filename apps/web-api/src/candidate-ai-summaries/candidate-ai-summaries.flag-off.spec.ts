@@ -25,7 +25,7 @@ jest.mock('../member-cv-imports/member-cv-pdf.util', () => ({
   extractPdfText: jest.fn().mockResolvedValue('Backend engineer at Larkfield Payments'),
 }));
 
-import { INestApplicationContext } from '@nestjs/common';
+import { INestApplicationContext, Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { EventEmitter2, EventEmitterModule } from '@nestjs/event-emitter';
 import { ScheduleModule, SchedulerRegistry } from '@nestjs/schedule';
@@ -272,13 +272,18 @@ const ACTIONS: Action[] = [
   ['the sweep ticks', {}, ({ sweepTick }) => sweepTick()],
 ];
 
-describe('the AI summaries behind CANDIDATE_AI_SUMMARIES_ENABLED, in a started app', () => {
+describe('the AI summaries behind the flag and the member list, in a started app', () => {
   const saved = { ...process.env };
   let started: Started | undefined;
+  let logged: jest.SpyInstance;
+  const startLines = () =>
+    logged.mock.calls.map(([, text]) => text).filter((text) => /^candidate AI summaries:/.test(text));
 
   beforeEach(() => {
+    logged = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     process.env.AWS_S3_UPLOAD_BUCKET_NAME = 'bucket';
     delete process.env.CANDIDATE_AI_SUMMARIES_ENABLED;
+    delete process.env.CANDIDATE_AI_SUMMARIES_MEMBER_UIDS;
     generateObjectMock.mockReset().mockImplementation(async ({ model }) => ({
       object: model === 'cv-parse-model' ? PARSED : SUMMARY,
       usage: { promptTokens: 900, completionTokens: 60 },
@@ -288,16 +293,25 @@ describe('the AI summaries behind CANDIDATE_AI_SUMMARIES_ENABLED, in a started a
     jest.useRealTimers();
     await started?.app.close();
     started = undefined;
+    logged.mockRestore();
     process.env = { ...saved };
   });
 
-  describe.each([undefined, 'false'])('off (%p)', (flag) => {
+  describe.each([
+    ['the flag is unset', undefined, 'all', 'off'],
+    ['the flag is false', 'false', 'all', 'off'],
+    ['the flag is on and the list is unset', 'true', undefined, 'on, 0 members'],
+    ['the flag is on and the list is empty', 'true', '', 'on, 0 members'],
+    ['the flag is on and the list has only spaces and commas', 'true', ' , ,, ', 'on, 0 members'],
+  ])('%s', (_state, flag, list, startLine) => {
     beforeEach(() => {
       if (flag !== undefined) process.env.CANDIDATE_AI_SUMMARIES_ENABLED = flag;
+      if (list !== undefined) process.env.CANDIDATE_AI_SUMMARIES_MEMBER_UIDS = list;
     });
 
     it('the start makes no model call and writes no row', async () => {
       started = await start();
+      expect(startLines()).toEqual([`candidate AI summaries: ${startLine}`]);
       await started.settle();
       expect(started.summaryCalls()).toEqual([]);
       expect(started.summaryProvider.getResponsesModel).not.toHaveBeenCalled();
@@ -328,10 +342,20 @@ describe('the AI summaries behind CANDIDATE_AI_SUMMARIES_ENABLED, in a started a
     });
   });
 
-  // The same steps with the flag on: without this, the tests above could pass because nothing is wired.
-  describe('on', () => {
+  // The same steps for a member in scope: without this, the tests above could pass because nothing is wired.
+  describe.each([
+    ['all', 'on, all'],
+    [' ALL ', 'on, all'],
+    [' m1 ,, no-such-member , m2,m1,', 'on, 3 members'],
+  ])('the flag is on and the list is %p', (list, startLine) => {
     beforeEach(() => {
       process.env.CANDIDATE_AI_SUMMARIES_ENABLED = 'true';
+      process.env.CANDIDATE_AI_SUMMARIES_MEMBER_UIDS = list;
+    });
+
+    it('says so once at the start, with no uid', async () => {
+      started = await start();
+      expect(startLines()).toEqual([`candidate AI summaries: ${startLine}`]);
     });
 
     it.each(ACTIONS)('one model call and one row when %s', async (_label, tables, act) => {
@@ -352,5 +376,76 @@ describe('the AI summaries behind CANDIDATE_AI_SUMMARIES_ENABLED, in a started a
         ['m2', 'The brief that is stored.'],
       ]);
     });
+  });
+
+  describe('the flag is on and the list has another member', () => {
+    beforeEach(() => {
+      process.env.CANDIDATE_AI_SUMMARIES_ENABLED = 'true';
+      process.env.CANDIDATE_AI_SUMMARIES_MEMBER_UIDS = 'm2';
+    });
+
+    it.each(ACTIONS)('no model call for a member who is not on it when %s', async (_label, tables, act) => {
+      started = await start(tables);
+      await act(started);
+      await started.settle();
+      expect(started.summaryCalls()).toEqual([]);
+      started.writes.forEach((write) => expect(write).not.toHaveBeenCalled());
+    });
+
+    it('the sweep runs only the member on it', async () => {
+      started = await start({ members: [candidate('m1'), candidate('m2')] });
+      started.sweepTick();
+      await started.settle();
+      expect(started.summaryCalls()).toHaveLength(1);
+      expect(started.db.all('memberAiSummary').map(({ memberUid }) => memberUid)).toEqual(['m2']);
+    });
+
+    it('the list hides the stored summary of the others', async () => {
+      const members = [candidate('m1'), candidate('m2')];
+      started = await start({ members, summaries: members.map(readySummary) });
+      const { candidates } = await started.services.pool.list(ADMIN.email);
+      expect(candidates.map(({ uid, aiSummary }) => [uid, aiSummary?.brief ?? null]).sort()).toEqual([
+        ['m1', null],
+        ['m2', 'The brief that is stored.'],
+      ]);
+    });
+  });
+
+  it('`all` inside a list is an unknown uid, not everyone', async () => {
+    process.env.CANDIDATE_AI_SUMMARIES_ENABLED = 'true';
+    process.env.CANDIDATE_AI_SUMMARIES_MEMBER_UIDS = 'all, m2';
+    started = await start();
+    started.sweepTick();
+    await started.settle();
+    expect(started.summaryCalls()).toEqual([]);
+  });
+
+  it('a new CV: the summary of the old one is gone before the new one is parsed, and is never listed again', async () => {
+    process.env.CANDIDATE_AI_SUMMARIES_ENABLED = 'true';
+    process.env.CANDIDATE_AI_SUMMARIES_MEMBER_UIDS = 'm1';
+    started = await start({ cvs: [cvRow()] });
+    const { db, services, sweepTick, settle } = started;
+    const listed = async () => (await services.pool.list(ADMIN.email)).candidates[0].aiSummary?.brief ?? null;
+    sweepTick();
+    await settle();
+    expect(await listed()).toBe(SUMMARY.brief);
+    const oldHash = db.all('memberAiSummary')[0].inputHash;
+
+    const next = { ...PARSED, role: 'Compiler Engineer', skills: ['Rust'] };
+    const nextBrief = 'Engineer who writes compilers in Rust.';
+    const during: unknown[] = [];
+    generateObjectMock.mockImplementation(async ({ model }) => {
+      const isParse = model === 'cv-parse-model';
+      during.push([isParse ? 'parse' : 'summary', db.all('memberAiSummary').map(({ brief }) => brief), await listed()]);
+      return { object: isParse ? next : { brief: nextBrief, points: SUMMARY.points }, usage: {} };
+    });
+    await services.cvs.upload('m1', PDF_FILE as any, 'x');
+    await settle();
+    expect(during).toEqual([
+      ['parse', [], null],
+      ['summary', [null], null],
+    ]);
+    expect(await listed()).toBe(nextBrief);
+    expect(db.all('memberAiSummary')[0].inputHash).not.toBe(oldHash);
   });
 });

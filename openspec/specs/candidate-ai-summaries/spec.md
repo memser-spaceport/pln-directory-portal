@@ -118,6 +118,32 @@ Summaries SHALL be started, retried and shown only while `CANDIDATE_AI_SUMMARIES
 - **WHEN** a CV is parsed, a bio is saved or the sweep is due
 - **THEN** no model call is made
 
+### Requirement: CAS-20. The member list
+
+With the switch on, summaries SHALL be started, retried and shown only for the members in `CANDIDATE_AI_SUMMARIES_MEMBER_UIDS`: comma-separated uids, or `all` as the whole value for every candidate. An unset or empty list SHALL be nobody. Spaces, empty items and unknown uids SHALL be ignored. The sweep SHALL filter by the list before it picks its members. Each process SHALL log its setting at the start, without uids.
+
+#### Scenario: No list
+
+- **GIVEN** the switch is on and the list is unset, empty or only commas
+- **WHEN** a CV is parsed, a bio is saved or the sweep is due
+- **THEN** no model call is made, and `aiSummary` is null for every candidate
+
+#### Scenario: A member who is not on the list
+
+- **GIVEN** a list with one member, and a stored summary of another candidate
+- **WHEN** the Candidates list is read
+- **THEN** `aiSummary` of the other candidate is null
+
+### Requirement: CAS-21. The log of a call
+
+Every model call SHALL write one log line that starts with `candidate summary call:`, with the member uid, the start of the input hash, the model, the tokens when the provider returns them, the milliseconds, the outcome (`READY` or an error code), the attempt, and whether it is the first or second question of the run. It SHALL hold no name and no text of the candidate or of the model.
+
+#### Scenario: A rejected answer
+
+- **GIVEN** a first answer that the checks reject and a second one that passes
+- **WHEN** the run ends
+- **THEN** there are two lines with the same input hash, one with the rejection code and one with `READY`
+
 ### Requirement: CAS-11. What starts a summary
 
 A finished CV parse, successful or not, and a CV removal SHALL start a check of the member at once. A saved profile or experience SHALL start it 30 seconds after the last save. Every 10 minutes a sweep SHALL check all candidates and run at most 20 of them, two at a time. The save SHALL NOT wait for the check or fail with it.

@@ -8,7 +8,7 @@ import { CANDIDATE_SUMMARY_SOURCE_CHANGED } from './candidate-ai-summaries.event
 import { CandidateAiSummariesTriggers } from './candidate-ai-summaries.triggers';
 
 describe('CandidateAiSummariesTriggers', () => {
-  const saved = process.env.CANDIDATE_AI_SUMMARIES_ENABLED;
+  const saved = { ...process.env };
   const refresh = jest.fn();
   const sweep = jest.fn();
   let triggers: CandidateAiSummariesTriggers;
@@ -18,13 +18,13 @@ describe('CandidateAiSummariesTriggers', () => {
     refresh.mockReset().mockResolvedValue('generated');
     sweep.mockReset().mockResolvedValue({ due: 0, outcomes: {} });
     process.env.CANDIDATE_AI_SUMMARIES_ENABLED = 'true';
+    process.env.CANDIDATE_AI_SUMMARIES_MEMBER_UIDS = 'all';
     triggers = new CandidateAiSummariesTriggers({ refresh, sweep } as never);
     jest.spyOn((triggers as any).logger, 'error').mockImplementation(() => undefined);
   });
   afterEach(() => {
     jest.useRealTimers();
-    if (saved === undefined) delete process.env.CANDIDATE_AI_SUMMARIES_ENABLED;
-    else process.env.CANDIDATE_AI_SUMMARIES_ENABLED = saved;
+    process.env = { ...saved };
   });
 
   it.each([undefined, '', 'false', '1', 'yes'])('does nothing while the flag is %p', async (value) => {

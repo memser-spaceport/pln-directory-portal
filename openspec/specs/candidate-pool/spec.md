@@ -303,7 +303,7 @@ A member with the Job Aspirant policy SHALL NOT get the launch email or the moda
 
 ### Requirement: CP-10. The AI summary of a candidate
 
-Each item of `GET /v1/candidate-pool` SHALL have `aiSummary`: null, or `source` (`cv` or `profile`), `brief` and `points` (empty for `profile`). It SHALL be null unless `CANDIDATE_AI_SUMMARIES_ENABLED` is on, the summary is ready, and it was made from the member's present CV or bio. It SHALL NOT be part of `searchText`. No other route, member read, MCP tool or agent SHALL return it.
+Each item of `GET /v1/candidate-pool` SHALL have `aiSummary`: null, or `source` (`cv` or `profile`), `brief` and `points` (empty for `profile`). It SHALL be null unless `CANDIDATE_AI_SUMMARIES_ENABLED` is on, the member is in `CANDIDATE_AI_SUMMARIES_MEMBER_UIDS` (or it is `all`), the summary is ready, and it was made from the member's present CV or bio. It SHALL NOT be part of `searchText`. No other route, member read, MCP tool or agent SHALL return it.
 
 #### Scenario: The bio changed
 

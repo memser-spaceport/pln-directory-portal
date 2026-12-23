@@ -44,10 +44,30 @@ export const SUMMARY_SWEEP_CRON = '*/10 * * * *';
 export const SUMMARY_SWEEP_LIMIT = 20;
 export const SUMMARY_SWEEP_CONCURRENCY = 2;
 
+/** Every candidate who qualifies, or only these members. An empty list is nobody. */
+export type CandidateSummaryScope = 'all' | string[];
+
 /**
  * Off unless `true`, in any letter case and spacing: SSM may hold `True`. Off means no triggers, no sweep and
  * `aiSummary: null` on the list. The row of a removed or replaced CV is deleted whatever this says.
  */
 export function areCandidateAiSummariesEnabled(): boolean {
   return process.env.CANDIDATE_AI_SUMMARIES_ENABLED?.trim().toLowerCase() === 'true';
+}
+
+/**
+ * Whose summaries are made and shown. It fails closed: with the flag off, or with no
+ * `CANDIDATE_AI_SUMMARIES_MEMBER_UIDS`, nobody. Everyone only when the whole value is `all`.
+ */
+export function candidateSummaryScope(): CandidateSummaryScope {
+  if (!areCandidateAiSummariesEnabled()) return [];
+  const value = process.env.CANDIDATE_AI_SUMMARIES_MEMBER_UIDS?.trim() ?? '';
+  if (value.toLowerCase() === 'all') return 'all';
+  const uids = value.split(',').map((uid) => uid.trim());
+  return [...new Set(uids.filter(Boolean))];
+}
+
+export function isInCandidateSummaryScope(memberUid: string): boolean {
+  const scope = candidateSummaryScope();
+  return scope === 'all' || scope.includes(memberUid);
 }

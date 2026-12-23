@@ -15,7 +15,7 @@ const logger = new Logger('CandidateSummarySourceChanged');
 /**
  * Tells the summaries that a save is done. Call it after the commit. `emit` runs its listeners inside the call, so an
  * error of one is caught here: it must never fail the save. The listener only sets a timer, so there is nothing to
- * await, and it does nothing while `CANDIDATE_AI_SUMMARIES_ENABLED` is off.
+ * await, and it does nothing for a member who is not in `candidateSummaryScope()`.
  */
 export function candidateSummarySourceChanged(
   eventEmitter: EventEmitter2,

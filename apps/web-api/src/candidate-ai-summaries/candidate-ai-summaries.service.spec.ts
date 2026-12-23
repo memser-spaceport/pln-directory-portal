@@ -3,6 +3,7 @@ jest.mock('ai', () => ({ generateObject: jest.fn() }));
 jest.mock('../shared/ai-provider.service', () => ({ AiProviderService: jest.fn() }));
 jest.mock('./summary-generate', () => ({ generateCandidateSummary: jest.fn() }));
 
+import { Logger } from '@nestjs/common';
 import { MemberCvImportStatus } from '@prisma/client';
 import { InMemoryPrisma } from '../pl-events/fixtures/in-memory-prisma';
 import {
@@ -98,7 +99,13 @@ const readyRow = (of: Row = member(), overrides: Row = {}): Row => ({
 });
 
 describe('CandidateAiSummariesService', () => {
+  const savedEnv = { ...process.env };
+  let logged: jest.SpyInstance;
+
   beforeEach(() => {
+    process.env.CANDIDATE_AI_SUMMARIES_ENABLED = 'true';
+    process.env.CANDIDATE_AI_SUMMARIES_MEMBER_UIDS = 'all';
+    logged = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     jest.useFakeTimers('modern');
     // Only the clock is faked: the sweep waits on it.
     global.setImmediate = realSetImmediate;
@@ -106,7 +113,11 @@ describe('CandidateAiSummariesService', () => {
     generate.mockReset();
     generate.mockResolvedValue(GOOD);
   });
-  afterEach(() => jest.useRealTimers());
+  afterEach(() => {
+    jest.useRealTimers();
+    logged.mockRestore();
+    process.env = { ...savedEnv };
+  });
 
   describe('refresh', () => {
     it('makes and stores the summary of a parsed CV', async () => {
@@ -372,6 +383,85 @@ describe('CandidateAiSummariesService', () => {
       });
     });
 
+    describe('the log line of a model call', () => {
+      const PREFIX = 'candidate summary call: ';
+      const lines = () => logged.mock.calls.map(([, text]) => String(text)).filter((text) => text.startsWith(PREFIX));
+      const parsed = () => lines().map((text) => JSON.parse(text.slice(PREFIX.length)));
+
+      it('has the uid, input hash, model, tokens, time, outcome and attempt of every call', async () => {
+        const { service } = setup();
+        generate.mockImplementationOnce(async () => {
+          jest.setSystemTime(Date.now() + 1234);
+          return bad('SCORE_OR_FIT');
+        });
+        await service.refresh('m1');
+        const call = { memberUid: 'm1', input: hashOf(member()).slice(0, 12), model: 'model-1', attempt: 1 };
+        expect(parsed()).toEqual([
+          { ...call, inputTokens: 100, outputTokens: 10, ms: 1234, outcome: 'SCORE_OR_FIT', ask: 1 },
+          { ...call, inputTokens: 900, outputTokens: 60, ms: 0, outcome: 'READY', ask: 2 },
+        ]);
+      });
+
+      it.each(['MODEL_ERROR', 'MODEL_TIMEOUT', 'EMPTY_SUMMARY'])('is written once for %s', async (code) => {
+        const { service } = setup();
+        generate.mockResolvedValue({ ...bad(code), inputTokens: null, outputTokens: null });
+        await service.refresh('m1');
+        expect(parsed()).toMatchObject([{ outcome: code, inputTokens: null, outputTokens: null, attempt: 1, ask: 1 }]);
+      });
+
+      it('tells the answers for two texts of one member apart', async () => {
+        const { service, db, row } = setup();
+        await service.refresh('m1');
+        const first = row()?.inputHash.slice(0, 12);
+        db.all('member')[0].bio = 'I write compilers.';
+        await service.refresh('m1');
+        const second = row()?.inputHash.slice(0, 12);
+        expect(second).not.toBe(first);
+        expect(parsed().map(({ input, outcome }) => [input, outcome])).toEqual([
+          [first, 'READY'],
+          [second, 'READY'],
+        ]);
+      });
+
+      it('counts the attempts of the row', async () => {
+        const { service } = setup();
+        generate.mockResolvedValue(bad('SCORE_OR_FIT'));
+        await service.refresh('m1');
+        jest.setSystemTime(START.getTime() + HOUR);
+        await service.refresh('m1');
+        expect(parsed().map(({ attempt, ask }) => [attempt, ask])).toEqual([
+          [1, 1],
+          [1, 2],
+          [2, 1],
+          [2, 2],
+        ]);
+      });
+
+      it('has no name, no source text and no text of the model, accepted or rejected', async () => {
+        const { service } = setup([member()], [], [cv()]);
+        const output = { brief: 'Tomasz is a top candidate.', points: [] };
+        generate.mockResolvedValueOnce({
+          ...bad('NAME_IN_TEXT'),
+          rejected: { output, violations: [{ match: 'Tomasz' }] },
+        });
+        await service.refresh('m1');
+        expect(lines()).toHaveLength(2);
+        const text = lines().join('\n');
+        for (const secret of [
+          'Tomasz',
+          'Wrzesniak',
+          'Kafka',
+          'Backend Engineer',
+          'backend services',
+          'top candidate',
+        ]) {
+          expect(text).not.toContain(secret);
+        }
+        expect(text).not.toContain(SUMMARY.brief);
+        expect(text).not.toContain(SUMMARY.points[0]);
+      });
+    });
+
     describe('a new prompt over a summary that is shown', () => {
       const old = () => readyRow(member(), { promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION - 1 });
 
@@ -554,6 +644,18 @@ describe('CandidateAiSummariesService', () => {
       await expect(service.sweep()).resolves.toEqual({ due: 5, outcomes: { generated: 5 } });
       expect(db.all('memberAiSummary')).toHaveLength(25);
       await expect(service.sweep()).resolves.toEqual({ due: 0, outcomes: {} });
+    });
+
+    it('runs only the members on the list, also when more than 20 others are due before them', async () => {
+      process.env.CANDIDATE_AI_SUMMARIES_MEMBER_UIDS = 'm24, m23';
+      const { service, db } = setup(many(25));
+      await expect(service.sweep()).resolves.toEqual({ due: 2, outcomes: { generated: 2 } });
+      expect(
+        db
+          .all('memberAiSummary')
+          .map((item) => item.memberUid)
+          .sort()
+      ).toEqual(['m23', 'm24']);
     });
 
     it('deletes the rows of members who left for good and keeps those who are not looking', async () => {

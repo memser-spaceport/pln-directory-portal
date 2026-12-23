@@ -6,6 +6,7 @@ import { AiProviderService } from '../shared/ai-provider.service';
 import { PrismaService } from '../shared/prisma.service';
 import {
   CANDIDATE_SUMMARY_PROMPT_VERSION,
+  candidateSummaryScope,
   SUMMARY_CALLS_PER_DAY,
   SUMMARY_CLAIM_MS,
   SUMMARY_MAX_ATTEMPTS,
@@ -15,6 +16,7 @@ import {
 } from './candidate-ai-summaries.constants';
 import { generateCandidateSummary, GenerateSummaryResult } from './summary-generate';
 import { buildSummaryInput, SummaryInput, SummaryMember, summaryMemberSelect } from './summary-input';
+import { logInfo } from './summary-log';
 import { letOthersRun } from './summary-read';
 import {
   failuresFor,
@@ -52,7 +54,10 @@ const refreshSelect = {
 
 const PROVIDER_ERRORS = ['MODEL_ERROR', 'MODEL_TIMEOUT'];
 
-/** Makes and stores the AI summaries of the candidates (LAB-3740). It does not look at the flag: its callers do. */
+/**
+ * Makes and stores the AI summaries of the candidates (LAB-3740). `refresh` looks at neither the flag nor the member
+ * list: its callers do. `sweep` picks only members of the list.
+ */
 @Injectable()
 export class CandidateAiSummariesService {
   private readonly logger = new Logger(CandidateAiSummariesService.name);
@@ -95,7 +100,7 @@ export class CandidateAiSummariesService {
     const claimToken = await this.claim(memberUid, row, input, failures, now);
     if (!claimToken) return 'running';
 
-    const result = await this.generate(memberUid, input);
+    const result = await this.generate(memberUid, input, failures.attempts + 1);
     if (!result) {
       // The last free call went to another run after the check above. This run did nothing, so it does not count.
       await this.prisma.memberAiSummary.updateMany({
@@ -164,12 +169,16 @@ export class CandidateAiSummariesService {
   }
 
   /** One call, and a second one when the checks rejected the first answer. Null when no call is left. */
-  private async generate(memberUid: string, input: SummaryInput): Promise<GenerateSummaryResult | null> {
+  private async generate(
+    memberUid: string,
+    input: SummaryInput,
+    attempt: number
+  ): Promise<GenerateSummaryResult | null> {
     if (!(await this.takeCall(memberUid))) return null;
-    const first = await generateCandidateSummary(this.aiProvider, input);
+    const first = await this.callModel(memberUid, input, attempt, 1);
     if (first.ok || [...PROVIDER_ERRORS, 'EMPTY_SUMMARY'].includes(first.errorCode)) return first;
     if (!(await this.takeCall(memberUid))) return first;
-    const second = await generateCandidateSummary(this.aiProvider, input);
+    const second = await this.callModel(memberUid, input, attempt, 2);
     // An answer was rejected, so the run counts as that also when the provider fails after it.
     const outcome = !second.ok && PROVIDER_ERRORS.includes(second.errorCode) ? first : second;
     return {
@@ -177,6 +186,34 @@ export class CandidateAiSummariesService {
       inputTokens: addTokens(first.inputTokens, second.inputTokens),
       outputTokens: addTokens(first.outputTokens, second.outputTokens),
     };
+  }
+
+  /**
+   * One model call and its log line. `attempt` is the run as the row counts it (a run in which only the provider failed
+   * is counted again), `ask` is 2 for the second question of a run. The row keeps only the last run, so this line is the
+   * record of every answer; `input` is the start of its hash. No text of the candidate or the model.
+   */
+  private async callModel(
+    memberUid: string,
+    input: SummaryInput,
+    attempt: number,
+    ask: 1 | 2
+  ): Promise<GenerateSummaryResult> {
+    const start = Date.now();
+    const result = await generateCandidateSummary(this.aiProvider, input);
+    const line = {
+      memberUid,
+      input: input.inputHash.slice(0, 12),
+      model: result.model,
+      inputTokens: result.inputTokens,
+      outputTokens: result.outputTokens,
+      ms: Date.now() - start,
+      outcome: result.ok ? 'READY' : result.errorCode,
+      attempt,
+      ask,
+    };
+    logInfo(this.logger, `candidate summary call: ${JSON.stringify(line)}`);
+    return result;
   }
 
   /**
@@ -280,12 +317,14 @@ export class CandidateAiSummariesService {
 
   /**
    * What the triggers miss: admin edits, enrichment, new Job Aspirants, a retry that is due, and work that a restart
-   * cut off. It also deletes the rows of members who are no longer in the pool for good.
+   * cut off. The member list is part of the query, so members who are not on it take no place. It also deletes the rows
+   * of members who are no longer in the pool for good, on the list or not.
    */
   async sweep(): Promise<{ due: number; outcomes: Partial<Record<RefreshOutcome, number>> }> {
     await this.prisma.memberAiSummary.deleteMany({ where: { member: leftThePoolWhere() } });
+    const scope = candidateSummaryScope();
     const members: SweepRow[] = await this.prisma.member.findMany({
-      where: eligibleAspirantWhere(),
+      where: { ...eligibleAspirantWhere(), ...(scope === 'all' ? {} : { uid: { in: scope } }) },
       select: refreshSelect,
     });
     const due: string[] = [];
