@@ -15,6 +15,16 @@ export const FAILED_KEY_MARK = '#failed:';
 
 type Db = Prisma.TransactionClient;
 
+/**
+ * SES surely refused the email, but the FAILED row could not be written (LAB-3790). The row is still CLAIMED, or
+ * FAILED by a commit the caller did not see. The caller can call `recordFailed` again later with `sesError`.
+ */
+export class CalendarEmailNotSentError extends Error {
+  constructor(readonly rowUid: string, readonly sesError: string, readonly dbError: unknown) {
+    super(`Calendar email row ${rowUid}: SES refused it and the FAILED row was not written: ${errorText(dbError)}`);
+  }
+}
+
 /** SENT; PREVIEW (`IS_EMAIL_ENABLED` off); FAILED (SES surely did not take it); CLAIMED (SES may have it). */
 export type CalendarEmailSendStatus = 'SENT' | 'PREVIEW' | 'FAILED' | 'CLAIMED';
 
@@ -37,7 +47,8 @@ export type CalendarEmailToSend = {
  * after the commit, or an SES answer that may mean it was taken) counts as sent and is never sent again. Only an error
  * SES surely did not take (`maybeSent` false: no connection, a 4xx) is tried again, and after the last try the row is
  * FAILED, its key freed for a later run (up to `CALENDAR_EMAIL_FAILED_RUNS`) and the caller's `release` reopens what
- * it carried.
+ * it carried. That FAILED write is tried again on a database error, and a refused email that still cannot be written
+ * FAILED throws `CalendarEmailNotSentError` (LAB-3790).
  */
 @Injectable()
 export class PLEventCalendarEmailSender {
@@ -119,30 +130,52 @@ export class PLEventCalendarEmailSender {
       }
     }
     this.logger.error(`Calendar email to member ${email.memberUid} failed: ${errorText(lastError)}`);
-    await this.prisma.$transaction(async (tx) => {
-      const row = await tx.pLEventCalendarEmail.findUnique({
-        where: { uid: rowUid },
-        select: { memberUid: true, sendKey: true },
-      });
-      // The key is freed so a later run can try again, up to CALENDAR_EMAIL_FAILED_RUNS runs: an address SES keeps
-      // refusing is not tried every minute. After that the key stays taken; the weekly email still carries the items.
-      const failedBefore = row
-        ? await tx.pLEventCalendarEmail.count({
-            where: { memberUid: row.memberUid, sendKey: { startsWith: `${row.sendKey}${FAILED_KEY_MARK}` } },
-          })
-        : CALENDAR_EMAIL_FAILED_RUNS;
-      const freeKey = !!row && failedBefore + 1 < CALENDAR_EMAIL_FAILED_RUNS;
-      await tx.pLEventCalendarEmail.updateMany({
-        where: { uid: rowUid },
-        data: {
-          status: 'FAILED',
-          error: errorText(lastError),
-          ...(freeKey ? { sendKey: `${row!.sendKey}${FAILED_KEY_MARK}${rowUid}` } : {}),
-        },
-      });
-      await release(tx, rowUid);
-    });
+    await this.recordFailed(rowUid, errorText(lastError), release);
     return 'FAILED';
+  }
+
+  /**
+   * SES surely did not take the email: the row turns FAILED and `release` reopens its items, in one transaction
+   * (LAB-3790). A database error here is tried again, up to `CALENDAR_EMAIL_SEND_ATTEMPTS` times. A transaction can
+   * commit and still throw at the caller, so each try reads the row first and does nothing unless it is still CLAIMED:
+   * the key is never renamed twice. After the last try it throws `CalendarEmailNotSentError`.
+   */
+  async recordFailed(rowUid: string, error: string, release: (tx: Db, rowUid: string) => Promise<void>): Promise<void> {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= CALENDAR_EMAIL_SEND_ATTEMPTS; attempt += 1) {
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          const row = await tx.pLEventCalendarEmail.findUnique({
+            where: { uid: rowUid },
+            select: { memberUid: true, sendKey: true, status: true },
+          });
+          // FAILED: an earlier try committed. Gone: released. SENT or PREVIEW cannot follow a refusal.
+          if (!row || row.status !== 'CLAIMED') return;
+          // The key is freed so a later run can try again, up to CALENDAR_EMAIL_FAILED_RUNS runs: an address SES keeps
+          // refusing is not tried every minute. After that the key stays taken; the weekly email still carries the items.
+          const failedBefore = await tx.pLEventCalendarEmail.count({
+            where: { memberUid: row.memberUid, sendKey: { startsWith: `${row.sendKey}${FAILED_KEY_MARK}` } },
+          });
+          const freeKey = failedBefore + 1 < CALENDAR_EMAIL_FAILED_RUNS;
+          const { count } = await tx.pLEventCalendarEmail.updateMany({
+            where: { uid: rowUid, status: 'CLAIMED' },
+            data: {
+              status: 'FAILED',
+              error,
+              ...(freeKey ? { sendKey: `${row.sendKey}${FAILED_KEY_MARK}${rowUid}` } : {}),
+            },
+          });
+          // Only with the row this try turned FAILED: the status may have changed since the read.
+          if (count === 1) await release(tx, rowUid);
+        });
+        return;
+      } catch (dbError) {
+        lastError = dbError;
+        this.logger.error(`Calendar email row ${rowUid} not marked FAILED (try ${attempt}): ${errorText(dbError)}`);
+        if (attempt < CALENDAR_EMAIL_SEND_ATTEMPTS) await this.pause(attempt * 1000);
+      }
+    }
+    throw new CalendarEmailNotSentError(rowUid, error, lastError);
   }
 
   /** The List-Unsubscribe base; sending without it would mail a stop header that goes nowhere. */
