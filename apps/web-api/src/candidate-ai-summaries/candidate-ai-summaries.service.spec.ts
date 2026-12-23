@@ -600,6 +600,16 @@ describe('CandidateAiSummariesService', () => {
         expect(row()).toMatchObject({ status: 'READY', ...text, promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION });
       });
 
+      it('drops an old one with a wrong tense after one run that finds no work in the text, and stops', async () => {
+        const { service, row } = oldCvSummary(['Worked at Saltmarsh on pipelines in Go.']);
+        generate.mockResolvedValue(bad('EMPTY_SUMMARY'));
+        await expect(service.refresh('m1')).resolves.toBe('failed');
+        expect(row()).toMatchObject({ status: 'FAILED', brief: null, points: [], errorCode: 'EMPTY_SUMMARY' });
+        jest.setSystemTime(Date.now() + 1000 * HOUR);
+        await expect(service.refresh('m1')).resolves.toBe('given-up');
+        expect(generate).toHaveBeenCalledTimes(1);
+      });
+
       it('drops an old one with a wrong tense after the last rejected answer, and stops', async () => {
         const { service, row, text } = oldCvSummary(['Worked at Saltmarsh on pipelines in Go.']);
         await rejectFourRuns(service, () => expect(row()).toMatchObject({ status: 'READY', ...text }));
