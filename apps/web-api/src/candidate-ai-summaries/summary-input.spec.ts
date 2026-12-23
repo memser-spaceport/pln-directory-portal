@@ -242,6 +242,59 @@ describe('buildSummaryInput: the cap', () => {
     expect(input.data.experiences[0].company).toBe('Company 0');
   });
 
+  it('reads at most 10,000 characters of a description, 30,000 in all, the newest job first', () => {
+    const words = 'word '.repeat(2400);
+    const jobs = Array.from({ length: 5 }, (_, index) => ({
+      title: 'Engineer',
+      company: `Company ${index}`,
+      // The last word of the first 10,000 characters is "word", so what is read ends before "LATE".
+      description: `${words.slice(0, 9995)}LATE ${words}`,
+      startDate: `201${index}-01`,
+      isCurrent: false,
+    }));
+    const payload = { role: '', skills: ['Go'], experiences: jobs };
+    const { data } = inputOf(member({ cvImport: cvImport('SUCCEEDED', { payload }) }));
+    expect(data.experiences.map((entry) => entry.company)).toEqual([4, 3, 2, 1, 0].map((n) => `Company ${n}`));
+    expect(data.experiences.map((entry) => entry.description.length > 0)).toEqual([true, true, true, false, false]);
+  });
+
+  it('a long CV within the limits keeps all its jobs and text', () => {
+    const jobs = Array.from({ length: 30 }, (_, index) => ({
+      title: 'Engineer',
+      company: `Company ${index}`,
+      description: `<p>Job ${index} ledger.</p>`,
+      startDate: `20${String(index).padStart(2, '0')}-01`,
+      isCurrent: false,
+    }));
+    const { data } = inputOf(member({ cvImport: cvImport('SUCCEEDED', { payload: { experiences: jobs } }) }));
+    expect(data.experiences.map((entry) => entry.description).reverse()).toEqual(
+      jobs.map((_, index) => `Job ${index} ledger.`)
+    );
+  });
+
+  // The API has no limit on any of these fields. Such a candidate took 8 to 10 seconds, on each read of the list.
+  const many = (count: number, item: unknown) => Array.from({ length: count }, () => item);
+  const HOSTILE: Array<[string, string]> = [
+    ['titles', 'Dr. '.repeat(9500)],
+    ['the name', 'Xama0 Xama1-Xama2 '.repeat(2200)],
+    ['a host', 'a.b-'.repeat(9500)],
+  ];
+  it.each(HOSTILE)('a hostile candidate takes under 200 ms: %s', (_, text) => {
+    // The best of 3, so that a busy machine does not fail it. A new name each time: a pattern is compiled once.
+    const times = ['Xama', 'Xame', 'Xami'].map((word) => {
+      const name = `Dr. Prof. Mr. Ms. Xama0-Xama1-Xama2-Xama3 Xama4-Xama5-Xama6-Xama7 Jr. III PhD MD`;
+      const own = (value: string) => value.replace(/Xama/g, word);
+      const job = { title: own(text), company: own(text), description: own(text), startDate: '2020', isCurrent: true };
+      const payload = { role: own(text), skills: many(1000, own(text)), experiences: many(1000, job) } as never;
+      const hostile = member({ name: own(name), cvImport: cvImport('SUCCEEDED', { payload }) });
+      const started = process.hrtime.bigint();
+      buildSummaryInput(hostile, NOW);
+      buildSummaryInput(member({ name: own(name), bio: own(text) }), NOW);
+      return Number(process.hrtime.bigint() - started) / 1e6;
+    });
+    expect(Math.min(...times)).toBeLessThan(200);
+  });
+
   it('stays fast on hostile text', () => {
     const started = Date.now();
     for (const piece of ['<', 'a', 'a.', '1 ', '@a', 'a@', '&', '(', ' at ', 'a-', 'www.']) {

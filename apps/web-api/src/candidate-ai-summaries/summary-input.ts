@@ -1,7 +1,15 @@
 import { createHash } from 'crypto';
 import { MemberAiSummarySource, MemberCvImportStatus, Prisma } from '@prisma/client';
 import { CV_PROCESSING_STALE_MS, NAME_PLACEHOLDER, SUMMARY_INPUT_MAX_CHARS } from './candidate-ai-summaries.constants';
-import { isAiWrittenBio, NameMatcher, nameMatcher, redactLabel, redactProse, toPlainText } from './summary-text';
+import {
+  firstChars,
+  isAiWrittenBio,
+  NameMatcher,
+  nameMatcher,
+  redactLabel,
+  redactProse,
+  toPlainText,
+} from './summary-text';
 
 /**
  * Everything `buildSummaryInput` reads. Every caller (list, triggers, sweep, backfill) must load the member with this
@@ -71,6 +79,17 @@ const SKILL_MAX = 80;
 const SKILLS_MAX = 80;
 const EXPERIENCES_MAX = 40;
 
+/**
+ * Limits for the text as stored, before anything reads it. The API has none, and one candidate with 40 long jobs blocked
+ * the process for 10 seconds on each read of the Candidates page (LAB-3783). A real CV is far below them.
+ */
+const RAW_ENTRIES_MAX = 200;
+const RAW_LABEL_MAX = 500;
+const RAW_SKILL_MAX = 200;
+const RAW_PROSE_MAX = 10_000;
+/** The bio and all descriptions of one person together, the newest job first. */
+const RAW_PROSE_TOTAL = 30_000;
+
 type RawExperience = { title: string; company: string; description: string; isCurrent: boolean; start: string };
 
 /**
@@ -124,7 +143,7 @@ export function readsCvText(member: SummaryMember, now: Date): boolean {
   if (!parsed) return false;
   if (parsed.skills?.length) {
     const name = matcherOf(member);
-    for (const raw of parsed.skills) {
+    for (const raw of parsed.skills.slice(0, RAW_ENTRIES_MAX)) {
       const skill = skillLabel(raw, name);
       if (!skill) continue;
       if (hasText(skill)) return true;
@@ -140,7 +159,8 @@ const hasText = (text: string) => /[\p{L}\p{N}]/u.test(text.split(NAME_PLACEHOLD
 const parsedCv = (cv: SummaryMember['cvImport']) =>
   cv?.status === MemberCvImportStatus.SUCCEEDED ? readCvPayload(cv.payload) : null;
 
-const skillLabel = (skill: string, name: NameMatcher) => cut(redactLabel(skill, name, 'skill'), SKILL_MAX);
+const skillLabel = (skill: string, name: NameMatcher) =>
+  cut(redactLabel(firstChars(skill, RAW_SKILL_MAX), name, 'skill'), SKILL_MAX);
 
 function matcherOf(member: SummaryMember): NameMatcher {
   return nameMatcher(member.name, [
@@ -157,25 +177,33 @@ type RawSource = { role?: string; skills?: string[]; bio?: string; experiences: 
 
 function ready(member: SummaryMember, source: MemberAiSummarySource, raw: RawSource): SummaryInputResult {
   const name = matcherOf(member);
-  const label = (value: string | undefined) => cut(redactLabel(value, name), LABEL_MAX);
+  const label = (value: string | undefined) =>
+    cut(redactLabel(firstChars(value ?? '', RAW_LABEL_MAX), name), LABEL_MAX);
 
-  const labelled = newestFirst(raw.experiences)
+  const labelled = newestFirst(raw.experiences.slice(0, RAW_ENTRIES_MAX))
     .slice(0, EXPERIENCES_MAX)
     .map((entry) => ({ ...entry, title: label(entry.title), company: label(entry.company) }));
   const role = label(raw.role);
   const skills = (raw.skills ?? [])
+    .slice(0, RAW_ENTRIES_MAX)
     .map((skill) => skillLabel(skill, name))
     .filter(Boolean)
     .slice(0, SKILLS_MAX);
   const keep = [role, ...skills, ...labelled.flatMap((entry) => [entry.title, entry.company])].filter(Boolean);
 
+  let left = RAW_PROSE_TOTAL;
+  const prose = (value: string | undefined) => {
+    const text = firstChars(value ?? '', Math.min(RAW_PROSE_MAX, left));
+    left -= text.length;
+    return redactProse(text, name, keep);
+  };
+  const bio = prose(raw.bio);
   const experiences: SummaryExperience[] = labelled.map((entry) => ({
     title: entry.title,
     company: entry.company,
-    description: redactProse(entry.description, name, keep),
+    description: prose(entry.description),
     isCurrent: entry.isCurrent,
   }));
-  const bio = redactProse(raw.bio, name, keep);
   // A bio of nothing but a link or the name is no source.
   if (source === MemberAiSummarySource.PROFILE && !/\p{L}{2}/u.test(bio.split(NAME_PLACEHOLDER).join(' '))) {
     return { input: null, reason: 'NO_SOURCE' };
