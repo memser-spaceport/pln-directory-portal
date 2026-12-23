@@ -570,7 +570,7 @@ A right-away email (S1, S2, removed) SHALL have its heading only, with no line o
 
 ### Requirement: The reason names the calendars of this email
 
-In the weekly email, the sentence that says why the member gets it SHALL name only the calendars that brought something into that email: up to 3 in full ("the Neurotech, Lisbon and Berlin calendars"), from 4 on the first 2 and "and N other calendars". It SHALL say "You created" when all of them are the member's own, "You're subscribed to" when none is, and "You subscribed to or created" for both. A calendar the reader may not open SHALL be neither named nor counted.
+In the weekly email, the sentence that says why the member gets it SHALL name only the calendars that brought something into that email: up to 3 in full ("the Neurotech, Lisbon and Berlin calendars"), from 4 on the first 2 and "and N other calendars". It SHALL say "You're subscribed to", also to an owner. A calendar the reader may not open SHALL be neither named nor counted.
 
 #### Scenario: Four calendars
 
@@ -584,9 +584,19 @@ In the weekly email, the sentence that says why the member gets it SHALL name on
 - **WHEN** only Lisbon has a new event this week
 - **THEN** the email reads "You're subscribed to the Lisbon calendar"
 
+### Requirement: A place that reads the same is no change in an email
+
+An edit after which the place reads the same in an email ("1 Market St" to "1 Market St, San Francisco") SHALL be no place change for the emails. The scan's rule and the in-app notice stay as they are.
+
+#### Scenario: Only the city added to the address
+
+- **GIVEN** an event at "1 Market St" in San Francisco
+- **WHEN** its address becomes "1 Market St, San Francisco"
+- **THEN** no calendar email tells it
+
 ### Requirement: A new place reads differently from the old one
 
-A place SHALL be written as the venue, then the city unless the venue already names it as one of its comma parts ("1 Market St, San Francisco", never "1 Market St, San Francisco, San Francisco"). In the weekly and combined lists a new place SHALL show the city, and the whole place when the city stayed the same, so the new and old values always differ (never "San Francisco (was San Francisco)").
+A place SHALL be written as the venue, then the city unless the venue already names it as whole words, with any separator ("1 Market St, San Francisco", "Dubai - United Arab Emirates"; never "…, San Francisco, San Francisco"). In the weekly and combined lists a new place SHALL show the city, and the whole place when the city stayed the same (never "San Francisco (was San Francisco)").
 
 #### Scenario: A new street in the same city
 
@@ -741,6 +751,22 @@ A real run more than 3 days after the last real run (`lastRunAt`; a dry run does
 - **GIVEN** items were open when the emails were switched off for five weeks
 - **WHEN** they are switched on again
 - **THEN** none of those items is sent; a new event found a minute before is
+
+### Requirement: The start lines of the calendar emails
+
+Each process SHALL log the mode of the calendar emails (off, dry run, on, or on with previews only) once, when a run first sees it, and again only if it changes. After the first real run commits, it SHALL log "Calendar emails: first real run, sending starts now, N open items closed", where N counts each item closed by that run once. Later runs SHALL log neither. No start line names a member or an address.
+
+#### Scenario: Previews only
+
+- **GIVEN** the email is on and `IS_EMAIL_ENABLED` is not `true`
+- **WHEN** a process runs the jobs
+- **THEN** it logs "Calendar emails: mode on, IS_EMAIL_ENABLED is not true: previews only, no SES" once
+
+#### Scenario: Switch-on
+
+- **GIVEN** a process ran in a dry run, and the scan wrote 2 items
+- **WHEN** the email is switched on and the jobs run three times
+- **THEN** the log has "mode dry run (nothing is sent)", "mode on" and "first real run, sending starts now, 2 open items closed", each once
 
 ### Requirement: A dry run shows what old subscriptions would bring
 

@@ -206,17 +206,38 @@ const cityOf = (state: CalendarEventState): string | null => (state.online ? nul
 /** "San Francisco", else the venue, else "Online". */
 const placeWord = (state: CalendarEventState): string => cityOf(state) ?? venueOf(state) ?? 'Online';
 
-const placePart = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ');
-/** The city, unless the venue already names it as one of its comma parts ("1 Market St, San Francisco"). */
+/** Lower-case words, without accents or punctuation: "Dubai - United Arab Emirates" → dubai, united, arab, emirates. */
+const placeWords = (text: string): string[] =>
+  text
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+
+/**
+ * The city, unless the venue already names it as whole words, with any separator ("1 Market St, San Francisco",
+ * "Dubai - United Arab Emirates"). "Dubaian Tower" does not name Dubai.
+ */
 function cityAfterVenue(state: CalendarEventState): string | null {
   const city = cityOf(state);
   const venue = venueOf(state);
   if (!city || !venue) return city;
-  return venue.split(',').some((part) => placePart(part) === placePart(city)) ? null : city;
+  const words = placeWords(venue);
+  const cityWords = placeWords(city);
+  const named = words.some((_, at) => cityWords.every((word, i) => words[at + i] === word));
+  return named ? null : city;
 }
 /** "1 Market St, San Francisco": the venue, then the city when the venue does not name it; else "Online". */
 const fullPlace = (state: CalendarEventState): string =>
   [venueOf(state), cityAfterVenue(state)].filter(Boolean).join(', ') || 'Online';
+
+/**
+ * Whether two states read as the same place in an email ("1 Market St" and "1 Market St, San Francisco" in San
+ * Francisco): then the emails tell no place change, though the scan's rule saw one.
+ */
+export const samePlaceWords = (a: CalendarEventState, b: CalendarEventState): boolean =>
+  placeWords(fullPlace(a)).join(' ') === placeWords(fullPlace(b)).join(' ');
 
 // ---------------------------------------------------------------------------------------------------------------
 // Words
@@ -267,11 +288,8 @@ const named = (calendars: CalendarEmailCalendar[]) =>
 function calendarsReason(calendars: CalendarEmailCalendar[]): string {
   const all = distinctCalendars(calendars);
   const names = named(all);
-  const verb = all.every((calendar) => calendar.own)
-    ? 'You created'
-    : all.some((calendar) => calendar.own)
-    ? 'You subscribed to or created'
-    : 'You’re subscribed to';
+  // Owners too, as on develop and in Figma.
+  const verb = 'You’re subscribed to';
   const shown = all.length <= 3 ? names : names.slice(0, 2);
   const others = all.length - shown.length;
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;

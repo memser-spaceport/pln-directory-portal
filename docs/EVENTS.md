@@ -440,12 +440,13 @@ change with the recipients of step 3. Each item has two lanes: right away and we
   private. Dates and times are in the event's zone.
 - **Words** (LAB-3791): S1, S2 and the removed email have the heading only (no line on why they did not wait for
   Monday). S3's heading is "New events this week" (subject and count subline unchanged), and its reason sentence names
-  only the calendars that brought something into it: up to 3 in full, from 4 on "the A, B and N other calendars"; "You
-  created" (own only), "You're subscribed to" (followed only) or "You subscribed to or created" (both). S1 and S2 name
-  the one calendar their heading names; the combined email keeps its words. "Change frequency" (to Email preferences,
+  only the calendars that brought something into it: up to 3 in full, from 4 on "the A, B and N other calendars";
+  "You're subscribed to", also for owners. S1 and S2 name the one calendar their heading names; the combined email
+  keeps its words. "Change frequency" (to Email preferences,
   `/settings/email#event-calendars`) and the weekly subject, heading and subline are in `CALENDAR_EMAIL_COPY`. A place
-  is the venue, then the city unless the venue names it (`fullPlace`); a list row for a new street in the same city
-  shows the whole place, so it never reads "X (was X)".
+  is the venue, then the city unless the venue names it as whole words (`fullPlace`); a list row for a new street in the
+  same city shows the whole place, so it never reads "X (was X)". An edit after which the place reads the same
+  (`samePlaceWords`) is no place change for the emails; the scan's rule and the in-app notice are unchanged.
 - **Member zone** (`memberEmailZone`): only WHEN it goes. From the profile location and moment-timezone's zone points:
   the point nearest to the member (any country) gives the clock (offsets in January and July), and the member's country
   zone with that clock is used (the more populous one first; else the country's nearest point). No country:
@@ -468,7 +469,10 @@ change with the recipients of step 3. Each item has two lanes: right away and we
   real run the default rule lets no subscription in, so the scan's dry run also logs "if every subscription counted, N
   members would get items for M changes" (counts only), to decide that rule on real numbers. These lines are written
   with `logger.log('info', text)`: web-api's winston logger drops a bare `logger.log(text)`. `IS_EMAIL_ENABLED`
-  gates SES as for activation emails. The 7-day activation gap does not apply.
+  gates SES as for activation emails. The 7-day activation gap does not apply. Each process logs its mode once
+  ("Calendar emails: mode off" / "mode dry run (nothing is sent)" / "mode on", "on, IS_EMAIL_ENABLED is not true:
+  previews only, no SES"), and the first real run logs "Calendar emails: first real run, sending starts now, N open
+  items closed" after its commit: the line to look for when the email is switched on.
 - **Images**: the covers (`email-event-cover-<set>-<n>-wide@2x.jpg`, `-square@3x.jpg`) and icons are in the frontend's
   `public/images/email/`, so they ship with a frontend release before the backend sends. An event banner is used only
   when it is https PNG or JPEG.
