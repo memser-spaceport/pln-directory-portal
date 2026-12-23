@@ -5,7 +5,7 @@ import { candidatesLaunchEmail } from './candidates-launch-email';
 
 const LINK = 'https://ui.example.com/jobs/candidates?utm_source=job_candidates_announcement_email&utm_medium=email';
 const BODY =
-  'Introducing "Candidates" page: job seekers from outside the PL network. Each person created a job profile and is open to hearing from network teams. Filter by your open roles, read their CVs and reach out with a short message.';
+  'Introducing "Candidates" page. It shows job seekers from outside the PL network. Each person created a job profile and is open to hearing from network teams. Filter by your open roles, read their CVs and reach out with a short message.';
 /** For a reader with no open role on any team. */
 const BODY_NO_ROLES = BODY.replace('Filter by your open roles, read', 'Filter by role, read');
 const JOBS = 'https://ui.example.com/jobs';
@@ -101,6 +101,8 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
         teams.some(({ openRoles }) => openRoles.length > 0) ? BODY : BODY_NO_ROLES,
         expect.any(String),
       ]);
+      expect(text.split('\n\n')[1]).toBe(DomUtils.textContent(paragraphs[1]));
+      expect(text.split('\n\n')[1]).toBe(teams.some(({ openRoles }) => openRoles.length > 0) ? BODY : BODY_NO_ROLES);
       const links = DomUtils.getElementsByTagName('a', paragraphs[2]);
       expect(links.map((a) => [plain(DomUtils.textContent(a)), a.attribs.href])).toEqual([['Job Board', JOBS]]);
       // As drawn: 13px #455468, the link in the brand blue.

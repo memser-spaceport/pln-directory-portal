@@ -58,8 +58,8 @@ const COPY = {
   preheader: 'Job seekers from outside the PL network, open to hearing from network teams.',
   /** The filter sentence follows. */
   body:
-    'Introducing "Candidates" page: job seekers from outside the PL network. Each person created a job profile and is open ' +
-    'to hearing from network teams.',
+    'Introducing "Candidates" page. It shows job seekers from outside the PL network. Each person created a job profile ' +
+    'and is open to hearing from network teams.',
   filter: 'Filter by your open roles, read their CVs and reach out with a short message.',
   filterNoRoles: 'Filter by role, read their CVs and reach out with a short message.',
   button: 'Browse candidates',
