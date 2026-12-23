@@ -1204,6 +1204,8 @@ model MemberCvImport {
   payload          Json?
   errorCode        String?
   errorMessage     String?
+  /// When an admin's re-read took this CV (LAB-3784). Null: not re-read, or its last re-read ended in an API error.
+  reparsedAt       DateTime?
   createdAt        DateTime             @default(now())
   updatedAt        DateTime             @updatedAt
 }

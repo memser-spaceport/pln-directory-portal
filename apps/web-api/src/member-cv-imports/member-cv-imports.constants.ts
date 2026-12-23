@@ -34,3 +34,28 @@ export const CV_PARSE_LAST_CALL_START_MS = 40_000;
  * retry still starts before `CV_PARSE_LAST_CALL_START_MS`.
  */
 export const CV_PARSE_CALL_TIMEOUT_MS = 30_000;
+
+/**
+ * The re-read of stored CVs by an admin (LAB-3784) is done inside one request, which must end before the 60 seconds of
+ * the load balancer. All its times count from the start of that request: no CV is started after the first one, no model
+ * call after the second one, and a call that is still open at the third one is stopped.
+ */
+export const CV_REPARSE_LAST_CV_START_MS = 20_000;
+export const CV_REPARSE_LAST_CALL_START_MS = 40_000;
+export const CV_REPARSE_END_MS = 50_000;
+
+/** The download of one stored CV, and one check that a file exists. */
+export const CV_REPARSE_STORAGE_TIMEOUT_MS = 8_000;
+
+export const CV_REPARSE_PAUSE_MS = 2_000;
+
+/** The batch stops after this many CVs in a row that ended in an API error. */
+export const CV_REPARSE_MAX_ERRORS_IN_A_ROW = 2;
+
+/** `retryClaimed` leaves a younger claim alone: a request that is still running may hold it. */
+export const CV_REPARSE_CLAIM_IN_USE_MS = 2 * 60_000;
+
+export const CV_REPARSE_FILE_CHECKS_AT_ONCE = 10;
+
+/** A rough figure for the estimate of the dry run. */
+export const CV_REPARSE_COST_PER_CALL_USD = 0.001;
