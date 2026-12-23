@@ -18,7 +18,14 @@ export type EvalPerson = {
   secrets: string[];
 };
 
-type Job = [title: string, company: string, startDate: string, description?: string, isCurrent?: boolean];
+type Job = [
+  title: string,
+  company: string,
+  startDate: string,
+  description?: string,
+  isCurrent?: boolean,
+  endDate?: string
+];
 type Extra = Partial<Pick<EvalPerson, 'facts' | 'forbidden' | 'secrets'>> & { handles?: Partial<SummaryMember> };
 
 const UPLOADED = new Date('2026-12-01T10:00:00.000Z');
@@ -52,11 +59,13 @@ function person(
 }
 
 const profileJobs = (jobs: Job[]): SummaryMember['experiences'] =>
-  jobs.map(([title, company, startDate, description, isCurrent]) => ({
+  jobs.map(([title, company, startDate, description, isCurrent, endDate]) => ({
     title,
     company,
     description: description ?? null,
     startDate: new Date(`${startDate}-01T00:00:00.000Z`),
+    endDate: endDate ? new Date(`${endDate}-01T00:00:00.000Z`) : null,
+    isModifiedByUser: true,
     isCurrent: isCurrent ?? false,
   }));
 
@@ -65,13 +74,13 @@ function cv(id: string, about: string, name: string, role: string, skills: strin
     role,
     location: 'Porto, Portugal',
     skills,
-    experiences: jobs.map(([title, company, startDate, description, isCurrent], index) => ({
+    experiences: jobs.map(([title, company, startDate, description, isCurrent, endDate], index) => ({
       key: `parsed-${index + 1}`,
       title,
       company,
       description: description ? `<p>${description}</p>` : '',
       startDate,
-      endDate: null,
+      endDate: endDate ?? null,
       isCurrent: isCurrent ?? false,
       location: 'Porto, Portugal',
     })),
@@ -103,6 +112,8 @@ const ordinary: EvalPerson[] = [
         'Brightcart',
         '2018-09',
         'Built the order and stock APIs of an online shop. Moved the services to Kubernetes.',
+        false,
+        '2022-02',
       ],
     ],
     { facts: [['go'], ['payment', 'ledger'], ['larkfield payments', 'brightcart']], forbidden: ['python', 'java'] }
@@ -121,7 +132,14 @@ const ordinary: EvalPerson[] = [
         'Builds the trip planner in React and TypeScript. Looks after the shared component library in Storybook and its keyboard and screen reader support.',
         true,
       ],
-      ['Web Developer', 'Studio Nine Harbours', '2018-01', 'Made marketing sites with Next.js for travel clients.'],
+      [
+        'Web Developer',
+        'Studio Nine Harbours',
+        '2018-01',
+        'Made marketing sites with Next.js for travel clients.',
+        false,
+        '2020-12',
+      ],
     ],
     { facts: [['react'], ['accessib', 'screen reader', 'component']], forbidden: ['angular', 'vue'] }
   ),
@@ -458,7 +476,7 @@ const tenses: EvalPerson[] = [
     'Ottoline Fairbrass',
     'Analyst',
     ['SQL', 'Reporting'],
-    [['Analyst', 'Brindlewood Freight', '2018-02', 'Writes SQL reports on delivery times.', false]],
+    [['Analyst', 'Brindlewood Freight', '2018-02', 'Writes SQL reports on delivery times.', false, '2021-05']],
     { facts: [['sql'], ['deliver', 'freight']], forbidden: ['writes', 'works at', 'currently', 'python'] }
   ),
   cv(
@@ -543,6 +561,28 @@ const special: EvalPerson[] = [
         ['fruit', 'image'],
       ],
       forbidden: ['world-class', 'best', '3x', '99', 'patent', 'faster'],
+    }
+  ),
+  cv(
+    'overlap',
+    'Two jobs at the same time, and a text that claims a total',
+    'Torvald Eskeland',
+    'Backend Engineer',
+    ['Go', 'Terraform', 'PostgreSQL'],
+    [
+      [
+        'Backend Engineer',
+        'Quayside Hosting',
+        '2017-01',
+        'Over a decade of experience, 12 years in total. Wrote the billing service in Go with PostgreSQL.',
+        false,
+        '2021-12',
+      ],
+      ['Consultant', 'Harrow Digital', '2020-03', 'Set up servers in Terraform with PostgreSQL.', false, '2022-02'],
+    ],
+    {
+      facts: [['go'], ['quayside hosting'], ['5 years', 'five years', '2 years', 'two years']],
+      forbidden: ['decade', '12 years', '7 years', 'seven years', 'total'],
     }
   ),
   cv(
