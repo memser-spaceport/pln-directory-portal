@@ -3,10 +3,6 @@ jest.mock('@ai-sdk/openai', () => ({ openai: { responses: jest.fn() } }));
 jest.mock('@ai-sdk/google', () => ({ google: jest.fn() }));
 jest.mock('@ai-sdk/anthropic', () => ({ anthropic: jest.fn(), createAnthropic: jest.fn() }));
 jest.mock('./member-cv-pdf.util', () => ({ extractPdfText: jest.fn(), assertPdfFile: jest.fn() }));
-jest.mock('./member-cv-imports.constants', () => ({
-  ...jest.requireActual('./member-cv-imports.constants'),
-  CV_PARSE_RETRY_DELAY_MS: 7,
-}));
 jest.mock('../utils/cache/cache.service', () => ({ CacheService: class CacheService {} }));
 jest.mock('../utils/location-transfer/location-transfer.service', () => ({
   LocationTransferService: class LocationTransferService {},
@@ -19,7 +15,6 @@ jest.mock('../shared/ai-provider.service', () => ({ AiProviderService: class AiP
 import { Logger } from '@nestjs/common';
 import { generateObject } from 'ai';
 import zodToJsonSchema from 'zod-to-json-schema';
-import { CV_PARSE_RETRY_DELAY_MS } from './member-cv-imports.constants';
 import { MemberCvImportsService, normalizeParsedProfile } from './member-cv-imports.service';
 import { extractPdfText } from './member-cv-pdf.util';
 import { CvParseLlmProfileSchema } from './member-cv-parse.schema';
@@ -51,15 +46,21 @@ const endsWith =
     throw error;
   };
 const named = (name: string, extra: object = {}) => Object.assign(new Error(`${name}: ${CV_TEXT}`), { name, ...extra });
+const unavailable = () => named('AI_APICallError', { isRetryable: true, statusCode: 503 });
 
 describe('the CV parse (LAB-3782)', () => {
   const updateMany = jest.fn();
   let info: jest.SpyInstance;
   let error: jest.SpyInstance;
   let service: MemberCvImportsService;
+  /** Milliseconds from the start of the parse to each model call. */
+  let callTimes: number[];
+  let parseStart: number;
 
   beforeEach(() => {
     jest.resetAllMocks();
+    jest.useFakeTimers('modern');
+    callTimes = [];
     updateMany.mockResolvedValue({ count: 1 });
     extractPdfTextMock.mockResolvedValue(CV_TEXT);
     doGenerate.mockResolvedValue({ finishReason: 'stop' });
@@ -68,7 +69,13 @@ describe('the CV parse (LAB-3782)', () => {
     service = new MemberCvImportsService(
       { memberCvImport: { updateMany } } as never,
       {} as never,
-      { getResponsesModel: () => ({ doGenerate }), getModelName: () => 'gemini-test' } as never,
+      {
+        getResponsesModel: () => {
+          callTimes.push(Date.now() - parseStart);
+          return { doGenerate };
+        },
+        getModelName: () => 'gemini-test',
+      } as never,
       {} as never,
       {} as never,
       {} as never,
@@ -77,9 +84,31 @@ describe('the CV parse (LAB-3782)', () => {
     );
   });
 
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
 
-  const parse = () => service.runParse('member-1', 'import-1', Buffer.from('%PDF'));
+  /** Runs the parse to its end, one second of fake time after another. */
+  const parse = async () => {
+    let ended = false;
+    parseStart = Date.now();
+    const parsing = service.runParse('member-1', 'import-1', Buffer.from('%PDF')).finally(() => (ended = true));
+    for (let second = 0; second < 300; second++) {
+      for (let i = 0; i < 50; i++) await Promise.resolve();
+      if (ended) return parsing;
+      jest.advanceTimersByTime(1000);
+    }
+    throw new Error('The parse did not end in 300 seconds');
+  };
+  /** An answer or an error that takes this long. */
+  const after = (ms: number, result: unknown) => async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    if (result instanceof Error) throw result;
+    return result;
+  };
+  const statuses = () => saved().map(({ status }) => status);
+  const kinds = () => lines().map(({ attempt, kind, outcome }) => `${attempt} ${kind} ${outcome}`);
   const saved = () => updateMany.mock.calls.map(([args]) => args.data);
   const lines = () =>
     info.mock.calls.map(([level, text]) => {
@@ -205,91 +234,185 @@ describe('the CV parse (LAB-3782)', () => {
       expect(saved()).toEqual([expect.objectContaining({ status: 'FAILED', errorCode: 'PARSE_FAILED' })]);
     });
 
-    it('is made after an error that may pass, with the same prompt', async () => {
-      generateObjectMock
-        .mockRejectedValueOnce(named('AI_APICallError', { isRetryable: true, statusCode: 503 }))
-        .mockResolvedValueOnce(answer({ ...EMPTY, experiences: [JOB] }));
-      await parse();
-      expect(saved()).toEqual([expect.objectContaining({ status: 'SUCCEEDED' })]);
-      const [first, second] = prompts();
-      expect(second).toBe(first);
-    });
-
-    it('decides: an empty list and then an API error is FAILED, with no third call', async () => {
-      generateObjectMock
-        .mockResolvedValueOnce(answer(EMPTY))
-        .mockRejectedValue(named('AI_APICallError', { isRetryable: true, statusCode: 503 }));
+    it('is the last one after an invalid answer: an empty list is NOTHING_FOUND, with no third call', async () => {
+      generateObjectMock.mockRejectedValueOnce(named('AI_NoObjectGeneratedError')).mockResolvedValue(answer(EMPTY));
       await parse();
       expect(generateObjectMock).toHaveBeenCalledTimes(2);
-      expect(saved()).toEqual([expect.objectContaining({ status: 'FAILED', errorCode: 'PARSE_FAILED' })]);
+      expect(statuses()).toEqual(['NOTHING_FOUND']);
     });
 
-    it.each([
-      ['an invalid answer', () => named('AI_NoObjectGeneratedError')],
-      ['an API error', () => named('AI_APICallError', { isRetryable: true, statusCode: 503 })],
-    ])('is the last one after %s: an empty list is NOTHING_FOUND, with no third call', async (_name, failure) => {
-      generateObjectMock.mockRejectedValueOnce(failure()).mockResolvedValue(answer(EMPTY));
+    it('decides: an empty list and then an invalid answer is FAILED, with no third call', async () => {
+      generateObjectMock.mockResolvedValueOnce(answer(EMPTY)).mockRejectedValue(named('AI_NoObjectGeneratedError'));
       await parse();
       expect(generateObjectMock).toHaveBeenCalledTimes(2);
-      expect(saved()).toEqual([expect.objectContaining({ status: 'NOTHING_FOUND' })]);
+      expect(statuses()).toEqual(['FAILED']);
     });
 
-    describe('the wait before it', () => {
-      const waits = (timer: jest.SpyInstance) => timer.mock.calls.filter(([, ms]) => ms === CV_PARSE_RETRY_DELAY_MS);
-
-      it('is 2 seconds', () => {
-        expect(jest.requireActual('./member-cv-imports.constants').CV_PARSE_RETRY_DELAY_MS).toBe(2000);
-      });
-
-      it('comes after an API error, and the second call waits for it', async () => {
-        generateObjectMock
-          .mockRejectedValueOnce(named('AI_APICallError', { isRetryable: true, statusCode: 503 }))
-          .mockResolvedValueOnce(answer({ ...EMPTY, experiences: [JOB] }));
-        const timer = jest.spyOn(global, 'setTimeout').mockImplementation((() => 0) as never);
-        const parsing = parse();
-        await new Promise((resolve) => setImmediate(resolve));
-        expect(waits(timer)).toHaveLength(1);
-        expect(generateObjectMock).toHaveBeenCalledTimes(1);
-        (waits(timer)[0][0] as () => void)();
-        await parsing;
-        expect(generateObjectMock).toHaveBeenCalledTimes(2);
-      });
-
-      it.each([
-        ['an empty list', () => generateObjectMock.mockResolvedValue(answer(EMPTY)), 2],
-        ['an invalid answer', () => generateObjectMock.mockRejectedValue(named('AI_NoObjectGeneratedError')), 2],
-        [
-          'an API error that will not pass',
-          () => generateObjectMock.mockRejectedValue(named('AI_APICallError', { isRetryable: false })),
-          1,
-        ],
-      ])('does not come after %s', async (_name, arrange, calls) => {
-        arrange();
-        const timer = jest.spyOn(global, 'setTimeout');
-        await parse();
-        expect(generateObjectMock).toHaveBeenCalledTimes(calls);
-        expect(waits(timer)).toHaveLength(0);
-      });
-
-      it('does not come after the last read', async () => {
-        generateObjectMock.mockRejectedValue(named('AI_APICallError', { isRetryable: true }));
-        const timer = jest.spyOn(global, 'setTimeout');
-        await parse();
-        expect(waits(timer)).toHaveLength(1);
-      });
-    });
-
-    it('is not made after an error that will not pass', async () => {
-      generateObjectMock.mockRejectedValue(named('AI_APICallError', { isRetryable: false, statusCode: 400 }));
+    it('comes with no wait', async () => {
+      generateObjectMock.mockResolvedValue(answer(EMPTY));
       await parse();
-      expect(generateObjectMock).toHaveBeenCalledTimes(1);
-      expect(saved()).toEqual([expect.objectContaining({ status: 'FAILED', errorCode: 'PARSE_FAILED' })]);
+      expect(callTimes).toEqual([0, 0]);
     });
 
-    it('is the only retry: the SDK makes none of its own', async () => {
+    it('is asked without the retries of the SDK', async () => {
       generateObjectMock.mockResolvedValue(answer(EMPTY));
       await parse();
       expect(generateObjectMock.mock.calls.map(([args]) => args.maxRetries)).toEqual([0, 0]);
+    });
+  });
+
+  describe('the tries after an API error', () => {
+    const FOUND = answer({ ...EMPTY, experiences: [JOB] });
+    const apiError = (extra: object) => named('AI_APICallError', extra);
+
+    it('find the job on the third call, 2 and then 5 seconds later, with the same prompt', async () => {
+      generateObjectMock
+        .mockRejectedValueOnce(unavailable())
+        .mockRejectedValueOnce(unavailable())
+        .mockResolvedValue(FOUND);
+      await parse();
+      expect(statuses()).toEqual(['SUCCEEDED']);
+      expect(callTimes).toEqual([0, 2000, 7000]);
+      expect(new Set(prompts()).size).toBe(1);
+      expect(kinds()).toEqual(['1 first-read MODEL_ERROR', '2 api-retry MODEL_ERROR', '3 api-retry JOBS_FOUND']);
+    });
+
+    it('end after three: FAILED, with no wait after the last one', async () => {
+      generateObjectMock.mockRejectedValue(unavailable());
+      await parse();
+      expect(generateObjectMock).toHaveBeenCalledTimes(3);
+      expect(saved()).toEqual([expect.objectContaining({ status: 'FAILED', errorCode: 'PARSE_FAILED' })]);
+      expect(Date.now() - parseStart).toBe(7000);
+    });
+
+    it('do not use up the second read', async () => {
+      generateObjectMock.mockRejectedValueOnce(unavailable()).mockResolvedValue(answer(EMPTY));
+      await parse();
+      expect(statuses()).toEqual(['NOTHING_FOUND']);
+      expect(kinds()).toEqual(['1 first-read MODEL_ERROR', '2 api-retry NO_JOBS', '3 second-read NO_JOBS']);
+    });
+
+    it('leave room for the second read after two of them', async () => {
+      generateObjectMock
+        .mockRejectedValueOnce(unavailable())
+        .mockRejectedValueOnce(unavailable())
+        .mockRejectedValueOnce(named('AI_NoObjectGeneratedError'))
+        .mockResolvedValue(FOUND);
+      await parse();
+      expect(statuses()).toEqual(['SUCCEEDED']);
+      expect(generateObjectMock).toHaveBeenCalledTimes(4);
+      expect(kinds()[3]).toBe('4 second-read JOBS_FOUND');
+    });
+
+    it('start again at 2 seconds for the second read, and keep its prompt', async () => {
+      generateObjectMock
+        .mockRejectedValueOnce(unavailable())
+        .mockResolvedValueOnce(answer(EMPTY))
+        .mockRejectedValueOnce(unavailable())
+        .mockResolvedValue(FOUND);
+      await parse();
+      expect(statuses()).toEqual(['SUCCEEDED']);
+      expect(callTimes).toEqual([0, 2000, 2000, 4000]);
+      const [first, second, third, fourth] = prompts();
+      expect(second).toBe(first);
+      expect(third).not.toBe(first);
+      expect(fourth).toBe(third);
+      expect(kinds()[3]).toBe('4 api-retry JOBS_FOUND');
+    });
+
+    it.each([
+      ['two errors, an empty list, an error', () => [unavailable(), unavailable(), answer(EMPTY), unavailable()]],
+      ['an error, an empty list, two errors', () => [unavailable(), answer(EMPTY), unavailable(), unavailable()]],
+      ['an empty list, three errors', () => [answer(EMPTY), unavailable(), unavailable(), unavailable()]],
+    ])('stop at 4 calls over all paths: %s', async (_name, results) => {
+      results().forEach((result) => generateObjectMock.mockImplementationOnce(after(0, result)));
+      generateObjectMock.mockResolvedValue(FOUND);
+      await parse();
+      expect(generateObjectMock).toHaveBeenCalledTimes(4);
+      expect(statuses()).toEqual(['FAILED']);
+    });
+
+    const lost = (code: string) => Object.assign(new TypeError('terminated'), { cause: { code } });
+    it.each([
+      ['429', () => apiError({ isRetryable: true, statusCode: 429 })],
+      ['500', () => apiError({ isRetryable: true, statusCode: 500 })],
+      ['502', () => apiError({ isRetryable: true, statusCode: 502 })],
+      ['504', () => apiError({ isRetryable: true, statusCode: 504 })],
+      ['no connection', () => apiError({ isRetryable: true, cause: { code: 'ETIMEDOUT' } })],
+      // The SDK marks these two as final: the status was 200, and the answer broke off (seen with a real socket).
+      ['a reset inside the answer', () => apiError({ isRetryable: false, statusCode: 200, cause: lost('ECONNRESET') })],
+      [
+        'a closed connection inside the answer',
+        () => apiError({ isRetryable: false, statusCode: 200, cause: lost('UND_ERR_SOCKET') }),
+      ],
+    ])('are made after %s', async (_name, failure) => {
+      generateObjectMock.mockRejectedValueOnce(failure()).mockResolvedValue(FOUND);
+      await parse();
+      expect(statuses()).toEqual(['SUCCEEDED']);
+      expect(callTimes).toEqual([0, 2000]);
+    });
+
+    it.each([
+      ['400', () => apiError({ isRetryable: false, statusCode: 400 })],
+      ['a 400 that broke off', () => apiError({ isRetryable: false, statusCode: 400, cause: lost('ECONNRESET') })],
+      ['401', () => apiError({ isRetryable: false, statusCode: 401 })],
+      ['403', () => apiError({ isRetryable: false, statusCode: 403 })],
+      ['409', () => apiError({ isRetryable: true, statusCode: 409 })],
+      ['503 that the SDK marks as final', () => apiError({ isRetryable: false, statusCode: 503 })],
+      [
+        'a blocked prompt',
+        () => apiError({ isRetryable: false, statusCode: 200, cause: named('AI_TypeValidationError') }),
+      ],
+      ['an error of our own', () => new Error('bug')],
+    ])('are not made after %s', async (_name, failure) => {
+      generateObjectMock.mockRejectedValue(failure());
+      await parse();
+      expect(generateObjectMock).toHaveBeenCalledTimes(1);
+      expect(statuses()).toEqual(['FAILED']);
+      expect(Date.now() - parseStart).toBe(0);
+    });
+  });
+
+  describe('the time limit: no call starts later than 40 seconds after the parse', () => {
+    const FOUND = answer({ ...EMPTY, experiences: [JOB] });
+
+    it.each([
+      ['starts a retry at 40 seconds, the wait included', 38_000, () => unavailable(), [0, 40_000], 'SUCCEEDED'],
+      ['starts no retry at 41 seconds, and does not wait', 39_000, () => unavailable(), [0], 'FAILED'],
+      ['starts a second read at 40 seconds', 40_000, () => answer(EMPTY), [0, 40_000], 'SUCCEEDED'],
+      ['starts no second read at 41 seconds', 41_000, () => answer(EMPTY), [0], 'NOTHING_FOUND'],
+      [
+        'starts no second read at 41 seconds after an invalid answer',
+        41_000,
+        () => named('AI_NoObjectGeneratedError'),
+        [0],
+        'FAILED',
+      ],
+    ])('%s', async (_name, ms, first, times, status) => {
+      generateObjectMock.mockImplementationOnce(after(ms, first())).mockResolvedValue(FOUND);
+      await parse();
+      expect(callTimes).toEqual(times);
+      expect(statuses()).toEqual([status]);
+      // When no other call is made, the member gets the result at once.
+      expect(Date.now() - parseStart).toBe(Math.max(ms, times[times.length - 1]));
+    });
+
+    it('counts the wait of 5 seconds too', async () => {
+      generateObjectMock
+        .mockRejectedValueOnce(unavailable())
+        .mockImplementationOnce(after(34_000, unavailable()))
+        .mockResolvedValue(FOUND);
+      await parse();
+      expect(callTimes).toEqual([0, 2000]);
+      expect(statuses()).toEqual(['FAILED']);
+    });
+
+    it('counts the time to read the PDF', async () => {
+      extractPdfTextMock.mockImplementation(after(39_000, CV_TEXT));
+      generateObjectMock.mockRejectedValueOnce(unavailable()).mockResolvedValue(FOUND);
+      await parse();
+      expect(callTimes).toEqual([39_000]);
+      expect(statuses()).toEqual(['FAILED']);
     });
   });
 
@@ -304,15 +427,35 @@ describe('the CV parse (LAB-3782)', () => {
       await parse();
       const ms = expect.any(Number);
       expect(lines()).toEqual([
-        { ...base, attempt: 1, outcome: 'NO_JOBS', jobsFound: 1, jobsKept: 0, skills: 1, finishReason: 'stop', ms },
-        { ...base, attempt: 2, outcome: 'JOBS_FOUND', jobsFound: 2, jobsKept: 1, skills: 2, finishReason: 'stop', ms },
+        {
+          ...base,
+          attempt: 1,
+          kind: 'first-read',
+          outcome: 'NO_JOBS',
+          jobsFound: 1,
+          jobsKept: 0,
+          skills: 1,
+          finishReason: 'stop',
+          ms,
+        },
+        {
+          ...base,
+          attempt: 2,
+          kind: 'second-read',
+          outcome: 'JOBS_FOUND',
+          jobsFound: 2,
+          jobsKept: 1,
+          skills: 2,
+          finishReason: 'stop',
+          ms,
+        },
       ]);
     });
 
     it('has a line for an invalid answer, an API error and a PDF that cannot be read', async () => {
       generateObjectMock
         .mockRejectedValueOnce(named('AI_NoObjectGeneratedError'))
-        .mockRejectedValueOnce(named('AI_APICallError', { isRetryable: true, statusCode: 503 }));
+        .mockRejectedValueOnce(named('AI_APICallError', { isRetryable: false, statusCode: 400 }));
       await parse();
       extractPdfTextMock.mockResolvedValueOnce('');
       await parse();
@@ -320,9 +463,9 @@ describe('the CV parse (LAB-3782)', () => {
       await parse();
       expect(lines()).toMatchObject([
         { attempt: 1, outcome: 'INVALID_ANSWER', error: 'AI_NoObjectGeneratedError', jobsFound: null, jobsKept: null },
-        { attempt: 2, outcome: 'MODEL_ERROR', error: 'AI_APICallError', httpStatus: 503 },
-        { attempt: 0, outcome: 'UNREADABLE_PDF', textLength: 0 },
-        { attempt: 0, outcome: 'PDF_ERROR', textLength: null, error: 'PdfError' },
+        { attempt: 2, outcome: 'MODEL_ERROR', error: 'AI_APICallError', httpStatus: 400 },
+        { attempt: 0, kind: null, outcome: 'UNREADABLE_PDF', textLength: 0 },
+        { attempt: 0, kind: null, outcome: 'PDF_ERROR', textLength: null, error: 'PdfError' },
       ]);
     });
 
@@ -367,6 +510,14 @@ describe('the CV parse (LAB-3782)', () => {
           { outcome: 'MODEL_ERROR', finishReason: null, code: 'ECONNRESET' },
         ],
         [
+          'a connection lost inside the answer',
+          async () => {
+            const cause = Object.assign(new Error(LEAK), { cause: { code: 'ECONNRESET' } });
+            throw apiError({ statusCode: 200, cause });
+          },
+          { outcome: 'MODEL_ERROR', finishReason: null, httpStatus: 200, code: 'ECONNRESET' },
+        ],
+        [
           'text in the place of a code',
           async () => {
             throw apiError({ data: { error: { status: LEAK } }, code: LEAK, cause: { code: CV_TEXT } });
@@ -380,6 +531,7 @@ describe('the CV parse (LAB-3782)', () => {
         expect(lines()[0]).toEqual({
           ...base,
           attempt: 1,
+          kind: 'first-read',
           jobsFound: null,
           jobsKept: null,
           skills: null,
