@@ -19,6 +19,6 @@ Members subscribe to calendars to hear about new events and changes, and the pag
 
 ## Impact
 
-- Migration `20261222190000_event_calendar_notices`, additive: `PLEventCalendarSnapshot`, `PLEventCalendarChange`, `PLEventCalendarNotice`, `PLEventCalendarScanState`, and `PLEventCalendar.ownerNotified` (default true).
+- Migration `20261223110000_event_calendar_notices` (first named `20261222190000_...`, renamed to sort after LAB-3740), additive: `PLEventCalendarSnapshot`, `PLEventCalendarChange`, `PLEventCalendarNotice`, `PLEventCalendarScanState`, and `PLEventCalendar.ownerNotified` (default true).
 - `apps/web-api/src/pl-events`: `pl-event-calendar-changes.ts`, `-notice.ts`, `-recipients.ts`, `-scan.service.ts`, `-scan.job.ts`, `pl-event-calendars.service.ts`.
 - Frontend: Subscribe on an owner's own calendar, from `isFollowed`.

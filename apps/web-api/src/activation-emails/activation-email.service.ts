@@ -89,6 +89,8 @@ export interface ActivationEmailInput {
   logoAlign?: 'left';
   /** The rows show another picture on a phone (`emailShell`'s `phoneSwap`; the Candidates launch only, LAB-3728). */
   phoneSwap?: boolean;
+  /** The footer has no "You received this email because..." line, in both versions (the Candidates launch only, LAB-3725). */
+  hideFooterReason?: boolean;
   /** Extra PostHog properties for `activation-email-sent` (F1: viewerCount, investorCount, missing). */
   trackProperties?: Record<string, string | number | boolean | string[] | null>;
 }
@@ -358,15 +360,17 @@ export function renderActivationEmail(input: ActivationEmailInput, stopUrl: stri
       interBold: input.interBold,
       logoAlign: input.logoAlign,
       phoneSwap: input.phoneSwap,
+      hideFooterReason: input.hideFooterReason,
       stopUrl,
       activationPreferencesUrl: activationPreferencesUrl(),
     }),
-    text: `${input.text(stopUrl).trimEnd()}\n\n${activationTextFooter(stopUrl)}\n`,
+    text: `${input.text(stopUrl).trimEnd()}\n\n${activationTextFooter(stopUrl, input.hideFooterReason)}\n`,
   };
 }
 
-export function activationTextFooter(stopUrl: string): string {
-  return `Cheers,\nThe LabOS Team\n\n${FOOTER_REASON}\n${MANAGE_PREFERENCES_TEXT}: ${activationPreferencesUrl()}\n${UNSUBSCRIBE_TEXT}: ${stopUrl}`;
+export function activationTextFooter(stopUrl: string, hideReason = false): string {
+  const reason = hideReason ? '' : `${FOOTER_REASON}\n`;
+  return `Cheers,\nThe LabOS Team\n\n${reason}${MANAGE_PREFERENCES_TEXT}: ${activationPreferencesUrl()}\n${UNSUBSCRIBE_TEXT}: ${stopUrl}`;
 }
 
 /** The footer's "Manage preferences": the email settings page (LAB-3504). */

@@ -81,6 +81,10 @@ export type InMemoryTables = {
   pLEventCalendarEmailState?: Row[];
   pLEventCalendarEmailSetting?: Row[];
   notificationSetting?: Row[];
+  memberExperience?: Row[];
+  memberCvImport?: Row[];
+  memberAiSummary?: Row[];
+  memberAiSummaryCall?: Row[];
 };
 
 const RELATIONS: Record<string, Record<string, Relation>> = {
@@ -120,7 +124,12 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     // `[{ policy: { policyPermissions: [...] } }]`); an inline value wins.
     policyAssignmentsV2: { model: 'policyAssignment', local: 'uid', foreign: 'memberUid', many: true },
     memberPermissionsV2: { model: 'memberPermissionV2', local: 'uid', foreign: 'memberUid', many: true },
+    experiences: { model: 'memberExperience', local: 'uid', foreign: 'memberUid', many: true },
+    cvImport: { model: 'memberCvImport', local: 'uid', foreign: 'memberUid' },
+    aiSummary: { model: 'memberAiSummary', local: 'uid', foreign: 'memberUid' },
+    aiSummaryCalls: { model: 'memberAiSummaryCall', local: 'uid', foreign: 'memberUid', many: true },
   },
+  memberAiSummary: { member: { model: 'member', local: 'memberUid', foreign: 'uid' } },
   policyAssignment: { policy: { model: 'policy', local: 'policyUid', foreign: 'uid' } },
   policy: { policyPermissions: { model: 'policyPermission', local: 'uid', foreign: 'policyUid', many: true } },
   policyPermission: { permission: { model: 'permission', local: 'permissionUid', foreign: 'uid' } },
@@ -176,6 +185,7 @@ const MODEL_DEFAULTS: Record<string, Row> = {
     weeklyEmailUid: null,
     weeklyClosedAt: null,
   },
+  memberAiSummary: { attempts: 0, providerFailures: 0 },
 };
 
 /** The compound unique keys `createMany({ skipDuplicates: true })` checks. */
@@ -187,6 +197,8 @@ const UNIQUE_KEYS: Record<string, string[]> = {
   pLEventCalendarEmailItem: ['memberUid', 'changeUid'],
   pLEventCalendarEmail: ['memberUid', 'sendKey'],
   pLEventCalendarEmailSetting: ['memberUid', 'calendarKind', 'calendarValue'],
+  memberAiSummary: ['memberUid'],
+  memberAiSummaryCall: ['memberUid', 'slot'],
 };
 
 /** Prisma leaves a field alone when its value is `undefined`. */
@@ -586,6 +598,9 @@ export class InMemoryPrisma {
       pLEventCalendarEmailState: this.delegate('pLEventCalendarEmailState'),
       pLEventCalendarEmailSetting: this.delegate('pLEventCalendarEmailSetting'),
       notificationSetting: this.delegate('notificationSetting'),
+      memberCvImport: this.delegate('memberCvImport'),
+      memberAiSummary: this.delegate('memberAiSummary'),
+      memberAiSummaryCall: this.delegate('memberAiSummaryCall'),
     };
   }
 }

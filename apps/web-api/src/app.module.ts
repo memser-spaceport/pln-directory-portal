@@ -78,6 +78,7 @@ import { ArticleRequestsModule } from './article-requests/article-requests.modul
 import { JobOpeningsModule } from './job-openings/job-openings.module';
 import { JobMatchModule } from './job-match/job-match.module';
 import { TeamHiringModule } from './team-hiring/team-hiring.module';
+import { CandidateAiSummariesModule } from './candidate-ai-summaries/candidate-ai-summaries.module';
 import { CandidatePoolModule } from './candidate-pool/candidate-pool.module';
 import { CandidatesLaunchEmailModule } from './candidates-launch-email/candidates-launch-email.module';
 import { JobAlertsModule } from './job-alerts/job-alerts.module';
@@ -91,6 +92,7 @@ import { MemberInterestProfileModule } from './member-interest-profile/member-in
 import { AnonViewsModule } from './anon-views/anon-views.module';
 import { TeamClosureReviewModule } from './team-closure-review/team-closure-review.module';
 import { TeamActivityScorecardModule } from './team-activity-scorecard/team-activity-scorecard.module';
+import { ProjectActivityModule } from './project-activity/project-activity.module';
 import { JobBoardUnreadableModule } from './job-board-unreadable/job-board-unreadable.module';
 import { InvestorOutreachModule } from './investor-outreach/investor-outreach.module';
 import { PathfinderModule } from './pathfinder/pathfinder.module';
@@ -214,6 +216,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     JobMatchModule,
     TeamHiringModule,
     CandidatePoolModule,
+    CandidateAiSummariesModule,
     JobAlertsModule,
     TeamNewsModule,
     NetworkOverviewModule,
@@ -224,6 +227,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     MemberInterestProfileModule,
     TeamClosureReviewModule,
     TeamActivityScorecardModule,
+    ProjectActivityModule,
     AnonViewsModule,
     JobBoardUnreadableModule,
     InvestorOutreachModule,

@@ -194,7 +194,7 @@ A role title with "founder" (reason `founder`), or with "recruit", "hiring" or "
 
 ### Requirement: CP-7. The launch email run
 
-`POST v1/service/candidates-launch-email/run` (service auth) SHALL run the launch email for everyone in the audience (`allMembers: true`), or for 1 to 200 given `memberUids`, and report those that are not listed in `notInAudience`. Only `dryRun: false` SHALL send. A real run (`dryRun: false`, also when `ACTIVATION_EMAIL_DRY_RUN` makes it `env-dry-run`) SHALL name its scope with exactly one of `memberUids` or `allMembers: true`, else 400: a `memberUids` that is `undefined` is dropped from the JSON, and the run would go to everyone. A dry run needs neither; `memberUids` together with `allMembers` SHALL get 400. The response SHALL give the mode, `audience` (the listed people who are not `job-aspirant`, so it equals `wouldSend` + `sent` + `failed` + the other skips), `reasons` (how many of the `audience` have each reason, `lead`, `founder` and `recruiter`, on any team; a person with two reasons counts in both), `wouldSend`, `sent`, `skipped` by reason, `failed`, `sendUnconfirmed` (of `failed`) and every listed recipient, skipped ones too, with the reasons per team (`lead`, `founder`, `recruiter`) and no email address. Each recipient SHALL have `variant`, the "why you get this" sentence of their email (LAB-3738): `one-team`, `several-teams` or `no-open-roles`, and null for `job-aspirant` people, who get no email. `variants` SHALL count them over the recipients that are `would-send` or `sent`, so the three numbers add up to `wouldSend` + `sent`; the summary log line has them too, without names. The open roles SHALL be read once per run, for all qualifying teams, before the first email. A bad body or an unknown key SHALL get 400.
+`POST v1/service/candidates-launch-email/run` (service auth) SHALL run the launch email for everyone in the audience (`allMembers: true`), or for 1 to 200 given `memberUids`, and report those that are not listed in `notInAudience`. Only `dryRun: false` SHALL send. A real run (`dryRun: false`, also when `ACTIVATION_EMAIL_DRY_RUN` makes it `env-dry-run`) SHALL name its scope with exactly one of `memberUids` or `allMembers: true`, else 400: a `memberUids` that is `undefined` is dropped from the JSON, and the run would go to everyone. A dry run needs neither; `memberUids` together with `allMembers` SHALL get 400. The response SHALL give the mode, `audience` (the listed people who are not `job-aspirant`, so it equals `wouldSend` + `sent` + `failed` + the other skips), `reasons` (how many of the `audience` have each reason, `lead`, `founder` and `recruiter`, on any team; a person with two reasons counts in both), `wouldSend`, `sent`, `skipped` by reason, `failed`, `sendUnconfirmed` (of `failed`) and every listed recipient, skipped ones too, with the reasons per team (`lead`, `founder`, `recruiter`) and no email address. Each recipient SHALL have `variant`, the "why you get this" line of their email (LAB-3738, LAB-3725): `one-team` (their only team has an open role), `several-teams` (more than one team, at least one with an open role) or `no-open-roles`, and null for `job-aspirant` people, who get no email. `variants` SHALL count them over the recipients that are `would-send` or `sent`, so the three numbers add up to `wouldSend` + `sent`; the summary log line has them too, without names. The open roles SHALL be read once per run, for all qualifying teams, before the first email. A bad body or an unknown key SHALL get 400.
 
 #### Scenario: Dry run by default
 
@@ -300,3 +300,19 @@ A member with the Job Aspirant policy SHALL NOT get the launch email or the moda
 - **GIVEN** a Job Aspirant with the lead mark on a PL Portfolio team
 - **WHEN** they open the Candidates page
 - **THEN** it is closed to them, unless they are a Directory Admin
+
+### Requirement: CP-10. The AI summary of a candidate
+
+Each item of `GET /v1/candidate-pool` SHALL have `aiSummary`: null, or `source` (`cv` or `profile`), `brief` and `points` (empty for `profile`). It SHALL be null unless `CANDIDATE_AI_SUMMARIES_ENABLED` is on, the member is in `CANDIDATE_AI_SUMMARIES_MEMBER_UIDS` (or it is `all`), the summary is ready, and it was made from the member's present CV or bio. It SHALL NOT be part of `searchText`. No other route, member read, MCP tool or agent SHALL return it.
+
+#### Scenario: The bio changed
+
+- **GIVEN** a candidate whose summary was made from their bio
+- **WHEN** the bio is changed and the list is read before a new summary is made
+- **THEN** `aiSummary` is null
+
+#### Scenario: Another reader
+
+- **GIVEN** a candidate with a ready summary
+- **WHEN** `GET /v1/members/:uid` or `GET /v1/members/:uid/cv-imports/latest` is read
+- **THEN** the response has no summary

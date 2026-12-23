@@ -9,12 +9,24 @@ import {
 import { Prisma } from '@prisma/client';
 import {
   CANDIDATES_ANNOUNCEMENT_UI_FLAG,
+  CandidateAiSummary,
   CandidatePoolAccessResponse,
   CandidatePoolAnnouncementResponse,
   CandidatePoolItem,
   CandidatePoolLeadTeam,
   CandidatePoolResponse,
 } from 'libs/contracts/src/schema/candidate-pool';
+import {
+  candidateSummaryScope,
+  isInCandidateSummaryScope,
+} from '../candidate-ai-summaries/candidate-ai-summaries.constants';
+import { SummaryMember, summaryMemberSelect } from '../candidate-ai-summaries/summary-input';
+import {
+  letOthersRun,
+  shownSummary,
+  ShownSummaryRow,
+  shownSummarySelect,
+} from '../candidate-ai-summaries/summary-read';
 import { toWireJobSearchStatus } from '../members/job-search-status';
 import { MembersService } from '../members/members.service';
 import { PrismaService } from '../shared/prisma.service';
@@ -26,6 +38,7 @@ import { renderPoolReachOutEmail } from './candidate-pool-reach-out-email';
 import { isCandidatesLaunchModalEnabled } from './candidates-launch-modal.constants';
 import {
   buildSearchText,
+  candidateHaystack,
   completenessScore,
   dedupeSkillTitles,
   eligibleAspirantWhere,
@@ -66,6 +79,8 @@ type AspirantRow = {
   experiences: Array<{ title: string; company: string; description: string | null; startDate: Date }>;
   cvImport: { uploadedAt: Date | null; originalFilename: string; payload: Prisma.JsonValue } | null;
 };
+
+type AspirantRowWithSummary = AspirantRow & SummaryMember & { aiSummary: ShownSummaryRow | null };
 
 @Injectable()
 export class CandidatePoolService {
@@ -110,12 +125,50 @@ export class CandidatePoolService {
     if (!viewer.isDirectoryAdmin && leadTeams.length === 0) {
       throw new ForbiddenException(POOL_FORBIDDEN);
     }
+    const candidates = sortPoolItems(await this.poolItems());
+    return { candidates, leadTeams };
+  }
+
+  /**
+   * What the page's role filter looks in, one text per candidate on the page now (LAB-3725): the launch email uses it to
+   * leave out a filter that would show nobody. One query, no summaries.
+   */
+  async searchTexts(): Promise<string[]> {
+    const rows = await this.prisma.member.findMany({ where: eligibleAspirantWhere(), select: aspirantSelect });
+    return rows.map((row) => candidateHaystack(toItem(row as AspirantRow, null)));
+  }
+
+  private async poolItems(): Promise<CandidatePoolItem[]> {
+    // Nobody is in scope when the flag is off or the member list is empty.
+    if (candidateSummaryScope().length === 0) {
+      const rows = await this.prisma.member.findMany({ where: eligibleAspirantWhere(), select: aspirantSelect });
+      return rows.map((row) => toItem(row as AspirantRow, null));
+    }
     const rows = await this.prisma.member.findMany({
       where: eligibleAspirantWhere(),
-      select: aspirantSelect,
+      select: aspirantWithSummarySelect,
     });
-    const candidates = sortPoolItems(rows.map((row) => toItem(row as AspirantRow)));
-    return { candidates, leadTeams };
+    const now = new Date();
+    const items: CandidatePoolItem[] = [];
+    for (const [index, row] of (rows as unknown as AspirantRowWithSummary[]).entries()) {
+      await letOthersRun(index);
+      items.push(toItem(row, this.summaryOf(row, now)));
+    }
+    return items;
+  }
+
+  /**
+   * Null for a member who is not on the list, also when a summary is stored. One broken row must not close the page:
+   * that candidate has no summary then.
+   */
+  private summaryOf(row: AspirantRowWithSummary, now: Date): CandidateAiSummary | null {
+    if (!isInCandidateSummaryScope(row.uid)) return null;
+    try {
+      return shownSummary(row, row.aiSummary, now);
+    } catch (error) {
+      this.logger.error(`candidate summary of ${row.uid} cannot be read: ${(error as Error)?.name ?? 'unknown error'}`);
+      return null;
+    }
   }
 
   async reachOut(userEmail: string | undefined, memberUid: string, message: string): Promise<{ sent: true }> {
@@ -260,7 +313,15 @@ const aspirantSelect: Prisma.MemberSelect = {
   cvImport: { select: { uploadedAt: true, originalFilename: true, payload: true } },
 };
 
-function toItem(row: AspirantRow): CandidatePoolItem {
+/** The row's own fields and everything the summary's hash is made of (LAB-3740). */
+const aspirantWithSummarySelect = {
+  ...aspirantSelect,
+  ...summaryMemberSelect,
+  cvImport: { select: { ...summaryMemberSelect.cvImport.select, originalFilename: true } },
+  aiSummary: { select: shownSummarySelect },
+};
+
+function toItem(row: AspirantRow, aiSummary: CandidateAiSummary | null): CandidatePoolItem {
   const skills = dedupeSkillTitles([...row.skills.map((skill) => skill.title), ...row.customSkills]);
   const hasCv = Boolean(row.cvImport?.uploadedAt);
   const place = formatPoolLocation(row.location);
@@ -299,13 +360,17 @@ function toItem(row: AspirantRow): CandidatePoolItem {
       ...row.experiences.flatMap((entry) => [entry.title, entry.company, stripToText(entry.description)]),
       ...cvBits(row.cvImport?.payload),
     ]),
+    // Not in `searchText`: a search must find what the person wrote.
+    aiSummary,
   };
 }
 
 function cvBits(payload: Prisma.JsonValue | null | undefined): string[] {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
   const record = payload as Record<string, unknown>;
-  const skills = Array.isArray(record.skills) ? record.skills.filter((skill): skill is string => typeof skill === 'string') : [];
+  const skills = Array.isArray(record.skills)
+    ? record.skills.filter((skill): skill is string => typeof skill === 'string')
+    : [];
   const experiences = Array.isArray(record.experiences) ? record.experiences : [];
   const fromJobs = experiences.flatMap((entry) => {
     if (!entry || typeof entry !== 'object') return [];

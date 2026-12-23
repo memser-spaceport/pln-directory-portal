@@ -33,6 +33,14 @@ export const CandidatePoolAccessResponseSchema = z.object({
 });
 export type CandidatePoolAccessResponse = z.infer<typeof CandidatePoolAccessResponseSchema>;
 
+/** The AI summary of a candidate (LAB-3740). `points` is empty when the source is the profile bio and not a CV. */
+export const CandidateAiSummarySchema = z.object({
+  source: z.enum(['cv', 'profile']),
+  brief: z.string(),
+  points: z.array(z.string()),
+});
+export type CandidateAiSummary = z.infer<typeof CandidateAiSummarySchema>;
+
 /**
  * One Job Aspirant in the pool. Thin enough for the row. The profile page still
  * reads `/members/:uid`. `searchText` is the CV and bio text the rail searches.
@@ -54,6 +62,8 @@ export const CandidatePoolItemSchema = z.object({
   cvFileName: z.string().nullable(),
   completenessScore: z.number().min(0).max(1),
   searchText: z.string(),
+  /** Null when there is no summary to show: the feature is off, it is not made yet, or the CV or bio changed since. */
+  aiSummary: CandidateAiSummarySchema.nullable(),
 });
 export type CandidatePoolItem = z.infer<typeof CandidatePoolItemSchema>;
 

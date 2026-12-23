@@ -58,7 +58,8 @@ export type CandidatesLaunchEmailSkipReason = z.infer<typeof CandidatesLaunchEma
 
 /**
  * Which "why you get this" sentence the email has (LAB-3738), by the open roles of the teams that qualify the person (the
- * lead mark, or a founder or recruiting title): one team with an open role, several, or none.
+ * lead mark, or a founder or recruiting title): `one-team`, their only team has an open role; `several-teams`, they have
+ * more than one team and at least one has an open role (LAB-3725); `no-open-roles`, none has.
  */
 export const CandidatesLaunchEmailVariantSchema = z.enum(['one-team', 'several-teams', 'no-open-roles']);
 export type CandidatesLaunchEmailVariant = z.infer<typeof CandidatesLaunchEmailVariantSchema>;
