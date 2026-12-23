@@ -222,7 +222,7 @@ async function start(tables: { cvs?: Row[]; summaries?: Row[]; members?: Row[] }
     cvs: new MemberCvImportsService(
       prisma,
       awsService as any,
-      { getResponsesModel: () => 'cv-parse-model' } as any,
+      { getResponsesModel: () => ({ modelId: 'cv-parse-model' }), getModelName: () => 'model-1' } as any,
       membersService as any,
       {} as any,
       cacheService as any,
@@ -240,7 +240,8 @@ async function start(tables: { cvs?: Row[]; summaries?: Row[]; members?: Row[] }
     }
   };
   /** Model calls that are not the CV parse, which runs whatever the flag says. */
-  const summaryCalls = () => generateObjectMock.mock.calls.filter(([request]) => request.model !== 'cv-parse-model');
+  const summaryCalls = () =>
+    generateObjectMock.mock.calls.filter(([request]) => request.model.modelId !== 'cv-parse-model');
   return { app, db, services, sweepTick, settle, writes, summaryProvider, summaryCalls };
 }
 
@@ -285,7 +286,7 @@ describe('the AI summaries behind the flag and the member list, in a started app
     delete process.env.CANDIDATE_AI_SUMMARIES_ENABLED;
     delete process.env.CANDIDATE_AI_SUMMARIES_MEMBER_UIDS;
     generateObjectMock.mockReset().mockImplementation(async ({ model }) => ({
-      object: model === 'cv-parse-model' ? PARSED : SUMMARY,
+      object: model.modelId === 'cv-parse-model' ? PARSED : SUMMARY,
       usage: { promptTokens: 900, completionTokens: 60 },
     }));
   });
@@ -435,7 +436,7 @@ describe('the AI summaries behind the flag and the member list, in a started app
     const nextBrief = 'Engineer who writes compilers in Rust.';
     const during: unknown[] = [];
     generateObjectMock.mockImplementation(async ({ model }) => {
-      const isParse = model === 'cv-parse-model';
+      const isParse = model.modelId === 'cv-parse-model';
       during.push([isParse ? 'parse' : 'summary', db.all('memberAiSummary').map(({ brief }) => brief), await listed()]);
       return { object: isParse ? next : { brief: nextBrief, points: SUMMARY.points }, usage: {} };
     });

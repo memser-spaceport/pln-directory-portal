@@ -88,7 +88,8 @@ describe('MemberCvImportsService', () => {
   } as unknown as AwsService;
 
   const aiProvider = {
-    getResponsesModel: jest.fn().mockReturnValue('mock-model'),
+    getResponsesModel: jest.fn().mockReturnValue({ doGenerate: jest.fn() }),
+    getModelName: jest.fn().mockReturnValue('mock-model'),
   } as unknown as AiProviderService;
 
   const membersService = {

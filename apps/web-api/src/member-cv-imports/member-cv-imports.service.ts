@@ -25,15 +25,20 @@ import { PrismaService } from '../shared/prisma.service';
 import { LocationTransferService } from '../utils/location-transfer/location-transfer.service';
 import { MembersService } from '../members/members.service';
 import { candidateSummarySourceChanged } from '../candidate-ai-summaries/candidate-ai-summaries.events';
+import { logInfo } from '../candidate-ai-summaries/summary-log';
 import { CandidatePoolService } from '../candidate-pool/candidate-pool.service';
 import {
   CV_IMPORT_MAX_TEXT_CHARS,
   CV_IMPORT_S3_PREFIX,
+  CV_PARSE_MAX_READS,
+  CV_PARSE_READABLE_MIN_LETTERS,
+  CV_PARSE_RETRY_DELAY_MS,
   CV_PREVIEW_URL_TTL_SECONDS,
   MEMBER_CV_PARSE_AI_PROVIDER_ENV,
   YEAR_MONTH_REGEX,
 } from './member-cv-imports.constants';
-import { CV_PARSE_SYSTEM_PROMPT, CvParseLlmProfileSchema } from './member-cv-parse.schema';
+import { CV_PARSE_SECOND_READ_PROMPT, CV_PARSE_SYSTEM_PROMPT, CvParseLlmProfileSchema } from './member-cv-parse.schema';
+import { safeErrorDetails, withFinishReason } from './member-cv-parse-log';
 import { assertPdfFile, extractPdfText } from './member-cv-pdf.util';
 
 type MulterFile = {
@@ -48,6 +53,22 @@ export type MemberCvFile = {
   size?: number;
   uploadedAt: string;
   url?: string;
+};
+
+type CvReadLog = {
+  memberUid: string;
+  importUid: string;
+  textLength: number | null;
+  /** 0 when the model was not asked. */
+  attempt: number;
+  outcome: 'JOBS_FOUND' | 'NO_JOBS' | 'INVALID_ANSWER' | 'MODEL_ERROR' | 'UNREADABLE_PDF' | 'PDF_ERROR';
+  start: number;
+  model?: string;
+  jobsFound?: number;
+  jobsKept?: number;
+  skills?: number;
+  finishReason?: string;
+  error?: unknown;
 };
 
 @Injectable()
@@ -388,7 +409,7 @@ export class MemberCvImportsService {
 
   async runParse(memberUid: string, importUid: string, buffer: Buffer): Promise<void> {
     try {
-      const text = await extractPdfText(buffer);
+      const text = await this.readPdf(memberUid, importUid, buffer);
       if (!text) {
         await this.finishIfCurrent(memberUid, importUid, {
           status: MemberCvImportStatus.FAILED,
@@ -398,16 +419,7 @@ export class MemberCvImportsService {
         return;
       }
 
-      const truncated = text.length > CV_IMPORT_MAX_TEXT_CHARS ? text.slice(0, CV_IMPORT_MAX_TEXT_CHARS) : text;
-      const { object } = await generateObject({
-        model: this.aiProvider.getResponsesModel(MEMBER_CV_PARSE_AI_PROVIDER_ENV, { useSearchGrounding: false }),
-        schema: CvParseLlmProfileSchema,
-        system: CV_PARSE_SYSTEM_PROMPT,
-        prompt: `Extract the profile from this CV text:\n\n${truncated}`,
-        temperature: 0,
-      });
-
-      const payload = normalizeParsedProfile(object);
+      const payload = await this.readProfile(memberUid, importUid, text);
       if (payload.experiences.length === 0) {
         await this.finishIfCurrent(memberUid, importUid, {
           status: MemberCvImportStatus.NOTHING_FOUND,
@@ -421,14 +433,100 @@ export class MemberCvImportsService {
         payload: payload as unknown as Prisma.InputJsonValue,
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.logger.error(`CV parse error for ${importUid}: ${message}`);
+      this.logger.error(`CV parse error for ${importUid}: ${JSON.stringify(safeErrorDetails(error))}`);
       await this.finishIfCurrent(memberUid, importUid, {
         status: MemberCvImportStatus.FAILED,
         errorCode: 'PARSE_FAILED',
         errorMessage: 'Failed to parse the CV',
       });
     }
+  }
+
+  private async readPdf(memberUid: string, importUid: string, buffer: Buffer): Promise<string> {
+    const start = Date.now();
+    try {
+      const text = await extractPdfText(buffer);
+      if (!text) {
+        this.logRead({ memberUid, importUid, textLength: 0, attempt: 0, outcome: 'UNREADABLE_PDF', start });
+      }
+      return text;
+    } catch (error) {
+      this.logRead({ memberUid, importUid, textLength: null, attempt: 0, outcome: 'PDF_ERROR', start, error });
+      throw error;
+    }
+  }
+
+  /**
+   * Reads the CV with the model, at most `CV_PARSE_MAX_READS` times (LAB-3782). The second read is made when a readable
+   * CV gave no complete job, when the answer did not match the schema (such as no list of jobs), or after an API error
+   * that may pass. The last read decides: an error there is a failed parse, not a CV without jobs. The limit comes
+   * first: when the first read failed and the second one gives no jobs, there is no third read.
+   */
+  private async readProfile(memberUid: string, importUid: string, text: string): Promise<ParsedCvProfile> {
+    const prompt = `Extract the profile from this CV text:\n\n${text.slice(0, CV_IMPORT_MAX_TEXT_CHARS)}`;
+    const model = this.aiProvider.getModelName(MEMBER_CV_PARSE_AI_PROVIDER_ENV);
+    let system = CV_PARSE_SYSTEM_PROMPT;
+
+    for (let attempt = 1; ; attempt++) {
+      const isLast = attempt >= CV_PARSE_MAX_READS;
+      const start = Date.now();
+      const line = { memberUid, importUid, textLength: text.length, model, attempt, start };
+      let finishReason: string | undefined;
+      try {
+        const { object, finishReason: reason } = await generateObject({
+          model: withFinishReason(
+            this.aiProvider.getResponsesModel(MEMBER_CV_PARSE_AI_PROVIDER_ENV, { useSearchGrounding: false }),
+            (ended) => (finishReason = ended)
+          ),
+          schema: CvParseLlmProfileSchema,
+          system,
+          prompt,
+          temperature: 0,
+          // The SDK would make 2 more calls of its own for each read.
+          maxRetries: 0,
+        });
+        const payload = normalizeParsedProfile(object);
+        const hasJobs = payload.experiences.length > 0;
+        this.logRead({
+          ...line,
+          outcome: hasJobs ? 'JOBS_FOUND' : 'NO_JOBS',
+          jobsFound: object.experiences.length,
+          jobsKept: payload.experiences.length,
+          skills: payload.skills.length,
+          finishReason: reason,
+        });
+        if (hasJobs || isLast || !isReadable(text)) return payload;
+        system = `${CV_PARSE_SYSTEM_PROMPT}\n\n${CV_PARSE_SECOND_READ_PROMPT}`;
+      } catch (error) {
+        const isInvalidAnswer = isInvalidAnswerError(error);
+        this.logRead({ ...line, outcome: isInvalidAnswer ? 'INVALID_ANSWER' : 'MODEL_ERROR', finishReason, error });
+        if (isLast || !(isInvalidAnswer || isPassingApiError(error))) throw error;
+        if (isInvalidAnswer) {
+          system = `${CV_PARSE_SYSTEM_PROMPT}\n\n${CV_PARSE_SECOND_READ_PROMPT}`;
+        } else {
+          await new Promise((resolve) => setTimeout(resolve, CV_PARSE_RETRY_DELAY_MS));
+        }
+      }
+    }
+  }
+
+  /** One line per read. Counts, ids and codes only: never text of the CV, of the model or of an error message. */
+  private logRead({ start, error, ...read }: CvReadLog): void {
+    const line = {
+      memberUid: read.memberUid,
+      importUid: read.importUid,
+      textLength: read.textLength,
+      model: read.model ?? null,
+      attempt: read.attempt,
+      outcome: read.outcome,
+      jobsFound: read.jobsFound ?? null,
+      jobsKept: read.jobsKept ?? null,
+      skills: read.skills ?? null,
+      finishReason: read.finishReason ?? null,
+      ms: Date.now() - start,
+      ...(error === undefined ? {} : safeErrorDetails(error)),
+    };
+    logInfo(this.logger, `cv parse: ${JSON.stringify(line)}`);
   }
 
   /**
@@ -581,6 +679,19 @@ export class MemberCvImportsService {
   }
 }
 
+function isReadable(text: string): boolean {
+  return text.replace(/[^\p{L}]/gu, '').length >= CV_PARSE_READABLE_MIN_LETTERS;
+}
+
+/** The model answered, but not with JSON that matches the schema. */
+function isInvalidAnswerError(error: unknown): boolean {
+  return (error as Error | undefined)?.name === 'AI_NoObjectGeneratedError';
+}
+
+function isPassingApiError(error: unknown): boolean {
+  return (error as { isRetryable?: boolean } | undefined)?.isRetryable === true;
+}
+
 export function yearMonthToDate(value: string): Date {
   const [year, month] = value.split('-').map(Number);
   return new Date(Date.UTC(year, month - 1, 1));
@@ -600,18 +711,22 @@ export function normalizeYearMonth(value: string | null | undefined): string {
   return '';
 }
 
+/**
+ * A job needs a title and a company: `apply` skips one without them, `MemberExperience` requires both, and the review
+ * card has no field to add them, so a kept one would be ticked and saved without being added.
+ */
 export function normalizeParsedProfile(raw: {
-  role?: string;
-  location?: string;
+  role?: string | null;
+  location?: string | null;
   skills?: string[];
   experiences?: Array<{
-    title?: string;
-    company?: string;
-    description?: string;
-    startDate?: string;
+    title?: string | null;
+    company?: string | null;
+    description?: string | null;
+    startDate?: string | null;
     endDate?: string | null;
     isCurrent?: boolean;
-    location?: string;
+    location?: string | null;
   }>;
 }): ParsedCvProfile {
   const experiences: ParsedCvExperience[] = (raw.experiences ?? [])
