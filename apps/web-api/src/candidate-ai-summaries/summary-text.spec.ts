@@ -306,6 +306,9 @@ describe('the handle in a stored link', () => {
     `github/${HANDLE}`,
     `twitter/@${HANDLE}`,
     `u/${HANDLE}`,
+    `https://www.linkedin.com/in/@${HANDLE}`,
+    `https://www.linkedin.com/sales/people/${HANDLE}`,
+    `facebook/${HANDLE}`,
     `https:/github.com/${HANDLE}`,
     at500(NOT_READ),
   ])('is taken out of a description: %s', (stored) => {

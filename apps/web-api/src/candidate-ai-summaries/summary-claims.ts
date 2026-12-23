@@ -1,32 +1,33 @@
 import type { SummaryData, SummaryExperience } from './summary-input';
-import { employerNames } from './summary-spellings';
-import { anyCaseRanges, foldAccents, Range } from './summary-text';
+import { foldAccents, Range } from './summary-text';
+import { employersIn } from './summary-time';
 
 const isInside = (match: RegExpMatchArray, ranges: Range[]) => {
   const start = match.index ?? 0;
   return ranges.some(([from, to]) => from <= start && start + match[0].length <= to);
 };
 
-/** Words that rate the person or a skill, by family: "strong" in the source allows "strongly". */
+/** Words that rate the person or a skill, by family: "strong" in the source allows "strongly". Fixed terms are no rating. */
 const RATINGS = [
-  /\bstrong(?:er|est|ly)?\b|\bstrengths?\b/gi,
+  /\bstrong(?:er|est|ly)?\b(?![- ](?:typ|consisten|authentication))|\bstrengths?\b/gi,
   /\bexcellent(?:ly)?\b|\bexcellence\b|\bexcels?\b/gi,
   /\bextensive(?:ly)?\b/gi,
-  /\bdeep(?:er|est|ly)?\b|\bin-depth\b/gi,
+  /\bdeep(?:er|est|ly)?\b(?![- ](?:learning|reinforcement|neural|tech|sea|links?|linking|packet)\b)|\bin-depth\b/gi,
   /\bexperts?\b|\bexpertise\b|\bexpertly\b/gi,
   /\bproven\b/gi,
-  /\b(?:highly|very|exceptionally|extremely) (?:skilled|experienced|capable|qualified|proficient)\b/gi,
+  /\b(?:highly|very|exceptionally|extremely)[- ](?:skilled|experienced|capable|qualified|proficient)\b/gi,
   /\bexceptional(?:ly)?\b/gi,
   /\boutstanding\b/gi,
-  /\bsolid(?:ly)?\b/gi,
+  /\bsolid(?:ly)?\b(?![- ](?:state|modell?ing|waste|mechanics|principles)\b)/gi,
   /\bseasoned\b/gi,
-  /\btalent(?:ed|s)?\b/gi,
+  /\btalent(?:ed|s)?\b(?! (?:acquisition|management|sourcing|partners?|pools?|marketplaces?)\b)/gi,
   /\bproficien(?:t|tly|cy)\b/gi,
   /\badept\b/gi,
+  /\bmastery\b/gi,
   /\baccomplished\b/gi,
   /\b(?:impressive|remarkable|superb|stellar)\b/gi,
   /\bwell[- ]versed\b/gi,
-  /\b(?:broad|rich|vast|wide|great|good|comprehensive|thorough) (?:experience|knowledge|skills?|background|understanding)\b/gi,
+  /\b(?:broad|rich|vast|wide|great|good|comprehensive|thorough) (?:\w+ )?(?:experience|knowledge|skills?|background|understanding)\b|\bwealth of (?:experience|knowledge)\b/gi,
 ];
 
 /**
@@ -52,6 +53,17 @@ const BIG_VERBS: Array<{ verb: RegExp; inJob: RegExp }> = [
   { verb: /\b(?:designs|designed|designing)\b/gi, inJob: /\b(?:re)?design(?:s|ed|ing|ers?)?\b/i },
   { verb: /\b(?:creates|created|creating)\b/gi, inJob: /\bcreat(?:es?|ed|ing|ors?|ion)\b/i },
   { verb: /\bfounded\b/gi, inJob: /\b(?:co-?)?found(?:s|ed|ers?|ing)\b/i },
+  { verb: /\bspearhead(?:s|ed|ing)\b/gi, inJob: /\bspearhead/i },
+  {
+    verb: /(?<!(?:state|hard|disk|flash|tape|usb)[- ])\b(?:drives|drove|driving)\b/gi,
+    inJob: /\bdriv(?:es?|en|ing|ers?)\b|\bdrove\b/i,
+  },
+  {
+    verb: /(?<![\w-])(?:owns|owned|owning)\b/gi,
+    inJob: /\bown(?:s|ed|ing|ers?|ership)\b|(?<!\b(?:my|our|its|their|his|her|your) )\bown\b/i,
+  },
+  { verb: /\bre-?(?:builds|built|building)\b/gi, inJob: /\bre-?(?:build|built)/i },
+  { verb: /\bre-?design(?:s|ed|ing)\b/gi, inJob: /\bre-?design/i },
   { verb: /\barchitect(?:s|ed|ing)\b/gi, inJob: /\barchitect(?:s|ed|ing|ures?)?\b/i },
 ];
 
@@ -64,8 +76,11 @@ const NOT_ENGLISH =
  * employer, and one of the jobs there must have the verb or its noun ("builder", "designer") in its title or text.
  */
 export function upgradedVerb(text: string, experiences: SummaryExperience[], names: Range[]): string | null {
-  const isNamed = (job: SummaryExperience) => job.company && anyCaseRanges(text, employerNames(job.company)).length > 0;
-  const jobs = experiences.filter(isNamed);
+  // "Search engineer..." does not name the employer "Search".
+  const named = employersIn(text, experiences).filter(
+    ({ start, end }) => start > 0 || /\s/.test(text.slice(start, end))
+  );
+  const jobs = [...new Set(named.flatMap((employer) => employer.jobs))];
   if (jobs.length === 0 || jobs.some((job) => NOT_ENGLISH.test(job.description))) return null;
   const own = foldAccents(jobs.map((job) => `${job.title}\n${job.description}`).join('\n'));
   for (const { verb, inJob } of BIG_VERBS) {

@@ -353,6 +353,8 @@ describe('a time in an answer', () => {
     'Prepares accounts once a year for years.',
     'Prepares year-end accounts, over a decade in all.',
     'Prepares year-ending accounts for a team.',
+    'Prepares the budget twice a year.',
+    'Prepares the budget every 3 months.',
     // Of another topic in the same sentence.
     'Works in Go, with 5 years in the payments industry overall.',
     'Works at Quayside Hosting, with 5 years in the payments industry.',
@@ -466,6 +468,9 @@ describe('a time in an answer', () => {
     'Prepares the month-end accounts of a shop.',
     'Prepares the accounts at the end of year.',
     'Prepares the end-of-year accounts of a shop.',
+    'Prepares the accounts at the end of the year.',
+    'Prepares the budget every month.',
+    'Prepares the budget each month and each year.',
     'Prepares the budget once a year.',
     'Prepares the budget per year and per month.',
     'Prepares monthly budgets for a shop.',

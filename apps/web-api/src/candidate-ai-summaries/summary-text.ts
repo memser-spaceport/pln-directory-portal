@@ -269,11 +269,11 @@ export function nameMatcher(name: string, handles: Array<string | null | undefin
 const PATH_WORDS = new Set(
   (
     'mwlite comm m in pub public-profile profile view users user u orgs sponsors company school showcase groups jobs ' +
-    'feed posts status settings intent home search explore channels invite joinchat share i s'
+    'feed posts status settings intent home search explore channels invite joinchat share sales people i s'
   ).split(' ')
 );
 /** A host with no dot: "github/ana". */
-const PLATFORMS = new Set('linkedin github gitlab twitter x telegram t.me discord bluesky bsky'.split(' '));
+const PLATFORMS = new Set('linkedin github gitlab twitter x telegram t.me discord bluesky bsky facebook'.split(' '));
 
 /** The handle in what is stored: "ana", "@ana", or a link to the profile or to a page under it. */
 function handleOf(stored: string): string {
@@ -288,7 +288,7 @@ function handleOf(stored: string): string {
   const host = parts.length > 1 && isHost(parts[0]) ? parts.shift() : '';
   if (/linkedin/i.test(host ?? '')) {
     const marker = parts.findIndex((part) => /^(?:in|pub)$/i.test(part));
-    if (marker >= 0) return parts[marker + 1] ?? '';
+    if (marker >= 0) return (parts[marker + 1] ?? '').replace(/^@/, '');
   }
   return (parts.find((part) => !PATH_WORDS.has(part.toLowerCase())) ?? '').replace(/^@/, '');
 }

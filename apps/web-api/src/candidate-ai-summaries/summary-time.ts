@@ -75,7 +75,7 @@ const TIME_WORD =
   /(?<![a-z])(?:multi-?)?(?:years?|yrs?|months?|decades?|century|centuries)(?:long)?(?![a-z])|(?<=\d\s?)(?:y|mos?)(?![a-z])|\bsince (?:[^\s.;]+ ){0,3}(?:19|20)\d{2}\b/gi;
 /** Whole phrases with such a word that name no length. "One academic year" and "a full fiscal year" do name one. */
 const NO_LENGTH =
-  /(?<![\w-])(?:(?:year|month)[- ]end|end[- ]of[- ]year|once a year|per (?:year|month)|(?<!\b(?:an?|one|two|three|four|five|six|half|full|whole|entire|past|last|\d+) )(?:fiscal|financial|academic) year)(?![\w-])/gi;
+  /(?<![\w-])(?:(?:year|month)[- ]end|end[- ]of[- ](?:the )?year|once a year|(?:per|each) (?:year|month)|every month|(?<!\b(?:an?|one|two|three|four|five|six|half|full|whole|entire|past|last|\d+) )(?:fiscal|financial|academic) year)(?![\w-])/gi;
 /** What may stand before a length. A list of the forbidden words ("over", "upwards of") would never be complete. */
 const BEFORE_LENGTH = /(?:^|[,;:(–—]\s?|\s-\s|\b(?:for|spent|spending|with|and|worked|has|having|each)\s(?:the\s)?)$/i;
 const NOT_BEFORE =
@@ -112,7 +112,7 @@ const toSubject = (start: number, end: number, jobs: SummaryExperience[]): Subje
 });
 
 /** The employers in `text`, in any case and also by their short names (`employerNames`). */
-function employersIn(text: string, jobs: SummaryExperience[]): Subject[] {
+export function employersIn(text: string, jobs: SummaryExperience[]): Subject[] {
   const folded = foldAccents(text);
   const byName = groupBy(
     jobs.flatMap((job) =>

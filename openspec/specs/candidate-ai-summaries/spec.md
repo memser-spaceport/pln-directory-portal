@@ -106,7 +106,7 @@ The prompt SHALL ask for the present tense for a job with `isCurrent: true`, the
 - names a current employer, and no ended one, with a past-tense verb of the person (`CURRENT_JOB_IN_PAST`). Work that is done once ("founded", "launched") is allowed, and so is finished work when the candidate describes that job in the past tense themselves, but "worked at" is not;
 - has filler such as "using support skills" (`SKILL_FILLER`), unless the words are a skill, title or employer of the data ("Claude Skills").
 
-An employer with an ended and a current job SHALL be skipped. The brief SHALL NOT be checked for these. It SHALL be rejected with `ENDED_ROLE_IN_BRIEF` when it has the title of an ended job that is not marked as such ("former", "worked as"), unless a present title, the role of the CV or the bio has it too. The checks read verbs of a fixed list that are tied to the employer ("at X", "for X", "X's"), so they miss a point that names no employer.
+An employer with an ended and a current job SHALL be skipped. The brief SHALL NOT be checked for these. It SHALL be rejected with `ENDED_ROLE_IN_BRIEF` when it has the title of an ended job that is not marked as such ("former", "worked as", "started as"), unless a present title, the role of the CV or the bio has it too. The checks read verbs of a fixed list that are tied to the employer ("at X", "for X", "X's"), so they miss a point that names no employer.
 
 #### Scenario: An ended job that goes on
 
@@ -136,12 +136,12 @@ The code SHALL work out the time of each job from its dates and send it as text;
 - The times of jobs are never added up, also when the jobs overlap.
 - A skill has the time of a job only when the title or description of that one job names it, and no other job does.
 
-An answer SHALL be rejected with `TIME_NOT_IN_DATA` when any word for a length of time ("year", "month", "decade") or a "since" with a year in it is not part of a time that the code made for that member, copied as it is. So "five years", "60 months", "over 5 years", "a decade", "10 years of experience" and any time in the summary of a member without jobs are rejected, also when the CV or bio says them. The time SHALL be that of the employer it stands with or, in a sentence with no employer, of the skill. The employer may be written in other letters, without its legal form, city or a text in brackets ("QUAYSIDE HOSTING S.L., Berlin" is "Quayside Hosting"). Whole phrases that name no length are allowed: "year-end", "month-end", "end of year", "once a year", "per year", "per month", and "fiscal", "financial" or "academic year" without a number or "a" before it. A year, month or time inside an employer, title or skill of the data does not count. The check covers the brief and the points.
+An answer SHALL be rejected with `TIME_NOT_IN_DATA` when any word for a length of time ("year", "month", "decade") or a "since" with a year in it is not part of a time that the code made for that member, copied as it is. So "five years", "60 months", "over 5 years", "a decade", "10 years of experience" and any time in the summary of a member without jobs are rejected, also when the CV or bio says them. The time SHALL be that of the employer it stands with or, in a sentence with no employer, of the skill. The employer may be written in other letters, without its legal form, city or a text in brackets ("QUAYSIDE HOSTING S.L., Berlin" is "Quayside Hosting"). Whole phrases that name no length are allowed: "year-end", "month-end", "end of (the) year", "once a year", "per" or "each year", "per", "each" or "every month", and "fiscal", "financial" or "academic year" without a number or "a" before it. A year, month or time inside an employer, title or skill of the data does not count. The check covers the brief and the points.
 
 #### Scenario: The length of an ended job
 
 - **GIVEN** a job at Quayside Hosting from January 2019 to December 2021
-- **WHEN** the input is built and the model answers with "Backend engineer, 3 years at Quayside Hosting"
+- **WHEN** the input is built and the model answers with "Former backend engineer, 3 years at Quayside Hosting"
 - **THEN** the time of the job is "3 years" and the answer passes, and "4 years at Quayside Hosting" is rejected with `TIME_NOT_IN_DATA`
 
 #### Scenario: No length
@@ -164,9 +164,9 @@ An answer SHALL be rejected with `TIME_NOT_IN_DATA` when any word for a length o
 
 ### Requirement: CAS-24. No ratings, and the candidate's own verb
 
-The prompt SHALL ask for the main skills, forbid words that rate the person or a skill, and ask for the verb of the CV ("maintained", not "built"). An answer SHALL be rejected with `RATING_NOT_IN_SOURCE` when it has such a word ("strong", "excellent", "extensive", "deep", "expert", "proven", "highly skilled", "solid" and the like) that is not in the role, skills, titles, descriptions or bio as sent. An employer with the word ("Strong Compute") does not allow it. "Skilled in" and "experienced" are allowed.
+The prompt SHALL ask for the main skills, forbid words that rate the person or a skill, and ask for the verb of the CV ("maintained", not "built"). An answer SHALL be rejected with `RATING_NOT_IN_SOURCE` when it has such a word ("strong", "excellent", "extensive", "deep", "expert", "proven", "highly skilled", "solid" and the like) that is not in the role, skills, titles, descriptions or bio as sent. An employer with the word ("Strong Compute") does not allow it. "Skilled in" and "experienced" are allowed, and so are fixed terms such as "deep learning", which are no rating in any CV and allow none.
 
-A text that names an employer SHALL be rejected with `VERB_NOT_IN_JOB` when it has "built", "led", "designed", "created", "founded" or "architected" in any form, and no job at that employer has the verb or its noun ("builder", "designer") in its title or description. A job described in another language is skipped.
+A text that names an employer SHALL be rejected with `VERB_NOT_IN_JOB` when it has "built", "led", "designed", "created", "founded", "architected", "spearheaded", "drove", "owned", "rebuilt" or "redesigned" in any form, and no job at that employer has the verb or its noun ("builder", "designer") in its title or description. A job described in another language is skipped.
 
 #### Scenario: Another claim than the CV
 

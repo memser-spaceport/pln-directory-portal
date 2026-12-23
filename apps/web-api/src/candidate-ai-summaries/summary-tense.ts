@@ -121,9 +121,16 @@ export function skillFiller(text: string, knownNames: string[]): string | null {
 
 /** Only a title that names a person: "Design" as a title is also a skill. */
 const ROLE_NOUN = /(?:er|or|ist|yst|ant|ian|ect|ead|ern|(?<!m)ent|(?<=\bm)an)$/i;
+/** The same for "CTO", "Head of Product" and "VP of Engineering". */
+const ROLE_OF = /^C[A-Z]{1,2}O$|^(?:head|director|[SE]?VP|vice president|chief)(?: of .+)?$/i;
 const LEVEL = /^(?:senior|junior|lead|staff|principal|sr\.?|jr\.?) /i;
+/** "Software Engineer II", "Software Engineer 2". */
+const GRADE = / (?:[IVX]+|L?\d+)$/;
 /** "Former analyst", "who worked as an analyst": up to the next comma. */
-const SAID_ENDED = /\b(?:former|formerly|previous|previously|past|earlier|once|ex|was|were|worked|been)\b[^,;]*$/i;
+const SAID_ENDED =
+  /\b(?:former|formerly|previous|previously|past|earlier|once|ex|was|were|worked|been|started as|began as|background as|before that)\b[^,;]*$/i;
+/** "Software engineer before that", but not "software engineer and previously an analyst". */
+const THEN_ENDED = /^[^,;]*\b(?:before that|previously|formerly|earlier|in the past)(?= at |[,;.]|$)/i;
 
 /**
  * The title of an ended job in the brief as if the person still had it: "Engineering manager and software engineer"
@@ -136,16 +143,27 @@ export function endedRole(brief: string, data: SummaryData): string | null {
   ].join('\n');
   const titles = data.experiences
     .filter((job) => !job.isCurrent)
-    .map((job) => job.title.split(/,| - | – |\(|\/|\bat\b/)[0].trim())
-    .flatMap((title) => [title, title.replace(LEVEL, '')])
-    .filter((title) => ROLE_NOUN.test(foldAccents(title)) && anyCaseRanges(present, [title]).length === 0);
+    .map((job) =>
+      job.title
+        .split(/,| - | – |\(|\/|\bat\b/)[0]
+        .trim()
+        .replace(GRADE, '')
+    )
+    // Also "software engineer" for "Backend Software Engineer".
+    .flatMap((title) => [title, title.replace(LEVEL, ''), title.split(/\s+/).slice(-2).join(' ')])
+    .filter(
+      (title) =>
+        (ROLE_NOUN.test(foldAccents(title)) || ROLE_OF.test(title)) && anyCaseRanges(present, [title]).length === 0
+    );
   const inEmployer = names(
     brief,
     data.experiences.map((job) => job.company)
   );
   const found = anyCaseRanges(brief, titles).find(
     ([start, end]) =>
-      !SAID_ENDED.test(brief.slice(0, start)) && !inEmployer.some(([from, to]) => from <= start && end <= to)
+      !SAID_ENDED.test(brief.slice(0, start)) &&
+      !THEN_ENDED.test(brief.slice(end)) &&
+      !inEmployer.some(([from, to]) => from <= start && end <= to)
   );
   return found ? brief.slice(...found) : null;
 }
