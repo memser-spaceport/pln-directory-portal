@@ -55,6 +55,15 @@ function setup() {
     });
     return [];
   };
+  // `setOwnerNotified` (notified, the time, notified, uid, owner); the real one runs in `pl-event-calendar-scan.spec.ts`
+  // and `pl-event-calendar-email.spec.ts` on Postgres.
+  client.$executeRaw = async (_strings: TemplateStringsArray, ...values: unknown[]) => {
+    const notified = values[0] as boolean;
+    const [uid, ownerUid] = values.slice(-2) as [string, string];
+    const rows = db.all('pLEventCalendar').filter((row) => row.uid === uid && row.ownerUid === ownerUid);
+    rows.forEach((row) => (row.ownerNotified = notified));
+    return rows.length;
+  };
   const byEmail = new Map([OWNER, OTHER, THIRD, HIDDEN, GONE].map((m) => [m.email, { uid: m.uid }]));
   const members = { findMemberByEmail: jest.fn(async (email: string) => byEmail.get(email) ?? null) };
   const service = new PLEventCalendarsService(client);
@@ -186,14 +195,14 @@ describe('who can read a calendar', () => {
     }
   });
 
-  it('isFollowed is true only for a member who follows it; false for the owner and signed out', async () => {
+  it('isFollowed is true for a member who follows it and for its owner; false signed out', async () => {
     const { controller } = setup();
     const created = await controller.create(body({ visibility: 'LINK' }), req(OWNER));
     expect((await controller.read(created.uid, req(OTHER))).isFollowed).toBe(false);
     await controller.follow({ type: 'EVENT_CALENDAR', value: created.uid }, req(OTHER));
     expect((await controller.read(created.uid, req(OTHER))).isFollowed).toBe(true);
     expect((await controller.read(created.uid, req(THIRD))).isFollowed).toBe(false);
-    expect((await controller.read(created.uid, req(OWNER))).isFollowed).toBe(false);
+    expect((await controller.read(created.uid, req(OWNER))).isFollowed).toBe(true);
     expect((await controller.read(created.uid, req(null))).isFollowed).toBe(false);
   });
 });
@@ -266,7 +275,7 @@ describe('create', () => {
       filters: { focus: ['FA4', 'FA1'], city: ['Lisbon', 'Denver'], host: ['Protocol Labs'], topic: [] },
       visibility: 'PRIVATE',
       isOwner: true,
-      isFollowed: false,
+      isFollowed: true,
     });
     expect(created.uid).toEqual(expect.any(String));
     expect(created.uid).not.toContain('neuro');
@@ -521,12 +530,50 @@ describe('follow and unfollow', () => {
     expect(db.all('follow')).toHaveLength(2);
   });
 
-  it('your own calendar, a private one and an unknown uid are one 404 that names nothing, and write nothing', async () => {
+  it('your own calendar: subscribed from the start, off and on again, whatever its visibility (LAB-3751)', async () => {
     const { controller, db } = setup();
-    const own = await controller.create(body({ visibility: 'LINK' }), req(OWNER));
+    for (const visibility of ['PRIVATE', 'MEMBERS', 'LINK']) {
+      const own = await controller.create(body({ visibility }), req(OWNER));
+      const target = { type: 'EVENT_CALENDAR', value: own.uid };
+      const seen = async () => [
+        (await controller.read(own.uid, req(OWNER))).isFollowed,
+        (await controller.getMine(req(OWNER))).created.find((c) => c.uid === own.uid)?.isFollowed,
+        (await controller.update(own.uid, { description: 'x' }, req(OWNER))).isFollowed,
+      ];
+      expect(await seen()).toEqual([true, true, true]);
+      for (let twice = 0; twice < 2; twice += 1) {
+        expect(await controller.unfollow(target, req(OWNER))).toEqual({ following: false, ...target });
+        expect(await seen()).toEqual([false, false, false]);
+      }
+      for (let twice = 0; twice < 2; twice += 1) {
+        expect(await controller.follow(target, req(OWNER))).toEqual({ following: true, ...target });
+        expect(await seen()).toEqual([true, true, true]);
+      }
+    }
+    expect(db.all('follow')).toHaveLength(0);
+    expect((await controller.getMine(req(OWNER))).followed.calendars).toEqual([]);
+  });
+
+  it("another member's follow and unfollow do not touch the owner's choice, nor the owner's theirs", async () => {
+    const { controller } = setup();
+    const created = await controller.create(body({ visibility: 'LINK' }), req(OWNER));
+    const target = { type: 'EVENT_CALENDAR', value: created.uid };
+    const followed = async () => [
+      (await controller.read(created.uid, req(OWNER))).isFollowed,
+      (await controller.read(created.uid, req(OTHER))).isFollowed,
+    ];
+    await controller.unfollow(target, req(OTHER));
+    expect(await followed()).toEqual([true, false]);
+    await controller.unfollow(target, req(OWNER));
+    await controller.follow(target, req(OTHER));
+    expect(await followed()).toEqual([false, true]);
+  });
+
+  it('a private calendar and an unknown uid are one 404 that names nothing, and write nothing', async () => {
+    const { controller, db } = setup();
     const hidden = await controller.create(body({ visibility: 'PRIVATE' }), req(OTHER));
     const answers: string[] = [];
-    for (const value of [own.uid, hidden.uid, 'ck-unknown']) {
+    for (const value of [hidden.uid, 'ck-unknown']) {
       const error = await failure(controller.follow({ type: 'EVENT_CALENDAR', value }, req(OWNER)));
       expect(error).toBeInstanceOf(NotFoundException);
       answers.push(message(error));
@@ -692,7 +739,7 @@ describe('GET /v1/irl/calendars/mine', () => {
     });
   });
 
-  it('lists own calendars newest first, whatever their visibility, never as followed', async () => {
+  it('lists own calendars newest first, whatever their visibility, subscribed and never under followed', async () => {
     const { controller, db } = setup();
     const first = await controller.create(body({ name: 'first', visibility: 'PRIVATE' }), req(OWNER));
     const second = await controller.create(body({ name: 'second', visibility: 'LINK' }), req(OWNER));
@@ -708,9 +755,9 @@ describe('GET /v1/irl/calendars/mine', () => {
 
     const mine = await controller.getMine(req(OWNER));
     expect(mine.created.map((c) => [c.name, c.isOwner, c.isFollowed])).toEqual([
-      ['third', true, false],
-      ['first', true, false],
-      ['second', true, false],
+      ['third', true, true],
+      ['first', true, true],
+      ['second', true, true],
     ]);
     expect(mine.followed.calendars).toEqual([]);
   });
