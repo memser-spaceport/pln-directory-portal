@@ -1,5 +1,13 @@
 // The services' own imports reach heavy graphs; the scan only calls `create`.
 jest.mock('../push-notifications/push-notifications.service', () => ({ PushNotificationsService: class {} }));
+// The AWS SDK itself, under the real AwsService: "SES is never called" is checked on the SES client, not on a wrapper.
+jest.mock('aws-sdk', () => {
+  const sendRawEmail = jest.fn();
+  const SES = jest.fn(() => ({ sendRawEmail }));
+  return { __esModule: true, default: { SES, S3: jest.fn() }, SES, sendRawEmail };
+});
+
+import { AwsService } from '../utils/aws/aws.service';
 
 import { verifyCalendarEmailStopToken } from '../activation-emails/activation-email-token.util';
 import {
@@ -45,6 +53,8 @@ const ENV: Record<string, string> = {
   WEB_API_BASE_URL: 'https://api.test',
   WEB_UI_BASE_URL: 'https://app.test',
 };
+
+const awsSdk = jest.requireMock('aws-sdk') as { SES: jest.Mock; sendRawEmail: jest.Mock };
 
 const url = testDatabaseUrl();
 const BACKENDS: [string, () => ScanDatabase][] = [['in memory', memoryDatabase]];
@@ -851,6 +861,163 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
     expect(mails).toEqual([]);
     expect((await items()).every((item: any) => !item.instantEmailUid && !item.instantClosedAt)).toBe(true);
     expect(await emails.runInstant(at(8))).toMatchObject({ outcome: 'ran', sent: 1 });
+  });
+
+  describe('IS_EMAIL_ENABLED not exactly "true": the SES client is never called, on any path', () => {
+    let previews: jest.SpyInstance;
+
+    beforeEach(() => {
+      awsSdk.SES.mockClear();
+      awsSdk.sendRawEmail.mockReset();
+      // Were it called, SES would refuse every email (a 400): the retry and FAILED path would run.
+      awsSdk.sendRawEmail.mockImplementation(() => ({
+        promise: () => Promise.reject(Object.assign(new Error('Address refused'), { statusCode: 400 })),
+      }));
+      // The preview file, not written in a spec.
+      previews = jest.spyOn(PLEventCalendarEmailSender.prototype as any, 'preview').mockImplementation(() => undefined);
+    });
+
+    /** The real AwsService under the sender: its own IS_EMAIL_ENABLED check is the second guard. */
+    function realEmails() {
+      const sender = new PLEventCalendarEmailSender(db(), new AwsService());
+      (sender as any).pause = jest.fn(async () => undefined);
+      return keptAlive(new PLEventCalendarEmailService(db(), sender));
+    }
+
+    const soonOn = (day: number) => ({
+      startDate: utc(`2027-03-0${day}T18:00:00Z`),
+      endDate: utc(`2027-03-0${day}T21:00:00Z`),
+    });
+
+    /** S1, S2 (a new date), S2 (removed), the combined email past the cap, then S3 on Monday. */
+    async function everyPath(service: PLEventCalendarEmailService) {
+      await known('moved', SOON);
+      await known('gone', SOON);
+      await event('new', SOON);
+      await edit('moved', 4, soonOn(6));
+      await edit('gone', 4, { isDeleted: true });
+      await scan(7);
+      const instant = await service.runInstant(at(8));
+      await event('c1', { ...soonOn(6), updatedAt: at(10) });
+      await event('c2', { ...soonOn(7), updatedAt: at(10) });
+      await scan(13);
+      const held = await service.runInstant(at(14));
+      const combined = await service.runHourly(utc('2027-03-03T16:05:00Z'));
+      // Within the scan's 30-minute gap, else the scan refills and tells nobody.
+      await event('april', { updatedAt: at(20) });
+      await scan(25);
+      const weekly = await service.runHourly(MONDAY_RUN);
+      return { instant, held, combined, weekly };
+    }
+
+    it.each<[string, string | undefined]>([
+      ['unset', undefined],
+      ['empty', ''],
+      ['"false"', 'false'],
+      ['"FALSE"', 'FALSE'],
+      ['"0"', '0'],
+      ['"1"', '1'],
+      ['"yes"', 'yes'],
+      ['"TRUE " (a space after)', 'TRUE '],
+      ['" true" (a space before)', ' true'],
+      ['"true\\n"', 'true\n'],
+    ])('%s: previews only, the SES client is never made or called', async (_name, value) => {
+      if (value === undefined) delete process.env.IS_EMAIL_ENABLED;
+      else process.env.IS_EMAIL_ENABLED = value;
+      const runs = await everyPath(realEmails());
+
+      expect(runs.instant).toMatchObject({
+        outcome: 'ran',
+        emails: ['instant bob 1', 'instant bob 1', 'instant bob 1'],
+      });
+      expect(runs.instant).toMatchObject({ previews: 3, sent: 0, failed: 0, unconfirmed: 0, errors: 0 });
+      expect(runs.held).toMatchObject({ held: 2, sent: 0 });
+      expect(runs.combined).toMatchObject({ emails: ['combined bob 2'], previews: 1, sent: 0, failed: 0 });
+      expect(runs.weekly).toMatchObject({ emails: ['weekly bob 1'], previews: 1, sent: 0, failed: 0 });
+      expect(awsSdk.SES).not.toHaveBeenCalled();
+      expect(awsSdk.sendRawEmail).not.toHaveBeenCalled();
+      expect((await rows()).map((row) => row.status)).toEqual(['PREVIEW', 'PREVIEW', 'PREVIEW', 'PREVIEW', 'PREVIEW']);
+      expect(previews).toHaveBeenCalledTimes(5);
+    });
+
+    // The second guard, behind the sender's own check: AwsService.sendHtmlEmail refuses by itself too.
+    it.each([undefined, '', 'false', 'TRUE ', ' true', 'yes'])(
+      'AwsService.sendHtmlEmail with IS_EMAIL_ENABLED %p: null, no SES client',
+      async (value) => {
+        if (value === undefined) delete process.env.IS_EMAIL_ENABLED;
+        else process.env.IS_EMAIL_ENABLED = value;
+        const mail = {
+          from: 'Member Services <members@example.com>',
+          to: ['bob@example.com'],
+          subject: 's',
+          html: 'h',
+          text: 't',
+        };
+        await expect(new AwsService().sendHtmlEmail(mail)).resolves.toBeNull();
+        expect(awsSdk.SES).not.toHaveBeenCalled();
+        expect(awsSdk.sendRawEmail).not.toHaveBeenCalled();
+      }
+    );
+
+    // The positive twins: the same paths do reach the SES client when the value is "true".
+    it.each(['true', 'TRUE', 'True'])('"%s": the same paths call the SES client', async (value) => {
+      process.env.IS_EMAIL_ENABLED = value;
+      awsSdk.sendRawEmail.mockImplementation(() => ({ promise: () => Promise.resolve({ MessageId: 'm' }) }));
+      const runs = await everyPath(realEmails());
+      expect([runs.instant.sent, runs.combined.sent, runs.weekly.sent]).toEqual([3, 1, 1]);
+      expect(awsSdk.sendRawEmail).toHaveBeenCalledTimes(5);
+      expect((await rows()).map((row) => row.status)).toEqual(['SENT', 'SENT', 'SENT', 'SENT', 'SENT']);
+      expect(previews).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, string | undefined, 'never on' | 'on before']>([
+      ['unset, never on before', undefined, 'never on'],
+      ['"false", never on before', 'false', 'never on'],
+      ['unset, on before', undefined, 'on before'],
+      ['"false", on before', 'false', 'on before'],
+    ])(
+      'EVENT_CALENDAR_EMAIL_ENABLED %s, in-app on: no SES, no email item, and the switch-on sends nothing old',
+      async (_name, value, history) => {
+        // SES would be live: only the email switch keeps it quiet.
+        process.env.IS_EMAIL_ENABLED = 'true';
+        awsSdk.sendRawEmail.mockImplementation(() => ({ promise: () => Promise.resolve({ MessageId: 'm' }) }));
+        if (history === 'never on') await db().pLEventCalendarEmailState.deleteMany({});
+        if (value === undefined) delete process.env.EVENT_CALENDAR_EMAIL_ENABLED;
+        else process.env.EVENT_CALENDAR_EMAIL_ENABLED = value;
+        const service = realEmails();
+
+        // Changes the in-app notices tell: a new event soon, one in April, a new date and a removal.
+        await known('moved', SOON);
+        await known('gone', SOON);
+        await event('new', SOON);
+        await event('april');
+        await edit('moved', 4, soonOn(6));
+        await edit('gone', 4, { isDeleted: true });
+        expect(await scanner.scan(at(7))).toMatchObject({ outcome: 'scanned', changes: 4 });
+        expect(await service.runInstant(at(8))).toMatchObject({ outcome: 'off' });
+        expect(await service.runHourly(at(9))).toMatchObject({ outcome: 'off' });
+        expect(await db().pLEventCalendarEmailItem.count()).toBe(0);
+        expect(await rows()).toEqual([]);
+
+        // Switched on: nothing from the time it was off goes, right away or on Monday.
+        process.env.EVENT_CALENDAR_EMAIL_ENABLED = 'true';
+        await scan(10);
+        expect(await service.runInstant(at(11))).toMatchObject({ outcome: 'ran', emails: [] });
+        expect(await service.runHourly(MONDAY_RUN)).toMatchObject({ outcome: 'ran', emails: [] });
+        expect(awsSdk.SES).not.toHaveBeenCalled();
+        expect(awsSdk.sendRawEmail).not.toHaveBeenCalled();
+        expect(await rows()).toEqual([]);
+      }
+    );
+
+    it('"true" and SES refusing: the retry and FAILED path calls the SES client', async () => {
+      process.env.IS_EMAIL_ENABLED = 'true';
+      await event('new', SOON);
+      await scan(7);
+      expect(await realEmails().runInstant(at(8))).toMatchObject({ failed: 1, sent: 0 });
+      expect(awsSdk.sendRawEmail).toHaveBeenCalledTimes(3);
+      expect((await rows())[0].status).toBe('FAILED');
+    });
   });
 
   describe('one email at a time', () => {
