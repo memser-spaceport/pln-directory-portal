@@ -1,6 +1,7 @@
 import { generateObject, LanguageModel } from 'ai';
 import { MemberAiSummarySource } from '@prisma/client';
 import { MEMBER_CV_PARSE_AI_PROVIDER_ENV } from '../member-cv-imports/member-cv-imports.constants';
+import { isPassingApiError } from '../member-cv-imports/member-cv-parse-log';
 import { AiProviderService } from '../shared/ai-provider.service';
 import { SUMMARY_MODEL_TIMEOUT_MS } from './candidate-ai-summaries.constants';
 import { checkSummary, SummaryCheckCode, SummaryOutput, SummaryViolation } from './summary-checks';
@@ -16,12 +17,14 @@ export type GenerateSummaryResult =
   | ({
       ok: false;
       errorCode: SummaryErrorCode;
+      /** The provider was busy or could not be reached (429, 5xx, a lost connection): the same call may work soon. */
+      isRetryable?: boolean;
       /** Model output that a check rejected, for the eval report only. Never log or store it. */
       rejected?: { output: SummaryOutput | null; violations: SummaryViolation[] };
     } & CallInfo);
 
 /**
- * One model call and the checks on its answer (LAB-3740). It makes no second attempt, so the caller counts and paces
+ * One model call and the checks on its answer (LAB-3740). It makes no second attempt itself, so the caller counts and paces
  * the calls. It does not throw, and an error holds no candidate text.
  */
 export async function generateCandidateSummary(
@@ -48,7 +51,8 @@ export async function generateCandidateSummary(
     return { ok: false, errorCode: violations[0]?.code ?? 'INVALID_SHAPE', rejected: { output, violations }, ...call };
   } catch (error) {
     const errorCode = abort.signal.aborted ? 'MODEL_TIMEOUT' : errorCodeOf(error);
-    return { ok: false, errorCode, model, inputTokens: null, outputTokens: null };
+    const isRetryable = errorCode === 'MODEL_ERROR' && isPassingApiError(error);
+    return { ok: false, errorCode, ...(isRetryable && { isRetryable }), model, inputTokens: null, outputTokens: null };
   } finally {
     clearTimeout(timer);
   }

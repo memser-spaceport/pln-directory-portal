@@ -1,7 +1,15 @@
 import { createHash } from 'crypto';
 import { MemberAiSummarySource, MemberCvImportStatus, Prisma } from '@prisma/client';
 import { CV_PROCESSING_STALE_MS, NAME_PLACEHOLDER, SUMMARY_INPUT_MAX_CHARS } from './candidate-ai-summaries.constants';
-import { isAiWrittenBio, NameMatcher, nameMatcher, redactLabel, redactProse, toPlainText } from './summary-text';
+import {
+  firstChars,
+  isAiWrittenBio,
+  NameMatcher,
+  nameMatcher,
+  redactLabel,
+  redactProse,
+  toPlainText,
+} from './summary-text';
 
 /**
  * Everything `buildSummaryInput` reads. Every caller (list, triggers, sweep, backfill) must load the member with this
@@ -71,6 +79,17 @@ const SKILL_MAX = 80;
 const SKILLS_MAX = 80;
 const EXPERIENCES_MAX = 40;
 
+/**
+ * Limits for the text as stored, before anything reads it. The API has none, and one candidate with 40 long jobs blocked
+ * the process for 10 seconds on each read of the Candidates page (LAB-3783). A real CV is far below them.
+ */
+const RAW_ENTRIES_MAX = 200;
+const RAW_LABEL_MAX = 500;
+const RAW_SKILL_MAX = 200;
+const RAW_PROSE_MAX = 10_000;
+/** The bio and all descriptions of one person together, the newest job first. */
+const RAW_PROSE_TOTAL = 30_000;
+
 type RawExperience = { title: string; company: string; description: string; isCurrent: boolean; start: string };
 
 /**
@@ -81,7 +100,7 @@ type RawExperience = { title: string; company: string; description: string; isCu
  */
 export function buildSummaryInput(member: SummaryMember, now: Date): SummaryInputResult {
   const cv = member.cvImport;
-  const parsed = cv?.status === MemberCvImportStatus.SUCCEEDED ? readCvPayload(cv.payload) : null;
+  const parsed = parsedCv(cv);
   if (parsed) return ready(member, MemberAiSummarySource.CV, parsed);
 
   if (cv?.status === MemberCvImportStatus.PROCESSING) {
@@ -103,10 +122,63 @@ export function buildSummaryInput(member: SummaryMember, now: Date): SummaryInpu
   });
 }
 
-type RawSource = { role?: string; skills?: string[]; bio?: string; experiences: RawExperience[] };
+/**
+ * Whether the input has text of the CV: a job or a skill is left after the redaction (LAB-3783). A parse of only links or
+ * empty HTML leaves nothing.
+ */
+export function hasCvText(input: SummaryInput): boolean {
+  const { source, data } = input;
+  if (source !== MemberAiSummarySource.CV || !('skills' in data)) return false;
+  return [...data.skills, ...data.experiences.flatMap((entry) => [entry.title, entry.company, entry.description])].some(
+    hasText
+  );
+}
 
-function ready(member: SummaryMember, source: MemberAiSummarySource, raw: RawSource): SummaryInputResult {
-  const name = nameMatcher(member.name, [
+/**
+ * `hasCvText` of the member's input, for a list of members. The first skill that is left after the redaction is always in
+ * the input, so with text in it the answer is yes, and the jobs are not redacted: that takes most of the time.
+ */
+export function readsCvText(member: SummaryMember, now: Date): boolean {
+  const parsed = parsedCv(member.cvImport);
+  if (!parsed) return false;
+  if (parsed.skills?.length) {
+    const name = matcherOf(member);
+    for (const raw of parsed.skills.slice(0, RAW_ENTRIES_MAX)) {
+      const skill = skillLabel(raw, name);
+      if (!skill) continue;
+      if (hasText(skill)) return true;
+      break;
+    }
+  }
+  const { input } = buildSummaryInput(member, now);
+  return input !== null && hasCvText(input);
+}
+
+const hasText = (text: string) => /[\p{L}\p{N}]/u.test(text.split(NAME_PLACEHOLDER).join(' '));
+
+const parsedCv = (cv: SummaryMember['cvImport']) =>
+  cv?.status === MemberCvImportStatus.SUCCEEDED ? readCvPayload(cv.payload) : null;
+
+const skillLabel = (skill: string, name: NameMatcher) =>
+  cut(redactLabel(firstChars(skill, RAW_SKILL_MAX), name, 'skill'), SKILL_MAX);
+
+const skillLabels = (skills: string[], name: NameMatcher) =>
+  skills
+    .slice(0, RAW_ENTRIES_MAX)
+    .map((skill) => skillLabel(skill, name))
+    .filter(Boolean);
+
+const fieldLabel = (value: string | null | undefined, name: NameMatcher) =>
+  cut(redactLabel(firstChars(value ?? '', RAW_LABEL_MAX), name), LABEL_MAX);
+
+/** The role and the skills of the profile, with the redaction and the limits of the input. */
+export function profileLabels(member: SummaryMember, role: string | null, skills: string[]) {
+  const name = matcherOf(member);
+  return { role: fieldLabel(role, name), skills: [...new Set(skillLabels(skills, name))].slice(0, SKILLS_MAX) };
+}
+
+function matcherOf(member: SummaryMember): NameMatcher {
+  return nameMatcher(member.name, [
     member.linkedinHandler,
     member.githubHandler,
     member.twitterHandler,
@@ -114,25 +186,34 @@ function ready(member: SummaryMember, source: MemberAiSummarySource, raw: RawSou
     member.discordHandler,
     member.blueskyHandler,
   ]);
-  const label = (value: string | undefined) => cut(redactLabel(value, name), LABEL_MAX);
+}
 
-  const labelled = newestFirst(raw.experiences)
+type RawSource = { role?: string; skills?: string[]; bio?: string; experiences: RawExperience[] };
+
+function ready(member: SummaryMember, source: MemberAiSummarySource, raw: RawSource): SummaryInputResult {
+  const name = matcherOf(member);
+  const label = (value: string | undefined) => fieldLabel(value, name);
+
+  const labelled = newestFirst(raw.experiences.slice(0, RAW_ENTRIES_MAX))
     .slice(0, EXPERIENCES_MAX)
     .map((entry) => ({ ...entry, title: label(entry.title), company: label(entry.company) }));
   const role = label(raw.role);
-  const skills = (raw.skills ?? [])
-    .map((skill) => cut(redactLabel(skill, name, 'skill'), SKILL_MAX))
-    .filter(Boolean)
-    .slice(0, SKILLS_MAX);
+  const skills = skillLabels(raw.skills ?? [], name).slice(0, SKILLS_MAX);
   const keep = [role, ...skills, ...labelled.flatMap((entry) => [entry.title, entry.company])].filter(Boolean);
 
+  let left = RAW_PROSE_TOTAL;
+  const prose = (value: string | undefined) => {
+    const text = firstChars(value ?? '', Math.min(RAW_PROSE_MAX, left));
+    left -= text.length;
+    return redactProse(text, name, keep);
+  };
+  const bio = prose(raw.bio);
   const experiences: SummaryExperience[] = labelled.map((entry) => ({
     title: entry.title,
     company: entry.company,
-    description: redactProse(entry.description, name, keep),
+    description: prose(entry.description),
     isCurrent: entry.isCurrent,
   }));
-  const bio = redactProse(raw.bio, name, keep);
   // A bio of nothing but a link or the name is no source.
   if (source === MemberAiSummarySource.PROFILE && !/\p{L}{2}/u.test(bio.split(NAME_PLACEHOLDER).join(' '))) {
     return { input: null, reason: 'NO_SOURCE' };

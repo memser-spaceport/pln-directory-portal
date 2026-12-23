@@ -519,6 +519,87 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       expect((await items()).every((item: any) => item.instantEmailUid)).toBe(true);
     });
 
+    it('a right-away run still sending while another run holds its items: each event once, 3 right away', async () => {
+      for (const [index, day] of [4, 5, 6].entries()) await event(`e${index}`, soonOn(day));
+      await scan(6);
+      // Run A stops inside its first send; e1 and e2 are planned by it, not claimed yet.
+      let resume!: () => void;
+      let entered!: () => void;
+      const inside = new Promise<void>((resolve) => (entered = resolve));
+      const gate = new Promise<void>((resolve) => (resume = resolve));
+      ses.sendHtmlEmail.mockImplementationOnce(async (mail: Mail) => {
+        mails.push(mail);
+        entered();
+        await gate;
+        return { MessageId: 'a' };
+      });
+      const runA = emails.runInstant(at(7));
+      await inside;
+      // Run B, a minute later on another pod: two sooner events take the day's last 2 places, e1 and e2 are held.
+      await event('n0', {
+        startDate: utc('2027-03-04T09:00:00Z'),
+        endDate: utc('2027-03-04T10:00:00Z'),
+        updatedAt: at(8),
+      });
+      await event('n1', {
+        startDate: utc('2027-03-04T10:00:00Z'),
+        endDate: utc('2027-03-04T11:00:00Z'),
+        updatedAt: at(8),
+      });
+      await scan(11);
+      expect(await newEmails().runInstant(at(12))).toMatchObject({ sent: 2, held: 2 });
+      resume();
+      // A does not send what B held.
+      expect(await runA).toMatchObject({ sent: 1 });
+      expect(await emails.runHourly(utc('2027-03-03T16:05:00Z'))).toMatchObject({ emails: ['combined bob 2'] });
+      const told = mails.flatMap((mail) => [...new Set(mail.text.match(/Event [en]\d/g) ?? [])]);
+      expect([...told].sort()).toEqual(['Event e0', 'Event e1', 'Event e2', 'Event n0', 'Event n1']);
+      expect(mails.filter((mail) => !mail.subject.startsWith('More from'))).toHaveLength(3);
+    });
+
+    it('a claim that finds an item closed since the plan is undone; the next run sends the rest', async () => {
+      for (const [index, day] of [4, 5, 6, 7, 4].entries()) await event(`e${index}`, soonOn(day));
+      await scan(6);
+      expect(await emails.runInstant(at(7))).toMatchObject({ held: 2 });
+      const [first, second] = (await items()).filter((item: any) => item.instantHeldAt);
+      const sender = (emails as any).sender;
+      const claim = sender.claim.bind(sender);
+      // Between the plan and the claim another run closes one of the two held items.
+      jest.spyOn(sender, 'claim').mockImplementationOnce(async (...args: any[]) => {
+        await db().pLEventCalendarEmailItem.update({ where: { uid: first.uid }, data: { instantClosedAt: at(50) } });
+        return claim(...args);
+      });
+      expect(await emails.runHourly(utc('2027-03-03T16:05:00Z'))).toMatchObject({ emails: [], sent: 0 });
+      expect((await rows()).filter((row: any) => row.sendKey.startsWith('combined:'))).toEqual([]);
+      expect((await items()).find((item: any) => item.uid === second.uid)).toMatchObject({
+        instantEmailUid: null,
+        instantClosedAt: null,
+      });
+      expect(await emails.runHourly(utc('2027-03-03T17:05:00Z'))).toMatchObject({
+        emails: ['combined bob 1'],
+        sent: 1,
+      });
+    });
+
+    it('an urgent removal is never behind "And N more": listed first, the cap counts the rest', async () => {
+      await known('gone', soonOn(5));
+      for (let index = 0; index < 13; index += 1) {
+        await event(`x${index}`, {
+          startDate: utc(`2027-03-04T${10 + (index % 9)}:00:00Z`),
+          endDate: utc('2027-03-04T21:00:00Z'),
+        });
+      }
+      await edit('gone', 4, { isDeleted: true });
+      await scan(7);
+      expect(await emails.runInstant(at(8))).toMatchObject({ sent: 3, held: 11 });
+      await emails.runHourly(utc('2027-03-03T16:05:00Z'));
+      const combined = mails[3];
+      expect(combined.subject).toBe('More from your calendars: 10 new events, 1 update');
+      expect(combined.text).toContain('Event gone');
+      expect(combined.text.match(/View event:/g)).toHaveLength(9);
+      expect(combined.text).toContain('And 1 more: https://app.test/events/calendars?utm_source=calendar_email');
+    });
+
     it('a held item with nothing left to tell is closed, and alone it sends nothing', async () => {
       for (const [index, day] of [4, 5, 6, 7].entries()) await event(`e${index}`, soonOn(day));
       await scan(6);
@@ -681,6 +762,90 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       await event('april');
       await scan(6);
       expect(await emails.runInstant(at(7))).toMatchObject({ emails: ['instant bob 1'] });
+      expect(await emails.runHourly(MONDAY_RUN)).toMatchObject({ emails: [] });
+    });
+
+    it('told right away, a change waited under Weekly, then As it happens again: Monday tells the new date', async () => {
+      await frequency('bob', 'CITY', 'Lisbon', 'INSTANT');
+      await event('ev');
+      await scan(6);
+      expect(await emails.runInstant(at(7))).toMatchObject({ emails: ['instant bob 1'] });
+      await db().pLEventCalendarEmailSetting.updateMany({ where: { memberUid: 'bob' }, data: { frequency: 'WEEKLY' } });
+      await edit('ev', 10, { startDate: utc('2027-04-12T09:00:00Z'), endDate: utc('2027-04-12T17:00:00Z') });
+      await scan(13);
+      expect(await emails.runInstant(at(14))).toMatchObject({ emails: [] });
+      await db().pLEventCalendarEmailSetting.updateMany({
+        where: { memberUid: 'bob' },
+        data: { frequency: 'INSTANT' },
+      });
+      expect(await emails.runInstant(at(15))).toMatchObject({ emails: [] });
+      // Monday: the member knows Apr 10 from the right-away email; Apr 12 is an update, not a new event.
+      expect(await emails.runHourly(MONDAY_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
+      expect(mails[1].subject).toBe('This week in your calendars: 1 update');
+      expect(mails[1].text).toContain('Mon, Apr 12');
+      expect(mails[1].text).toContain('(was Sat, Apr 10)');
+    });
+
+    it('told right away twice, then a change waited: Monday compares with the last right-away email', async () => {
+      await frequency('bob', 'CITY', 'Lisbon', 'INSTANT');
+      await event('ev');
+      await scan(6);
+      expect(await emails.runInstant(at(7))).toMatchObject({ emails: ['instant bob 1'] });
+      await edit('ev', 10, { startDate: utc('2027-04-12T09:00:00Z'), endDate: utc('2027-04-12T17:00:00Z') });
+      await scan(13);
+      expect(await emails.runInstant(at(14))).toMatchObject({ emails: ['instant bob 1'] });
+      await db().pLEventCalendarEmailSetting.updateMany({ where: { memberUid: 'bob' }, data: { frequency: 'WEEKLY' } });
+      await edit('ev', 20, { startDate: utc('2027-04-14T09:00:00Z'), endDate: utc('2027-04-14T17:00:00Z') });
+      await scan(23);
+      expect(await emails.runInstant(at(24))).toMatchObject({ emails: [] });
+      await db().pLEventCalendarEmailSetting.updateMany({
+        where: { memberUid: 'bob' },
+        data: { frequency: 'INSTANT' },
+      });
+      expect(await emails.runHourly(MONDAY_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
+      expect(mails[2].subject).toBe('This week in your calendars: 1 update');
+      expect(mails[2].text).toContain('Wed, Apr 14');
+      expect(mails[2].text).toContain('(was Mon, Apr 12)');
+    });
+
+    it('told right away and nothing since: a switch to Weekly and back does not tell it again on Monday', async () => {
+      await frequency('bob', 'CITY', 'Lisbon', 'INSTANT');
+      await event('ev');
+      await scan(6);
+      expect(await emails.runInstant(at(7))).toMatchObject({ emails: ['instant bob 1'] });
+      await db().pLEventCalendarEmailSetting.updateMany({ where: { memberUid: 'bob' }, data: { frequency: 'WEEKLY' } });
+      await db().pLEventCalendarEmailSetting.updateMany({
+        where: { memberUid: 'bob' },
+        data: { frequency: 'INSTANT' },
+      });
+      expect(await emails.runHourly(MONDAY_RUN)).toMatchObject({ emails: [] });
+    });
+
+    it('held for the combined email on an As it happens calendar: in that email only, not also on Monday', async () => {
+      await frequency('bob', 'CITY', 'Lisbon', 'INSTANT');
+      for (let index = 0; index < 4; index += 1) await event(`a${index}`);
+      await scan(6);
+      expect(await emails.runInstant(at(7))).toMatchObject({ sent: 3, held: 1 });
+      expect(await emails.runHourly(MONDAY_RUN)).toMatchObject({ emails: ['combined bob 1'] });
+    });
+
+    it('told right away, removed while on Weekly and a copy is shown by Monday: Monday says nothing', async () => {
+      await frequency('bob', 'CITY', 'Lisbon', 'INSTANT');
+      await event('r');
+      await scan(6);
+      expect(await emails.runInstant(at(7))).toMatchObject({ emails: ['instant bob 1'] });
+      await db().pLEventCalendarEmailSetting.updateMany({ where: { memberUid: 'bob' }, data: { frequency: 'WEEKLY' } });
+      await edit('r', 10, { isDeleted: true });
+      await scan(13);
+      expect(await emails.runInstant(at(14))).toMatchObject({ emails: [] });
+      await db().pLEventCalendarEmailSetting.updateMany({
+        where: { memberUid: 'bob' },
+        data: { frequency: 'INSTANT' },
+      });
+      // The copy: same name and day, told right away as new.
+      await event('r2', { name: 'Event r', updatedAt: at(15) });
+      await scan(18);
+      expect(await emails.runInstant(at(19))).toMatchObject({ emails: ['instant bob 1'] });
       expect(await emails.runHourly(MONDAY_RUN)).toMatchObject({ emails: [] });
     });
 
