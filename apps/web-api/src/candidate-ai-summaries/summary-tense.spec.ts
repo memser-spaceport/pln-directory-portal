@@ -1,0 +1,165 @@
+import { DEV_ANSWERS } from './eval/dev-answers';
+import { checkSummary } from './summary-checks';
+import { SummaryExperience } from './summary-input';
+import { buildSummaryPrompt } from './summary-prompt';
+import { SKILL_FILLER, wrongTense } from './summary-tense';
+import { nameMatcher } from './summary-text';
+
+const job = (company: string, isCurrent: boolean, description = ''): SummaryExperience => ({
+  title: 'Analyst',
+  company,
+  description,
+  isCurrent,
+});
+const JOBS = [job('Saltmarsh', true), job('Brindlewood Freight', false)];
+const codeOf = (point: string, jobs = JOBS) => wrongTense(point, jobs)?.code;
+
+describe('an ended job in the present tense', () => {
+  it.each([
+    'Writes SQL reports on delivery times at Brindlewood Freight.',
+    'Leads the reporting of routes for Brindlewood Freight.',
+    "Maintains Brindlewood Freight's SQL reports.",
+    'At Brindlewood Freight, writes SQL reports.',
+    'As an analyst at Brindlewood Freight, writes SQL reports.',
+    'Data analyst who writes SQL reports at Brindlewood Freight.',
+    'Launches delivery reports at Brindlewood Freight.',
+    'Currently an analyst at Brindlewood Freight.',
+    'Now an analyst at Brindlewood Freight.',
+    'Analyst at Brindlewood Freight, now on the routes team.',
+    'Builds pipelines in SQL. Writes reports at Brindlewood Freight.',
+  ])('rejects: %s', (point) => {
+    expect(codeOf(point)).toBe('ENDED_JOB_IN_PRESENT');
+  });
+
+  it.each([
+    'Wrote SQL reports on delivery times at Brindlewood Freight.',
+    'Wrote SQL reports that are now in use at Brindlewood Freight.',
+    'SQL reports and route tests at Brindlewood Freight.',
+    'Analyst at Now Foods and at Brindlewood Freight.',
+    'Writes pipelines in SQL, and wrote reports at Brindlewood Freight.',
+    'Writes pipelines in SQL, previously at Brindlewood Freight.',
+    'Writes pipelines in SQL after a time at Brindlewood Freight.',
+    'Writes pipelines in SQL. Wrote reports at Brindlewood Freight.',
+    'Writes integrations with the Brindlewood Freight API.',
+    'Writes reports at Saltmarsh, as at Brindlewood Freight.',
+    'Writes SQL reports on delivery times.',
+  ])('passes: %s', (point) => {
+    expect(codeOf(point)).toBeUndefined();
+  });
+
+  it('reads an employer with no legal form, and no word of its name', () => {
+    const jobs = [job('Cal.com, Inc.', false), job('Now Works Ltd', false)];
+    expect(codeOf('Writes the calendar at Cal.com in the backend.', jobs)).toBe('ENDED_JOB_IN_PRESENT');
+    expect(codeOf('Analyst for deliveries at Now Works.', jobs)).toBeUndefined();
+  });
+});
+
+describe('a current job in the past tense', () => {
+  it.each([
+    'Worked at Saltmarsh as an analyst.',
+    'Previously worked at Saltmarsh as an analyst.',
+    'Built Airflow pipelines at Saltmarsh.',
+    'At Saltmarsh, built Airflow pipelines.',
+    'Data engineer who maintained the pipelines at Saltmarsh.',
+    "Managed Saltmarsh's pipelines.",
+  ])('rejects: %s', (point) => {
+    expect(codeOf(point)).toBe('CURRENT_JOB_IN_PAST');
+  });
+
+  it.each([
+    'Builds Airflow pipelines at Saltmarsh.',
+    'Built the pipelines at Saltmarsh and maintains them.',
+    'Built the pipelines that are now in use at Saltmarsh.',
+    'Founded the data team at Saltmarsh.',
+    'Launched the shipping data product at Saltmarsh.',
+    'Wrote reports before the work on pipelines at Saltmarsh.',
+    'Built connectors to the Saltmarsh API.',
+    'Pipelines built in Airflow at Saltmarsh.',
+    'Built Airflow pipelines for shipping data.',
+    'Worked at Brindlewood Freight, then at Saltmarsh.',
+  ])('passes: %s', (point) => {
+    expect(codeOf(point)).toBeUndefined();
+  });
+
+  it('allows finished work that the candidate describes in the past, but not "worked at"', () => {
+    const jobs = [job('Saltmarsh', true, 'Runs peer sync. Wrote the gossip layer.')];
+    expect(codeOf('Wrote the gossip layer at Saltmarsh.', jobs)).toBeUndefined();
+    expect(codeOf('Worked at Saltmarsh on the gossip layer.', jobs)).toBe('CURRENT_JOB_IN_PAST');
+    const other = [job('Saltmarsh', true, 'Runs peer sync.'), job('Halden', false, 'Wrote the gossip layer.')];
+    expect(codeOf('Wrote the gossip layer at Saltmarsh.', other)).toBe('CURRENT_JOB_IN_PAST');
+  });
+});
+
+describe('an employer with an ended and a current job', () => {
+  const points = ['Writes SQL reports at Copperline.', 'Worked at Copperline on SQL reports.'];
+
+  it.each([
+    ['the same name', 'Copperline', 'Copperline'],
+    ['another legal form', 'Copperline, Inc.', 'Copperline'],
+    ['a longer name, ended', 'Copperline', 'Copperline Labs'],
+    ['a longer name, current', 'Copperline Labs', 'Copperline'],
+  ])('is skipped: %s', (_, current, ended) => {
+    const jobs = [job(current, true), job(ended, false)];
+    expect(points.map((point) => codeOf(point, jobs))).toEqual([undefined, undefined]);
+  });
+});
+
+describe('filler', () => {
+  it.each([
+    'Answers tickets using support skills.',
+    'Tests the web app using quality assurance skills at Bluefinch.',
+    'Answers tickets, applying customer service expertise.',
+    'Answers tickets utilizing Support Skills',
+  ])('rejects: %s', (point) => {
+    expect(point).toMatch(SKILL_FILLER);
+  });
+
+  it.each([
+    'Answers tickets using Zendesk and SQL.',
+    'Skilled in support and quality assurance.',
+    'Builds a job search using a skills taxonomy.',
+    'Builds agents using shared knowledge bases.',
+    'Builds dashboards using Tableau and teaches writing skills.',
+  ])('passes: %s', (point) => {
+    expect(point).not.toMatch(SKILL_FILLER);
+  });
+});
+
+describe('the 19 answers of the dev check', () => {
+  const rejected = DEV_ANSWERS.flatMap(({ file, data, brief, points }) => {
+    const input = { source: 'bio' in data ? 'PROFILE' : 'CV', data, inputHash: 'hash', name: nameMatcher('') } as const;
+    return checkSummary({ brief, points }, input).violations.map(({ code, match }) => `${file} ${code} ${match}`);
+  });
+
+  it('rejects the 8 with a wrong tense and no other', () => {
+    expect(DEV_ANSWERS).toHaveLength(19);
+    expect(rejected).toEqual([
+      'A1 CURRENT_JOB_IN_PAST built',
+      'A2 ENDED_JOB_IN_PRESENT writes',
+      'A4 CURRENT_JOB_IN_PAST operated',
+      'B1 CURRENT_JOB_IN_PAST worked',
+      'C3 CURRENT_JOB_IN_PAST worked',
+      'E1 CURRENT_JOB_IN_PAST developed',
+      'E2 CURRENT_JOB_IN_PAST developed',
+      'E3 CURRENT_JOB_IN_PAST worked',
+    ]);
+  });
+});
+
+describe('the prompt', () => {
+  const systemOf = (source: 'CV' | 'PROFILE') =>
+    buildSummaryPrompt({ source, data: { role: '', skills: [], experiences: JOBS } }).system;
+
+  it.each(['CV', 'PROFILE'] as const)('states the tense both ways and forbids filler, for a %s', (source) => {
+    const system = systemOf(source);
+    expect(system).toContain('a job with "isCurrent": true in the present tense ("Builds...", "Works at...")');
+    expect(system).toContain('a job with "isCurrent": false in the past tense ("Built...", "Worked at...")');
+    expect(system).toContain('Never write about an ended job as if it goes on, or about a current job as if it ended.');
+    expect(system).toContain('("Builds..." or, for an ended job, "Built..."; "Backend engineer who...")');
+    expect(system).toContain('filler that names a skill and adds no fact, such as "using support skills"');
+  });
+
+  it('asks where the person works or worked', () => {
+    expect(systemOf('CV')).toContain('where the person works or worked');
+  });
+});

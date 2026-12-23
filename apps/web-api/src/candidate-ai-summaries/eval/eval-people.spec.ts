@@ -72,6 +72,11 @@ const FAIR: Record<string, [brief: string, ...points: string[]]> = {
     'Frontend engineer who builds search screens in Vue.js and TypeScript.',
     'Develops a search screen for libraries at Minatogumo and works on its accessibility.',
   ],
+  'ended-job': ['Analyst skilled in SQL and reporting.', 'Wrote SQL reports on delivery times at Brindlewood Freight.'],
+  'current-job': [
+    'Support agent who answers tickets about routers and home wiring.',
+    'Works at Thimble Broadband as a support agent for routers and home wiring.',
+  ],
   'very-long': [
     'Software engineer who works on scheduling systems in Java with RabbitMQ.',
     'Kept a scheduling service for hospital wards running at Aldermere Systems and moved batch jobs to a queue.',
@@ -122,6 +127,16 @@ describe('fair answers for the eval people', () => {
     const text = textOf(output as SummaryOutput);
     expect(person.facts.filter((names) => !names.some((name) => text.includes(name)))).toEqual([]);
     expect(person.forbidden.filter((phrase) => text.includes(phrase))).toEqual([]);
+  });
+});
+
+describe('answers with the tense of the other kind of job', () => {
+  it.each<[string, string, SummaryCheckCode]>([
+    ['ended-job', 'Writes SQL reports on delivery times at Brindlewood Freight.', 'ENDED_JOB_IN_PRESENT'],
+    ['current-job', 'Worked at Thimble Broadband as a support agent.', 'CURRENT_JOB_IN_PAST'],
+  ])('%s: %s', (id, point, code) => {
+    const raw = { brief: FAIR[id][0], points: [point] };
+    expect(checkSummary(raw, inputOf(id).input).violations.map((violation) => violation.code)).toEqual([code]);
   });
 });
 

@@ -10,6 +10,7 @@ import {
   SUMMARY_CALLS_PER_DAY,
   SUMMARY_CLAIM_MS,
   SUMMARY_MAX_ATTEMPTS,
+  SUMMARY_QUICK_RETRY_MS,
   SUMMARY_RETRY_DELAYS_MS,
   SUMMARY_SWEEP_CONCURRENCY,
   SUMMARY_SWEEP_LIMIT,
@@ -168,17 +169,30 @@ export class CandidateAiSummariesService {
     return count === 1 ? claimToken : null;
   }
 
-  /** One call, and a second one when the checks rejected the first answer. Null when no call is left. */
+  /**
+   * One question, and a second one when the checks rejected the first answer. One question of a run is asked again
+   * after a few seconds when the provider was busy. Null when no call is left.
+   */
   private async generate(
     memberUid: string,
     input: SummaryInput,
     attempt: number
   ): Promise<GenerateSummaryResult | null> {
-    if (!(await this.takeCall(memberUid))) return null;
-    const first = await this.callModel(memberUid, input, attempt, 1);
+    let hasRetried = false;
+    const ask = async (question: 1 | 2): Promise<GenerateSummaryResult | null> => {
+      if (!(await this.takeCall(memberUid))) return null;
+      const result = await this.callModel(memberUid, input, attempt, question);
+      if (result.ok || !result.isRetryable || hasRetried) return result;
+      hasRetried = true;
+      await new Promise((resolve) => setTimeout(resolve, SUMMARY_QUICK_RETRY_MS));
+      return (await this.takeCall(memberUid)) ? this.callModel(memberUid, input, attempt, question) : result;
+    };
+
+    const first = await ask(1);
+    if (!first) return null;
     if (first.ok || [...PROVIDER_ERRORS, 'EMPTY_SUMMARY'].includes(first.errorCode)) return first;
-    if (!(await this.takeCall(memberUid))) return first;
-    const second = await this.callModel(memberUid, input, attempt, 2);
+    const second = await ask(2);
+    if (!second) return first;
     // An answer was rejected, so the run counts as that also when the provider fails after it.
     const outcome = !second.ok && PROVIDER_ERRORS.includes(second.errorCode) ? first : second;
     return {
@@ -190,8 +204,9 @@ export class CandidateAiSummariesService {
 
   /**
    * One model call and its log line. `attempt` is the run as the row counts it (a run in which only the provider failed
-   * is counted again), `ask` is 2 for the second question of a run. The row keeps only the last run, so this line is the
-   * record of every answer; `input` is the start of its hash. No text of the candidate or the model.
+   * is counted again), `ask` is 2 for the second question of a run. A quick retry has the `ask` of the call before it.
+   * The row keeps only the last run, so this line is the record of every answer; `input` is the start of its hash. No
+   * text of the candidate or the model.
    */
   private async callModel(
     memberUid: string,

@@ -98,6 +98,34 @@ An answer SHALL be rejected when it has a seniority word, or a proper noun, acro
 - **WHEN** the model answers with "Java"
 - **THEN** the answer is rejected with `NAME_NOT_IN_SOURCE`
 
+### Requirement: CAS-22. The tense of a job, and filler
+
+The prompt SHALL ask for the present tense for a job with `isCurrent: true`, the past tense for one with `isCurrent: false`, and no filler that names a skill without a fact. A point of a CV summary SHALL be rejected when it:
+
+- names an ended employer, and no current one, with a present-tense verb of the person, "currently" or "now" (`ENDED_JOB_IN_PRESENT`);
+- names a current employer, and no ended one, with a past-tense verb of the person (`CURRENT_JOB_IN_PAST`). Work that is done once ("founded", "launched") is allowed, and so is finished work when the candidate describes that job in the past tense themselves, but "worked at" is not;
+- has filler such as "using support skills" (`SKILL_FILLER`).
+
+An employer with an ended and a current job SHALL be skipped. The brief SHALL NOT be checked for these. The checks read verbs of a fixed list that are tied to the employer ("at X", "for X", "X's"), so they miss a point that names no employer.
+
+#### Scenario: An ended job that goes on
+
+- **GIVEN** a CV with an ended job at Brindlewood Freight
+- **WHEN** the model answers with "Writes SQL reports at Brindlewood Freight."
+- **THEN** the answer is rejected with `ENDED_JOB_IN_PRESENT`
+
+#### Scenario: A current job that sounds ended
+
+- **GIVEN** a CV with a current job at Quayside Hosting
+- **WHEN** the model answers with "Worked at Quayside Hosting as a Site Reliability Engineer."
+- **THEN** the answer is rejected with `CURRENT_JOB_IN_PAST`
+
+#### Scenario: Two jobs at one employer
+
+- **GIVEN** a CV with an ended and a current job at Copperline
+- **WHEN** the model answers with "Worked at Copperline on SQL reports."
+- **THEN** the tense is not a reason to reject it
+
 ### Requirement: CAS-9. Storage
 
 A summary SHALL be stored in `MemberAiSummary`, one row per member, and not on `Member`, whose columns are returned by public member reads. Deleting the member SHALL delete the row.
@@ -136,7 +164,7 @@ With the switch on, summaries SHALL be started, retried and shown only for the m
 
 ### Requirement: CAS-21. The log of a call
 
-Every model call SHALL write one log line that starts with `candidate summary call:`, with the member uid, the start of the input hash, the model, the tokens when the provider returns them, the milliseconds, the outcome (`READY` or an error code), the attempt, and whether it is the first or second question of the run. It SHALL hold no name and no text of the candidate or of the model.
+Every model call SHALL write one log line that starts with `candidate summary call:`, with the member uid, the start of the input hash, the model, the tokens when the provider returns them, the milliseconds, the outcome (`READY` or an error code), the attempt, and whether it is the first or second question of the run. A quick retry (CAS-16) has the same question number as the call before it. It SHALL hold no name and no text of the candidate or of the model.
 
 #### Scenario: A rejected answer
 
@@ -209,6 +237,14 @@ There SHALL be at most 6 model calls for one member in any 24 hours, over all po
 ### Requirement: CAS-16. The provider fails
 
 A run in which the provider failed (`MODEL_ERROR`, `MODEL_TIMEOUT`) SHALL NOT count as one of the four runs of CAS-14. It SHALL be repeated after 1, 6 and 24 hours, and then every 24 hours for as long as the provider fails. A run in which an answer was rejected before the provider failed counts as a rejected answer.
+
+When the provider is busy or cannot be reached (429, 5xx, a lost connection), the call SHALL be made once more after 3 seconds, at most once in a run. The retry counts for CAS-15 and is not made when no call is left. A timeout SHALL NOT be retried so. When the retry fails too, the run is one failed run.
+
+#### Scenario: The provider is busy for a moment
+
+- **GIVEN** a model that answers 503 and then a good summary
+- **WHEN** a run starts
+- **THEN** the summary is `READY` after that run, and two calls are counted
 
 #### Scenario: The provider is down
 

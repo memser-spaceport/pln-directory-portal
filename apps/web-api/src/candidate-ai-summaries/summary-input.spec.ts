@@ -410,10 +410,10 @@ describe('redaction', () => {
 });
 
 describe('the eval people', () => {
-  it('are 24, of which 22 have a source', () => {
-    expect(EVAL_PEOPLE).toHaveLength(24);
-    expect(new Set(EVAL_PEOPLE.map(({ id }) => id)).size).toBe(24);
-    expect(EVAL_PEOPLE.filter(({ member: of }) => buildSummaryInput(of, NOW).input)).toHaveLength(22);
+  it('are 26, of which 24 have a source', () => {
+    expect(EVAL_PEOPLE).toHaveLength(26);
+    expect(new Set(EVAL_PEOPLE.map(({ id }) => id)).size).toBe(26);
+    expect(EVAL_PEOPLE.filter(({ member: of }) => buildSummaryInput(of, NOW).input)).toHaveLength(24);
   });
 
   it.each(EVAL_PEOPLE.map((person) => [person.id, person] as const))('%s gets the expected source', (_, person) => {

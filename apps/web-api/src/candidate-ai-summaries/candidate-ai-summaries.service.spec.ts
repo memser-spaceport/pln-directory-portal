@@ -9,6 +9,7 @@ import { InMemoryPrisma } from '../pl-events/fixtures/in-memory-prisma';
 import {
   CANDIDATE_SUMMARY_PROMPT_VERSION,
   SUMMARY_CALLS_PER_DAY,
+  SUMMARY_QUICK_RETRY_MS,
   SUMMARY_SWEEP_LIMIT,
 } from './candidate-ai-summaries.constants';
 import { CandidateAiSummariesService } from './candidate-ai-summaries.service';
@@ -380,6 +381,80 @@ describe('CandidateAiSummariesService', () => {
         generate.mockResolvedValue({ ...bad('NAME_IN_TEXT'), rejected: 'Tomasz is great' });
         await service.refresh('m1');
         expect(warn.mock.calls).toEqual([['candidate summary of m1 failed: NAME_IN_TEXT, run 1']]);
+      });
+    });
+
+    describe('the quick retry when the provider is busy', () => {
+      const BUSY = { ...bad('MODEL_ERROR'), isRetryable: true, inputTokens: null, outputTokens: null };
+      const settle = async () => {
+        for (let tick = 0; tick < 5; tick += 1) await new Promise((resolve) => realSetImmediate(resolve));
+      };
+      /** Runs to the end, with the waits of the retry in between. */
+      const run = async (service: CandidateAiSummariesService) => {
+        const outcome = service.refresh('m1');
+        for (let wait = 0; wait < 3; wait += 1) {
+          await settle();
+          jest.advanceTimersByTime(SUMMARY_QUICK_RETRY_MS);
+        }
+        return outcome;
+      };
+
+      it('makes the summary with a second call in the same run, and counts both calls', async () => {
+        const { service, row, callHours } = setup();
+        generate.mockResolvedValueOnce(BUSY);
+        await expect(run(service)).resolves.toBe('generated');
+        expect(generate).toHaveBeenCalledTimes(2);
+        expect(callHours()).toHaveLength(2);
+        expect(row()).toMatchObject({ status: 'READY', attempts: 0, providerFailures: 0, errorCode: null });
+      });
+
+      it('waits first, and does not wait twice', async () => {
+        const { service } = setup();
+        generate.mockResolvedValue(BUSY);
+        const outcome = service.refresh('m1');
+        await settle();
+        jest.advanceTimersByTime(SUMMARY_QUICK_RETRY_MS - 1);
+        await settle();
+        expect(generate).toHaveBeenCalledTimes(1);
+        jest.advanceTimersByTime(1);
+        await expect(outcome).resolves.toBe('failed');
+        expect(generate).toHaveBeenCalledTimes(2);
+      });
+
+      it('goes to the 1 hour wait as one provider failure when the retry fails too', async () => {
+        const { service, row, callHours } = setup();
+        generate.mockResolvedValue(BUSY);
+        await expect(run(service)).resolves.toBe('failed');
+        expect(callHours()).toHaveLength(2);
+        expect(row()).toMatchObject({ status: 'FAILED', errorCode: 'MODEL_ERROR', attempts: 0, providerFailures: 1 });
+        const { nextAttemptAt } = row() as Row;
+        expect(nextAttemptAt.getTime()).toBe(START.getTime() + SUMMARY_QUICK_RETRY_MS + HOUR);
+      });
+
+      it('is one for the whole run, also when the second question meets a busy provider', async () => {
+        const { service, row } = setup();
+        generate.mockResolvedValueOnce(BUSY).mockResolvedValueOnce(bad('SCORE_OR_FIT')).mockResolvedValue(BUSY);
+        await expect(run(service)).resolves.toBe('failed');
+        expect(generate).toHaveBeenCalledTimes(3);
+        expect(row()).toMatchObject({ errorCode: 'SCORE_OR_FIT', attempts: 1, providerFailures: 0 });
+      });
+
+      it('helps the second question', async () => {
+        const { service } = setup();
+        generate.mockResolvedValueOnce(bad('SCORE_OR_FIT')).mockResolvedValueOnce(BUSY);
+        await expect(run(service)).resolves.toBe('generated');
+        expect(generate).toHaveBeenCalledTimes(3);
+      });
+
+      it('is not made when the member has no call left', async () => {
+        const { service, prisma, row } = setup();
+        for (let slot = 0; slot < 5; slot += 1) {
+          await prisma.memberAiSummaryCall.create({ data: { memberUid: 'm1', slot, calledAt: START } });
+        }
+        generate.mockResolvedValue(BUSY);
+        await expect(run(service)).resolves.toBe('failed');
+        expect(generate).toHaveBeenCalledTimes(1);
+        expect(row()).toMatchObject({ errorCode: 'MODEL_ERROR', providerFailures: 1, claimToken: null });
       });
     });
 

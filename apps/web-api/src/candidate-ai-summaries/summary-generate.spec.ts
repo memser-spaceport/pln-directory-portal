@@ -127,6 +127,26 @@ describe('generateCandidateSummary', () => {
   });
 });
 
+describe('what may be tried again soon', () => {
+  const apiError = (isRetryable: unknown) => Object.assign(new Error('x'), { name: 'AI_APICallError', isRetryable });
+  const resultOf = async (error: unknown) => {
+    generateObjectMock.mockRejectedValue(error);
+    return generateCandidateSummary(aiProvider, inputOf('backend'));
+  };
+
+  it('is what the SDK says can be retried: 429, 5xx and a lost connection', async () => {
+    expect(await resultOf(apiError(true))).toMatchObject({ errorCode: 'MODEL_ERROR', isRetryable: true });
+  });
+
+  it.each([
+    ['another API error', apiError(false)],
+    ['another error', new Error('x')],
+    ['an answer of the wrong shape', { name: 'AI_NoObjectGeneratedError', isRetryable: true }],
+  ])('is not %s', async (_, error) => {
+    expect(await resultOf(error)).not.toHaveProperty('isRetryable');
+  });
+});
+
 describe('the timeout', () => {
   afterEach(() => jest.useRealTimers());
 
