@@ -623,9 +623,14 @@ function listEmail(
   const allAdded = byDate(args.added);
   const allUpdated = byDate(args.updated);
   if (!allAdded.length && !allUpdated.length) throw new Error('A calendar list email needs at least one event');
-  // At most CALENDAR_EMAIL_LIST_CAP rows, new events first; the counts still say all (an import week can bring 200).
-  const added = allAdded.slice(0, CALENDAR_EMAIL_LIST_CAP);
-  const updated = allUpdated.slice(0, CALENDAR_EMAIL_LIST_CAP - added.length);
+  // At most CALENDAR_EMAIL_LIST_CAP rows: removals first, all of them (a removed event is not on the page "And N more"
+  // links, LAB-3751 review r2, C), then new events, then the other updates; the counts still say all (an import week
+  // can bring 200).
+  const removed = allUpdated.filter((event) => event.change === 'REMOVED');
+  const changed = allUpdated.filter((event) => event.change !== 'REMOVED');
+  const room = Math.max(0, CALENDAR_EMAIL_LIST_CAP - removed.length);
+  const added = allAdded.slice(0, room);
+  const updated = byDate([...removed, ...changed.slice(0, room - added.length)]);
   const more = allAdded.length + allUpdated.length - added.length - updated.length;
   const counts = [
     ...(allAdded.length ? [plural(allAdded.length, 'new event', 'new events')] : []),
