@@ -17,6 +17,7 @@ import {
   instantRule,
   PLEventCalendarEmailService,
 } from './pl-event-calendar-email.service';
+import { combinedEmail, newEventEmail, updatedEventEmail, weeklyEmail } from './pl-event-calendar-email';
 import { FAILED_KEY_MARK, PLEventCalendarEmailSender } from './pl-event-calendar-email-sender';
 import moment from 'moment-timezone';
 import { memberEmailZone, nextWeeklySend, thisWeeklySend, weeklyWindow } from './pl-event-calendar-email-timing';
@@ -213,7 +214,9 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       const [mail] = mails;
       expect(mail.to).toEqual(['bob@example.com']);
       expect(mail.subject).toBe('New in Lisbon: Event soon, this Friday');
-      expect(mail.text).toContain('New event in Lisbon\nThis one’s soon, so we didn’t wait for Monday’s email.');
+      // Heading only: no "This one’s soon, so we didn’t wait for Monday’s email." (LAB-3752).
+      expect(mail.text).toContain('New event in Lisbon\n\nNew: Event soon');
+      expect(mail.text + mail.html).not.toMatch(/wait for Monday|This one’s soon/);
       expect(mail.text).toContain('View event: https://app.test/events/all?event=soon&utm_source=calendar_email');
       expect(mail.maxRetries).toBe(0);
       expect(mail.headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
@@ -273,7 +276,7 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       await emails.runInstant(at(8));
       expect(subjects().sort()).toEqual(['New date: Event in is now Mar 5', 'New date: Event out is now Apr 20']);
       const out = mails.find((mail) => mail.subject.includes('Event out'))!;
-      expect(out.text).toContain('It was planned for this Friday, so we didn’t wait for Monday’s email.');
+      expect(out.text + out.html).not.toMatch(/wait for Monday|It was planned for|It’s now/);
       expect(out.text).toContain('Was: Friday, March 5');
     });
 
@@ -283,6 +286,7 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       await scan(7);
       await emails.runInstant(at(8));
       expect(subjects()).toEqual(['Event r was removed from Events']);
+      expect(mails[0].text + mails[0].html).not.toMatch(/wait for Monday|It was planned for/);
       expect(mails[0].text).toContain(
         'See your calendars: https://app.test/events/calendars?utm_source=calendar_email'
       );
@@ -444,6 +448,8 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       const cat = mails.find((mail) => mail.to[0] === 'cat@example.com')!;
       expect(cat.subject).toBe('New in Berlin: Event b, this Friday');
       expect(JSON.stringify(cat)).not.toContain('Ann’s Berlin');
+      // A calendar the reader may not open is not counted either: "the Berlin calendar", not "and 1 other" (LAB-3752).
+      expect(cat.text).toContain('You’re subscribed to the Berlin calendar, so we email you');
       expect(mails.find((mail) => mail.to[0] === 'ann@example.com')!.subject).toContain('Ann’s Berlin');
     });
 
@@ -510,6 +516,7 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       });
       const combined = mails[3];
       expect(combined.subject).toBe('More from your calendars: 3 new events');
+      // The combined email keeps its words as on develop (LAB-3791 leaves it out of scope).
       expect(combined.text).toContain('More from your calendars\n3 new events that couldn’t wait for Monday.');
       expect((await rows()).map((row: any) => row.sendKey)).toContain('combined:2027-03-03T16');
       expect(await emails.runHourly(utc('2027-03-03T16:35:00Z'))).toMatchObject({ emails: [] });
@@ -698,7 +705,10 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       expect(await emails.runHourly(MONDAY_RUN)).toMatchObject({ emails: ['weekly bob 2'] });
       const weekly = mails[1];
       expect(weekly.subject).toBe('This week in your calendars: 1 new event, 1 update');
-      expect(weekly.text).toContain('1 new event and 1 update since last Monday.');
+      // LAB-3791: the heading is "New events this week"; the subject and the count subtitle stay.
+      expect(weekly.text).toContain('New events this week\n1 new event and 1 update since last Monday.');
+      expect(weekly.html).toContain('>New events this week</p>');
+      expect(weekly.html).not.toContain('>This week in your calendars</p>');
       expect(weekly.text.indexOf('Event later')).toBeLessThan(weekly.text.indexOf('Event moved'));
       expect(weekly.text).toContain('Thu, Apr 1 (was Fri, Mar 5)');
       expect(weekly.text).toContain('Change frequency: https://app.test/settings/email');
@@ -721,6 +731,37 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       );
       // Daylight saving started on March 14: 08:00 in New York is 12:00 UTC.
       expect(await emails.runHourly(utc('2027-03-15T12:05:00Z'))).toMatchObject({ emails: ['weekly bob 1'] });
+    });
+
+    it('the reason names only the calendars that brought something into this email', async () => {
+      await follow('bob', 'CITY', 'Berlin', at(2));
+      await follow('bob', 'FOCUS_AREA', 'FA4', at(2));
+      await event('april', { tags: ['AI'] });
+      await scan(6);
+      await emails.runHourly(MONDAY_RUN);
+      expect(mails[0].text).toContain('You’re subscribed to the Lisbon calendar, so every Monday');
+      expect(mails[0].text).not.toMatch(/Berlin|Neurotech/);
+    });
+
+    it('names each calendar that brought an event into it', async () => {
+      await follow('bob', 'CITY', 'Berlin', at(2));
+      await event('lisbon');
+      await event('berlin', { locationUid: 'berlin' });
+      await scan(6);
+      await emails.runHourly(MONDAY_RUN);
+      expect(mails[0].subject).toBe('This week in your calendars: 2 new events');
+      expect(mails[0].text).toContain('You’re subscribed to the Berlin and Lisbon calendars, so every Monday');
+    });
+
+    it('leaves out an event that is over by Monday, also one told right away', async () => {
+      await event('past', SOON);
+      await event('april');
+      await scan(6);
+      expect(await emails.runInstant(at(7))).toMatchObject({ emails: ['instant bob 1'] });
+      expect(await emails.runHourly(MONDAY_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
+      expect(mails[1].subject).toBe('This week in your calendars: 1 new event');
+      expect(mails[1].text).toContain('Event april');
+      expect(mails[1].text).not.toContain('Event past');
     });
 
     it('nothing since last Monday: no email', async () => {
@@ -1406,6 +1447,66 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       expect(state.emailSendingStartedAt).toEqual(at(8));
     });
 
+    it('start lines: the mode once per process, the first real run with the count of closed items', async () => {
+      jest.spyOn(switches, 'calendarEmailSubscribedFrom').mockReturnValue(undefined);
+      await db().pLEventCalendarEmailState.deleteMany({});
+      await event('soon', SOON);
+      await event('later');
+      await scan(6);
+      const fresh = newEmails();
+      const log = jest.spyOn((fresh as any).logger, 'log');
+      const lines = () =>
+        log.mock.calls
+          .map((call) => call.join(' | '))
+          .filter((line) => /Calendar emails: (mode|first real run)/.test(line));
+
+      process.env.EVENT_CALENDAR_EMAIL_DRY_RUN = 'true';
+      await fresh.runInstant(at(7));
+      await fresh.runHourly(at(7));
+      expect(lines()).toEqual(['info | Calendar emails: mode dry run (nothing is sent)']);
+
+      // One item already closed in the right-away lane (as the 24-hour rule does) is still open for Monday: it counts,
+      // once.
+      const [first] = await items();
+      await db().pLEventCalendarEmailItem.update({ where: { uid: first.uid }, data: { instantClosedAt: at(7) } });
+      process.env.EVENT_CALENDAR_EMAIL_DRY_RUN = 'false';
+      await fresh.runInstant(at(8));
+      await fresh.runHourly(at(8));
+      await fresh.runInstant(at(9));
+      expect(lines()).toEqual([
+        'info | Calendar emails: mode dry run (nothing is sent)',
+        'info | Calendar emails: mode on',
+        'info | Calendar emails: first real run, sending starts now, 2 open items closed',
+      ]);
+      // A process started after the first real run says only its mode; no member uid or address in a start line.
+      const next = newEmails();
+      const nextLog = jest.spyOn((next as any).logger, 'log');
+      await next.runInstant(at(10));
+      await next.runInstant(at(11));
+      expect(nextLog.mock.calls.filter((call) => /Calendar emails: (mode|first)/.test(call.join(' ')))).toEqual([
+        ['info', 'Calendar emails: mode on'],
+      ]);
+      expect(JSON.stringify(lines())).not.toMatch(/bob|@/);
+    });
+
+    it('start lines: off says so once, and with IS_EMAIL_ENABLED off "on" says previews only', async () => {
+      const off = newEmails();
+      const log = jest.spyOn((off as any).logger, 'log');
+      process.env.EVENT_CALENDAR_EMAIL_ENABLED = 'false';
+      await off.runInstant(at(7));
+      await off.runHourly(at(7));
+      expect(log.mock.calls).toEqual([['info', 'Calendar emails: mode off']]);
+
+      ses.isEmailServiceEnabled.mockReturnValue(false);
+      process.env.EVENT_CALENDAR_EMAIL_ENABLED = 'true';
+      const previews = newEmails();
+      const previewLog = jest.spyOn((previews as any).logger, 'log');
+      await previews.runInstant(at(8));
+      expect(previewLog.mock.calls.filter((call) => /mode/.test(call.join(' ')))).toEqual([
+        ['info', 'Calendar emails: mode on, IS_EMAIL_ENABLED is not true: previews only, no SES'],
+      ]);
+    });
+
     it('a crash after the claim: the CLAIMED row counts as sent, its items are never sent again', async () => {
       await event('soon', SOON);
       await scan(6);
@@ -1565,5 +1666,394 @@ describe('calendar email timing', () => {
     expect(weeklyWindow(zone, utc('2027-03-09T05:00:00Z'))).toEqual({ open: false, key: 'weekly:2027-W10' });
     // Days at the start of a year can belong to the last ISO week of the year before.
     expect(weeklyWindow('UTC', utc('2027-01-01T09:00:00Z')).key).toBe('weekly:2026-W53');
+  });
+});
+
+describe('calendar email words: the calendars the reason names (LAB-3752)', () => {
+  const savedEnv = { ...process.env };
+  beforeAll(() => {
+    process.env = { ...savedEnv, WEB_UI_BASE_URL: 'https://app.test', WEB_API_BASE_URL: 'https://api.test' };
+  });
+  afterAll(() => {
+    process.env = { ...savedEnv };
+  });
+  const NOW = new Date('2027-03-03T15:00:00.000Z');
+  const links = { stopAll: 'https://app.test/stop', stopCalendar: 'https://app.test/stop-one' };
+  const state = {
+    name: 'Event a',
+    startDate: '2027-04-10T09:00:00.000Z',
+    endDate: '2027-04-10T17:00:00.000Z',
+    isAllDay: false,
+    timezone: 'Europe/Lisbon',
+    city: 'Lisbon',
+    online: false,
+    address: null,
+    facets: { focus: [], city: ['Lisbon'], host: [], topic: [] },
+  };
+  type Cal = { name: string | null; own: boolean; id?: string };
+  const sub = (name: string | null, id = `c:${name}`): Cal => ({ name, own: false, id });
+  const own = (name: string, id = `o:${name}`): Cal => ({ name, own: true, id });
+  const event = (uid: string, calendars: Cal[]) => ({ uid, state, hostedBy: null, banner: null, calendars });
+  const weekly = (...perEvent: Cal[][]) =>
+    weeklyEmail({
+      added: perEvent.map((calendars, index) => event(`e${index}`, calendars)),
+      updated: [],
+      calendars: perEvent.flat(),
+      calendarsUrl: 'https://app.test/events/calendars',
+      changeFrequencyUrl: 'https://app.test/settings/email#event-calendars',
+      links: { stopAll: links.stopAll },
+    }).text;
+  const reason = (text: string) => (text.match(/(You[^\n]*?) calendars?[^\n]*?, so|(You[^\n]*?), so/) ?? [''])[0];
+
+  it.each([
+    [[[sub('Neurotech')]], 'You’re subscribed to the Neurotech calendar, so'],
+    [[[sub('Neurotech')], [sub('Lisbon')]], 'You’re subscribed to the Neurotech and Lisbon calendars, so'],
+    [
+      [[sub('Neurotech'), sub('Lisbon')], [sub('Berlin')]],
+      'You’re subscribed to the Neurotech, Lisbon and Berlin calendars, so',
+    ],
+    [
+      [
+        [sub('Neurotech'), sub('Lisbon')],
+        [sub('Berlin'), sub('AI')],
+      ],
+      'You’re subscribed to the Neurotech, Lisbon and 2 other calendars, so',
+    ],
+    // A calendar the reader may not see named counts in N, and is never named.
+    [
+      [
+        [sub('Neurotech'), sub(null, 'c:secret1')],
+        [sub('Lisbon'), sub(null, 'c:secret2'), sub('Berlin')],
+      ],
+      'You’re subscribed to the Neurotech, Lisbon and 3 other calendars, so',
+    ],
+    [
+      [[sub('Neurotech'), sub('Lisbon'), sub(null, 'c:secret')]],
+      'You’re subscribed to the Neurotech, Lisbon and 1 other calendar, so',
+    ],
+    [[[sub('Neurotech'), sub(null, 'c:secret')]], 'You’re subscribed to the Neurotech calendar and 1 other, so'],
+    [[[sub(null, 'c:secret')]], 'You’re subscribed to an event calendar, so'],
+    [[[sub(null, 'c:s1')], [sub(null, 'c:s2')]], 'You’re subscribed to 2 event calendars, so'],
+    // The same calendar on two events is one.
+    [
+      [[sub('Neurotech')], [sub('Neurotech')], [sub(null, 'c:s')], [sub(null, 'c:s')]],
+      'You’re subscribed to the Neurotech calendar and 1 other, so',
+    ],
+    // Without an id an unnamed calendar still counts; two calendars with one name read as one.
+    [[[sub('Neurotech'), { name: null, own: false }]], 'You’re subscribed to the Neurotech calendar and 1 other, so'],
+    [[[sub('Berlin', 'c:city')], [sub('Berlin', 'c:shared')]], 'You’re subscribed to the Berlin calendar, so'],
+    // Owners.
+    // Owners read "You’re subscribed to" too, as on develop and in Figma (tl, 2026-12-23).
+    [[[own('Bay Area Neuro')]], 'You’re subscribed to the Bay Area Neuro calendar, so'],
+    [
+      [[own('Bay Area Neuro')], [own('Berlin Talks')]],
+      'You’re subscribed to the Bay Area Neuro and Berlin Talks calendars, so',
+    ],
+    [[[own('Bay Area Neuro')], [sub('Lisbon')]], 'You’re subscribed to the Bay Area Neuro and Lisbon calendars, so'],
+  ] as [Cal[][], string][])('%j', (perEvent, expected) => {
+    expect(reason(weekly(...perEvent))).toBe(expected);
+  });
+
+  // LAB-3791 changes the calendar names of S3 only: S1 and S2 name the one calendar their heading and "Unsubscribe
+  // from" name, as on develop.
+  it('S1 names the one calendar its heading and "Unsubscribe from" name', () => {
+    const email = newEventEmail({ event: event('e', [sub('Neurotech'), sub('Lisbon')]), now: NOW, links });
+    expect(email.text).toContain('You’re subscribed to the Neurotech calendar, so we email you');
+    expect(email.text).toContain('Unsubscribe from Neurotech: https://app.test/stop-one');
+    expect(email.text).toContain('New event in Neurotech\n');
+  });
+
+  describe('at most 10 rows, removals included (review r2, LOW)', () => {
+    const named = (prefix: string, index: number) => ({
+      ...event(`${prefix}${index}`, [sub('Neurotech')]),
+      state: { ...state, name: `${prefix}-${String(index).padStart(2, '0')}` },
+    });
+    const list = (removals: number) =>
+      weeklyEmail({
+        added: [1, 2, 3].map((index) => named('Fresh', index)),
+        updated: [
+          ...[1, 2].map((index) => ({ ...named('Moved', index), change: 'DATE' as const, before: state })),
+          ...Array.from({ length: removals }, (_, index) => ({
+            ...named('Gone', index),
+            change: 'REMOVED' as const,
+            before: state,
+          })),
+        ],
+        calendars: [sub('Neurotech')],
+        calendarsUrl: 'https://app.test/events/calendars',
+        changeFrequencyUrl: 'https://app.test/settings/email#event-calendars',
+        links: { stopAll: links.stopAll },
+      });
+    const rows = (text: string, prefix: string) => (text.match(new RegExp(`^${prefix}-\\d\\d$`, 'gm')) ?? []).length;
+
+    it.each([
+      [0, { gone: 0, fresh: 3, moved: 2, more: 0 }],
+      [9, { gone: 9, fresh: 1, moved: 0, more: 4 }],
+      [10, { gone: 10, fresh: 0, moved: 0, more: 5 }],
+      [11, { gone: 10, fresh: 0, moved: 0, more: 6 }],
+      [60, { gone: 10, fresh: 0, moved: 0, more: 55 }],
+    ])('%i removals', (removals, expected) => {
+      const { text, subject } = list(removals);
+      expect({
+        gone: rows(text, 'Gone'),
+        fresh: rows(text, 'Fresh'),
+        moved: rows(text, 'Moved'),
+        more: Number(text.match(/^And (\d+) more:/m)?.[1] ?? 0),
+      }).toEqual(expected);
+      // The counts still say all.
+      expect(subject).toContain(`3 new events, ${removals + 2} updates`);
+    });
+
+    // The lead's check: what the email lists plus "And N more" is every change the subline counts, in each case.
+    const counted = (removals: number, fresh: number, moved: number, layout: typeof weeklyEmail) =>
+      layout({
+        added: Array.from({ length: fresh }, (_, index) => named('Fresh', index)),
+        updated: [
+          ...Array.from({ length: moved }, (_, index) => ({
+            ...named('Moved', index),
+            change: 'DATE' as const,
+            before: state,
+          })),
+          ...Array.from({ length: removals }, (_, index) => ({
+            ...named('Gone', index),
+            change: 'REMOVED' as const,
+            before: state,
+          })),
+        ],
+        calendars: [sub('Neurotech')],
+        calendarsUrl: 'https://app.test/events/calendars',
+        changeFrequencyUrl: 'https://app.test/settings/email#event-calendars',
+        links: { stopAll: links.stopAll },
+      });
+    const cases = [0, 9, 10, 11, 60].flatMap((removals) =>
+      [
+        [0, 0],
+        [3, 0],
+        [0, 2],
+        [3, 2],
+        [12, 4],
+      ]
+        .filter(([fresh, moved]) => removals + fresh + moved > 0)
+        .map(([fresh, moved]) => [removals, fresh, moved] as [number, number, number])
+    );
+    it.each(cases)(
+      '%i removals, %i new, %i other updates: rows + "And N more" = the subline',
+      (removals, fresh, moved) => {
+        for (const [layout, subline] of [
+          [weeklyEmail, / since last Monday\.$/],
+          [combinedEmail, / that couldn’t wait for Monday\.$/],
+        ] as const) {
+          const { text } = counted(removals, fresh, moved, layout);
+          const shown = rows(text, 'Gone') + rows(text, 'Fresh') + rows(text, 'Moved');
+          const more = Number(text.match(/^And (\d+) more:/m)?.[1] ?? 0);
+          const line = text.split('\n')[1];
+          expect(line).toMatch(subline);
+          const total = [...line.matchAll(/(\d+) (?:new events?|updates?)/g)].reduce((sum, m) => sum + Number(m[1]), 0);
+          expect(total).toBe(removals + fresh + moved);
+          expect(shown + more).toBe(total);
+          expect(shown).toBe(Math.min(10, total));
+          expect(rows(text, 'Gone')).toBe(Math.min(10, removals));
+        }
+      }
+    );
+
+    it('60 removals: the email stays under the size Gmail clips at', () => {
+      const { html } = list(60);
+      expect(Buffer.byteLength(html)).toBeLessThan(100 * 1024);
+      expect(html).toContain('Unsubscribe');
+    });
+  });
+
+  describe('place words (env seed proof)', () => {
+    const sf = (address: string | null) => ({
+      ...state,
+      timezone: 'America/Los_Angeles',
+      city: 'San Francisco',
+      address,
+      facets: { ...state.facets, city: ['San Francisco'] },
+    });
+    const moved = (before: string | null, after: string | null) => ({
+      ...event('e', [sub('Neurotech')]),
+      state: sf(after),
+      change: 'PLACE' as const,
+      before: sf(before),
+    });
+    const weeklyText = (update: ReturnType<typeof moved>) =>
+      weeklyEmail({
+        added: [],
+        updated: [update],
+        calendars: update.calendars,
+        calendarsUrl: 'https://app.test/events/calendars',
+        changeFrequencyUrl: 'https://app.test/settings/email#event-calendars',
+        links: { stopAll: links.stopAll },
+      }).text;
+
+    it('weekly: a new street in the same city shows the street, never "X (was X)"', () => {
+      const text = weeklyText(moved('500 Howard St', '1 Market St'));
+      expect(text).toContain('1 Market St, San Francisco (was 500 Howard St, San Francisco)');
+      expect(text).not.toMatch(/(\S[^\n()]*) \(was \1\)/);
+    });
+
+    it('weekly: a new city still shows the city alone', () => {
+      const update = moved('500 Howard St', '1 Market St');
+      const text = weeklyText({ ...update, before: { ...update.before, city: 'Oakland' } });
+      expect(text).toContain('San Francisco (was Oakland)');
+    });
+
+    it('weekly: an address that ends with the city does not repeat it', () => {
+      const text = weeklyText(moved('500 Howard St, San Francisco', '1 Market St, San Francisco'));
+      expect(text).toContain('1 Market St, San Francisco (was 500 Howard St, San Francisco)');
+      expect(text).not.toMatch(/San Francisco,\s*San Francisco/);
+    });
+
+    it('S2: an address that ends with the city does not repeat it, in the card or the preview text', () => {
+      const email = updatedEventEmail({
+        event: moved('500 Howard St, San Francisco', '1 Market St, San Francisco'),
+        now: NOW,
+        links,
+      });
+      expect(email.preheader).toBe('It was at 500 Howard St, San Francisco. Date and time are the same.');
+      expect(email.text).toContain('1 Market St, San Francisco\nWas: 500 Howard St, San Francisco');
+      expect(email.text + email.html).not.toMatch(/San Francisco[,\s]*(<[^>]*>\s*)*San Francisco/);
+    });
+
+    it('an edit that only adds the city to the address is no place change: nothing to tell', () => {
+      const snapshot = (address: string) =>
+        ({ state: sf(address), endsAt: new Date('2027-05-01T00:00:00.000Z') } as any);
+      expect(finalEntry('e', sf('1 Market St'), snapshot('1 Market St, San Francisco'), NOW)).toBeNull();
+      expect(finalEntry('e', sf('1 Market St, San Francisco'), snapshot('1 Market St'), NOW)).toBeNull();
+      // With another change, only that one is told.
+      const moved = {
+        ...sf('1 Market St, San Francisco'),
+        startDate: '2027-04-11T09:00:00.000Z',
+        endDate: '2027-04-11T17:00:00.000Z',
+      };
+      expect(
+        finalEntry('e', sf('1 Market St'), { state: moved, endsAt: new Date('2027-05-01T00:00:00.000Z') } as any, NOW)
+          ?.fields
+      ).toEqual(['date']);
+      // A real move still is one.
+      expect(finalEntry('e', sf('500 Howard St'), snapshot('1 Market St'), NOW)?.fields).toEqual(['place']);
+    });
+
+    it('S2: a new date with the city added to the address: the place is the same, nothing struck', () => {
+      const moved = {
+        ...sf('1 Market St, San Francisco'),
+        startDate: '2027-04-11T09:00:00.000Z',
+        endDate: '2027-04-11T17:00:00.000Z',
+      };
+      const email = updatedEventEmail({
+        event: { ...event('e', [sub('Neurotech')]), state: moved, change: 'DATE', before: sf('1 Market St') },
+        now: NOW,
+        links,
+      });
+      expect(email.preheader).toBe('It was Apr 10. Time and place are the same.');
+      expect(email.text).toContain('1 Market St, San Francisco\n');
+      expect(email.text).not.toContain('Was: 1 Market St');
+    });
+
+    it('a city the address already names, with any separator, is not repeated', () => {
+      const dubai = (address: string) => ({ ...sf(address), city: 'Dubai', timezone: 'Asia/Dubai' });
+      const email = updatedEventEmail({
+        event: {
+          ...event('e', [sub('Neurotech')]),
+          state: dubai('Dubai Harbour'),
+          change: 'PLACE',
+          before: dubai('Dubai - United Arab Emirates'),
+        },
+        now: NOW,
+        links,
+      });
+      expect(email.preheader).toBe('It was at Dubai - United Arab Emirates. Date and time are the same.');
+      expect(email.text).toContain('Dubai Harbour\nWas: Dubai - United Arab Emirates\n');
+      // Must stay: a word that only starts with the city's name does not name it.
+      const tower = updatedEventEmail({
+        event: {
+          ...event('e', [sub('Neurotech')]),
+          state: dubai('Dubaian Tower 3'),
+          change: 'PLACE',
+          before: dubai('Old Souk 1'),
+        },
+        now: NOW,
+        links,
+      });
+      expect(tower.text).toContain('Dubaian Tower 3\nDubai\nWas: Old Souk 1, Dubai\n');
+    });
+
+    it('a city of two words is named only by both; accents and case do not count', () => {
+      const place = (address: string, city: string) => ({ ...sf(address), city });
+      const email = (now: ReturnType<typeof sf>, before: ReturnType<typeof sf>) =>
+        updatedEventEmail({
+          event: { ...event('e', [sub('Neurotech')]), state: now, change: 'PLACE', before },
+          now: NOW,
+          links,
+        });
+      // "San" alone is not San Francisco.
+      expect(email(place('100 San Jose Ave', 'San Francisco'), place('1 Market St', 'San Francisco')).text).toContain(
+        '100 San Jose Ave\nSan Francisco\nWas: 1 Market St, San Francisco\n'
+      );
+      expect(
+        email(place('Av. Paulista 1000, SAO PAULO', 'São Paulo'), place('Rua Augusta 1', 'São Paulo')).text
+      ).toContain('Av. Paulista 1000, SAO PAULO\nWas: Rua Augusta 1, São Paulo\n');
+    });
+
+    it('S2: an address without the city keeps the city line', () => {
+      const email = updatedEventEmail({ event: moved('500 Howard St', '1 Market St'), now: NOW, links });
+      expect(email.text).toContain('1 Market St\nSan Francisco\nWas: 500 Howard St, San Francisco');
+      expect(email.preheader).toBe('It was at 500 Howard St, San Francisco. Date and time are the same.');
+    });
+  });
+
+  it('S2 for an owner and a follower at once names the owner’s calendar, as on develop', () => {
+    const email = updatedEventEmail({
+      event: { ...event('e', [own('Bay Area Neuro'), sub('Lisbon')]), change: 'REMOVED', before: state },
+      now: NOW,
+      links,
+    });
+    expect(email.text).toContain('You created the Bay Area Neuro calendar, so we email you');
+  });
+
+  it('the combined email keeps its words as on develop (LAB-3791: out of scope)', () => {
+    const email = combinedEmail({
+      added: [event('a', [own('Bay Area Neuro'), sub('Lisbon')]), event('b', [sub('Berlin'), sub('AI')])],
+      updated: [],
+      calendars: [own('Bay Area Neuro'), sub('Lisbon'), sub('Berlin'), sub('AI')],
+      calendarsUrl: 'https://app.test/events/calendars',
+      changeFrequencyUrl: 'https://app.test/settings/email#event-calendars',
+      links: { stopAll: links.stopAll },
+    });
+    expect(email.subject).toBe('More from your calendars: 2 new events');
+    expect(email.text).toContain('More from your calendars\n2 new events that couldn’t wait for Monday.\n');
+    expect(email.text).toContain(
+      'You’re subscribed to the Bay Area Neuro, Lisbon and 2 other calendars, so we email you about new events and updates to existing ones. Change frequency: https://app.test/settings/email#event-calendars'
+    );
+  });
+
+  it('S1, S2 and S3 say Subscribe / Unsubscribe, never Follow / Unfollow (LAB-3791)', () => {
+    const update = (change: 'DATE' | 'TIME' | 'PLACE' | 'REMOVED') => ({
+      ...event('e', [sub('Neurotech')]),
+      change,
+      before: { ...state, startDate: '2027-04-11T09:00:00.000Z', endDate: '2027-04-11T17:00:00.000Z', address: 'Old' },
+    });
+    const rendered = [
+      newEventEmail({ event: event('e', [sub('Neurotech')]), now: NOW, links }),
+      newEventEmail({ event: event('e', [own('Bay Area Neuro')]), now: NOW, links }),
+      ...(['DATE', 'TIME', 'PLACE', 'REMOVED'] as const).map((change) =>
+        updatedEventEmail({ event: update(change), now: NOW, links })
+      ),
+      weeklyEmail({
+        added: [event('a', [sub('Neurotech')])],
+        updated: [update('DATE')],
+        calendars: [sub('Neurotech')],
+        calendarsUrl: 'https://app.test/events/calendars',
+        changeFrequencyUrl: 'https://app.test/settings/email#event-calendars',
+        links: { stopAll: links.stopAll },
+      }),
+    ];
+    for (const email of rendered) {
+      const all = [email.subject, email.preheader, email.html, email.text].join('\n');
+      expect(all).not.toMatch(/follow/i);
+      expect(all).toMatch(/Unsubscribe/);
+    }
   });
 });
