@@ -1,4 +1,5 @@
 import { SummaryExperience } from './summary-input';
+import { companySpellings } from './summary-spellings';
 import { exactRanges, foldAccents } from './summary-text';
 
 export type TenseViolation = { code: 'ENDED_JOB_IN_PRESENT' | 'CURRENT_JOB_IN_PAST'; match: string };
@@ -51,11 +52,7 @@ const STILL = /\b(?:currently|now|still|today|ongoing|continues?)\b/i;
 const OTHER_TIME = /\b(?:before|after|earlier|prior|until)\b/i;
 const FORMERLY = /\b(?:former|formerly|previous|previously|past)\b/i;
 
-const LEGAL_FORM = /,? (?:inc|llc|ltd|limited|gmbh|corp|corporation|plc)\.?$/i;
-
-/** The employer as sent, and with no legal form: "Cal.com, Inc." is written as "Cal.com". */
-const spellings = (company: string) => [...new Set([company, company.replace(LEGAL_FORM, '')])].filter(Boolean);
-const names = (text: string, companies: string[]) => exactRanges(text, companies.flatMap(spellings));
+const names = (text: string, companies: string[]) => exactRanges(text, companies.flatMap(companySpellings));
 
 /**
  * A point that writes about an ended job as if it goes on, or about a current job as if it ended (LAB-3740). It reads

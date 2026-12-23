@@ -9,8 +9,10 @@ import {
 } from './candidate-ai-summaries.constants';
 import { knownPhrases, sentText, SummaryInput } from './summary-input';
 import { CvSummaryOutputSchema, ProfileSummaryOutputSchema } from './summary-prompt';
+import { SAME_THING } from './summary-spellings';
 import { skillFiller, wrongTense } from './summary-tense';
 import { exactRanges, foldAccents, hasContacts, mentionsName, Range } from './summary-text';
+import { checkTimes } from './summary-time';
 
 export type SummaryOutput = { brief: string; points: string[] };
 
@@ -24,6 +26,7 @@ export type SummaryCheckCode =
   | 'CONTACT_DETAILS'
   | 'MEMBER_NAME'
   | 'SCORE_OR_FIT'
+  | 'TIME_NOT_IN_DATA'
   | 'METRIC_OR_AWARD'
   | 'GENDERED_PRONOUN'
   | 'SENIORITY_NOT_IN_SOURCE'
@@ -73,13 +76,15 @@ export function checkSummary(raw: unknown, input: SummaryInput): SummaryCheckRes
     if (mentionsName(text, input.name, keep, sent)) add('MEMBER_NAME', text);
     const inName = exactRanges(text, names);
     addMatch(SCORE_OR_FIT, text, inName, 'SCORE_OR_FIT', add);
-    addMatch(METRIC_OR_AWARD, text, inName, 'METRIC_OR_AWARD', add);
+    const { allowed, wrong } = checkTimes(text, input.data, inName);
+    if (wrong) add('TIME_NOT_IN_DATA', wrong);
+    addMatch(METRIC_OR_AWARD, text, [...inName, ...allowed], 'METRIC_OR_AWARD', add);
     addMatch([GENDERED_PRONOUN], text, inName, 'GENDERED_PRONOUN', add);
     for (const { word, inSource } of SENIORITY) {
       const match = word.exec(foldAccents(text));
       if (match && !inSource.test(source.folded)) add('SENIORITY_NOT_IN_SOURCE', match[0]);
     }
-    for (const name of namesNotInSource(text, source)) add('NAME_NOT_IN_SOURCE', name);
+    for (const name of namesNotInSource(text, source, allowed)) add('NAME_NOT_IN_SOURCE', name);
   }
   // Not the brief: it rarely names an employer, and a lost summary costs more than a weak phrase in it.
   for (const point of output.points) {
@@ -203,33 +208,6 @@ const SENIORITY: Array<{ word: RegExp; inSource: RegExp }> = [
 const TOKEN = /\.?[\p{Script=Latin}\p{N}][\p{Script=Latin}\p{N}+#.'’]*|[^\P{L}\p{Script=Latin}]+/gu;
 const NOT_LATIN = /[^\P{L}\p{Script=Latin}]/u;
 
-/** Spellings of one thing. Any of them in the source allows the others. Lower case, no accents. */
-const SAME_THING: string[][] = [
-  ['postgres', 'postgresql', 'psql'],
-  ['javascript', 'js'],
-  ['typescript', 'ts'],
-  ['kubernetes', 'k8s'],
-  ['golang', 'go'],
-  ['aws', 'amazon web services'],
-  ['gcp', 'google cloud', 'google cloud platform'],
-  ['ml', 'machine learning', 'aprendizaje automatico', '機械学習'],
-  ['ai', 'artificial intelligence', 'inteligencia artificial', '人工知能'],
-  ['ui', 'user interface', 'user interfaces'],
-  ['ux', 'user experience'],
-  ['qa', 'quality assurance'],
-  ['devrel', 'developer relations'],
-  ['ci', 'continuous integration'],
-  ['cd', 'continuous delivery', 'continuous deployment'],
-  ['p2p', 'peer to peer', 'peer-to-peer'],
-  ['zk', 'zero knowledge', 'zero-knowledge', 'zkp', 'zkps'],
-  ['vue', 'vue.js', 'vuejs'],
-  ['node', 'node.js', 'nodejs'],
-  ['next', 'next.js', 'nextjs'],
-  ['english', 'ingles', '英語'],
-  ['spanish', 'espanol', 'スペイン語'],
-  ['japanese', 'japones', '日本語'],
-];
-
 /** Technologies that are often written in lower case or at the start of a sentence, where a capital says nothing. */
 const TECHNOLOGIES = new Set(
   (
@@ -292,13 +270,14 @@ function hasPhrase(folded: string, phrase: string): boolean {
   return new RegExp(`(?<![\\p{Script=Latin}\\p{N}])${escaped}(?![\\p{Script=Latin}\\p{N}])`, 'u').test(folded);
 }
 
-/** Proper nouns, acronyms and technologies of `text` that the source does not have. */
-function namesNotInSource(text: string, source: SourceIndex): string[] {
+/** Proper nouns, acronyms and technologies of `text` that the source does not have. `allowed` are its checked times. */
+function namesNotInSource(text: string, source: SourceIndex, allowed: Range[]): string[] {
   const folded = foldAccents(text);
   return tokensOf(folded)
     .filter(({ raw, index }) => {
       const lower = raw.toLowerCase();
       if (!raw || ABBREVIATIONS.has(lower)) return false;
+      if (allowed.some(([from, to]) => from <= index && index < to)) return false;
       if (NOT_LATIN.test(raw)) return !source.folded.includes(lower);
       const isDistinct = /.\p{Lu}|[+#]|.\.\p{L}|^\.|\p{N}/u.test(raw);
       const startsSentence = /(?:^|[.!?:]\s+)$/.test(folded.slice(0, index));

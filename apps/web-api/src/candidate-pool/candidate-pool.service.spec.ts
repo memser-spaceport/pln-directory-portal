@@ -38,6 +38,7 @@ function aspirant(overrides: Record<string, unknown> = {}) {
         company: 'N26',
         description: '<p>Ledger</p>',
         startDate: new Date('2020-01-01'),
+        endDate: null,
       },
     ],
     cvImport: {

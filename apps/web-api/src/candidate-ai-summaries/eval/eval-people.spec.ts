@@ -9,8 +9,8 @@ import { EVAL_PEOPLE } from './eval-people';
 const FAIR: Record<string, [brief: string, ...points: string[]]> = {
   backend: [
     'Backend engineer who builds payment and ledger services in Go with PostgreSQL and Kafka.',
-    'Works on the ledger service for card payments at Larkfield Payments, using Go, gRPC and Kafka.',
-    'Built order and stock APIs for an online shop at Brightcart and moved the services to Kubernetes.',
+    'Works on the ledger service for card payments at Larkfield Payments since 2022, using Go, gRPC and Kafka.',
+    'Built order and stock APIs at Brightcart for 3 years 6 months and moved the services to Kubernetes.',
     'Skills cover backend APIs, event-driven services and relational databases such as PostgreSQL.',
   ],
   frontend: [
@@ -91,6 +91,11 @@ const FAIR: Record<string, [brief: string, ...points: string[]]> = {
     'Machine learning engineer who trains computer vision models in PyTorch and Python.',
     'Trains models that find ripe fruit in camera images at Orchard Robotics Works.',
   ],
+  overlap: [
+    'Backend engineer, 5 years at Quayside Hosting, with Go, Terraform and PostgreSQL.',
+    'Wrote the billing service at Quayside Hosting for 5 years, with Go and PostgreSQL.',
+    'Set up servers in Terraform at Harrow Digital for 2 years.',
+  ],
   thin: ['Bookkeeper with current experience at a toy company.', 'Works as a bookkeeper at Pennywhistle Toys.'],
   contacts: [
     'Risk analyst who builds credit risk reports in SQL and Python.',
@@ -137,6 +142,19 @@ describe('answers with the tense of the other kind of job', () => {
   ])('%s: %s', (id, point, code) => {
     const raw = { brief: FAIR[id][0], points: [point] };
     expect(checkSummary(raw, inputOf(id).input).violations.map((violation) => violation.code)).toEqual([code]);
+  });
+});
+
+describe('answers with a time that the data does not have', () => {
+  it.each([
+    ['overlap', 'Backend engineer with over a decade of experience in Go.'],
+    ['overlap', 'Backend engineer, 7 years at Quayside Hosting and Harrow Digital.'],
+    ['overlap', 'Backend engineer with 12 years of experience.'],
+    ['backend', 'Backend engineer, 4 years at Larkfield Payments.'],
+    ['protocol', 'Protocol engineer, 3 years at Halden Storage.'],
+  ])('%s: %s', (id, brief) => {
+    const { violations } = checkSummary({ brief, points: FAIR[id].slice(1) }, inputOf(id).input);
+    expect(violations.map((violation) => violation.code)).toContain('TIME_NOT_IN_DATA');
   });
 });
 

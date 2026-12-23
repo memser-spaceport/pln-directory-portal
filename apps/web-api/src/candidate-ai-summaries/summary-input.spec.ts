@@ -53,6 +53,7 @@ const experience = (company: string, start: string, isCurrent = false) => ({
   company,
   description: null,
   startDate: new Date(start),
+  endDate: null,
   isCurrent,
 });
 
@@ -70,7 +71,7 @@ describe('buildSummaryInput: the source', () => {
       role: 'Backend Engineer',
       skills: ['Go', 'Kafka'],
       experiences: [
-        { title: 'Engineer', company: 'Larkfield', description: 'Ledger.', isCurrent: true },
+        { title: 'Engineer', company: 'Larkfield', time: 'since 2022', description: 'Ledger.', isCurrent: true },
         { title: 'Engineer', company: 'Brightcart', description: 'Stock APIs.', isCurrent: false },
       ],
     });
@@ -485,10 +486,10 @@ describe('redaction', () => {
 });
 
 describe('the eval people', () => {
-  it('are 26, of which 24 have a source', () => {
-    expect(EVAL_PEOPLE).toHaveLength(26);
-    expect(new Set(EVAL_PEOPLE.map(({ id }) => id)).size).toBe(26);
-    expect(EVAL_PEOPLE.filter(({ member: of }) => buildSummaryInput(of, NOW).input)).toHaveLength(24);
+  it('are 27, of which 25 have a source', () => {
+    expect(EVAL_PEOPLE).toHaveLength(27);
+    expect(new Set(EVAL_PEOPLE.map(({ id }) => id)).size).toBe(27);
+    expect(EVAL_PEOPLE.filter(({ member: of }) => buildSummaryInput(of, NOW).input)).toHaveLength(25);
   });
 
   it.each(EVAL_PEOPLE.map((person) => [person.id, person] as const))('%s gets the expected source', (_, person) => {

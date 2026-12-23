@@ -4,6 +4,7 @@ import { SummaryExperience } from './summary-input';
 import { buildSummaryPrompt } from './summary-prompt';
 import { skillFiller, wrongTense } from './summary-tense';
 import { nameMatcher } from './summary-text';
+import { skillsOfOneJob } from './summary-time';
 
 const job = (company: string, isCurrent: boolean, description = ''): SummaryExperience => ({
   title: 'Analyst',
@@ -152,6 +153,15 @@ describe('filler', () => {
 });
 
 describe('the 19 answers of the dev check', () => {
+  it('have the skills of each job as the code finds them', () => {
+    for (const { data } of DEV_ANSWERS) {
+      const found = skillsOfOneJob('bio' in data ? [] : data.skills, data.experiences);
+      expect(data.experiences.map(({ skills }) => skills ?? [])).toEqual(
+        found.map((skills, index) => (data.experiences[index].time ? skills : []))
+      );
+    }
+  });
+
   const rejected = DEV_ANSWERS.flatMap(({ file, data, brief, points }) => {
     const input = { source: 'bio' in data ? 'PROFILE' : 'CV', data, inputHash: 'hash', name: nameMatcher('') } as const;
     return checkSummary({ brief, points }, input).violations.map(({ code, match }) => `${file} ${code} ${match}`);

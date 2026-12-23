@@ -87,7 +87,7 @@ describe('checkSummary', () => {
     ['SCORE_OR_FIT', 'Writes the ledger service, a strong fit for the backend.'],
     ['SCORE_OR_FIT', 'Writes the ledger service and is recommended for the role.'],
     ['SCORE_OR_FIT', 'Writes the ledger service; a top candidate for the backend.'],
-    ['METRIC_OR_AWARD', 'Writes the ledger service for five years in the backend.'],
+    ['TIME_NOT_IN_DATA', 'Writes the ledger service for five years in the backend.'],
     ['METRIC_OR_AWARD', 'Writes the award-winning ledger service in the backend.'],
     ['GENDERED_PRONOUN', 'Writes the ledger service with her backend skills.'],
     ['SENIORITY_NOT_IN_SOURCE', 'Writes the ledger service as a senior engineer.'],
