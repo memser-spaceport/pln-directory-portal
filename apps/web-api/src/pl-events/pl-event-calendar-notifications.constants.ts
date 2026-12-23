@@ -15,6 +15,14 @@ export function calendarEmailMode(env: NodeJS.ProcessEnv = process.env): 'off' |
 }
 
 /**
+ * The preview route of the calendar emails (LAB-3751), for QA on feature envs: on only for exactly `true`. NEVER set it on
+ * prod: its answer holds the names of private calendars and live signed stop links.
+ */
+export function calendarEmailPreviewEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.EVENT_CALENDAR_EMAIL_PREVIEW_ENABLED === 'true';
+}
+
+/**
  * Which calendar notifications are on (LAB-3751), both off by default. `email` only when emails really go out (not in
  * a dry run), so the pages never promise an email that is not sent. Read on each call, but a deployed service gets a
  * new value only with a redeploy.
