@@ -130,7 +130,8 @@ export function candidatesLaunchEmail(member: {
       button(url, COPY.button, { fullOnPhone: true, padding: '9px 19px', tracking: -0.2 }),
       spacer(24),
       rawText(
-        `${escapeHtml(why)}${link(jobBoardUrl, JOB_BOARD, SMALL_TEXT)}.`,
+        // In one piece: at this size the line is a little wider than the column, and it would break inside the link.
+        `${escapeHtml(why)}<span style="white-space: nowrap;">${link(jobBoardUrl, JOB_BOARD, SMALL_TEXT)}.</span>`,
         font({ ...SMALL_TEXT, color: COLORS.meta })
       ),
     ].join('\n'),

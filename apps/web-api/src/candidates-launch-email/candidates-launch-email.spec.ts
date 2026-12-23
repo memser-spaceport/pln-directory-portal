@@ -100,6 +100,7 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
       // As drawn: 13px #455468, the link in the brand blue.
       expect(paragraphs[2].attribs.style).toMatch(/font-size: 13px;.* color: #455468;/);
       expect(links[0].attribs.style).toMatch(/font-size: 13px;.* color: #1b4dff;/);
+      expect(html).toMatch(/<span style="white-space: nowrap;"><a [^>]+>Job Board<\/a>\.<\/span>/);
       const line = DomUtils.textContent(paragraphs[2]);
       expect(text.split('\n').pop()).toBe(line.replace('Job Board', `Job Board (${JOBS})`));
       return line;
