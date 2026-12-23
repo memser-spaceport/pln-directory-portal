@@ -122,6 +122,11 @@ describe('the name of the profile is written in another way than in the CV', () 
     }
   });
 
+  it('a word of more than 4 parts is found only as it is written: the pattern gets slow with each part', () => {
+    expect(label('Ana Bo-Co-Do-Fo-Go', 'Bo-Co-Do-Fo-Go Clinic')).toBe('Clinic');
+    expect(label('Ana Bo-Co-Do-Fo-Go', 'Bo Co Do Fo Go Clinic')).toBe('Bo Co Do Fo Go Clinic');
+  });
+
   it('a title and one word is a name of one word', () => {
     expect(label('Dr. Zelda', 'Zelda Consulting')).toBe('Consulting');
     expect(label('Dr', 'Engineer')).toBe('Engineer');
@@ -165,6 +170,7 @@ describe('what is not the name stays', () => {
   // overflow there.
   const many = (count: number, separator: string) =>
     Array.from({ length: count }, (_, index) => `Nam${index}`).join(separator);
+  const longParts = [1, 2, 3, 4].map((index) => `Nam${'abcdefghij'.repeat(8)}${index}`).join('-');
   it.each([
     ['407 characters, two words of 60 parts with a hyphen', `${many(60, '-')} ${many(60, '-')}`.slice(0, 407)],
     ['407 characters, words of 4 parts with a hyphen', `${many(4, '-')} `.repeat(40).slice(0, 407)],
@@ -172,6 +178,8 @@ describe('what is not the name stays', () => {
     ['2,000 characters, words of 60 parts with a hyphen', `${many(60, '-')} `.repeat(20).slice(0, 2_000)],
     ['2,000 characters, particles before each surname', `Dr. ${'van der Nam-Nim '.repeat(200)}`.slice(0, 2_000)],
     ['12 words of 60 parts with a hyphen', Array.from({ length: 12 }, () => many(60, '-')).join(' ')],
+    ['4 titles, a word of 4 long parts, 4 suffixes', `Dr. Prof. Sir Rev. ${longParts}, PhD, MBA, Jr., III`],
+    ['12 accented words with a hyphen', Array.from({ length: 12 }, () => 'NamÉłżbiętå-ÑøñöÉłżbiętå').join(' ')],
     ['5,000 words', many(5_000, ' ')],
     ['5,000 parts with a hyphen', many(5_000, '-')],
     ['5,000 particles', 'de '.repeat(5_000)],
@@ -179,10 +187,12 @@ describe('what is not the name stays', () => {
     ['one word of 40,000 characters', 'x'.repeat(40_000)],
   ])('takes under 50 ms on %s', (_, name) => {
     const text = 'Backend Engineer Nam0 Nam1 writes reports. '.repeat(50);
-    // The best of 3, so that a busy machine does not fail it.
-    const times = Array.from({ length: 3 }, () => {
+    // The best of 3, so that a busy machine does not fail it. A new name each time: the engine keeps a compiled pattern,
+    // and making it is the slow part.
+    const times = ['Nam', 'Nem', 'Nim'].map((word) => {
+      const tried = name.replace(/Nam/g, word);
       const started = process.hrtime.bigint();
-      const matcher = nameMatcher(name);
+      const matcher = nameMatcher(tried);
       redactLabel(text, matcher);
       mentionsName(redactProse(text, matcher, []), matcher, [], text);
       return Number(process.hrtime.bigint() - started) / 1e6;
