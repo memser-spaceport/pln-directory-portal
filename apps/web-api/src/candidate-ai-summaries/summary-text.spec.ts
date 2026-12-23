@@ -1,4 +1,4 @@
-import { nameMatcher, redactLabel, redactProse } from './summary-text';
+import { mentionsName, nameMatcher, redactLabel, redactProse } from './summary-text';
 
 const label = (name: string, text: string) => redactLabel(text, nameMatcher(name));
 const prose = (name: string, text: string, keep: string[] = []) => redactProse(text, nameMatcher(name), keep);
@@ -68,6 +68,60 @@ describe('the name of the profile is written in another way than in the CV', () 
     }
   );
 
+  it.each(['Dr. Ilse Marrow-Kettering', 'Ilse Marrow Kettering'])('one of two surnames alone: %s', (name) => {
+    const matcher = nameMatcher(name);
+    for (const part of ['Marrow', 'Kettering', 'Ilse', 'Marrow-Kettering']) {
+      const text = `${part} writes reports.`;
+      expect(redactProse(text, matcher, [])).toMatch(
+        /^the candidate( the candidate|-the candidate)? writes reports\.$/
+      );
+      expect(mentionsName(text, matcher, [], '')).toBe(true);
+      expect(redactLabel(part, matcher)).toMatch(/^$/);
+    }
+    // Part of an employer: it stays, as one surname does.
+    expect(redactLabel('Kettering Health', matcher)).toBe('Kettering Health');
+    expect(redactProse('Kettering worked at Kettering Health.', matcher, ['Kettering Health'])).toBe(
+      'the candidate worked at Kettering Health.'
+    );
+  });
+
+  it('a double surname in prose goes as one', () => {
+    expect(prose('Ilse Marrow-Kettering', 'Marrow-Kettering writes.')).toBe('the candidate writes.');
+  });
+
+  it('a name that is one double word is a name of two words', () => {
+    expect(label('Ana-Morgan', 'Ana Morgan Consulting')).toBe('Consulting');
+    expect(label('Ana-Morgan', 'Ana-Morgan Consulting')).toBe('Consulting');
+    expect(label('Ana-Morgan', 'JP Morgan')).toBe('JP Morgan');
+  });
+
+  it.each([
+    ['Dr. Miller', 'Dr. Miller Dental Clinic', 'Dental Clinic'],
+    ['Dr. Miller', 'Clinic of Dr Miller', 'Clinic of'],
+    ['Miller, PhD', 'Miller PhD Coaching', 'Coaching'],
+    ['Miller Jr.', 'Miller Jr. Roofing', 'Roofing'],
+    ['Dr. Miller, PhD', 'Dr. Miller, PhD - Clinic', 'Clinic'],
+    ['Dr. Zelda Miller', 'Dr. Miller Dental Clinic', 'Dental Clinic'],
+    ['Dr. Zelda Miller', 'Dr. Zelda K. Miller Clinic', 'Clinic'],
+    ['Marrow-Kettering, PhD', 'PhD Marrow-Kettering Clinic', 'Clinic'],
+    ['Dr. Marrow-Kettering', 'Dr. Kettering Clinic', 'Clinic'],
+    ['Zelda Miller, PhD', 'Zelda Miller, PhD Clinic', 'Clinic'],
+    ['Dr. Zelda Quackenbush', 'Dr. Quackenbush Dental Clinic', 'Dental Clinic'],
+    // The word alone inside a longer employer can be an ordinary one (CAS-18).
+    ['Dr. Miller', 'Miller Brewing', 'Miller Brewing'],
+  ])('a title with a surname that is also a word: %s, "%s"', (name, text, expected) => {
+    expect(label(name, text)).toBe(expected);
+  });
+
+  it.each(['An', 'Al', 'Van', 'San', 'Abu', 'Bin'])('a first name that is also a particle: %s', (first) => {
+    for (const name of [`${first} Nguyen Tran`, `Dr. ${first} Nguyen Tran`, `${first} Nguyen-Tran`]) {
+      expect(label(name, `Engineer ${first} Nguyen`)).toBe('Engineer');
+      expect(label(name, `Engineer ${first} Tran`)).toBe('Engineer');
+      expect(label(name, `Engineer Nguyen, ${first}`)).toBe('Engineer');
+      expect(label(name, `${first} Phan Clinic`)).toBe(`${first} Phan Clinic`);
+    }
+  });
+
   it('a title and one word is a name of one word', () => {
     expect(label('Dr. Zelda', 'Zelda Consulting')).toBe('Consulting');
     expect(label('Dr', 'Engineer')).toBe('Engineer');
@@ -107,10 +161,37 @@ describe('what is not the name stays', () => {
     expect(label('Yo Ma', 'Yo Ma Studio')).toBe('Studio');
   });
 
-  it('stays fast on a name of many words', () => {
-    const name = Array.from({ length: 5_000 }, (_, index) => `Name${index}`).join(' ');
-    const started = Date.now();
-    label(name, 'Backend Engineer '.repeat(10));
-    expect(Date.now() - started).toBeLessThan(2_000);
+  // A name has no maximum length in the API. Run this without `--stack-size` too: a pattern of all the words is a stack
+  // overflow there.
+  const many = (count: number, separator: string) =>
+    Array.from({ length: count }, (_, index) => `Nam${index}`).join(separator);
+  it.each([
+    ['407 characters, two words of 60 parts with a hyphen', `${many(60, '-')} ${many(60, '-')}`.slice(0, 407)],
+    ['407 characters, words of 4 parts with a hyphen', `${many(4, '-')} `.repeat(40).slice(0, 407)],
+    ['2,000 characters, words of 4 parts with a hyphen', `${many(4, '-')} `.repeat(200).slice(0, 2_000)],
+    ['2,000 characters, words of 60 parts with a hyphen', `${many(60, '-')} `.repeat(20).slice(0, 2_000)],
+    ['2,000 characters, particles before each surname', `Dr. ${'van der Nam-Nim '.repeat(200)}`.slice(0, 2_000)],
+    ['12 words of 60 parts with a hyphen', Array.from({ length: 12 }, () => many(60, '-')).join(' ')],
+    ['5,000 words', many(5_000, ' ')],
+    ['5,000 parts with a hyphen', many(5_000, '-')],
+    ['5,000 particles', 'de '.repeat(5_000)],
+    ['5,000 titles', 'Dr. '.repeat(5_000)],
+    ['one word of 40,000 characters', 'x'.repeat(40_000)],
+  ])('takes under 50 ms on %s', (_, name) => {
+    const text = 'Backend Engineer Nam0 Nam1 writes reports. '.repeat(50);
+    // The best of 3, so that a busy machine does not fail it.
+    const times = Array.from({ length: 3 }, () => {
+      const started = process.hrtime.bigint();
+      const matcher = nameMatcher(name);
+      redactLabel(text, matcher);
+      mentionsName(redactProse(text, matcher, []), matcher, [], text);
+      return Number(process.hrtime.bigint() - started) / 1e6;
+    });
+    expect(Math.min(...times)).toBeLessThan(50);
+  });
+
+  it('still takes the name out when it is longer than the limits', () => {
+    expect(label(many(5_000, ' '), 'Engineer Nam0 Nam1')).toBe('Engineer');
+    expect(label(many(5_000, '-'), 'Engineer Nam0 Nam1')).toBe('Engineer');
   });
 });
