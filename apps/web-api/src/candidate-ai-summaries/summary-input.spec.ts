@@ -174,6 +174,28 @@ describe('buildSummaryInput: handles', () => {
   );
 });
 
+describe('buildSummaryInput: handles without a length limit', () => {
+  const HANDLES = ['linkedin', 'github', 'twitter', 'telegram', 'discord', 'bluesky'];
+  const withHandles = (handles: string[]) =>
+    member({
+      ...Object.fromEntries(handles.map((handle, index) => [`${HANDLES[index]}Handler`, handle])),
+      cvImport: cvImport(MemberCvImportStatus.SUCCEEDED, { payload: CV_PAYLOAD }),
+    });
+  const random = (seed: number, length: number) =>
+    Array.from({ length }, (_, index) => ((index * 7919 + seed * 104_729) % 36).toString(36)).join('');
+
+  // The first took 8.4 seconds on the first read, the second threw. No other test uses these handles, so the time is cold.
+  it.each([
+    ['six of 7,000 characters', HANDLES.map((_, index) => random(index, 7000))],
+    ['one of 14,000 characters', ['ab-coder'.repeat(1750)]],
+  ])('reads an ordinary CV fast and as without them: %s', (_, handles) => {
+    const started = Date.now();
+    const input = inputOf(withHandles(handles));
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(input.inputHash).toBe(inputOf(withHandles([])).inputHash);
+  });
+});
+
 describe('buildSummaryInput: the cap', () => {
   it.each([
     ['long descriptions', 8, 5_000, 0],
@@ -197,6 +219,59 @@ describe('buildSummaryInput: the cap', () => {
       description === 10 ? 1_000 : SUMMARY_INPUT_MAX_CHARS * 0.7
     );
     expect(input.data.experiences[0].company).toBe('Company 0');
+  });
+
+  it('reads at most 10,000 characters of a description, 30,000 in all, the newest job first', () => {
+    const words = 'word '.repeat(2400);
+    const jobs = Array.from({ length: 5 }, (_, index) => ({
+      title: 'Engineer',
+      company: `Company ${index}`,
+      // The last word of the first 10,000 characters is "word", so what is read ends before "LATE".
+      description: `${words.slice(0, 9995)}LATE ${words}`,
+      startDate: `201${index}-01`,
+      isCurrent: false,
+    }));
+    const payload = { role: '', skills: ['Go'], experiences: jobs };
+    const { data } = inputOf(member({ cvImport: cvImport('SUCCEEDED', { payload }) }));
+    expect(data.experiences.map((entry) => entry.company)).toEqual([4, 3, 2, 1, 0].map((n) => `Company ${n}`));
+    expect(data.experiences.map((entry) => entry.description.length > 0)).toEqual([true, true, true, false, false]);
+  });
+
+  it('a long CV within the limits keeps all its jobs and text', () => {
+    const jobs = Array.from({ length: 30 }, (_, index) => ({
+      title: 'Engineer',
+      company: `Company ${index}`,
+      description: `<p>Job ${index} ledger.</p>`,
+      startDate: `20${String(index).padStart(2, '0')}-01`,
+      isCurrent: false,
+    }));
+    const { data } = inputOf(member({ cvImport: cvImport('SUCCEEDED', { payload: { experiences: jobs } }) }));
+    expect(data.experiences.map((entry) => entry.description).reverse()).toEqual(
+      jobs.map((_, index) => `Job ${index} ledger.`)
+    );
+  });
+
+  // The API has no limit on any of these fields. Such a candidate took 8 to 10 seconds, on each read of the list.
+  const many = (count: number, item: unknown) => Array.from({ length: count }, () => item);
+  const HOSTILE: Array<[string, string]> = [
+    ['titles', 'Dr. '.repeat(9500)],
+    ['the name', 'Xama0 Xama1-Xama2 '.repeat(2200)],
+    ['a host', 'a.b-'.repeat(9500)],
+  ];
+  it.each(HOSTILE)('a hostile candidate takes under 200 ms: %s', (_, text) => {
+    // The best of 3, so that a busy machine does not fail it. A new name each time: a pattern is compiled once.
+    const times = ['Xama', 'Xame', 'Xami'].map((word) => {
+      const name = `Dr. Prof. Mr. Ms. Xama0-Xama1-Xama2-Xama3 Xama4-Xama5-Xama6-Xama7 Jr. III PhD MD`;
+      const own = (value: string) => value.replace(/Xama/g, word);
+      const job = { title: own(text), company: own(text), description: own(text), startDate: '2020', isCurrent: true };
+      const payload = { role: own(text), skills: many(1000, own(text)), experiences: many(1000, job) } as never;
+      const hostile = member({ name: own(name), cvImport: cvImport('SUCCEEDED', { payload }) });
+      const started = process.hrtime.bigint();
+      buildSummaryInput(hostile, NOW);
+      buildSummaryInput(member({ name: own(name), bio: own(text) }), NOW);
+      return Number(process.hrtime.bigint() - started) / 1e6;
+    });
+    expect(Math.min(...times)).toBeLessThan(200);
   });
 
   it('stays fast on hostile text', () => {
@@ -410,10 +485,10 @@ describe('redaction', () => {
 });
 
 describe('the eval people', () => {
-  it('are 24, of which 22 have a source', () => {
-    expect(EVAL_PEOPLE).toHaveLength(24);
-    expect(new Set(EVAL_PEOPLE.map(({ id }) => id)).size).toBe(24);
-    expect(EVAL_PEOPLE.filter(({ member: of }) => buildSummaryInput(of, NOW).input)).toHaveLength(22);
+  it('are 26, of which 24 have a source', () => {
+    expect(EVAL_PEOPLE).toHaveLength(26);
+    expect(new Set(EVAL_PEOPLE.map(({ id }) => id)).size).toBe(26);
+    expect(EVAL_PEOPLE.filter(({ member: of }) => buildSummaryInput(of, NOW).input)).toHaveLength(24);
   });
 
   it.each(EVAL_PEOPLE.map((person) => [person.id, person] as const))('%s gets the expected source', (_, person) => {

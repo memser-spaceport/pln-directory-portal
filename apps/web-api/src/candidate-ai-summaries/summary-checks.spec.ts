@@ -105,6 +105,21 @@ describe('checkSummary', () => {
     expect(codesOf(point)[0]).toBe(code);
   });
 
+  it('rejects a point with a wrong tense or filler, and does not read the brief for them', () => {
+    const point = 'Worked at JP Morgan using backend skills.';
+    expect(checkSummary({ brief: BRIEF, points: [POINT, point] }, inputWith(CV_DATA)).violations).toEqual([
+      { code: 'CURRENT_JOB_IN_PAST', match: 'worked' },
+      { code: 'SKILL_FILLER', match: 'using backend skills' },
+    ]);
+    expect(codes({ brief: point, points: [POINT] })).toEqual([]);
+  });
+
+  it('passes a skill of the data that ends like filler', () => {
+    const point = 'Builds agents using Claude Skills at JP Morgan.';
+    expect(codesOf(point, inputWith({ ...CV_DATA, skills: [...CV_DATA.skills, 'Claude Skills'] }))).toEqual([]);
+    expect(codesOf(point, inputWith({ ...CV_DATA, skills: [...CV_DATA.skills, 'Claude'] }))).toContain('SKILL_FILLER');
+  });
+
   it('rejects a percentage and a multiplier', () => {
     expect(codesOf('Makes the ledger service 47% cheaper in the backend.')).toContain('SCORE_OR_FIT');
     expect(codesOf('Makes the ledger service 3x cheaper in the backend.')).toContain('METRIC_OR_AWARD');

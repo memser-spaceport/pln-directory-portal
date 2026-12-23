@@ -9,6 +9,7 @@ import { InMemoryPrisma } from '../pl-events/fixtures/in-memory-prisma';
 import {
   CANDIDATE_SUMMARY_PROMPT_VERSION,
   SUMMARY_CALLS_PER_DAY,
+  SUMMARY_QUICK_RETRY_MS,
   SUMMARY_SWEEP_LIMIT,
 } from './candidate-ai-summaries.constants';
 import { CandidateAiSummariesService } from './candidate-ai-summaries.service';
@@ -383,6 +384,80 @@ describe('CandidateAiSummariesService', () => {
       });
     });
 
+    describe('the quick retry when the provider is busy', () => {
+      const BUSY = { ...bad('MODEL_ERROR'), isRetryable: true, inputTokens: null, outputTokens: null };
+      const settle = async () => {
+        for (let tick = 0; tick < 5; tick += 1) await new Promise((resolve) => realSetImmediate(resolve));
+      };
+      /** Runs to the end, with the waits of the retry in between. */
+      const run = async (service: CandidateAiSummariesService) => {
+        const outcome = service.refresh('m1');
+        for (let wait = 0; wait < 3; wait += 1) {
+          await settle();
+          jest.advanceTimersByTime(SUMMARY_QUICK_RETRY_MS);
+        }
+        return outcome;
+      };
+
+      it('makes the summary with a second call in the same run, and counts both calls', async () => {
+        const { service, row, callHours } = setup();
+        generate.mockResolvedValueOnce(BUSY);
+        await expect(run(service)).resolves.toBe('generated');
+        expect(generate).toHaveBeenCalledTimes(2);
+        expect(callHours()).toHaveLength(2);
+        expect(row()).toMatchObject({ status: 'READY', attempts: 0, providerFailures: 0, errorCode: null });
+      });
+
+      it('waits first, and does not wait twice', async () => {
+        const { service } = setup();
+        generate.mockResolvedValue(BUSY);
+        const outcome = service.refresh('m1');
+        await settle();
+        jest.advanceTimersByTime(SUMMARY_QUICK_RETRY_MS - 1);
+        await settle();
+        expect(generate).toHaveBeenCalledTimes(1);
+        jest.advanceTimersByTime(1);
+        await expect(outcome).resolves.toBe('failed');
+        expect(generate).toHaveBeenCalledTimes(2);
+      });
+
+      it('goes to the 1 hour wait as one provider failure when the retry fails too', async () => {
+        const { service, row, callHours } = setup();
+        generate.mockResolvedValue(BUSY);
+        await expect(run(service)).resolves.toBe('failed');
+        expect(callHours()).toHaveLength(2);
+        expect(row()).toMatchObject({ status: 'FAILED', errorCode: 'MODEL_ERROR', attempts: 0, providerFailures: 1 });
+        const { nextAttemptAt } = row() as Row;
+        expect(nextAttemptAt.getTime()).toBe(START.getTime() + SUMMARY_QUICK_RETRY_MS + HOUR);
+      });
+
+      it('is one for the whole run, also when the second question meets a busy provider', async () => {
+        const { service, row } = setup();
+        generate.mockResolvedValueOnce(BUSY).mockResolvedValueOnce(bad('SCORE_OR_FIT')).mockResolvedValue(BUSY);
+        await expect(run(service)).resolves.toBe('failed');
+        expect(generate).toHaveBeenCalledTimes(3);
+        expect(row()).toMatchObject({ errorCode: 'SCORE_OR_FIT', attempts: 1, providerFailures: 0 });
+      });
+
+      it('helps the second question', async () => {
+        const { service } = setup();
+        generate.mockResolvedValueOnce(bad('SCORE_OR_FIT')).mockResolvedValueOnce(BUSY);
+        await expect(run(service)).resolves.toBe('generated');
+        expect(generate).toHaveBeenCalledTimes(3);
+      });
+
+      it('is not made when the member has no call left', async () => {
+        const { service, prisma, row } = setup();
+        for (let slot = 0; slot < 5; slot += 1) {
+          await prisma.memberAiSummaryCall.create({ data: { memberUid: 'm1', slot, calledAt: START } });
+        }
+        generate.mockResolvedValue(BUSY);
+        await expect(run(service)).resolves.toBe('failed');
+        expect(generate).toHaveBeenCalledTimes(1);
+        expect(row()).toMatchObject({ errorCode: 'MODEL_ERROR', providerFailures: 1, claimToken: null });
+      });
+    });
+
     describe('the log line of a model call', () => {
       const PREFIX = 'candidate summary call: ';
       const lines = () => logged.mock.calls.map(([, text]) => String(text)).filter((text) => text.startsWith(PREFIX));
@@ -490,16 +565,63 @@ describe('CandidateAiSummariesService', () => {
         await expect(service.refresh('m1')).resolves.toBe('generated');
       });
 
-      it('keeps the old one through every rejected answer and then stops', async () => {
-        const { service, row } = setup([member()], [old()]);
+      const rejectFourRuns = async (service: CandidateAiSummariesService, afterEach: () => void) => {
         generate.mockResolvedValue(bad('SCORE_OR_FIT'));
         for (const hours of [0, 1, 6, 24]) {
+          afterEach();
           jest.setSystemTime(Date.now() + hours * HOUR);
           await expect(service.refresh('m1')).resolves.toBe('failed');
-          expect(row()).toMatchObject({ status: 'READY', brief: 'The brief that is stored.' });
         }
         jest.setSystemTime(Date.now() + 1000 * HOUR);
+      };
+
+      it('keeps an old one that passes the checks through every rejected answer and then stops', async () => {
+        const { service, row } = setup([member()], [old()]);
+        const isOldShown = () => expect(row()).toMatchObject({ status: 'READY', brief: 'The brief that is stored.' });
+        await rejectFourRuns(service, isOldShown);
+        isOldShown();
+        expect(row()).toMatchObject({ promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION, attempts: 0 });
         await expect(service.refresh('m1')).resolves.toBe('up-to-date');
+        expect(generate).toHaveBeenCalledTimes(8);
+      });
+
+      // The two differ only in the tense of the point.
+      const oldCvSummary = (points: string[]) => {
+        const job = { title: 'Analyst', company: 'Saltmarsh', description: 'Runs pipelines in Go.', isCurrent: true };
+        const parsed = cv({ payload: { role: 'Analyst', skills: ['Go'], experiences: [job] } });
+        const text = { brief: 'Analyst who runs pipelines in Go.', points };
+        const row = { ...old(), ...text, source: 'CV', inputHash: hashOf(member(), parsed) };
+        return { ...setup([member()], [row], [parsed]), text };
+      };
+
+      it('keeps the points of an old one that passes the checks', async () => {
+        const { service, row, text } = oldCvSummary(['Works at Saltmarsh on pipelines in Go.']);
+        await rejectFourRuns(service, () => expect(row()).toMatchObject({ status: 'READY', ...text }));
+        expect(row()).toMatchObject({ status: 'READY', ...text, promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION });
+      });
+
+      it('drops an old one with a wrong tense after one run that finds no work in the text, and stops', async () => {
+        const { service, row } = oldCvSummary(['Worked at Saltmarsh on pipelines in Go.']);
+        generate.mockResolvedValue(bad('EMPTY_SUMMARY'));
+        await expect(service.refresh('m1')).resolves.toBe('failed');
+        expect(row()).toMatchObject({ status: 'FAILED', brief: null, points: [], errorCode: 'EMPTY_SUMMARY' });
+        jest.setSystemTime(Date.now() + 1000 * HOUR);
+        await expect(service.refresh('m1')).resolves.toBe('given-up');
+        expect(generate).toHaveBeenCalledTimes(1);
+      });
+
+      it('drops an old one with a wrong tense after the last rejected answer, and stops', async () => {
+        const { service, row, text } = oldCvSummary(['Worked at Saltmarsh on pipelines in Go.']);
+        await rejectFourRuns(service, () => expect(row()).toMatchObject({ status: 'READY', ...text }));
+        expect(row()).toMatchObject({
+          status: 'FAILED',
+          brief: null,
+          points: [],
+          promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION,
+          errorCode: 'SCORE_OR_FIT',
+          claimToken: null,
+        });
+        await expect(service.refresh('m1')).resolves.toBe('given-up');
         expect(generate).toHaveBeenCalledTimes(8);
       });
     });
@@ -610,14 +732,24 @@ describe('CandidateAiSummariesService', () => {
         expect(generate).toHaveBeenCalledTimes(1);
       });
 
-      it('a provider that is down does not use it up', async () => {
+      it('holds while the provider is down for a week, with a quick retry in each run', async () => {
         const { service } = setup();
-        generate.mockResolvedValue(bad('MODEL_ERROR'));
+        const calls: number[] = [];
+        generate.mockImplementation(async () => {
+          calls.push(Date.now());
+          return { ...bad('MODEL_ERROR'), isRetryable: true };
+        });
         for (let hour = 0; hour < 24 * 7; hour += 1) {
           jest.setSystemTime(START.getTime() + hour * HOUR);
-          await service.sweep();
+          const sweep = service.sweep();
+          for (let tick = 0; tick < 5; tick += 1) await new Promise((resolve) => realSetImmediate(resolve));
+          jest.advanceTimersByTime(SUMMARY_QUICK_RETRY_MS);
+          await sweep;
         }
-        expect(generate).toHaveBeenCalledTimes(9);
+        // Nine runs of two calls.
+        expect(calls).toHaveLength(18);
+        const inOneDay = calls.map((from) => calls.filter((at) => at >= from && at < from + 24 * HOUR).length);
+        expect(Math.max(...inOneDay)).toBe(6);
       });
     });
   });
