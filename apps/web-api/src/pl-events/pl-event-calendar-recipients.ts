@@ -7,6 +7,11 @@ type Db = Prisma.TransactionClient;
 
 type RecipientChange = Pick<CalendarChange, 'before' | 'after' | 'changedAt' | 'ownMemberUids'>;
 
+/** One calendar that brought a change to a member: a followed focus area, city or shared calendar, or their own. */
+export type CalendarKey = { kind: 'FOCUS_AREA' | 'CITY' | 'EVENT_CALENDAR'; value: string; own: boolean };
+
+export const calendarKeyId = (key: Pick<CalendarKey, 'kind' | 'value'>) => `${key.kind}:${key.value}`;
+
 const hasFilters = ({ focus, city, host, topic }: CalendarFilters) =>
   [focus, city, host, topic].some((values) => values.length > 0);
 
@@ -25,8 +30,21 @@ const hasFilters = ({ focus, city, host, topic }: CalendarFilters) =>
 export async function calendarChangeRecipients(
   db: Db,
   changes: RecipientChange[],
-  { subscribedFrom }: { subscribedFrom?: Date } = {}
+  options: { subscribedFrom?: Date } = {}
 ): Promise<Set<string>[]> {
+  const matches = await calendarChangeMatches(db, changes, options);
+  return matches.map((members) => new Set(members.keys()));
+}
+
+/**
+ * `calendarChangeRecipients` with the calendars that brought each change to each member, for the calendar emails
+ * (LAB-3751): the same rule, so the in-app notices and the emails never disagree on who hears of a change.
+ */
+export async function calendarChangeMatches(
+  db: Db,
+  changes: RecipientChange[],
+  { subscribedFrom }: { subscribedFrom?: Date } = {}
+): Promise<Map<string, CalendarKey[]>[]> {
   if (!changes.length) return [];
   const matches = (change: RecipientChange, filters: CalendarFilters) =>
     // Empty filters match every event: a calendar always has one value, so such a row is broken, not "everything".
@@ -69,7 +87,7 @@ export async function calendarChangeRecipients(
             calendar.createdAt <= change.changedAt &&
             (!subscribedFrom || (calendar.ownerNotifiedAt ?? calendar.createdAt) >= subscribedFrom)
         )
-        .map((calendar) => calendar.ownerUid),
+        .map((calendar) => ({ memberUid: calendar.ownerUid, key: ownKey(calendar.uid) })),
       followed: [
         ...targets.filter((target) => {
           const filters = followToFilters(target);
@@ -94,7 +112,7 @@ export async function calendarChangeRecipients(
       })
     : [];
   const ownerOf = new Map(calendars.map((calendar) => [calendar.uid, calendar.ownerUid]));
-  const followers = new Map<string, { memberUid: string; createdAt: Date }[]>();
+  const followers = new Map<string, { memberUid: string; entityType: FollowEntityType; entityUid: string; createdAt: Date }[]>();
   for (const follow of follows) {
     // An owner's choice is `ownerNotified`; a stray follow of their own calendar must not bring the notices back.
     if (follow.entityType === FollowEntityType.EVENT_CALENDAR && ownerOf.get(follow.entityUid) === follow.memberUid) {
@@ -111,13 +129,24 @@ export async function calendarChangeRecipients(
       .filter(
         (follow) => follow.createdAt <= change.changedAt && (!subscribedFrom || follow.createdAt >= subscribedFrom)
       );
-    const members = new Set([...owners, ...following.map((follow) => follow.memberUid)]);
+    const members = new Map<string, CalendarKey[]>();
+    const add = (memberUid: string, key: CalendarKey) => {
+      const keys = members.get(memberUid) ?? [];
+      if (!keys.some((known) => calendarKeyId(known) === calendarKeyId(key))) keys.push(key);
+      members.set(memberUid, keys);
+    };
+    owners.forEach(({ memberUid, key }) => add(memberUid, key));
+    following.forEach((follow) =>
+      add(follow.memberUid, { kind: follow.entityType as CalendarKey['kind'], value: follow.entityUid, own: false })
+    );
     change.ownMemberUids.forEach((uid) => members.delete(uid));
     return members;
   });
-  const allowed = await notifiable(db, [...new Set(candidates.flatMap((members) => [...members]))]);
-  return candidates.map((members) => new Set([...members].filter((uid) => allowed.has(uid))));
+  const allowed = await notifiable(db, [...new Set(candidates.flatMap((members) => [...members.keys()]))]);
+  return candidates.map((members) => new Map([...members].filter(([uid]) => allowed.has(uid))));
 }
+
+const ownKey = (uid: string): CalendarKey => ({ kind: 'EVENT_CALENDAR', value: uid, own: true });
 
 /** Those of `uids` the directory shows: not deleted, not Rejected. */
 async function notifiable(db: Db, uids: string[]): Promise<Set<string>> {

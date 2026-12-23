@@ -42,6 +42,7 @@ import { PLEventCalendarScanJob } from './pl-event-calendar-scan.job';
 import { PLEventCalendarScanService } from './pl-event-calendar-scan.service';
 import { PLEventCalendarEmailJob } from './pl-event-calendar-email.job';
 import { PLEventCalendarEmailService } from './pl-event-calendar-email.service';
+import { PLEventCalendarEmailSender } from './pl-event-calendar-email-sender';
 import { CalendarUpdateEmailPreferenceService } from './calendar-update-email-preference.service';
 import { CalendarUpdateEmailsPublicController } from './calendar-update-emails-public.controller';
 import { PLEventHostLinksBackfillController } from './pl-event-host-links-backfill.controller';
@@ -90,6 +91,7 @@ import { ActivationEmailsCoreModule } from '../activation-emails/activation-emai
     PLEventCalendarScanService,
     PLEventCalendarScanJob,
     PLEventCalendarEmailService,
+    PLEventCalendarEmailSender,
     PLEventCalendarEmailJob,
     CalendarUpdateEmailPreferenceService,
     PLEventHostLinksBackfillService,

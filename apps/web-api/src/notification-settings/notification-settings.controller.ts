@@ -342,7 +342,10 @@ export class NotificationSettingsController {
     return { memberUid, activationEmailsEnabled: result.activationEmailsEnabled };
   }
 
-  /** The calendar update email (LAB-3751): as the activation emails, the member themself only, no admin access. */
+  /**
+   * The calendar emails (LAB-3751): the member-wide switch and a frequency per calendar. As the activation emails, the
+   * member themself only, no admin access.
+   */
   @Get(':memberUid/calendar-update-emails')
   @NoCache()
   async getCalendarUpdateEmailsSettings(
@@ -364,10 +367,11 @@ export class NotificationSettingsController {
     await this.assertSelf(memberUid, request, 'calendar update email settings');
     const parsed = UpdateCalendarUpdateEmailsSettingsSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException('calendarUpdateEmailsEnabled must be a boolean');
+      throw new BadRequestException(
+        'Send calendarUpdateEmailsEnabled (boolean), all (WEEKLY, INSTANT or OFF) or calendars ([{ kind, value, frequency }])'
+      );
     }
-    const result = await this.calendarUpdateEmailPreference.change(memberUid, parsed.data.calendarUpdateEmailsEnabled);
-    return { memberUid, calendarUpdateEmailsEnabled: result.calendarUpdateEmailsEnabled };
+    return this.calendarUpdateEmailPreference.update(memberUid, parsed.data);
   }
 
   private async assertSelf(memberUid: string, request: Request, what = 'activation email settings'): Promise<void> {

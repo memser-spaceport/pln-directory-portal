@@ -79,6 +79,7 @@ export type InMemoryTables = {
   pLEventCalendarEmailItem?: Row[];
   pLEventCalendarEmail?: Row[];
   pLEventCalendarEmailState?: Row[];
+  pLEventCalendarEmailSetting?: Row[];
   notificationSetting?: Row[];
 };
 
@@ -137,6 +138,9 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
 /** Compound unique keys a `where` may name, with their fields. */
 const COMPOUND_KEYS: Record<string, Record<string, string[]>> = {
   follow: { memberUid_entityType_entityUid: ['memberUid', 'entityType', 'entityUid'] },
+  pLEventCalendarEmailSetting: {
+    memberUid_calendarKind_calendarValue: ['memberUid', 'calendarKind', 'calendarValue'],
+  },
 };
 
 const OPERATORS = [
@@ -164,6 +168,7 @@ const MODEL_DEFAULTS: Record<string, Row> = {
   pLEvent: EVENT_DEFAULTS,
   pLEventAssociation: { fromHostName: false },
   pLEventCalendar: { ownerNotified: true },
+  pLEventCalendarEmailSetting: { frequency: 'WEEKLY', frequencyBeforeStop: null },
 };
 
 /** The compound unique keys `createMany({ skipDuplicates: true })` checks. */
@@ -173,7 +178,8 @@ const UNIQUE_KEYS: Record<string, string[]> = {
   pLEventCalendarSnapshot: ['eventUid'],
   pLEventCalendarNotice: ['memberUid', 'dedupeKey'],
   pLEventCalendarEmailItem: ['memberUid', 'changeUid'],
-  pLEventCalendarEmail: ['memberUid', 'day'],
+  pLEventCalendarEmail: ['memberUid', 'sendKey'],
+  pLEventCalendarEmailSetting: ['memberUid', 'calendarKind', 'calendarValue'],
 };
 
 /** Prisma leaves a field alone when its value is `undefined`. */
@@ -570,6 +576,7 @@ export class InMemoryPrisma {
       pLEventCalendarEmailItem: this.delegate('pLEventCalendarEmailItem'),
       pLEventCalendarEmail: this.delegate('pLEventCalendarEmail'),
       pLEventCalendarEmailState: this.delegate('pLEventCalendarEmailState'),
+      pLEventCalendarEmailSetting: this.delegate('pLEventCalendarEmailSetting'),
       notificationSetting: this.delegate('notificationSetting'),
     };
   }

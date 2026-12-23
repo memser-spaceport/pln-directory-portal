@@ -24,14 +24,14 @@ import { VISIBLE_PL_EVENT_WHERE } from './pl-event-visibility';
 export type CalendarViewer = { uid: string } | null;
 
 /** The Follow entity types this feature writes. Team follows stay in `FollowsService`. */
-const CALENDAR_FOLLOW_TYPES: FollowEntityType[] = [
+export const CALENDAR_FOLLOW_TYPES: FollowEntityType[] = [
   FollowEntityType.FOCUS_AREA,
   FollowEntityType.CITY,
   FollowEntityType.EVENT_CALENDAR,
 ];
 
 /** Calendars another member can see and follow. */
-const SHARED_VISIBILITIES: PLEventCalendarVisibility[] = [
+export const SHARED_VISIBILITIES: PLEventCalendarVisibility[] = [
   PLEventCalendarVisibility.MEMBERS,
   PLEventCalendarVisibility.LINK,
 ];

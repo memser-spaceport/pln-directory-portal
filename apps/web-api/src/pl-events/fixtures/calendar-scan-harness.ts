@@ -10,6 +10,7 @@ export type ScanDatabase = { prisma: any; reset: () => Promise<void>; close: () 
 
 const TABLES = [
   'PLEventCalendarEmailState',
+  'PLEventCalendarEmailSetting',
   'PLEventCalendarEmailItem',
   'PLEventCalendarEmail',
   'NotificationSetting',

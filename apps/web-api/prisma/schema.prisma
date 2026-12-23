@@ -218,6 +218,7 @@ model Member {
   eventCalendarNotices               PLEventCalendarNotice[]
   eventCalendarEmails                PLEventCalendarEmail[]
   eventCalendarEmailItems            PLEventCalendarEmailItem[]
+  eventCalendarEmailSettings         PLEventCalendarEmailSetting[]
   inviteCode                         MemberInviteCode?
   preferences                        Json?
   /// One-time UI callout dismissals, as a flat map of key -> true.
@@ -1003,35 +1004,69 @@ model PLEventCalendarNotice {
   @@index([changeUid])
 }
 
-/// LAB-3751: one change for one member's daily calendar email, written by the scan with the same recipients as the
-/// in-app notices (only subscriptions from the email cut-off on). Closed when an email told it, or when there was
-/// nothing left to tell. Goes with its change after 90 days.
+/// LAB-3751: one change for one member's calendar emails, written by the scan with the same recipients as the in-app
+/// notices (only subscriptions from the email cut-off on). It has two lanes: right away (S1/S2, or the combined email
+/// when the day's cap is reached: `instantHeldAt`) and weekly (S3). A lane is closed when an email told it, or when
+/// there was nothing left to tell. Goes with its change after 90 days.
 model PLEventCalendarEmailItem {
-  uid       String                @id @default(cuid())
-  member    Member                @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
-  memberUid String
-  change    PLEventCalendarChange @relation(fields: [changeUid], references: [uid], onDelete: Cascade)
-  changeUid String
-  eventUid  String
-  createdAt DateTime
-  /// The day email that told it; null for one closed without an email.
-  email     PLEventCalendarEmail? @relation(fields: [emailUid], references: [uid], onDelete: SetNull)
-  emailUid  String?
-  closedAt  DateTime?
+  uid             String                @id @default(cuid())
+  member          Member                @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
+  memberUid       String
+  change          PLEventCalendarChange @relation(fields: [changeUid], references: [uid], onDelete: Cascade)
+  changeUid       String
+  eventUid        String
+  createdAt       DateTime
+  /// The right-away (or combined) email that told it; null when closed without one.
+  instantEmail    PLEventCalendarEmail? @relation("CalendarEmailInstantItems", fields: [instantEmailUid], references: [uid], onDelete: SetNull)
+  instantEmailUid String?
+  /// Past the day's cap of right-away emails: waits for the next hourly combined email.
+  instantHeldAt   DateTime?
+  instantClosedAt DateTime?
+  /// The weekly email that told it; null when closed without one.
+  weeklyEmail     PLEventCalendarEmail? @relation("CalendarEmailWeeklyItems", fields: [weeklyEmailUid], references: [uid], onDelete: SetNull)
+  weeklyEmailUid  String?
+  weeklyClosedAt  DateTime?
 
   @@unique([memberUid, changeUid])
-  @@index([closedAt, createdAt])
-  @@index([emailUid])
+  @@index([instantClosedAt, createdAt])
+  @@index([weeklyClosedAt, memberUid])
+  @@index([instantEmailUid])
+  @@index([weeklyEmailUid])
 }
 
-/// LAB-3751: the daily calendar email of one member, claimed (unique member + UTC day) before SES is called, so a
-/// member gets at most one a day. A CLAIMED row that stays (a crash, or SES may have sent it) is never sent again.
+/// LAB-3751: how often one member gets emails about one calendar: a focus area or city they follow, a shared calendar
+/// they follow, or their own (`calendarKind` EVENT_CALENDAR, `calendarValue` the uid). No row: WEEKLY. Email only: the
+/// subscription and the in-app notices stay.
+model PLEventCalendarEmailSetting {
+  uid                 String                         @id @default(cuid())
+  member              Member                         @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
+  memberUid           String
+  calendarKind        FollowEntityType
+  calendarValue       String
+  frequency           PLEventCalendarEmailFrequency  @default(WEEKLY)
+  /// What an "Unsubscribe from X" link turned off; its resume link puts it back.
+  frequencyBeforeStop PLEventCalendarEmailFrequency?
+  updatedAt           DateTime                       @updatedAt
+
+  @@unique([memberUid, calendarKind, calendarValue])
+}
+
+enum PLEventCalendarEmailFrequency {
+  WEEKLY
+  /// "As it happens": every new event and change right away.
+  INSTANT
+  OFF
+}
+
+/// LAB-3751: one calendar email to one member, claimed (unique member + `sendKey`) before SES is called, so the same
+/// email never goes twice. A CLAIMED row that stays (a crash, or SES may have sent it) is never sent again.
 model PLEventCalendarEmail {
   uid          String                     @id @default(cuid())
   member       Member                     @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
   memberUid    String
-  /// UTC date, `YYYY-MM-DD`.
-  day          String
+  /// `<kind>:<period or change>`: what makes two emails the same one: `instant:<event>:<first change>`,
+  /// `combined:<hourly run>`, `weekly:<ISO week in the member's zone>`.
+  sendKey      String
   status       PLEventCalendarEmailStatus
   /// Events in the email, the ones past the cap included.
   events       Int
@@ -1040,16 +1075,18 @@ model PLEventCalendarEmail {
   error        String?
   createdAt    DateTime
   sentAt       DateTime?
-  items        PLEventCalendarEmailItem[]
+  instantItems PLEventCalendarEmailItem[]   @relation("CalendarEmailInstantItems")
+  weeklyItems  PLEventCalendarEmailItem[]   @relation("CalendarEmailWeeklyItems")
 
-  @@unique([memberUid, day])
+  @@unique([memberUid, sendKey])
+  @@index([memberUid, createdAt])
 }
 
 enum PLEventCalendarEmailStatus {
   /// Claimed, SES not answered yet; stays when the pod stopped or SES may have it. Counts as sent.
   CLAIMED
   SENT
-  /// SES refused it before taking it; its items go with the next day's email.
+  /// SES refused it before taking it; its items go with the next email.
   FAILED
   /// `IS_EMAIL_ENABLED` off: a local preview file only. Counts as sent.
   PREVIEW

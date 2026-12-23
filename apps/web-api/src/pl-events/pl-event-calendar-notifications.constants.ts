@@ -26,19 +26,30 @@ export function calendarNotificationSwitches(
 }
 
 /**
- * When the email goes: daily at 14:00 UTC, one email per member and UTC day. The cron can be replaced with
- * `EVENT_CALENDAR_EMAIL_CRON`; the one-a-day claim (`PLEventCalendarEmail`, unique member + UTC day) stays.
+ * When the emails go (LAB-3751). Right-away emails (S1, S2) every minute, after the scan's 2-minute settle; the hourly
+ * run sends the combined email and the weekly one (S3, from Monday 08:00 in the member's zone to the end of their
+ * Monday, `CALENDAR_WEEKLY_SEND` in `pl-event-calendar-email-timing.ts`). Each cron can be replaced with
+ * `EVENT_CALENDAR_INSTANT_EMAIL_CRON` and `EVENT_CALENDAR_EMAIL_CRON`; the claims stay.
  */
-export const CALENDAR_EMAIL_SCHEDULE = { cron: '0 14 * * *', timeZone: 'UTC' } as const;
+export const CALENDAR_EMAIL_SCHEDULE = {
+  instant: { cron: '30 * * * * *', timeZone: 'UTC' },
+  hourly: { cron: '0 5 * * * *', timeZone: 'UTC' },
+} as const;
 
 /**
- * Changes this old are not sent any more: with a daily run that is the day since the last one, plus one missed run.
- * Nobody gets a backlog after the email was off or in a dry run for longer.
+ * Changes this old do not go right away any more (they still go in the weekly email): a missed run or a short outage
+ * is caught up, a long one, or the time the email was off or in a dry run, gives nobody a backlog.
  */
 export const CALENDAR_EMAIL_ITEM_MAX_AGE_MS = 2 * 24 * 60 * 60 * 1000;
 
+/** Right-away emails per member and local day; the rest go together in the next combined email. */
+export const CALENDAR_INSTANT_EMAILS_PER_DAY = 3;
+
 /** SES calls per email when SES refused it before taking it (throttling, a 4xx, no connection). */
 export const CALENDAR_EMAIL_SEND_ATTEMPTS = 3;
+
+/** Runs that may try one email (member + send key) after SES refused every call of a run. */
+export const CALENDAR_EMAIL_FAILED_RUNS = 3;
 
 /**
  * THE ONE PLACE that decides which subscriptions bring calendar emails (Q2): a follow, or an owner's calendar, counts
