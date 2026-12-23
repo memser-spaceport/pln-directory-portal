@@ -64,6 +64,11 @@ export const CandidatePoolItemSchema = z.object({
   searchText: z.string(),
   /** Null when there is no summary to show: the feature is off, it is not made yet, or the CV or bio changed since. */
   aiSummary: CandidateAiSummarySchema.nullable(),
+  /**
+   * Whether the caller can ask the LabOS agent about this person (LAB-3783): the switch is on, the person is on its list
+   * and the caller has the agent. Show "Ask the agent" only when it is true.
+   */
+  agentAvailable: z.boolean(),
 });
 export type CandidatePoolItem = z.infer<typeof CandidatePoolItemSchema>;
 

@@ -352,6 +352,7 @@ function toItem(row: AspirantRow, aiSummary: CandidateAiSummary | null): Candida
     ]),
     // Not in `searchText`: a search must find what the person wrote.
     aiSummary,
+    agentAvailable: false,
   };
 }
 

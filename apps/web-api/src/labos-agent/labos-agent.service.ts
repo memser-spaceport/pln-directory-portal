@@ -10,6 +10,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import {
+  LABOS_AGENT_CANDIDATE_NOT_FOUND_ERROR,
   LABOS_AGENT_ERROR_CODES,
   LABOS_AGENT_PROPOSE_TOOLS,
   LabosAgentChatRequest,
@@ -206,6 +207,11 @@ function agentError(
   return new Exception({ statusCode, code, message, ...extra });
 }
 
+/** LAB-3783: 404 CANDIDATE_NOT_FOUND. One body for every reason, so it never says that the person exists. */
+export function candidateNotFound(): NotFoundException {
+  return new NotFoundException({ ...LABOS_AGENT_CANDIDATE_NOT_FOUND_ERROR });
+}
+
 /**
  * The LabOS in-app agent, chat turn (LAB-3298). It reuses the AI search stream and model
  * settings, adds the page context and the S1 news tools, and writes nothing.
@@ -248,6 +254,7 @@ export class LabosAgentService {
   /** Runs the checks that come before the stream (403, 404, 429), then returns the stream. */
   async chat(email: string, body: LabosAgentChatRequest): Promise<ReadableStream> {
     const memberUid = await this.enabledMember(email);
+    if (body.context?.page === 'candidate') throw candidateNotFound();
     // LAB-3457: the thread must be new or the member's own (also an old AI search thread), with or without `persist`,
     // so a turn never reads or adds to another member's thread memory. An own thread gets its memory back.
     const thread = await this.threadForTurn(body.threadId, memberUid, email);

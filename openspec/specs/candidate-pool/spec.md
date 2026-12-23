@@ -316,3 +316,19 @@ Each item of `GET /v1/candidate-pool` SHALL have `aiSummary`: null, or `source` 
 - **GIVEN** a candidate with a ready summary
 - **WHEN** `GET /v1/members/:uid` or `GET /v1/members/:uid/cv-imports/latest` is read
 - **THEN** the response has no summary
+
+### Requirement: CP-11. Ask the agent about a candidate
+
+Each item of `GET /v1/candidate-pool` SHALL have `agentAvailable`. It SHALL be true only when `CANDIDATE_AGENT_ENABLED` is on, the candidate is in `CANDIDATE_AGENT_MEMBER_UIDS` (or it is `all`), and the caller has the LabOS agent (`LabosAgentAccessService.isEnabled`). It SHALL be false when the agent access cannot be read, and the list SHALL still answer. The agent checks all of it again on each message (LAB-3783, "Candidate turns" in `labos-agent`).
+
+#### Scenario: Only the listed candidate
+
+- **GIVEN** the switch is on with the uid of one candidate, and a lead who has the agent
+- **WHEN** the lead lists the pool
+- **THEN** `agentAvailable` is true for that candidate and false for the others
+
+#### Scenario: A lead without the agent
+
+- **GIVEN** the switch is on for `all` and, on production, a lead without `labos_agent.use`
+- **WHEN** the lead lists the pool
+- **THEN** `agentAvailable` is false for every candidate
