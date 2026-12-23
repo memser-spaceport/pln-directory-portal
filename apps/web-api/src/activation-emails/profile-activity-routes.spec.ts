@@ -78,7 +78,8 @@ describe('member edit routes stamp MemberActivity.profileUpdatedAt', () => {
       investorProfiles as never,
       logger as never,
       {} as never,
-      stamps as never
+      stamps as never,
+      { emit: jest.fn() } as never
     );
     const req = { userEmail: requestor.email };
     const routes: Record<MemberRoute, () => Promise<unknown>> = {
@@ -127,7 +128,8 @@ describe('member edit routes stamp MemberActivity.profileUpdatedAt', () => {
       {} as never,
       { info: jest.fn() } as never,
       {} as never,
-      stamps as never
+      stamps as never,
+      { emit: jest.fn() } as never
     );
     await expect(controller.updateMemberByUid('m1', { bio: 'x' }, { userEmail: SELF.email })).rejects.toThrow(
       'db down'

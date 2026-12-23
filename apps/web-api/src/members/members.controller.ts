@@ -12,6 +12,8 @@ import {
   CacheTTL,
   Patch,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { candidateSummarySourceChanged } from '../candidate-ai-summaries/candidate-ai-summaries.events';
 import { presentAdminOnlyMemberFieldsForViewer } from './member-visibility';
 import { ApiNotFoundResponse, ApiParam } from '@nestjs/swagger';
 import { Api, ApiDecorator, initNestServer } from '@ts-rest/nest';
@@ -74,7 +76,8 @@ export class MemberController {
     private readonly investorProfileService: InvestorProfileService,
     private logger: LogService,
     private readonly jobAspirantFlags: MemberJobAspirantFlagsService,
-    private readonly profileActivity: ProfileActivityService
+    private readonly profileActivity: ProfileActivityService,
+    private readonly eventEmitter: EventEmitter2
   ) {}
 
   // Declared before `getMember` so `crawl-index` isn't taken for a member uid.
@@ -406,6 +409,8 @@ export class MemberController {
      */
     assignJobSearchStatusFromInput(update, update);
     const updated = await this.membersService.updateMemberByUid(uid, update);
+    // Here and not in `updateMemberByUid`, which also runs inside open transactions (LAB-3740).
+    candidateSummarySourceChanged(this.eventEmitter, { memberUid: uid });
     // Stamped here, not in `updateMemberByUid`, which jobs, MCP tools and internal routes also call (LAB-3506).
     await this.profileActivity.memberEdited(uid, req.userEmail);
     return updated;

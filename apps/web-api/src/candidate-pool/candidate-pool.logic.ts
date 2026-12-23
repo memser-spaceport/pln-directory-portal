@@ -29,6 +29,17 @@ export function eligibleAspirantWhere(): Prisma.MemberWhereInput {
   };
 }
 
+/** Members who left the pool for good. `NOT_LOOKING` is not one of them: they may come back (LAB-3740). */
+export function leftThePoolWhere(): Prisma.MemberWhereInput {
+  return {
+    OR: [
+      { deletedAt: { not: null } },
+      { memberApproval: { state: 'REJECTED' } },
+      { policyAssignmentsV2: { none: { policy: { code: JOB_ASPIRANT_POLICY_CODE } } } },
+    ],
+  };
+}
+
 /** Whole years since the first job. Degree titles do not count. Null with no job history. */
 export function yearsOfWork(experiences: Array<{ title: string; startDate: Date }>, now = Date.now()): number | null {
   const starts = experiences.filter((entry) => !DEGREE.test(entry.title.trim())).map((entry) => entry.startDate.getTime());

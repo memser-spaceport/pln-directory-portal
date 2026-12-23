@@ -16,10 +16,11 @@ import { MemberExperiencesService } from './member-experiences.service';
 
 describe('MemberExperiencesService.update', () => {
   it('saves only the columns of an edited experience', async () => {
-    const update = jest.fn().mockResolvedValue({ uid: 'e1' });
+    const update = jest.fn().mockResolvedValue({ uid: 'e1', memberUid: 'm1' });
     const service: any = Object.create(MemberExperiencesService.prototype);
     Object.assign(service, {
       cacheService: { reset: jest.fn() },
+      eventEmitter: { emit: jest.fn() },
       prisma: { $transaction: (run: any) => run({ memberExperience: { update } }) },
     });
     const sent = { title: 'Engineer', company: 'Acme', endDate: null, isCurrent: true };

@@ -17,6 +17,7 @@ jest.mock('../interceptors/verified-member.interceptor', () => ({ IsVerifiedMemb
 
 import { CacheModule, INestApplication, Module } from '@nestjs/common';
 import { APP_INTERCEPTOR, NestFactory } from '@nestjs/core';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import request from 'supertest';
 import { MemberController } from '../members/members.controller';
 import { ProfileSuggestionsResponseSchema } from 'libs/contracts/src/schema/profile-suggestions';
@@ -54,6 +55,7 @@ describe('suggestions routes (LAB-3730)', () => {
           TeamsService,
           TeamEnrichmentService,
           FollowsService,
+          EventEmitter2,
         ].map((provide) => ({ provide, useValue: {} })),
         { provide: ProfileSuggestionsService, useValue: suggestions },
         { provide: APP_INTERCEPTOR, useClass: MyCacheInterceptor },

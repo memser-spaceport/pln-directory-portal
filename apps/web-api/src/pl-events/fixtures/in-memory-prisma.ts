@@ -70,6 +70,10 @@ export type InMemoryTables = {
   pLEventGuestOptOut?: Row[];
   pLEventCalendar?: Row[];
   follow?: Row[];
+  memberExperience?: Row[];
+  memberCvImport?: Row[];
+  memberAiSummary?: Row[];
+  memberAiSummaryCall?: Row[];
 };
 
 const RELATIONS: Record<string, Record<string, Relation>> = {
@@ -108,7 +112,12 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     // `[{ policy: { policyPermissions: [...] } }]`); an inline value wins.
     policyAssignmentsV2: { model: 'policyAssignment', local: 'uid', foreign: 'memberUid', many: true },
     memberPermissionsV2: { model: 'memberPermissionV2', local: 'uid', foreign: 'memberUid', many: true },
+    experiences: { model: 'memberExperience', local: 'uid', foreign: 'memberUid', many: true },
+    cvImport: { model: 'memberCvImport', local: 'uid', foreign: 'memberUid' },
+    aiSummary: { model: 'memberAiSummary', local: 'uid', foreign: 'memberUid' },
+    aiSummaryCalls: { model: 'memberAiSummaryCall', local: 'uid', foreign: 'memberUid', many: true },
   },
+  memberAiSummary: { member: { model: 'member', local: 'memberUid', foreign: 'uid' } },
   policyAssignment: { policy: { model: 'policy', local: 'policyUid', foreign: 'uid' } },
   policy: { policyPermissions: { model: 'policyPermission', local: 'uid', foreign: 'policyUid', many: true } },
   policyPermission: { permission: { model: 'permission', local: 'permissionUid', foreign: 'uid' } },
@@ -151,12 +160,15 @@ const MODEL_DEFAULTS: Record<string, Row> = {
   member: { isServiceAccount: false },
   pLEvent: EVENT_DEFAULTS,
   pLEventAssociation: { fromHostName: false },
+  memberAiSummary: { attempts: 0, providerFailures: 0 },
 };
 
 /** The compound unique keys `createMany({ skipDuplicates: true })` checks. */
 const UNIQUE_KEYS: Record<string, string[]> = {
   pLEventGuestOptOut: ['eventUid', 'memberUid'],
   follow: ['memberUid', 'entityType', 'entityUid'],
+  memberAiSummary: ['memberUid'],
+  memberAiSummaryCall: ['memberUid', 'slot'],
 };
 
 /** Prisma leaves a field alone when its value is `undefined`. */
@@ -545,6 +557,9 @@ export class InMemoryPrisma {
       dealSubmission: this.delegate('dealSubmission'),
       pLEventCalendar: this.delegate('pLEventCalendar'),
       follow: this.delegate('follow'),
+      memberCvImport: this.delegate('memberCvImport'),
+      memberAiSummary: this.delegate('memberAiSummary'),
+      memberAiSummaryCall: this.delegate('memberAiSummaryCall'),
     };
   }
 }
