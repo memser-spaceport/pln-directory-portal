@@ -29,7 +29,10 @@ export type CalendarLinkResult = {
 };
 
 /** The name a calendar email shows for one calendar: the focus area's, the city, or the calendar's own name. */
-export function calendarKeyName(key: Pick<CalendarKey, 'kind' | 'value'>, calendarNames: Map<string, string>): string | null {
+export function calendarKeyName(
+  key: Pick<CalendarKey, 'kind' | 'value'>,
+  calendarNames: Map<string, string>
+): string | null {
   if (key.kind === 'FOCUS_AREA') return EVENT_FOCUS_AREA_NAMES[key.value] ?? null;
   if (key.kind === 'CITY') return key.value;
   return calendarNames.get(key.value) ?? null;
@@ -91,7 +94,9 @@ export class CalendarUpdateEmailPreferenceService {
       }),
       calendarEmailFrequencies(db, [memberUid]),
     ]);
-    const followedUids = follows.flatMap((f) => (f.entityType === FollowEntityType.EVENT_CALENDAR ? [f.entityUid] : []));
+    const followedUids = follows.flatMap((f) =>
+      f.entityType === FollowEntityType.EVENT_CALENDAR ? [f.entityUid] : []
+    );
     const shared = followedUids.length
       ? await db.pLEventCalendar.findMany({
           where: { uid: { in: followedUids }, visibility: { in: SHARED_VISIBILITIES }, ownerUid: { not: memberUid } },
@@ -100,7 +105,9 @@ export class CalendarUpdateEmailPreferenceService {
       : [];
     const sharedByUid = new Map(shared.map((row) => [row.uid, row]));
     const focus = new Set(follows.filter((f) => f.entityType === FollowEntityType.FOCUS_AREA).map((f) => f.entityUid));
-    const cities = uniqueFilterValues(follows.filter((f) => f.entityType === FollowEntityType.CITY).map((f) => f.entityUid));
+    const cities = uniqueFilterValues(
+      follows.filter((f) => f.entityType === FollowEntityType.CITY).map((f) => f.entityUid)
+    );
 
     const mine = frequencies.get(memberUid) ?? new Map<string, CalendarEmailFrequency>();
     const row = (kind: CalendarKey['kind'], value: string, name: string | null, own: boolean) => ({
@@ -137,7 +144,10 @@ export class CalendarUpdateEmailPreferenceService {
    * The PUT: `all` first (every listed calendar; unless OFF it also turns the emails back on), then single calendars,
    * then an explicit `calendarUpdateEmailsEnabled`. A calendar not in the list is a 400 and nothing is written.
    */
-  async update(memberUid: string, body: UpdateCalendarUpdateEmailsSettings): Promise<CalendarUpdateEmailsSettingsResponse> {
+  async update(
+    memberUid: string,
+    body: UpdateCalendarUpdateEmailsSettings
+  ): Promise<CalendarUpdateEmailsSettingsResponse> {
     return this.prisma.$transaction(async (tx) => {
       await this.findMember(memberUid, tx);
       const listed = await this.calendars(memberUid, tx);
@@ -145,13 +155,16 @@ export class CalendarUpdateEmailPreferenceService {
       const unknown = (body.calendars ?? []).find((calendar) => !known.has(calendarKeyId(calendar)));
       if (unknown) throw new BadRequestException(`Not one of your calendars: ${unknown.kind} ${unknown.value}`);
 
-      const changes = new Map<string, { kind: CalendarKey['kind']; value: string; frequency: CalendarEmailFrequency }>();
-      if (body.all) listed.forEach((calendar) => changes.set(calendarKeyId(calendar), { ...calendar, frequency: body.all! }));
+      const changes = new Map<
+        string,
+        { kind: CalendarKey['kind']; value: string; frequency: CalendarEmailFrequency }
+      >();
+      if (body.all)
+        listed.forEach((calendar) => changes.set(calendarKeyId(calendar), { ...calendar, frequency: body.all! }));
       (body.calendars ?? []).forEach((calendar) => changes.set(calendarKeyId(calendar), calendar));
       for (const change of changes.values()) await this.setFrequency(tx, memberUid, change, change.frequency, null);
 
-      const enabled =
-        body.calendarUpdateEmailsEnabled ?? (body.all && body.all !== 'OFF' ? true : undefined);
+      const enabled = body.calendarUpdateEmailsEnabled ?? (body.all && body.all !== 'OFF' ? true : undefined);
       if (enabled !== undefined) await this.setEnabled(tx, memberUid, enabled);
       return this.get(memberUid, tx);
     });
@@ -180,13 +193,13 @@ export class CalendarUpdateEmailPreferenceService {
           frequency: null,
         };
       }
-      const calendar = (await this.calendars(memberUid, tx)).find(
-        (row) => calendarKeyId(row) === calendarKeyId(scope)
-      );
+      const calendar = (await this.calendars(memberUid, tx)).find((row) => calendarKeyId(row) === calendarKeyId(scope));
       let frequency: CalendarEmailFrequency | null = calendar?.frequency ?? null;
       if (calendar && action !== 'read') {
         const setting = await tx.pLEventCalendarEmailSetting.findUnique({
-          where: { memberUid_calendarKind_calendarValue: { memberUid, calendarKind: scope.kind, calendarValue: scope.value } },
+          where: {
+            memberUid_calendarKind_calendarValue: { memberUid, calendarKind: scope.kind, calendarValue: scope.value },
+          },
           select: { frequencyBeforeStop: true },
         });
         if (action === 'stop' && calendar.frequency !== 'OFF') {

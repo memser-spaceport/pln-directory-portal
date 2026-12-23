@@ -112,7 +112,10 @@ export async function calendarChangeMatches(
       })
     : [];
   const ownerOf = new Map(calendars.map((calendar) => [calendar.uid, calendar.ownerUid]));
-  const followers = new Map<string, { memberUid: string; entityType: FollowEntityType; entityUid: string; createdAt: Date }[]>();
+  const followers = new Map<
+    string,
+    { memberUid: string; entityType: FollowEntityType; entityUid: string; createdAt: Date }[]
+  >();
   for (const follow of follows) {
     // An owner's choice is `ownerNotified`; a stray follow of their own calendar must not bring the notices back.
     if (follow.entityType === FollowEntityType.EVENT_CALENDAR && ownerOf.get(follow.entityUid) === follow.memberUid) {

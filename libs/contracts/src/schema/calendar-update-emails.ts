@@ -45,7 +45,11 @@ export const UpdateCalendarUpdateEmailsSettingsSchema = z
     calendarUpdateEmailsEnabled: z.boolean().optional(),
     all: CalendarEmailFrequencySchema.optional(),
     calendars: z
-      .array(z.object({ kind: CalendarEmailKindSchema, value: z.string().min(1), frequency: CalendarEmailFrequencySchema }).strict())
+      .array(
+        z
+          .object({ kind: CalendarEmailKindSchema, value: z.string().min(1), frequency: CalendarEmailFrequencySchema })
+          .strict()
+      )
       .max(500)
       .optional(),
   })

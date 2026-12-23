@@ -98,7 +98,9 @@ export class PLEventCalendarEmailSender {
           // The SDK must not repeat a call SES may have taken: only this loop retries, and only when it did not.
           maxRetries: 0,
           headers: {
-            'List-Unsubscribe': `<${apiBase()}/v1/calendar-update-emails/stop?token=${encodeURIComponent(email.token)}>`,
+            'List-Unsubscribe': `<${apiBase()}/v1/calendar-update-emails/stop?token=${encodeURIComponent(
+              email.token
+            )}>`,
             'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
           },
         });
@@ -168,7 +170,9 @@ export class PLEventCalendarEmailSender {
     try {
       const file = path.join(os.tmpdir(), `calendar-email-${email.memberUid}-${Date.now()}.html`);
       fs.writeFileSync(file, email.html, 'utf-8');
-      this.logger.log(`Calendar email preview (IS_EMAIL_ENABLED is not true) to ${maskEmail(email.to)}: file://${file}`);
+      this.logger.log(
+        `Calendar email preview (IS_EMAIL_ENABLED is not true) to ${maskEmail(email.to)}: file://${file}`
+      );
     } catch (error) {
       this.logger.error(`Failed to write calendar email preview: ${errorText(error)}`);
     }

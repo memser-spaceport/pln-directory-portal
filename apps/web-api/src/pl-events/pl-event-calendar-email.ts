@@ -160,9 +160,11 @@ function startTime(state: CalendarEventState): string {
 function zoneAbbr(at: moment.Moment): string {
   const abbr = at.format('z');
   if (/^[A-Z]{2,5}$/.test(abbr)) return abbr;
-  const offset = at.format('Z').replace(/^([+-])0?(\d+):(\d\d)$/, (_all, sign, hours, minutes) =>
-    minutes === '00' ? `${sign}${hours}` : `${sign}${hours}:${minutes}`
-  );
+  const offset = at
+    .format('Z')
+    .replace(/^([+-])0?(\d+):(\d\d)$/, (_all, sign, hours, minutes) =>
+      minutes === '00' ? `${sign}${hours}` : `${sign}${hours}:${minutes}`
+    );
   return `UTC${offset}`;
 }
 
@@ -211,7 +213,9 @@ function instantReason(calendar: CalendarEmailCalendar | null): { sentence: stri
     };
   }
   return {
-    sentence: `${calendar.own ? 'You created' : 'You’re subscribed to'} the ${calendar.name} calendar, ${EMAIL_PROMISE}`,
+    sentence: `${calendar.own ? 'You created' : 'You’re subscribed to'} the ${
+      calendar.name
+    } calendar, ${EMAIL_PROMISE}`,
     unsubscribe: `Unsubscribe from ${calendar.name}`,
   };
 }
@@ -279,7 +283,9 @@ function updateWords(event: CalendarEmailUpdate, now: Date) {
       return {
         heading: `${name} has a new date`,
         subject: `New date: ${name} is now ${plainDays(state)}`,
-        preheader: `It was ${wasSoon ? `${wasSoon}, ` : ''}${plainDays(before)}. ${sameAs(unchanged(event, ['Time', 'Place']))}`,
+        preheader: `It was ${wasSoon ? `${wasSoon}, ` : ''}${plainDays(before)}. ${sameAs(
+          unchanged(event, ['Time', 'Place'])
+        )}`,
         wasSoon,
         isSoon,
       };
@@ -297,9 +303,9 @@ function updateWords(event: CalendarEmailUpdate, now: Date) {
       return {
         heading: moved ? `${name} has moved to ${city}` : `${name} has a new place`,
         subject: moved ? `New place: ${name} has moved to ${city}` : `New place: ${name}`,
-        preheader: `It was ${state.online ? '' : 'at '}${[venueOf(before), cityOf(before)].filter(Boolean).join(', ') || 'online'}. ${sameAs(
-          unchanged(event, ['Date', 'Time'])
-        )}`,
+        preheader: `It was ${state.online ? '' : 'at '}${
+          [venueOf(before), cityOf(before)].filter(Boolean).join(', ') || 'online'
+        }. ${sameAs(unchanged(event, ['Date', 'Time']))}`,
         wasSoon,
         isSoon,
       };
@@ -359,7 +365,10 @@ export function updatedEventEmail(args: UpdatedEventEmailArgs): CalendarEmailCon
 // ---------------------------------------------------------------------------------------------------------------
 // S1 and S2 layout
 
-type InfoRow = { icon: keyof typeof CALENDAR_EMAIL_ICONS; lines: { text: string; struck?: boolean; strong?: boolean }[] };
+type InfoRow = {
+  icon: keyof typeof CALENDAR_EMAIL_ICONS;
+  lines: { text: string; struck?: boolean; strong?: boolean }[];
+};
 
 /** The card's two rows: when, and where. With `before`, a changed line is followed by the old one, struck through. */
 function eventRows(state: CalendarEventState, before: CalendarEventState | null, struckAll = false): InfoRow[] {
@@ -490,15 +499,19 @@ function eventCard(args: {
       <a href="${escapeHtml(args.eventUrl)}" style="text-decoration: none; display: block;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%;">
           <tr>
-            <td background="${escapeHtml(args.cover)}" bgcolor="#f3c4d6" valign="top" height="200" style="height: 200px; background-image: url('${escapeHtml(
+            <td background="${escapeHtml(
+              args.cover
+            )}" bgcolor="#f3c4d6" valign="top" height="200" style="height: 200px; background-image: url('${escapeHtml(
     args.cover
   )}'); background-size: cover; background-position: right bottom; border-radius: 12px 12px 0 0; padding: 12px;">
-              <span style="display: inline-block; background-color: #ffffff; border-radius: 999px; padding: 3px 10px; ${font({
-                size: 12,
-                line: 16,
-                weight: 500,
-                color: args.pill.color,
-              })}">${escapeHtml(args.pill.text)}</span>
+              <span style="display: inline-block; background-color: #ffffff; border-radius: 999px; padding: 3px 10px; ${font(
+                {
+                  size: 12,
+                  line: 16,
+                  weight: 500,
+                  color: args.pill.color,
+                }
+              )}">${escapeHtml(args.pill.text)}</span>
             </td>
           </tr>
         </table>
@@ -507,9 +520,13 @@ function eventCard(args: {
   </tr>
   <tr>
     <td align="left" class="email-card" style="padding: 18px 20px 20px 20px; text-align: left;">
-      <p style="margin: 0; ${font({ size: 17, line: 24, weight: 600, color: COLORS.title, tracking: -0.3 })}">${escapeHtml(
-    event.state.name
-  )}</p>
+      <p style="margin: 0; ${font({
+        size: 17,
+        line: 24,
+        weight: 600,
+        color: COLORS.title,
+        tracking: -0.3,
+      })}">${escapeHtml(event.state.name)}</p>
       ${
         event.hostedBy
           ? `<p style="margin: 2px 0 0 0; ${font({ size: 13, line: 18, color: COLORS.muted })}">Hosted by ${escapeHtml(
@@ -602,10 +619,7 @@ function listEmail(
   const subject = copy.subject(counts);
   const heading = copy.heading;
   const sub = copy.sub(counts);
-  const previewParts = [
-    ...added.map((event) => event.state.name),
-    ...updated.map((event) => updatePhrase(event)),
-  ];
+  const previewParts = [...added.map((event) => event.state.name), ...updated.map((event) => updatePhrase(event))];
   const preheader =
     previewParts.length === 1
       ? `${previewParts[0]}.`
@@ -618,8 +632,24 @@ function listEmail(
 
   const blocks = [
     headingBlock(heading, sub),
-    ...(added.length ? [spacer(24), section('New events', added.map((event) => weeklyRow(event, null)))] : []),
-    ...(updated.length ? [spacer(24), section('Updated', updated.map((event) => weeklyRow(event, event)))] : []),
+    ...(added.length
+      ? [
+          spacer(24),
+          section(
+            'New events',
+            added.map((event) => weeklyRow(event, null))
+          ),
+        ]
+      : []),
+    ...(updated.length
+      ? [
+          spacer(24),
+          section(
+            'Updated',
+            updated.map((event) => weeklyRow(event, event))
+          ),
+        ]
+      : []),
     spacer(24),
     `<div style="text-align: center;">${button(args.calendarsUrl, 'See your calendars', { fullOnPhone: true })}</div>`,
     spacer(24),
@@ -686,16 +716,34 @@ function weeklyLines(event: CalendarEmailEvent, update: CalendarEmailUpdate | nu
   const { before } = update;
   switch (update.change) {
     case 'DATE':
-      return [[{ text: shortDays(state), strong: true }, { text: shortDays(before), struck: true }], [{ text: placeWord(state) }]];
+      return [
+        [
+          { text: shortDays(state), strong: true },
+          { text: shortDays(before), struck: true },
+        ],
+        [{ text: placeWord(state) }],
+      ];
     case 'TIME':
       return [
-        [{ text: `${shortDays(state)} · ${startTime(state)}`, strong: true }, { text: startTime(before), struck: true }],
+        [
+          { text: `${shortDays(state)} · ${startTime(state)}`, strong: true },
+          { text: startTime(before), struck: true },
+        ],
         [{ text: placeWord(state) }],
       ];
     case 'PLACE':
-      return [[{ text: shortDays(state) }], [{ text: placeWord(state), strong: true }, { text: placeWord(before), struck: true }]];
+      return [
+        [{ text: shortDays(state) }],
+        [
+          { text: placeWord(state), strong: true },
+          { text: placeWord(before), struck: true },
+        ],
+      ];
     case 'REMOVED':
-      return [[{ text: 'Removed from Events', strong: true }], [{ text: `${shortDays(before)} · ${placeWord(before)}`, struck: true }]];
+      return [
+        [{ text: 'Removed from Events', strong: true }],
+        [{ text: `${shortDays(before)} · ${placeWord(before)}`, struck: true }],
+      ];
   }
 }
 
@@ -708,9 +756,11 @@ function weeklyRow(event: CalendarEmailEvent, update: CalendarEmailUpdate | null
         `<p style="margin: 2px 0 0 0;">${parts
           .map((part) =>
             part.struck
-              ? `<span style="${font({ size: 13, line: 18, color: COLORS.caption })} text-decoration: line-through;">${escapeHtml(
-                  part.text
-                )}</span>`
+              ? `<span style="${font({
+                  size: 13,
+                  line: 18,
+                  color: COLORS.caption,
+                })} text-decoration: line-through;">${escapeHtml(part.text)}</span>`
               : `<span style="${font({
                   size: 13,
                   line: 18,
@@ -766,7 +816,12 @@ function section(title: string, rawRows: string[]): string {
   }; border-radius: 12px; border-collapse: separate;">
   ${rawRows
     .map((raw, index) =>
-      index ? `<tr>${raw.replace('<td style="padding: 14px 16px;">', `<td style="padding: 14px 16px; border-top: 1px solid ${COLORS.divider};">`)}</tr>` : `<tr>${raw}</tr>`
+      index
+        ? `<tr>${raw.replace(
+            '<td style="padding: 14px 16px;">',
+            `<td style="padding: 14px 16px; border-top: 1px solid ${COLORS.divider};">`
+          )}</tr>`
+        : `<tr>${raw}</tr>`
     )
     .join('\n  ')}
 </table>`;

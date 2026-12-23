@@ -411,7 +411,7 @@ put a calendar's name, uid or owner in a notice:** a private calendar's name is 
 
 `pl-event-calendar-scan.spec.ts` and `pl-event-calendar-email.spec.ts` run in memory. To run them on Postgres too, migrate
 an empty local database whose name ends in `_test` and set `EVENT_CALENDAR_TEST_DATABASE_URL` to it: its tables are
-emptied before each test.
+emptied before each test, so run them with `--maxWorkers=1`: two suites at once empty each other's tables.
 
 ### Calendar emails
 

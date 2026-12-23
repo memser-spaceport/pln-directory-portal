@@ -85,9 +85,10 @@ function where(state: CalendarEventState, { withAddress = false, withCity = fals
 const list = (fields: CalendarChangeField[]) => fields.join(' and ');
 
 /** The title and text of one change: the in-app notice and the daily email (LAB-3751) say the same words. */
-export function calendarChangeTexts(
-  change: Pick<CalendarNoticeChange, 'kind' | 'fields' | 'before' | 'after'>
-): { title: string; description: string } {
+export function calendarChangeTexts(change: Pick<CalendarNoticeChange, 'kind' | 'fields' | 'before' | 'after'>): {
+  title: string;
+  description: string;
+} {
   const state = shownState(change);
   switch (change.kind) {
     case PLEventCalendarChangeKind.NEW:

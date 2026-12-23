@@ -127,9 +127,11 @@ export const verifyCalendarEmailStopToken = (
   token: string,
   maxAgeSeconds = ACTIVATION_EMAIL_TOKEN_MAX_AGE_SECONDS
 ): CalendarEmailTokenPayload => {
-  const payload = verifyEmailStopToken(token, CALENDAR_EMAILS_STOP_PURPOSE, maxAgeSeconds) as Partial<
-    CalendarEmailTokenPayload
-  >;
+  const payload = verifyEmailStopToken(
+    token,
+    CALENDAR_EMAILS_STOP_PURPOSE,
+    maxAgeSeconds
+  ) as Partial<CalendarEmailTokenPayload>;
   const scope = payload.scope;
   const valid =
     scope === 'all' ||

@@ -138,7 +138,12 @@ export class PLEventCalendarScanService {
       { subscribedFrom }
     );
     const items = stored.flatMap(({ uid, change }, position) =>
-      [...recipients[position]].map((memberUid) => ({ memberUid, changeUid: uid, eventUid: change.eventUid, createdAt: now }))
+      [...recipients[position]].map((memberUid) => ({
+        memberUid,
+        changeUid: uid,
+        eventUid: change.eventUid,
+        createdAt: now,
+      }))
     );
     for (const data of chunk(items, WRITE_CHUNK)) {
       await tx.pLEventCalendarEmailItem.createMany({ data, skipDuplicates: true });
