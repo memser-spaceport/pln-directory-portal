@@ -2,12 +2,24 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../../utils/api';
 import { TeamsQueryKeys } from './constants/queryKeys';
 
-// Mirrors the web-api team closure review response (LAB-3393, LAB-3567).
+// Mirrors the web-api team closure review response (LAB-3393, LAB-3567, LAB-3741).
 export type ClosureCandidateState = 'OPEN' | 'CONFIRMED' | 'DISMISSED' | 'REACTIVATED';
 export type ClosureCandidateSource = 'AFFINITY' | 'ACTIVITY_SCORECARD';
 
 export type AffinitySignal = { type: 'keyword'; field: 'dealStatus' | 'tags'; value: string; keyword: string };
-export type ActivitySignals = { type: 'activity'; strongUrls: string[]; websiteOutcome: string | null };
+/** The rule that closed a team without an admin; absent on candidates closed before LAB-3741. */
+export type ActivityAutoRule = 'strong_evidence' | 'dead_site';
+export type ActivitySignals = {
+  type: 'activity';
+  strongUrls: string[];
+  websiteOutcome: string | null;
+  rule?: ActivityAutoRule;
+  // Dead-website closures only.
+  score?: number;
+  consecutiveWebsiteFailures?: number;
+  priority?: number;
+  aliveWindowDays?: number;
+};
 
 export type AffinityEvidence = {
   affinityOrgId: string;
@@ -48,7 +60,7 @@ type CandidateBase = {
   reviewNote: string | null;
   reactivatedAt: string | null;
   reactivatedByEmail: string | null;
-  team: { uid: string; name: string; status: 'ACTIVE' | 'INACTIVE'; logoUrl: string | null };
+  team: { uid: string; name: string; status: 'ACTIVE' | 'INACTIVE'; priority: number; logoUrl: string | null };
 };
 
 export type ClosureCandidate =
@@ -72,7 +84,9 @@ export type ClosureCandidateFilters = {
   state: ClosureCandidateState;
   source: ClosureCandidateSource | null;
   q: string;
-  sort: 'detectedAt' | 'score';
+  /** One team priority: 1 is the most important, 99 the least. */
+  priority: number | null;
+  sort: 'detectedAt' | 'score' | 'priority';
   page: number;
   pageSize: number;
 };
@@ -86,6 +100,7 @@ async function fetchClosureCandidates(authToken: string, filters: ClosureCandida
   });
   if (filters.source) params.set('source', filters.source);
   if (filters.q.trim()) params.set('q', filters.q.trim());
+  if (filters.priority !== null) params.set('priority', String(filters.priority));
   const { data } = await api.get<ClosureCandidatesResponse>(
     `/v1/admin/team-closure-candidates?${params.toString()}`,
     authConfig(authToken)
