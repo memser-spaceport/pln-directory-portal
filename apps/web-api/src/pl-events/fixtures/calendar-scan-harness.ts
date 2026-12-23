@@ -16,6 +16,7 @@ const TABLES = [
   'NotificationSetting',
   'PLEventCalendarScanState',
   'PLEventCalendarNotice',
+  'PLEventCalendarWeeklyItem',
   'PLEventCalendarChange',
   'PLEventCalendarSnapshot',
   'PLEventCalendar',
