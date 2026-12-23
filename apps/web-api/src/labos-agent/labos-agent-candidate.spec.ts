@@ -450,6 +450,20 @@ describe('a chat turn about a candidate', () => {
       }
     });
 
+    it('a bio and no CV: says that the data is the profile and that there is no CV', async () => {
+      Object.assign(w.candidate, { cvImport: null, bio: 'Builds payment systems.' });
+      await w.request('lead', { message: 'Draft a message' });
+      expect(calls()).toHaveLength(2);
+      for (const { prompt } of calls()) {
+        expect(prompt).toContain(
+          'It comes from the LabOS profile of the candidate: the role, the skills, the bio and the jobs. There is no CV to read: say so when the member asks for it.'
+        );
+        expect(prompt).toContain(
+          '{"firstName":"Ana","role":"Engineer","skills":["Rust"],"bio":"Builds payment systems."'
+        );
+      }
+    });
+
     it.each([
       ['no CV and no bio', { cvImport: null }],
       ['a CV that is still being read', { cvImport: cvRow({}, 'PROCESSING') }],
@@ -736,16 +750,21 @@ describe.each([
       '- This holds in every language. When you answer in another language than the data, use a verb of the same strength, never a stronger one: "runs the clusters" must not become a verb that means leads, directs or manages people.',
     ],
     [
+      'an ended job in the past',
+      '- A job with "isCurrent": false is over: write about it in the past tense, or as a noun phrase where the past tense would show a gender. Never write about it as if it goes on.',
+    ],
+    ['no personal traits', '- guesses about age, gender, origin, health, family or other personal traits.'],
+    [
       'the time of a job as it is, with no totals',
-      '- "time" on a job says how long the person had it ("3 years") or since when they have it ("since 2021"). Copy it exactly and name it only for that job; in another language, translate only its words. "skills" on a job lists the skills whose time is the "time" of that job. Never work out, add up, round or reword a time, and never work out a total or an age from it. Name no time that is not in the data; when the member asks about the time of a job without one, say that the data does not have it.',
+      '- "time" on a job says how long the person had it ("3 years") or since when they have it ("since 2021"). Copy it exactly and name it only for that job; in another language, translate only its words. "skills" on a job lists the skills whose time is the "time" of that job: "3 years of Go at X" is right when Go is one of them. Never work out, add up, round or reword a time, and never work out a total or an age from it. Name no time about the candidate that is not in the data (a message may say "next week"); when the member asks about the time of a job without one, say that the data does not have it.',
     ],
     [
       'no gender from the name',
-      '- he, she, his, her or the same in another language, unless the candidate data says it. The first name and the member\'s message do not count. Use the first name or "they". In a language where verbs or adjectives show gender, choose neutral forms where possible, for example the present tense;',
+      '- he, she, his, her or the same in another language, unless the candidate data says it. The first name and the member\'s message do not count. Use the first name or "they". In a language where verbs or adjectives show gender, choose neutral forms where possible: the present tense only for a current job, and for an ended job a noun phrase (in Russian "Опыт: поддержка кластеров в X, 3 года") or the plural "they";',
     ],
     [
       'no invented praise',
-      '- adjectives or adverbs about the candidate or their work that are not in the data, such as careful, strong or excellent, also in a message to the candidate;',
+      '- words that praise or rate the candidate or their work, such as careful, strong or excellent, unless the data has them. Praise in the data is what the candidate says: write "they describe themselves as an excellent engineer", never as your own claim, and leave it out of a message to the candidate. Plain words such as current, former, previous or main are fine;',
     ],
   ])('%s', (_name, line) => {
     expect(prompt.split('\n')).toContain(line);

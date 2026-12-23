@@ -27,7 +27,8 @@ export function candidateInput(candidate: AgentCandidate, now: Date): CandidateI
   const firstName = firstNameOf(candidate.name);
   const labels = () =>
     profileLabels(candidate, candidate.role, [
-      ...candidate.skills.map((skill) => skill.title),
+      // The database gives them in any order, and the hash must not depend on it.
+      ...candidate.skills.map((skill) => skill.title).sort(),
       ...candidate.customSkills,
     ]);
   const { input } = buildSummaryInput(candidate, now);

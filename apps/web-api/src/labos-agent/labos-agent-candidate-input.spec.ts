@@ -66,6 +66,17 @@ describe('candidateInput', () => {
     expect(candidateInput(person(), new Date()).hash).toBe(hash);
   });
 
+  it.each([
+    ['a bio', {}],
+    ['only a role and skills', { bio: null }],
+  ])('has the same hash in whatever order the database gives the skills: %s', (_name, fields) => {
+    const titles = ['Rust', 'Go', 'Kafka'].map((title) => ({ title }));
+    const before = candidateInput(person({ ...fields, skills: titles }), NOW);
+    const after = candidateInput(person({ ...fields, skills: [...titles].reverse() }), NOW);
+    expect(after).toEqual(before);
+    expect(before.data.skills).toEqual(['Go', 'Kafka', 'Rust', 'SQL']);
+  });
+
   it('does not mix the role and skills of the profile into a CV', () => {
     const { data } = candidateInput(person({ cvImport: cv('SUCCEEDED', { ...CV, role: '' }) }), NOW);
     expect(data).toMatchObject({ role: '', skills: ['Go'] });
