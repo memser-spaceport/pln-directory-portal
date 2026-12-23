@@ -11,10 +11,12 @@ export type LabosAgentIntroTarget = z.infer<typeof LabosAgentIntroTargetSchema>;
  * The page the member is on when they ask (LAB-3272 contract C1). S1: `news-story`, `home`. S3: `intro`.
  * S5 (LAB-3302, contract section 9): `member`, `team`, `job` (no `jobUid` is the job board) and `profile` (no id: the
  * backend reads the own member from the session). LAB-3500: `events`, the LabOS Events page, with no id.
+ * LAB-3783: `candidate`, one person of the Candidates page: exactly `{ page: 'candidate', memberUid }`. The backend loads
+ * the CV or bio itself. See `LABOS_AGENT_CANDIDATE_TURN_FIELDS` for the body and `CANDIDATE_NOT_FOUND` for the refusal.
  */
 export const LabosAgentContextSchema = z
   .object({
-    page: z.enum(['news-story', 'home', 'intro', 'member', 'team', 'job', 'profile', 'events']),
+    page: z.enum(['news-story', 'home', 'intro', 'member', 'team', 'job', 'profile', 'events', 'candidate']),
     newsUid: z.string().min(1).optional(),
     introTarget: LabosAgentIntroTargetSchema.optional(),
     memberUid: z.string().min(1).max(64).optional(),
@@ -29,8 +31,8 @@ export const LabosAgentContextSchema = z
     message: 'introTarget is required when page is "intro" and not allowed for other pages',
     path: ['introTarget'],
   })
-  .refine((context) => (context.page === 'member') === !!context.memberUid, {
-    message: 'memberUid is required when page is "member" and not allowed for other pages',
+  .refine((context) => (context.page === 'member' || context.page === 'candidate') === !!context.memberUid, {
+    message: 'memberUid is required when page is "member" or "candidate" and not allowed for other pages',
     path: ['memberUid'],
   })
   .refine((context) => (context.page === 'team') === !!context.teamUid, {
@@ -44,6 +46,10 @@ export const LabosAgentContextSchema = z
   // LAB-3500: the Events page names no event. An id on it gives 400.
   .refine((context) => context.page !== 'events' || !context.newsUid, {
     message: 'newsUid is not allowed when page is "events"',
+    path: ['newsUid'],
+  })
+  .refine((context) => context.page !== 'candidate' || !context.newsUid, {
+    message: 'newsUid is not allowed when page is "candidate"',
     path: ['newsUid'],
   });
 
@@ -236,6 +242,11 @@ export const LABOS_AGENT_ERROR_CODES = {
   MEMBER_NOT_FOUND: 'MEMBER_NOT_FOUND',
   TEAM_NOT_FOUND: 'TEAM_NOT_FOUND',
   JOB_NOT_FOUND: 'JOB_NOT_FOUND',
+  /**
+   * LAB-3783: C1 with `context.page` `candidate`. One body for every reason: an unknown uid, a person who is not in the
+   * pool, a caller who may not open the Candidates page, the switch off, or a person who is not on its list.
+   */
+  CANDIDATE_NOT_FOUND: 'CANDIDATE_NOT_FOUND',
   ACTION_NOT_ALLOWED: 'ACTION_NOT_ALLOWED',
   PROPOSAL_NOT_FOUND: 'PROPOSAL_NOT_FOUND',
   PROPOSAL_CLOSED: 'PROPOSAL_CLOSED',
@@ -367,6 +378,29 @@ export const LabosAgentChatResponseSchema = z
   .merge(LabosAgentAnswerCountsSchema)
   .passthrough();
 export type LabosAgentChatResponse = z.infer<typeof LabosAgentChatResponseSchema>;
+
+/**
+ * LAB-3783: the fields of a C1 body for `context.page` `candidate` that are always the same. The body has the keys of any
+ * other turn, in the same stream format, with `steps`, `content` and `followUpQuestions` (0 to 3) as the only ones that
+ * change. It never has `sourceRefs`. The turn is never saved, whatever `persist` says: the thread id is in no list, and
+ * `GET /v1/labos-agent/threads/:threadId` gives 404 for it.
+ */
+export const LABOS_AGENT_CANDIDATE_TURN_FIELDS = {
+  sources: [] as string[],
+  actions: [] as never[],
+  proposals: [] as never[],
+  drafts: [] as never[],
+  toolCount: 0,
+  usedWebSearch: false,
+  sourceCount: 0,
+} as const;
+
+/** The body of the C1 404 `CANDIDATE_NOT_FOUND` (LAB-3783), the same for every reason. */
+export const LABOS_AGENT_CANDIDATE_NOT_FOUND_ERROR = {
+  statusCode: 404,
+  code: LABOS_AGENT_ERROR_CODES.CANDIDATE_NOT_FOUND,
+  message: 'Candidate not found',
+} as const;
 
 /*
  * LAB-3457: one shared chat history for the agent panel and the full page (/ai-search). Agent turns go into the same

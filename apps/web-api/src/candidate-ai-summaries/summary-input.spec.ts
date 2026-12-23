@@ -2,7 +2,7 @@ import { MemberCvImportStatus } from '@prisma/client';
 import { HUSKY_BIO_DISCLAIMER } from '../utils/ai-prompts';
 import { SUMMARY_INPUT_MAX_CHARS } from './candidate-ai-summaries.constants';
 import { EVAL_PEOPLE } from './eval/eval-people';
-import { buildSummaryInput, SummaryInput, SummaryMember } from './summary-input';
+import { buildSummaryInput, hasCvText, readsCvText, SummaryInput, SummaryMember } from './summary-input';
 import { nameMatcher, redactLabel, redactProse, stripContacts, toPlainText } from './summary-text';
 
 const NOW = new Date('2026-12-22T12:00:00.000Z');
@@ -123,6 +123,49 @@ describe('buildSummaryInput: the source', () => {
 
   it('uses a bio that only talks about AI', () => {
     expect(inputOf(member({ bio: 'I build AI generated music tools.' })).source).toBe('PROFILE');
+  });
+});
+
+describe('readsCvText is hasCvText of the input', () => {
+  const link = 'https://tomasz.example/cv';
+  const job = { title: 'Engineer', company: 'Acme', description: 'Ledgers' };
+  it.each<[string, boolean, Partial<SummaryMember>]>([
+    ['a skill', true, { cvImport: cvImport('SUCCEEDED', { payload: { skills: ['Go'], experiences: [] } }) }],
+    [
+      'a link and a skill',
+      true,
+      { cvImport: cvImport('SUCCEEDED', { payload: { skills: [link, 'Go'], experiences: [] } }) },
+    ],
+    [
+      'a sign and a skill',
+      true,
+      { cvImport: cvImport('SUCCEEDED', { payload: { skills: ['+', 'Go'], experiences: [] } }) },
+    ],
+    ['only links', false, { cvImport: cvImport('SUCCEEDED', { payload: { skills: [link], experiences: [] } }) }],
+    [
+      'only the name',
+      false,
+      { cvImport: cvImport('SUCCEEDED', { payload: { skills: ['Tomasz Wrzesniak'], experiences: [] } }) },
+    ],
+    ['only a sign', false, { cvImport: cvImport('SUCCEEDED', { payload: { skills: ['+'], experiences: [] } }) }],
+    [
+      'text only after the cut',
+      false,
+      { cvImport: cvImport('SUCCEEDED', { payload: { skills: ['+'.repeat(90) + ' Go'] } }) },
+    ],
+    [
+      'a link and a job',
+      true,
+      { cvImport: cvImport('SUCCEEDED', { payload: { skills: [link], experiences: [job] } }) },
+    ],
+    ['a job', true, { cvImport: cvImport('SUCCEEDED', { payload: { skills: [], experiences: [job] } }) }],
+    ['nothing', false, { cvImport: cvImport('SUCCEEDED', { payload: { skills: [], experiences: [] } }) }],
+    ['a CV that failed', false, { cvImport: cvImport('FAILED', { payload: { skills: ['Go'] } }) }],
+    ['no CV', false, {}],
+  ])('%s: %s', (_, expected, overrides) => {
+    const { input } = buildSummaryInput(member(overrides), NOW);
+    expect(input !== null && hasCvText(input)).toBe(expected);
+    expect(readsCvText(member(overrides), NOW)).toBe(expected);
   });
 });
 
