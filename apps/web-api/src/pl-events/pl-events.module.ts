@@ -50,6 +50,7 @@ import { PLEventHostLinksBackfillController } from './pl-event-host-links-backfi
 import { PLEventHostLinksBackfillService } from './pl-event-host-links-backfill.service';
 import { IntegrationKeysModule } from '../integration-keys/integration-keys.module';
 import { ImagesModule } from '../images/images.module';
+import { EnvSeedCalendarEmailsService } from './env-seed-calendar-emails.service';
 import { ActivationEmailsCoreModule } from '../activation-emails/activation-emails-core.module';
 
 @Module({
@@ -97,6 +98,8 @@ import { ActivationEmailsCoreModule } from '../activation-emails/activation-emai
     PLEventCalendarEmailJob,
     CalendarUpdateEmailPreferenceService,
     PLEventHostLinksBackfillService,
+    // FEATURE-ENV ONLY, never merge.
+    EnvSeedCalendarEmailsService,
   ],
   exports: [
     PLEventsService,

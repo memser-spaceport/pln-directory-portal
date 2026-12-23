@@ -38,7 +38,7 @@ export const CALENDAR_NOTICES_PER_DAY = 5;
 const KEEP_MS = 90 * DAY_MS;
 /** One calendar day starts and ends at most this far apart over all time zones (UTC-12 to UTC+14). */
 const SAME_DAY_MS = 50 * 60 * MINUTE_MS;
-const SCAN_LOCK_KEY = 'pl-event-calendar-scan';
+export const SCAN_LOCK_KEY = 'pl-event-calendar-scan';
 const WRITE_CHUNK = 1000;
 
 export type CalendarScanResult = {
