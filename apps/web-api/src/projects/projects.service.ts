@@ -18,6 +18,8 @@ import { AskService } from '../asks/asks.service';
 import { HuskyRevalidationService } from '../husky/husky-revalidation.service';
 import { CREATE, UPDATE } from '../utils/constants';
 import { pickProjectFields } from './project-save-fields';
+import { APPROVED_CREATOR_WHERE } from './listed-project-where';
+import { lenientProjectStatusFilter } from './project-status-filter';
 @Injectable()
 export class ProjectsService {
   constructor(
@@ -130,9 +132,7 @@ export class ProjectsService {
     try {
       const whereWithFilter: Prisma.ProjectWhereInput = {
         ...queryOptions.where,
-        creator: {
-          memberApproval: { state: { in: ['APPROVED'] } },
-        },
+        ...APPROVED_CREATOR_WHERE,
       };
 
       const [projects, projectsCount] = await Promise.all([
@@ -423,6 +423,7 @@ export class ProjectsService {
     this.buildMaintainingTeamFilter(team, filter);
     this.buildRecentProjectsFilter(query, filter);
     filter.push(this.buildTagFilter(query.tags));
+    filter.push(lenientProjectStatusFilter(query.status));
     return {
       AND: filter,
     };

@@ -88,6 +88,7 @@ const ProjectFactory = Factory.define<Omit<Project, 'id'>>(
       createdAt: faker.date.past(),
       updatedAt: faker.date.recent(),
       isDeleted: false,
+      status: 'ACTIVE',
       osoProjectName: faker.random.word(),
       tags: faker.helpers.arrayElements(tags, tagsCount)
     };

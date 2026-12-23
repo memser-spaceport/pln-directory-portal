@@ -4,6 +4,7 @@ import { Api, ApiDecorator, initNestServer } from '@ts-rest/nest';
 import { ApiOkResponseFromZod } from '../decorators/api-response-from-zod';
 import { ProjectsService } from './projects.service';
 import { parseProjectBody } from './project-save-fields';
+import { parseProjectStatusFilter } from './project-status-filter';
 import { PrismaQueryBuilder } from '../utils/prisma-query-builder';
 import { prismaQueryableFieldsFromZod } from '../utils/prisma-queryable-fields-from-zod';
 import { apiProjects } from '../../../../libs/contracts/src/lib/contract-project';
@@ -29,16 +30,18 @@ export class ProjectsController {
     const queryableFields = prismaQueryableFieldsFromZod(ResponseProjectWithRelationsSchema);
     const builder = new PrismaQueryBuilder(queryableFields);
     const builtQuery = builder.build(req.query);
-    const { focusAreas, tags }: any = req.query;
+    const { focusAreas, tags, status }: any = req.query;
     if (tags) {
       delete builtQuery.where.tags;
     }
+    delete builtQuery.where?.status;
     builtQuery.where = {
       AND: [
         {
           isDeleted: false,
         },
         builtQuery.where ? builtQuery.where : {},
+        parseProjectStatusFilter(status),
         this.projectsService.buildFocusAreaFilters(focusAreas),
         this.projectsService.buildRecentProjectsFilter(req.query),
         this.projectsService.buildAskTagFilter(req.query),
@@ -68,10 +71,11 @@ export class ProjectsController {
   async findAll(@Req() req) {
     const queryableFields = prismaQueryableFieldsFromZod(ResponseProjectWithRelationsSchema);
     const builder = new PrismaQueryBuilder(queryableFields);
-    const { focusAreas, tags, memberCollection, teamCollection }: any = req.query;
+    const { focusAreas, tags, status, memberCollection, teamCollection }: any = req.query;
     const listQuery = { ...req.query };
     delete listQuery.memberCollection;
     delete listQuery.teamCollection;
+    delete listQuery.status;
     const builtQuery = builder.build(listQuery);
     if (tags) {
       delete builtQuery.where.tags;
@@ -84,6 +88,7 @@ export class ProjectsController {
           isDeleted: false,
         },
         builtQuery.where ? builtQuery.where : {},
+        parseProjectStatusFilter(status),
         this.projectsService.buildFocusAreaFilters(focusAreas),
         this.projectsService.buildRecentProjectsFilter(req.query),
         this.projectsService.buildAskTagFilter(req.query),
