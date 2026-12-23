@@ -16,14 +16,15 @@ import {
   CandidatesLaunchAudienceService,
   type CandidatesLaunchMember,
 } from '../candidate-pool/candidates-launch-audience.service';
+import { CandidatePoolService } from '../candidate-pool/candidate-pool.service';
 import { AwsService } from '../utils/aws/aws.service';
 import { redactEmails } from '../utils/mask-email';
 import { candidatesLaunchEmail, candidatesLaunchVariant, type CandidatesLaunchTeam } from './candidates-launch-email';
 
 type Mode = CandidatesLaunchEmailRunResponse['mode'];
 type Outcome = Pick<CandidatesLaunchEmailRecipient, 'status' | 'reason'>;
-/** `openRoleTeams`: the teams they get the email for that have an open role, each once. */
-type LaunchRecipient = CandidatesLaunchMember & { openRoleTeams: CandidatesLaunchTeam[] };
+/** `launchTeams`: the teams they get the email for, each once, with their open roles. */
+type LaunchRecipient = CandidatesLaunchMember & { launchTeams: CandidatesLaunchTeam[] };
 
 export type CandidatesLaunchEmailRunOptions = {
   /** `false` only when the caller asked to send. */
@@ -48,6 +49,7 @@ export class CandidatesLaunchEmailRunner {
 
   constructor(
     private readonly audience: CandidatesLaunchAudienceService,
+    private readonly candidatePool: CandidatePoolService,
     private readonly activationEmails: ActivationEmailService,
     private readonly awsService: AwsService
   ) {}
@@ -61,17 +63,17 @@ export class CandidatesLaunchEmailRunner {
     const requested = options.memberUids ? [...new Set(options.memberUids)] : undefined;
     const listed = (await this.audience.list(now, requested)).map((member) => ({
       member,
-      teams: teamsOnce(member),
+      teamUids: [...new Set(member.teams.map(({ uid }) => uid))],
     }));
     // Read once, for everyone's teams, and before the first email: a failed read then stops the run with nothing sent.
-    // Not again per person: a role that opens or closes during the run only makes the sentence a few minutes old, while a
-    // read per person would add a query to each email and could fail halfway.
-    const openRoleTeamUids = await this.audience.teamsWithOpenRoles([
-      ...new Set(listed.flatMap(({ teams }) => teams.map((team) => team.uid))),
-    ]);
-    const members = listed.map(({ member, teams }) => ({
+    // Not again per person: a role that opens or closes during the run only makes the sentence and the link a few minutes
+    // old, while a read per person would add a query to each email and could fail halfway.
+    const openRoles = await this.audience.openRoleTitles([...new Set(listed.flatMap(({ teamUids }) => teamUids))]);
+    // The same for the candidates: one read for the run, and only when a link may have a role filter.
+    const pool = openRoles.size > 0 ? await this.candidatePool.searchTexts() : [];
+    const members = listed.map(({ member, teamUids }) => ({
       ...member,
-      openRoleTeams: teams.filter((team) => openRoleTeamUids.has(team.uid)),
+      launchTeams: teamUids.map((uid) => ({ openRoles: openRoles.get(uid) ?? [] })),
     }));
     // The Job Aspirants come first; the sort keeps the order by name inside each part.
     members.sort((a, b) => Number(b.isJobAspirant) - Number(a.isJobAspirant));
@@ -79,7 +81,7 @@ export class CandidatesLaunchEmailRunner {
 
     const recipients: CandidatesLaunchEmailRecipient[] = [];
     for (const member of members) {
-      const outcome = await this.runOne(member, mode, now);
+      const outcome = await this.runOne(member, pool, mode, now);
       // Logged as it happens: a run that outlives the HTTP request loses its response, not this.
       this.logger.log(
         `candidates-launch (${mode}) member ${member.uid}: ${outcome.status}${
@@ -87,7 +89,7 @@ export class CandidatesLaunchEmailRunner {
         }`
       );
       const { uid, name, teams, isJobAspirant } = member;
-      const variant = isJobAspirant && !getsEmail(outcome) ? null : candidatesLaunchVariant(member.openRoleTeams);
+      const variant = isJobAspirant && !getsEmail(outcome) ? null : candidatesLaunchVariant(member.launchTeams);
       recipients.push({ memberUid: uid, name, teams, variant, ...outcome });
     }
 
@@ -139,13 +141,13 @@ export class CandidatesLaunchEmailRunner {
   }
 
   /** One member's result; an error is logged and never stops the run. */
-  private async runOne(member: LaunchRecipient, mode: Mode, now: Date): Promise<Outcome> {
+  private async runOne(member: LaunchRecipient, pool: string[], mode: Mode, now: Date): Promise<Outcome> {
     try {
       // For every mode and for `memberUids` too: left out by the rule, or out of the audience since the list was read.
       if (!(await this.audience.includes(member.uid))) {
         return { status: 'skipped', reason: member.isJobAspirant ? 'job-aspirant' : 'left-audience' };
       }
-      const input = this.input(member);
+      const input = this.input(member, pool);
       if (mode === 'dry-run' || mode === 'env-dry-run') {
         const reason = await this.activationEmails.skipReason(input, now);
         return reason ? skipped(reason) : { status: 'would-send', reason: null };
@@ -172,8 +174,8 @@ export class CandidatesLaunchEmailRunner {
     }
   }
 
-  private input(member: LaunchRecipient): ActivationEmailInput {
-    const email = candidatesLaunchEmail(member);
+  private input(member: LaunchRecipient, pool: string[]): ActivationEmailInput {
+    const email = candidatesLaunchEmail({ name: member.name, teams: member.launchTeams, pool });
     return {
       memberUid: member.uid,
       kind: 'candidates-launch',
@@ -185,6 +187,7 @@ export class CandidatesLaunchEmailRunner {
       html: () => email.html,
       text: () => email.text,
       phoneSwap: true,
+      hideFooterReason: true,
     };
   }
 
@@ -193,11 +196,6 @@ export class CandidatesLaunchEmailRunner {
     if (isActivationEmailDryRun(process.env.ACTIVATION_EMAIL_DRY_RUN)) return 'env-dry-run';
     return this.awsService.isEmailServiceEnabled() ? 'send' : 'preview';
   }
-}
-
-/** The teams that qualify them, each once: two roles on one team are one team. */
-function teamsOnce(member: CandidatesLaunchMember): CandidatesLaunchTeam[] {
-  return [...new Map(member.teams.map(({ uid, name }) => [uid, { uid, name }])).values()];
 }
 
 function getsEmail({ status }: Outcome): boolean {

@@ -51,7 +51,10 @@ const ProjectSchema = z.object({
   tags: z.array(z.string()).nullish()
 });
 
-export const ResponseProjectSchema = ProjectSchema.omit({ id: true }).strict();
+// Read only: `status` is not in ProjectSchema, so create and update bodies do not accept it.
+export const ResponseProjectSchema = ProjectSchema.omit({ id: true })
+  .extend({ status: z.enum(['ACTIVE', 'INACTIVE']).optional() })
+  .strict();
 export const ResponseProjectWithRelationsSchema = ResponseProjectSchema.extend({
   logo: ResponseImageWithRelationsSchema.optional(),
   maintainingTeam: z.lazy(()=>ResponseTeamWithRelationsSchema).optional(),

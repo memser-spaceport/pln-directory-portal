@@ -1,4 +1,5 @@
 import { JobSearchStatus, Prisma } from '@prisma/client';
+import type { CandidatePoolItem } from 'libs/contracts/src/schema/candidate-pool';
 import { JOB_ASPIRANT_POLICY_CODE } from '../access-control-v2/access-control-v2.constants';
 
 const DEGREE = /^(MSc|BSc|PhD|MBA|BA|MA)\b/;
@@ -42,7 +43,9 @@ export function leftThePoolWhere(): Prisma.MemberWhereInput {
 
 /** Whole years since the first job. Degree titles do not count. Null with no job history. */
 export function yearsOfWork(experiences: Array<{ title: string; startDate: Date }>, now = Date.now()): number | null {
-  const starts = experiences.filter((entry) => !DEGREE.test(entry.title.trim())).map((entry) => entry.startDate.getTime());
+  const starts = experiences
+    .filter((entry) => !DEGREE.test(entry.title.trim()))
+    .map((entry) => entry.startDate.getTime());
   if (!starts.length) return null;
   return Math.max(1, Math.floor((now - Math.min(...starts)) / MS_PER_YEAR));
 }
@@ -103,6 +106,16 @@ export function stripToText(value: string | null | undefined): string {
     .replace(/&amp;/g, '&')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/** The text of a candidate that the page's role filter looks in: the twin of the frontend's `candidateHaystack`. */
+export function candidateHaystack(
+  item: Pick<CandidatePoolItem, 'name' | 'title' | 'company' | 'location' | 'country' | 'skills' | 'searchText'>
+): string {
+  return [item.name, item.title, item.company, item.location, item.country, item.skills.join(' '), item.searchText]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
 }
 
 /** Words a role title is about. A filter, not a score. */
