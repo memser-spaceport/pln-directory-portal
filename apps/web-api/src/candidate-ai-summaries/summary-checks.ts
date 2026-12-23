@@ -9,6 +9,7 @@ import {
 } from './candidate-ai-summaries.constants';
 import { knownPhrases, sentText, SummaryInput } from './summary-input';
 import { CvSummaryOutputSchema, ProfileSummaryOutputSchema } from './summary-prompt';
+import { skillFiller, wrongTense } from './summary-tense';
 import { exactRanges, foldAccents, hasContacts, mentionsName, Range } from './summary-text';
 
 export type SummaryOutput = { brief: string; points: string[] };
@@ -26,7 +27,10 @@ export type SummaryCheckCode =
   | 'METRIC_OR_AWARD'
   | 'GENDERED_PRONOUN'
   | 'SENIORITY_NOT_IN_SOURCE'
-  | 'NAME_NOT_IN_SOURCE';
+  | 'NAME_NOT_IN_SOURCE'
+  | 'ENDED_JOB_IN_PRESENT'
+  | 'CURRENT_JOB_IN_PAST'
+  | 'SKILL_FILLER';
 
 /** `match` is model output, so it is for tests and the eval report only: never log or store it. */
 export type SummaryViolation = { code: SummaryCheckCode; match: string };
@@ -76,6 +80,13 @@ export function checkSummary(raw: unknown, input: SummaryInput): SummaryCheckRes
       if (match && !inSource.test(source.folded)) add('SENIORITY_NOT_IN_SOURCE', match[0]);
     }
     for (const name of namesNotInSource(text, source)) add('NAME_NOT_IN_SOURCE', name);
+  }
+  // Not the brief: it rarely names an employer, and a lost summary costs more than a weak phrase in it.
+  for (const point of output.points) {
+    const tense = wrongTense(point, input.data.experiences);
+    if (tense) add(tense.code, tense.match);
+    const filler = skillFiller(point, names);
+    if (filler) add('SKILL_FILLER', filler);
   }
   return { output, violations };
 }

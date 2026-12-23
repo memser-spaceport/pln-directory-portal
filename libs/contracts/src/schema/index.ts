@@ -42,6 +42,7 @@ export * from './member-subscription';
 export * from './ask';
 export * from './member-experience';
 export * from './member-cv-import';
+export * from './member-cv-reparse';
 export * from './forum';
 export * from './demo-day';
 export * from './team-pitch';

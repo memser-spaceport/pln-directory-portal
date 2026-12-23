@@ -1,5 +1,5 @@
 /** Goes up with every change of the prompt or the output checks. Not part of `inputHash`. */
-export const CANDIDATE_SUMMARY_PROMPT_VERSION = 2;
+export const CANDIDATE_SUMMARY_PROMPT_VERSION = 3;
 
 /** The most characters of candidate data (as JSON) in one call. */
 export const SUMMARY_INPUT_MAX_CHARS = 12_000;
@@ -8,6 +8,9 @@ export const SUMMARY_INPUT_MAX_CHARS = 12_000;
 export const CV_PROCESSING_STALE_MS = 15 * 60 * 1000;
 
 export const SUMMARY_MODEL_TIMEOUT_MS = 30_000;
+
+/** The wait before the one quick retry of a run, when the provider was busy or could not be reached (503, 429). */
+export const SUMMARY_QUICK_RETRY_MS = 3000;
 
 export const BRIEF_MIN_CHARS = 20;
 export const BRIEF_MAX_CHARS = 160;
@@ -22,7 +25,7 @@ export const NAME_PLACEHOLDER = 'the candidate';
 /** Edits of the bio or experience come in bursts: wait this long after the last one. */
 export const SUMMARY_DEBOUNCE_MS = 30_000;
 
-/** How long one run holds a member. Longer than two model calls, so another pod does not pay twice. */
+/** How long one run holds a member. Longer than three model calls and the quick retry's wait, so another pod does not pay twice. */
 export const SUMMARY_CLAIM_MS = 2 * 60 * 1000;
 
 const HOUR_MS = 60 * 60 * 1000;

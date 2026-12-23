@@ -130,6 +130,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     aiSummaryCalls: { model: 'memberAiSummaryCall', local: 'uid', foreign: 'memberUid', many: true },
   },
   memberAiSummary: { member: { model: 'member', local: 'memberUid', foreign: 'uid' } },
+  memberCvImport: { member: { model: 'member', local: 'memberUid', foreign: 'uid' } },
   policyAssignment: { policy: { model: 'policy', local: 'policyUid', foreign: 'uid' } },
   policy: { policyPermissions: { model: 'policyPermission', local: 'uid', foreign: 'policyUid', many: true } },
   policyPermission: { permission: { model: 'permission', local: 'permissionUid', foreign: 'uid' } },
