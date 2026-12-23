@@ -450,13 +450,13 @@ describe('a chat turn about a candidate', () => {
       }
     });
 
-    it('a bio and no CV: says that the data is the profile and that there is no CV', async () => {
+    it('a bio and no CV: says that the data is the profile and has no CV text', async () => {
       Object.assign(w.candidate, { cvImport: null, bio: 'Builds payment systems.' });
       await w.request('lead', { message: 'Draft a message' });
       expect(calls()).toHaveLength(2);
       for (const { prompt } of calls()) {
         expect(prompt).toContain(
-          'It comes from the LabOS profile of the candidate: the role, the skills, the bio and the jobs. There is no CV to read: say so when the member asks for it.'
+          'It comes from the LabOS profile of the candidate: the role, the skills, the bio and the jobs. The data has no CV text: when the member asks about the CV, say that the data you have has no CV text.'
         );
         expect(prompt).toContain(
           '{"firstName":"Ana","role":"Engineer","skills":["Rust"],"bio":"Builds payment systems."'
@@ -467,6 +467,8 @@ describe('a chat turn about a candidate', () => {
     it.each([
       ['no CV and no bio', { cvImport: null }],
       ['a CV that is still being read', { cvImport: cvRow({}, 'PROCESSING') }],
+      ['a CV that failed', { cvImport: cvRow({}, 'FAILED') }],
+      ['a CV with nothing left', { cvImport: cvRow({ skills: ['https://ana.example/cv'], experiences: [] }) }],
       ['a bio our AI wrote', { cvImport: null, bio: 'BIO-MARK. Bio is AI generated & may not be accurate.' }],
     ])('%s: the first name, role and skills only', async (_name, fields) => {
       Object.assign(w.candidate, fields);
@@ -474,7 +476,9 @@ describe('a chat turn about a candidate', () => {
       expect(json().content).toBe(ANSWER);
       const [{ prompt }] = calls();
       expect(prompt).toContain('{"firstName":"Ana","role":"Engineer","skills":["Rust"],"experiences":[]}');
-      expect(prompt).toContain('There is no CV or bio to read');
+      expect(prompt).toContain(
+        'The data has no CV or bio text: when the member asks about the CV or for more, say that the data you have has no CV or bio text.'
+      );
       expect(prompt).not.toMatch(/BIO-MARK|CV-MARK/);
       expect(logged.join()).toContain('basic');
     });
@@ -748,6 +752,10 @@ describe.each([
     [
       'the same strength in another language',
       '- This holds in every language. When you answer in another language than the data, use a verb of the same strength, never a stronger one: "runs the clusters" must not become a verb that means leads, directs or manages people.',
+    ],
+    [
+      'what the data does not show can be in the CV or the profile',
+      '- The candidate data is only a part of the CV and the profile. When something is not in it, say that the data you have does not show it, never that the CV or the profile does not have it: not "the CV gives no education", but "the data I have does not show education".',
     ],
     [
       'an ended job in the past',
