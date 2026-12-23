@@ -491,7 +491,8 @@ describe('community affiliations — sign-up with a new team', () => {
     Object.assign(members, {
       logger: { info: jest.fn() },
       prisma: { $transaction: (run: any) => run(tx) },
-      createMemberFromSignUpData: jest.fn().mockResolvedValue({ uid: 'm1' }),
+      createSignUpMember: jest.fn().mockResolvedValue({ uid: 'm1' }),
+      membersHooksService: { postCreateActions: jest.fn() },
       attachProjectTx: jest.fn(),
     });
     const participants: any = Object.create(ParticipantsRequestService.prototype);

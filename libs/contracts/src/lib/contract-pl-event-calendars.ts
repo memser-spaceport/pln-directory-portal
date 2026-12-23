@@ -7,6 +7,7 @@ import {
   ResponseDeletePLEventCalendarSchema,
   ResponseMyPLEventCalendarsSchema,
   ResponsePLEventCalendarFollowSchema,
+  ResponsePLEventCalendarNotificationsSchema,
   ResponsePLEventCalendarSchema,
   ResponsePLEventFacetsSchema,
 } from '../schema/pl-event-calendar';
@@ -20,6 +21,7 @@ const contract = initContract();
  * LINK opens for anyone. A calendar the caller may not see answers 404, or 401 for MEMBERS signed out, without its
  * name. POST and PATCH need `Content-Type: application/json`. Problems in a body or query answer 400 with every
  * problem in `message`, as one line of text. `GET /irl/events/facets` (LAB-3712) needs a user token and takes no query.
+ * `GET /irl/calendar-notifications` (LAB-3751) is public: the pages read it signed out too.
  */
 export const apiEventCalendars = contract.router({
   getPLEventFacets: {
@@ -29,6 +31,14 @@ export const apiEventCalendars = contract.router({
       200: ResponsePLEventFacetsSchema,
     },
     summary: 'Every city and host name on visible events, past ones included, with the number of events (signed in)',
+  },
+  getPLEventCalendarNotifications: {
+    method: 'GET',
+    path: `${getAPIVersionAsPath('1')}/irl/calendar-notifications`,
+    responses: {
+      200: ResponsePLEventCalendarNotificationsSchema,
+    },
+    summary: 'Which calendar notifications are on: in-app, and email (never without in-app). Public',
   },
   getMyPLEventCalendars: {
     method: 'GET',
@@ -84,7 +94,7 @@ export const apiEventCalendars = contract.router({
       201: ResponsePLEventCalendarFollowSchema,
     },
     summary:
-      "Follow a focus area, a city (at most 100) or another member's shared calendar. Following twice changes nothing",
+      "Follow a focus area, a city (at most 100), another member's shared calendar, or your own. Twice changes nothing",
   },
   unfollowPLEventCalendarTarget: {
     method: 'DELETE',
@@ -94,6 +104,7 @@ export const apiEventCalendars = contract.router({
     responses: {
       200: ResponsePLEventCalendarFollowSchema,
     },
-    summary: 'Unfollow (`?type=CITY&value=Lisbon`). Unfollowing what you do not follow changes nothing',
+    summary:
+      'Unfollow (`?type=CITY&value=Lisbon`), your own calendar too. Unfollowing what you do not follow changes nothing',
   },
 });

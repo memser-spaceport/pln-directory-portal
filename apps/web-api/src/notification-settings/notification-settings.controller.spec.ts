@@ -39,6 +39,7 @@ describe('NotificationSettingsController suggested-candidates email routes', () 
     {} as never,
     preference,
     {} as never,
+    {} as never,
     {} as never
   );
   const request = (email: string) => ({ userEmail: email } as never);
