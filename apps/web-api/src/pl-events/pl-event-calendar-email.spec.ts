@@ -1935,6 +1935,22 @@ describe('calendar email words: the calendars the reason names (LAB-3752)', () =
       expect(finalEntry('e', sf('500 Howard St'), snapshot('1 Market St'), NOW)?.fields).toEqual(['place']);
     });
 
+    it('S2: a new date with the city added to the address: the place is the same, nothing struck', () => {
+      const moved = {
+        ...sf('1 Market St, San Francisco'),
+        startDate: '2027-04-11T09:00:00.000Z',
+        endDate: '2027-04-11T17:00:00.000Z',
+      };
+      const email = updatedEventEmail({
+        event: { ...event('e', [sub('Neurotech')]), state: moved, change: 'DATE', before: sf('1 Market St') },
+        now: NOW,
+        links,
+      });
+      expect(email.preheader).toBe('It was Apr 10. Time and place are the same.');
+      expect(email.text).toContain('1 Market St, San Francisco\n');
+      expect(email.text).not.toContain('Was: 1 Market St');
+    });
+
     it('a city the address already names, with any separator, is not repeated', () => {
       const dubai = (address: string) => ({ ...sf(address), city: 'Dubai', timezone: 'Asia/Dubai' });
       const email = updatedEventEmail({

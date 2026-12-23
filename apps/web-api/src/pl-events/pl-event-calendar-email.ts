@@ -282,8 +282,8 @@ const named = (calendars: CalendarEmailCalendar[]) =>
 /**
  * The weekly email's reason sentence start: the calendars that brought something into this email (LAB-3791). Up to 3 are named in
  * full; from 4 on the first 2, then "and N other calendars". A calendar the reader may not see named is never named but
- * counts in N, so the sentence does not say fewer calendars than there are. "You created" for own calendars only,
- * "You’re subscribed to" for followed ones only, "You subscribed to or created" for both.
+ * counts in N, so the sentence does not say fewer calendars than there are. "You’re subscribed to", also to an owner
+ * (as on develop and in Figma).
  */
 function calendarsReason(calendars: CalendarEmailCalendar[]): string {
   const all = distinctCalendars(calendars);
@@ -430,9 +430,8 @@ function changedParts(event: Pick<CalendarEmailUpdate, 'state' | 'before'>): Set
   const parts = new Set<'Date' | 'Time' | 'Place'>();
   if (longDays(state) !== longDays(before)) parts.add('Date');
   if (timeRange(state) !== timeRange(before)) parts.add('Time');
-  if (venueOf(state) !== venueOf(before) || cityOf(state) !== cityOf(before) || state.online !== before.online) {
-    parts.add('Place');
-  }
+  // The same rule as the one that decides whether a place change is told at all (`finalEntry`).
+  if (!samePlaceWords(state, before)) parts.add('Place');
   return parts;
 }
 
