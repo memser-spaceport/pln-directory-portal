@@ -108,6 +108,8 @@ const experienceRow = (): Row => ({
   company: 'Larkfield Payments',
   description: null,
   startDate: new Date('2020-01-01T00:00:00.000Z'),
+  endDate: null,
+  isModifiedByUser: true,
   isCurrent: true,
 });
 

@@ -1,5 +1,6 @@
-import { SummaryExperience } from './summary-input';
-import { exactRanges, foldAccents } from './summary-text';
+import { SummaryData, SummaryExperience } from './summary-input';
+import { companySpellings } from './summary-spellings';
+import { anyCaseRanges, exactRanges, foldAccents } from './summary-text';
 
 export type TenseViolation = { code: 'ENDED_JOB_IN_PRESENT' | 'CURRENT_JOB_IN_PAST'; match: string };
 
@@ -51,11 +52,7 @@ const STILL = /\b(?:currently|now|still|today|ongoing|continues?)\b/i;
 const OTHER_TIME = /\b(?:before|after|earlier|prior|until)\b/i;
 const FORMERLY = /\b(?:former|formerly|previous|previously|past)\b/i;
 
-const LEGAL_FORM = /,? (?:inc|llc|ltd|limited|gmbh|corp|corporation|plc)\.?$/i;
-
-/** The employer as sent, and with no legal form: "Cal.com, Inc." is written as "Cal.com". */
-const spellings = (company: string) => [...new Set([company, company.replace(LEGAL_FORM, '')])].filter(Boolean);
-const names = (text: string, companies: string[]) => exactRanges(text, companies.flatMap(spellings));
+const names = (text: string, companies: string[]) => exactRanges(text, companies.flatMap(companySpellings));
 
 /**
  * A point that writes about an ended job as if it goes on, or about a current job as if it ended (LAB-3740). It reads
@@ -120,4 +117,53 @@ export function skillFiller(text: string, knownNames: string[]): string | null {
     if (!inNames.some(([from, to]) => from < end && end <= to)) return match[0];
   }
   return null;
+}
+
+/** Only a title that names a person: "Design" as a title is also a skill. */
+const ROLE_NOUN = /(?:er|or|ist|yst|ant|ian|ect|ead|ern|(?<!m)ent|(?<=\bm)an)$/i;
+/** The same for "CTO", "Head of Product" and "VP of Engineering". */
+const ROLE_OF = /^C[A-Z]{1,2}O$|^(?:head|director|[SE]?VP|vice president|chief)(?: of .+)?$/i;
+const LEVEL = /^(?:senior|junior|lead|staff|principal|sr\.?|jr\.?) /i;
+/** "Software Engineer II", "Software Engineer 2". */
+const GRADE = / (?:[IVX]+|L?\d+)$/;
+/** "Former analyst", "who worked as an analyst": up to the next comma. */
+const SAID_ENDED =
+  /\b(?:former|formerly|previous|previously|past|earlier|once|ex|was|were|worked|been|started as|began as|background as|before that)\b[^,;]*$/i;
+/** "Software engineer before that", but not "software engineer and previously an analyst". */
+const THEN_ENDED = /^[^,;]*\b(?:before that|previously|formerly|earlier|in the past)(?= at |[,;.]|$)/i;
+
+/**
+ * The title of an ended job in the brief as if the person still had it: "Engineering manager and software engineer"
+ * (LAB-3786). The role of the CV, a present title and the words of a bio are never taken for one.
+ */
+export function endedRole(brief: string, data: SummaryData): string | null {
+  const present = [
+    'bio' in data ? data.bio : data.role,
+    ...data.experiences.filter((job) => job.isCurrent).map((job) => job.title),
+  ].join('\n');
+  const titles = data.experiences
+    .filter((job) => !job.isCurrent)
+    .map((job) =>
+      job.title
+        .split(/,| - | – |\(|\/|\bat\b/)[0]
+        .trim()
+        .replace(GRADE, '')
+    )
+    // Also "software engineer" for "Backend Software Engineer".
+    .flatMap((title) => [title, title.replace(LEVEL, ''), title.split(/\s+/).slice(-2).join(' ')])
+    .filter(
+      (title) =>
+        (ROLE_NOUN.test(foldAccents(title)) || ROLE_OF.test(title)) && anyCaseRanges(present, [title]).length === 0
+    );
+  const inEmployer = names(
+    brief,
+    data.experiences.map((job) => job.company)
+  );
+  const found = anyCaseRanges(brief, titles).find(
+    ([start, end]) =>
+      !SAID_ENDED.test(brief.slice(0, start)) &&
+      !THEN_ENDED.test(brief.slice(end)) &&
+      !inEmployer.some(([from, to]) => from <= start && end <= to)
+  );
+  return found ? brief.slice(...found) : null;
 }

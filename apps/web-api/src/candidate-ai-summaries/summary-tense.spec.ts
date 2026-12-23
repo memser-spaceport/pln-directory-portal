@@ -1,9 +1,10 @@
-import { DEV_ANSWERS } from './eval/dev-answers';
+import { DEV_ANSWERS, RECHECK_ANSWERS } from './eval/dev-answers';
 import { checkSummary } from './summary-checks';
 import { SummaryExperience } from './summary-input';
 import { buildSummaryPrompt } from './summary-prompt';
 import { skillFiller, wrongTense } from './summary-tense';
 import { nameMatcher } from './summary-text';
+import { skillsOfOneJob } from './summary-time';
 
 const job = (company: string, isCurrent: boolean, description = ''): SummaryExperience => ({
   title: 'Analyst',
@@ -152,14 +153,29 @@ describe('filler', () => {
 });
 
 describe('the 19 answers of the dev check', () => {
-  const rejected = DEV_ANSWERS.flatMap(({ file, data, brief, points }) => {
-    const input = { source: 'bio' in data ? 'PROFILE' : 'CV', data, inputHash: 'hash', name: nameMatcher('') } as const;
-    return checkSummary({ brief, points }, input).violations.map(({ code, match }) => `${file} ${code} ${match}`);
+  it('have the skills of each job as the code finds them', () => {
+    for (const { data } of DEV_ANSWERS) {
+      const found = skillsOfOneJob('bio' in data ? [] : data.skills, data.experiences);
+      expect(data.experiences.map(({ skills }) => skills ?? [])).toEqual(
+        found.map((skills, index) => (data.experiences[index].time ? skills : []))
+      );
+    }
   });
 
-  it('rejects the 8 with a wrong tense and no other', () => {
+  const rejectedOf = (answers: typeof DEV_ANSWERS) =>
+    answers.flatMap(({ file, data, brief, points }) => {
+      const input = {
+        source: 'bio' in data ? 'PROFILE' : 'CV',
+        data,
+        inputHash: 'hash',
+        name: nameMatcher(''),
+      } as const;
+      return checkSummary({ brief, points }, input).violations.map(({ code, match }) => `${file} ${code} ${match}`);
+    });
+
+  it('rejects the 8 with a wrong tense, and one more', () => {
     expect(DEV_ANSWERS).toHaveLength(19);
-    expect(rejected).toEqual([
+    expect(rejectedOf(DEV_ANSWERS)).toEqual([
       'A1 CURRENT_JOB_IN_PAST built',
       'A2 ENDED_JOB_IN_PRESENT writes',
       'A4 CURRENT_JOB_IN_PAST operated',
@@ -168,6 +184,17 @@ describe('the 19 answers of the dev check', () => {
       'E1 CURRENT_JOB_IN_PAST developed',
       'E2 CURRENT_JOB_IN_PAST developed',
       'E3 CURRENT_JOB_IN_PAST worked',
+      // The CV says "Drew screens": the one right answer of the 39 that the verb check rejects.
+      'E4 VERB_NOT_IN_JOB Created',
+    ]);
+  });
+
+  it('rejects of the 20 answers of the recheck only the rating, the upgraded verb and the ended role', () => {
+    expect(RECHECK_ANSWERS).toHaveLength(20);
+    expect(rejectedOf(RECHECK_ANSWERS)).toEqual([
+      'A1 RATING_NOT_IN_SOURCE strong',
+      'A2 VERB_NOT_IN_JOB Builds',
+      'A3 ENDED_ROLE_IN_BRIEF software engineer',
     ]);
   });
 });
@@ -179,10 +206,10 @@ describe('the prompt', () => {
   it.each(['CV', 'PROFILE'] as const)('states the tense both ways and forbids filler, for a %s', (source) => {
     const system = systemOf(source);
     expect(system).toContain('- "isCurrent" says whether the person still has the job.');
-    expect(system).toContain('a job with "isCurrent": true in the present tense ("Builds...", "Works at...")');
-    expect(system).toContain('a job with "isCurrent": false in the past tense ("Built...", "Worked at...")');
+    expect(system).toContain('a job with "isCurrent": true in the present tense ("Maintains...", "Works at...")');
+    expect(system).toContain('a job with "isCurrent": false in the past tense ("Maintained...", "Worked at...")');
     expect(system).toContain('Never write about an ended job as if it goes on, or about a current job as if it ended.');
-    expect(system).toContain('("Builds..." or, for an ended job, "Built..."; "Backend engineer who...")');
+    expect(system).toContain('("Maintains..." or, for an ended job, "Maintained..."; "Backend engineer who...")');
     expect(system).toContain('filler that names a skill and adds no fact, such as "using support skills"');
   });
 
