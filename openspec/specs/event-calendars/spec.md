@@ -233,7 +233,7 @@ A change SHALL count from the event's last edit; from the gathering's last edit 
 
 ### Requirement: A notice sent late is checked again
 
-A notice that an instance stored and did not send SHALL be sent by a later scan within 30 minutes. Before that the member SHALL be checked again, and the event: a member who would not be told any more, an event that is deleted or rejected, and a removed event that is back SHALL be skipped for good. While the event is in review or a draft again the notice SHALL wait, within the same 30 minutes.
+A notice that an instance stored and did not send SHALL be sent by a later scan within 30 minutes. A scan SHALL leave the notices of another scan alone until they are 30 seconds old, as that scan may still wait for the web app. Before such a notice is sent the member SHALL be checked again, and the event: a member who would not be told any more, an event that is deleted or rejected, and a removed event that is back SHALL be skipped for good. While the event is in review or a draft again the notice SHALL wait, within the same 30 minutes.
 
 #### Scenario: Back in review for a while
 
@@ -246,6 +246,31 @@ A notice that an instance stored and did not send SHALL be sent by a later scan 
 - **GIVEN** an instance stopped before it sent a notice
 - **WHEN** the member unfollows the calendar before the next scan
 - **THEN** the notice is not sent
+
+### Requirement: The web app drops its events list before the notices
+
+A scan that found at least one change SHALL ask the web app once to drop its cached events list (tag `all-events`), after the changes are stored and before the first notice of that scan is sent. One second after that call, whatever its answer, and before the first notice, it SHALL open the web app's `/events/all` and `/api/events/past` once each, at the same time and without the token, so that it starts to read the lists of coming and past events again; when the first call was not made, as the web app's address or the token is not set, it SHALL NOT. The web app may answer with its old list and end that reading just after the first notice; the notices SHALL NOT wait for it. A scan that found no change, and a silent fill, SHALL make none of these calls. The notices SHALL wait at most 2 seconds for each call, 5 seconds in all, and SHALL be sent also when a call fails or gets no answer; each such call SHALL be logged once, without the token: as an error, except that a page over its 2 seconds is information, as that is expected while the web app's cache is cold. The API's own cache SHALL stay as it is.
+
+#### Scenario: Two events moved in one scan
+
+- **WHEN** a scan finds a new date for two events
+- **THEN** the web app is asked once, `/events/all` and `/api/events/past` are opened once each, and then the notices go out
+
+#### Scenario: The web app does not answer
+
+- **WHEN** a scan finds a change and the web app answers none of the calls
+- **THEN** the notices go out after 5 seconds, and each call is logged once, the first as an error and the pages as information
+
+#### Scenario: Only tags edited
+
+- **WHEN** a scan finds only an event with other tags
+- **THEN** the web app is not asked
+
+#### Scenario: Two instances
+
+- **GIVEN** an instance stored a notice and waits for the web app
+- **WHEN** another instance scans 2 seconds later
+- **THEN** it does not send that notice, and the first instance sends it after its calls to the web app
 
 ### Requirement: One notice per change and member
 

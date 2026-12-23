@@ -1,5 +1,6 @@
 // The services' own imports reach heavy graphs; the scan only calls `create`.
 jest.mock('../push-notifications/push-notifications.service', () => ({ PushNotificationsService: class {} }));
+jest.mock('../utils/cache/cache.service', () => ({ CacheService: class {} }));
 // The AWS SDK itself, under the real AwsService: "SES is never called" is checked on the SES client, not on a wrapper.
 jest.mock('aws-sdk', () => {
   const sendRawEmail = jest.fn();
@@ -99,7 +100,7 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
         return { MessageId: `msg-${mails.length}` };
       }),
     };
-    scanner = new PLEventCalendarScanService(db(), { create: jest.fn() } as any);
+    scanner = new PLEventCalendarScanService(db(), { create: jest.fn() } as any, { revalidateTags: jest.fn() } as any);
     emails = keptAlive(newEmails());
     await gathering('lisbon', 'Lisbon, Portugal', 'Europe/Lisbon');
     await gathering('berlin', 'Berlin', 'Europe/Berlin');

@@ -391,9 +391,20 @@ While in-app is on, `PLEventCalendarScanJob` scans every minute (LAB-3751):
 3. **Claim** (`pl-event-calendar-recipients.ts`). Followers and subscribed owners of matching calendars, one
    `PLEventCalendarNotice` per member and change, 5 per member and UTC day, then one summary. Changes stay in
    `PLEventCalendarChange` for 90 days.
-4. **Send** (`pl-event-calendar-notice.ts`), after the commit. `sentAt` is set first, so a failed notice is lost, never
-   doubled. Claims a stopped pod left are sent for 30 minutes, after the member and the event are checked again; one that
-   is not true any more, or older, gets `skippedAt` and does not count toward the 5 or the summary of the day. While the
+4. **Refresh the web app.** After the commit and before the first notice, a scan that found a change calls the web app's
+   `POST /api/revalidate` once with the tag `all-events` (`CacheService.revalidateTags`, `WEB_UI_BASE_URL`,
+   `REVALIDATE_API_TOKEN`): the web app keeps the events list for 5 minutes, and a notice would name a date its pages do
+   not show yet. One second later it opens `/events/all` and `/api/events/past` at the same time
+   (`WEB_EVENTS_LIST_PAGES`, `CacheService.warmPages`, signed out): the web app answers with the old list and starts to
+   read the new one. That may end just after the first notice, so a member who is very quick can still see the old date
+   once. The pause lets the dropped tag reach all regions of its host. It does not when the first call was not made (a
+   variable is not set). Each call has 2 seconds, so the notices wait at most 5; a failed call is one error in the log,
+   a page over its 2 seconds one info line (expected on a cold cache). A silent fill, a scan with no change (an edit of
+   tags or text is none) and claims left by a stopped pod make no call.
+5. **Send** (`pl-event-calendar-notice.ts`), after the commit. `sentAt` is set first, so a failed notice is lost, never
+   doubled. Claims of another scan are left alone until they are 30 seconds old, as that pod may still wait for the web
+   app. Claims a stopped pod left are sent for 30 minutes, after the member and the event are checked again; one that is
+   not true any more, or older, gets `skippedAt` and does not count toward the 5 or the summary of the day. While the
    event is in review or a draft again its claim waits.
 
 Only who subscribed before the change was made is told (`changedAt`: the event's last edit, or its gathering's when the

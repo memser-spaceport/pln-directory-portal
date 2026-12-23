@@ -30,33 +30,87 @@ export class CacheService {
     }
   }
 
-  // Function to call the revalidate API
-  private async revalidateCache(tags: string[]) {
+  /**
+   * Drops the web app's cached data under `tags`, and nothing else: unlike `reset`, the API's own cache stays.
+   * Ends after `timeoutMs` at most and never throws: a failed call is logged once. False when no call was made, as the
+   * web app's address or the token is not set.
+   */
+  async revalidateTags(tags: string[], timeoutMs: number): Promise<boolean> {
+    return this.revalidateCache(tags, timeoutMs);
+  }
+
+  /**
+   * Opens pages of the web app at the same time, signed out, so that it fills its cache again. `timeoutMs` is for each.
+   * Never throws and one page does not stop the others: a failed one is logged as an error, one over the limit as info,
+   * as that is expected while the web app's cache is cold.
+   */
+  async warmPages(paths: string[], timeoutMs: number): Promise<void> {
     const baseUrl = process.env.WEB_UI_BASE_URL;
-    const token = process.env.REVALIDATE_API_TOKEN; // Assuming token is stored in env variable
     if (!baseUrl) {
       this.logService.error('WEB_UI_BASE_URL is not defined in the environment variables.');
       return;
     }
+    await Promise.all(
+      paths.map((path) =>
+        this.callWebApp(
+          `Error warming ${path}`,
+          timeoutMs,
+          (signal) => axios.get(`${baseUrl}${path}`, { signal, responseType: 'text' }),
+          () => this.logService.info(`Warming ${path}: no answer within ${timeoutMs} ms`)
+        )
+      )
+    );
+  }
+
+  /**
+   * Runs one call to the web app; a failure is logged once, never thrown. axios's own `timeout` starts again with
+   * each byte of the answer, `timeoutMs` is for the whole call.
+   */
+  private async callWebApp(
+    problem: string,
+    timeoutMs: number | undefined,
+    call: (signal: AbortSignal) => Promise<unknown>,
+    onTimeout = () => this.logService.error(`${problem}: no answer within ${timeoutMs} ms`)
+  ): Promise<void> {
+    const limit = new AbortController();
+    const timer = timeoutMs ? setTimeout(() => limit.abort(), timeoutMs) : undefined;
+    try {
+      await call(limit.signal);
+    } catch (error) {
+      if (limit.signal.aborted) onTimeout();
+      else this.logService.error(`${problem}: ${error.message}`);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  // Function to call the revalidate API
+  private async revalidateCache(tags: string[], timeoutMs?: number): Promise<boolean> {
+    const baseUrl = process.env.WEB_UI_BASE_URL;
+    const token = process.env.REVALIDATE_API_TOKEN; // Assuming token is stored in env variable
+    if (!baseUrl) {
+      this.logService.error('WEB_UI_BASE_URL is not defined in the environment variables.');
+      return false;
+    }
     if (!token) {
       this.logService.error('REVALIDATE_API_TOKEN is not defined in the environment variables.');
-      return;
+      return false;
     }
     const url = `${baseUrl}/api/revalidate`;
-    try {
-      const response = await axios.post(
+    await this.callWebApp('Error calling revalidate API', timeoutMs, async (signal) => {
+      await axios.post(
         url,
         { tags },
         {
           headers: {
             Authorization: `Bearer ${token}`, // Adding Bearer token to headers
           },
-        },
+          signal,
+        }
       );
       this.logService.info(`Revalidation API called successfully with tags: ${tags.join(', ')}`);
-    } catch (error) {
-      this.logService.error('Error calling revalidate API:', error.message);
-    }
+    });
+    return true;
   }
 
   /**

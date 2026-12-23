@@ -1,6 +1,12 @@
 // The services' own imports reach heavy graphs; the scan only calls `create`.
 jest.mock('../push-notifications/push-notifications.service', () => ({ PushNotificationsService: class {} }));
 
+// Jest 27 does not read axios's "exports", and its "main" is an ES module.
+jest.mock('axios', () => jest.requireActual('axios/dist/node/axios.cjs'));
+
+import { createServer, Server } from 'http';
+import { AddressInfo } from 'net';
+import { CacheService } from '../utils/cache/cache.service';
 import { PLEventCalendarScanJob } from './pl-event-calendar-scan.job';
 import { PLEventCalendarScanService } from './pl-event-calendar-scan.service';
 import { PLEventCalendarsService } from './pl-event-calendars.service';
@@ -25,6 +31,7 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
   let database: ScanDatabase;
   let sent: Record<string, any>[];
   let push: { create: jest.Mock };
+  let cache: { revalidateTags: jest.Mock; warmPages: jest.Mock };
   let scanner: PLEventCalendarScanService;
   let calendars: PLEventCalendarsService;
   const db = () => database.prisma;
@@ -42,7 +49,9 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
         sent.push(dto);
       }),
     };
-    scanner = new PLEventCalendarScanService(db(), push as any);
+    // False: no call was made, so the other scenarios do not wait the second before the warm call.
+    cache = { revalidateTags: jest.fn(async () => false), warmPages: jest.fn(async () => undefined) };
+    scanner = new PLEventCalendarScanService(db(), push as any, cache as any);
     calendars = new PLEventCalendarsService(db());
     await gathering('lisbon', 'Lisbon, Portugal', 'Europe/Lisbon');
     await gathering('berlin', 'Berlin', 'Europe/Berlin');
@@ -478,7 +487,7 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
         await started();
         await edit('e', 1, { isDeleted: true });
         await edit('alone', 1, { isDeleted: true });
-        const stopped = new PLEventCalendarScanService(db(), push as any);
+        const stopped = new PLEventCalendarScanService(db(), push as any, cache as any);
         jest.spyOn(stopped as any, 'deliver').mockResolvedValue(0);
         await stopped.scan(at(4));
         await copy({ updatedAt: at(5) });
@@ -886,7 +895,7 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
     it('claims a stopped pod left are sent by the next scan, once', async () => {
       await started();
       await event('e', { updatedAt: at(1) });
-      const stopped = new PLEventCalendarScanService(db(), push as any);
+      const stopped = new PLEventCalendarScanService(db(), push as any, cache as any);
       jest.spyOn(stopped as any, 'deliver').mockResolvedValue(0);
       await stopped.scan(at(4));
       expect(sent).toEqual([]);
@@ -898,11 +907,21 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
 
     /** A pod that stopped after storing its claims, before sending one. */
     async function stoppedScan(minutes: number) {
-      const stopped = new PLEventCalendarScanService(db(), push as any);
+      const stopped = new PLEventCalendarScanService(db(), push as any, cache as any);
       jest.spyOn(stopped as any, 'deliver').mockResolvedValue(0);
       await stopped.scan(at(minutes));
       expect(sent).toEqual([]);
     }
+
+    it('claims of another scan are left alone until they are 30 seconds old: that scan may be about to send', async () => {
+      await started();
+      await event('e', { updatedAt: at(1) });
+      await stoppedScan(4);
+      expect(await scan(4 + 29 / 60)).toMatchObject({ sent: 0 });
+      expect(await db().pLEventCalendarNotice.count({ where: { sentAt: null, skippedAt: null } })).toBe(1);
+      expect(await scan(4.5)).toMatchObject({ sent: 1 });
+      expect(told()).toEqual(['ann: New event: Event e']);
+    });
 
     it.each([
       [30, 1],
@@ -1100,6 +1119,176 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
     });
   });
 
+  describe("the web app's cached events list", () => {
+    it('is dropped and read again once per scan with changes, before its first notice', async () => {
+      await event('moved');
+      await started();
+      await follow(await member('bob'), 'CITY', 'Lisbon');
+      const order: string[] = [];
+      let dropped = 0;
+      let pause = 0;
+      cache.revalidateTags.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        order.push('drop');
+        dropped = Date.now();
+        return true;
+      });
+      cache.warmPages.mockImplementation(async () => {
+        pause = Date.now() - dropped;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        order.push('warm');
+      });
+      push.create.mockImplementation(async () => order.push('notice'));
+      await edit('moved', 1, { startDate: new Date('2027-04-09T09:00:00Z') });
+      await event('fresh', { updatedAt: at(1) });
+      expect(await scan(4)).toMatchObject({ changes: 2, sent: 4 });
+      expect(cache.revalidateTags.mock.calls).toEqual([[['all-events'], 2000]]);
+      expect(cache.warmPages.mock.calls).toEqual([[['/events/all', '/api/events/past'], 2000]]);
+      // The dropped tag needs a moment to reach every region of the web app's host.
+      expect(pause).toBeGreaterThanOrEqual(990);
+      expect(order).toEqual(['drop', 'warm', 'notice', 'notice', 'notice', 'notice']);
+    });
+
+    it('is dropped for a change nobody is told about', async () => {
+      cache.revalidateTags.mockResolvedValue(true);
+      await scan(0);
+      await event('fresh', { updatedAt: at(1) });
+      expect(await scan(4)).toMatchObject({ changes: 1, sent: 0 });
+      expect(cache.revalidateTags).toHaveBeenCalledTimes(1);
+      expect(cache.warmPages).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not read again when it was not dropped', async () => {
+      await started();
+      await event('fresh', { updatedAt: at(1) });
+      expect(await scan(4)).toMatchObject({ changes: 1, sent: 1 });
+      expect(cache.revalidateTags).toHaveBeenCalledTimes(1);
+      expect(cache.warmPages).not.toHaveBeenCalled();
+    });
+
+    it('is left alone by the silent fill, first or after a gap, and by a scan that finds no change', async () => {
+      await event('e');
+      await started();
+      await scan(1);
+      await edit('e', 2, { tags: ['FA2'] });
+      expect(await scan(5)).toMatchObject({ outcome: 'scanned', changes: 0 });
+      await event('fresh', { updatedAt: at(6) });
+      expect(await scan(60)).toMatchObject({ outcome: 'refilled', changes: 0 });
+      expect(cache.revalidateTags).not.toHaveBeenCalled();
+      expect(cache.warmPages).not.toHaveBeenCalled();
+    });
+
+    it('is dropped before the notices also when another pod scans meanwhile: it leaves them alone', async () => {
+      await started();
+      await event('fresh', { updatedAt: at(1) });
+      const order: string[] = [];
+      push.create.mockImplementation(async () => order.push('notice'));
+      const otherCache = { revalidateTags: jest.fn(), warmPages: jest.fn() };
+      const otherPod = new PLEventCalendarScanService(db(), push as any, otherCache as any);
+      cache.revalidateTags.mockImplementation(async () => {
+        order.push('drop');
+        // The first scan has committed and freed the lock; its notices still wait for the web app.
+        const other = await otherPod.scan(new Date(at(4).getTime() + 2000));
+        expect(other).toMatchObject({ outcome: 'scanned', changes: 0, sent: 0 });
+        order.push('dropped');
+        return true;
+      });
+      cache.warmPages.mockImplementation(async () => {
+        order.push('warm');
+      });
+      expect(await scan(4)).toMatchObject({ changes: 1, sent: 1 });
+      expect(order).toEqual(['drop', 'dropped', 'warm', 'notice']);
+      expect(otherCache.revalidateTags).not.toHaveBeenCalled();
+      expect(await scan(5)).toMatchObject({ sent: 0 });
+    });
+
+    it.each(['revalidateTags', 'warmPages'] as const)('the notices go out also when %s throws', async (method) => {
+      cache.revalidateTags.mockResolvedValue(true);
+      cache[method].mockRejectedValue(new Error('boom'));
+      const error = jest.spyOn((scanner as any).logger, 'error').mockImplementation(() => undefined);
+      await started();
+      await event('fresh', { updatedAt: at(1) });
+      expect(await scan(4)).toMatchObject({ changes: 1, sent: 1 });
+      expect(told()).toEqual(['ann: New event: Event fresh']);
+      expect(error.mock.calls).toEqual([['The events list of the web app was not refreshed: boom']]);
+    });
+
+    describe('with the real calls', () => {
+      const env = { ...process.env };
+      let server: Server;
+      let answers: Record<string, number | 'never'>;
+      let requests: { call: string; authorization?: string; body: string }[];
+      let log: { info: jest.Mock; error: jest.Mock };
+
+      beforeEach(async () => {
+        requests = [];
+        server = createServer((request, response) => {
+          let body = '';
+          request.on('data', (part) => (body += part));
+          request.on('end', () => {
+            requests.push({
+              call: `${request.method} ${request.url}`,
+              authorization: request.headers.authorization,
+              body,
+            });
+            const answer = answers[request.method as string];
+            if (answer !== 'never') response.writeHead(answer).end('{}');
+          });
+        });
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        process.env.WEB_UI_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        process.env.REVALIDATE_API_TOKEN = 'secret-token';
+        log = { info: jest.fn(), error: jest.fn() };
+        scanner = new PLEventCalendarScanService(db(), push as any, new CacheService({} as any, log as any));
+      });
+      afterEach(async () => {
+        for (const key of ['WEB_UI_BASE_URL', 'REVALIDATE_API_TOKEN']) {
+          if (env[key] === undefined) delete process.env[key];
+          else process.env[key] = env[key];
+        }
+        // Also the sockets still open, or Jest would wait for them.
+        (server as any).closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+      });
+
+      const DROP = 'Error calling revalidate API: ';
+      const PAGES = ['/api/events/past', '/events/all'];
+      it.each<[number | 'never', number | 'never', number, string[]]>([
+        [200, 200, 1000, []],
+        [500, 200, 1000, [`${DROP}Request failed with status code 500`]],
+        ['never', 200, 3000, [`${DROP}no answer within 2000 ms`]],
+        [200, 500, 1000, PAGES.map((path) => `Error warming ${path}: Request failed with status code 500`)],
+        // A page over the limit is expected on a cold cache: info, no error.
+        [200, 'never', 3000, []],
+        ['never', 'never', 5000, [`${DROP}no answer within 2000 ms`]],
+      ])('drop answers %s, warm %s: the notices go out after %i ms', async (drop, warm, wait, problems) => {
+        answers = { POST: drop, GET: warm };
+        await started();
+        await event('e', { updatedAt: at(1) });
+        const start = Date.now();
+        expect(await scan(4)).toMatchObject({ changes: 1, sent: 1 });
+        const took = Date.now() - start;
+        expect(took).toBeGreaterThanOrEqual(wait - 50);
+        expect(took).toBeLessThan(wait + 1500);
+        expect(told()).toEqual(['ann: New event: Event e']);
+        expect(await db().pLEventCalendarNotice.count({ where: { sentAt: at(4) } })).toBe(1);
+        // The two pages are opened at the same time.
+        const [first, ...pages] = requests;
+        expect([first, ...pages.sort((a, b) => (a.call < b.call ? -1 : 1))]).toEqual([
+          { call: 'POST /api/revalidate', authorization: 'Bearer secret-token', body: '{"tags":["all-events"]}' },
+          { call: 'GET /api/events/past', authorization: undefined, body: '' },
+          { call: 'GET /events/all', authorization: undefined, body: '' },
+        ]);
+        expect(log.error.mock.calls.map(([line]) => line).sort()).toEqual([...problems].sort());
+        const late = log.info.mock.calls.map(([line]) => line).filter((line) => line.startsWith('Warming'));
+        expect(late.sort()).toEqual(
+          warm === 'never' ? PAGES.map((path) => `Warming ${path}: no answer within 2000 ms`) : []
+        );
+        expect(JSON.stringify([log.error.mock.calls, log.info.mock.calls])).not.toContain('secret-token');
+      });
+    });
+  });
+
   it("no notice names a calendar, its uid or its owner: a private calendar's name is its owner's only", async () => {
     await member('owner', { name: 'Olive Secretowner' });
     await member('fan');
@@ -1128,7 +1317,8 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
 (url ? describe : describe.skip)('calendar scan: what only Postgres shows', () => {
   let database: ScanDatabase;
   const push = { create: jest.fn(async () => undefined) };
-  const scanner = () => new PLEventCalendarScanService(database.prisma, push as any);
+  const cache = { revalidateTags: jest.fn() };
+  const scanner = () => new PLEventCalendarScanService(database.prisma, push as any, cache as any);
 
   beforeAll(() => {
     database = postgresDatabase(url as string);
@@ -1137,6 +1327,7 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
   beforeEach(async () => {
     await database.reset();
     push.create.mockClear();
+    cache.revalidateTags.mockReset();
     const { prisma } = database;
     await prisma.member.create({ data: { uid: 'ann', name: 'Ann' } });
     await prisma.memberApproval.create({ data: { memberUid: 'ann', state: 'APPROVED' } });
@@ -1190,8 +1381,22 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
     await database.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('pl-event-calendar-scan'))::text`;
       expect(await scanner().scan(at(4))).toEqual({ outcome: 'locked', read: 0, changes: 0, sent: 0 });
+      expect(cache.revalidateTags).not.toHaveBeenCalled();
     });
     expect(await scanner().scan(at(5))).toMatchObject({ changes: 1, sent: 1 });
+  });
+
+  it("the web app's list is dropped after the commit: the change is stored and the lock is free", async () => {
+    await scanner().scan(at(0));
+    await events('e', 1, at(1));
+    const seen: unknown[] = [];
+    cache.revalidateTags.mockImplementation(async () => {
+      const [lock] = await database.prisma.$queryRaw`
+        SELECT pg_try_advisory_xact_lock(hashtext('pl-event-calendar-scan')) AS "free"`;
+      seen.push([lock.free, await database.prisma.pLEventCalendarChange.count()]);
+    });
+    await scanner().scan(at(4));
+    expect(seen).toEqual([[true, 1]]);
   });
 
   it('a scan that fails half way stores nothing, and the next one tells the change', async () => {
