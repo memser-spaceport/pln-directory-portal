@@ -46,11 +46,19 @@ export function candidateInput(candidate: AgentCandidate, now: Date): CandidateI
   return { source: 'basic', firstName, data, hash: createHash('sha256').update(JSON.stringify(data)).digest('hex') };
 }
 
-/** The first word of the name that is one: not "Dr.", an initial, an email or a sentence. */
+const TITLES = /^(?:dr|mr|mrs|ms|mx|miss|prof|professor|doctor|sir|rev)$/i;
+/** Start of a family name. "Van", "Al" or "Del" with a capital can be a first name. */
+const PARTICLES =
+  /^(?:[Dd][Ee]|[Dd][Aa]|[Vv][Oo][Nn]|del|della|dos|das|do|di|du|la|le|van|der|den|ter|ten|el|al|bin|ibn)$/;
+
+/**
+ * The first word of the name that is one: not a title, an initial, an email or a sentence. Empty when the name starts
+ * with a particle ("de la Cruz Ana"): the family name is first there, and the next word would be a part of it. A name of
+ * one word is that word.
+ */
 function firstNameOf(name: string): string {
-  return (
-    toPlainText(name)
-      .split(' ')
-      .find((word) => /^\p{L}[\p{L}\p{M}'’-]{0,39}$/u.test(word)) ?? ''
-  );
+  const first = toPlainText(name)
+    .split(' ')
+    .find((word) => /^\p{L}[\p{L}\p{M}'’-]{0,39}$/u.test(word) && !TITLES.test(word));
+  return first && !PARTICLES.test(first) ? first : '';
 }

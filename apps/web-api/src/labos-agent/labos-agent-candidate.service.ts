@@ -146,6 +146,7 @@ export class LabosAgentCandidateService {
     const abortSignal = anySignal(watchdog.signal, cancelled);
     let text = '';
     let finishReason: string | undefined;
+    let broken = false;
     try {
       // No `tools`: whatever the CV says, there is nothing to call.
       const { fullStream } = streamText({
@@ -159,10 +160,13 @@ export class LabosAgentCandidateService {
         const { done, value: part } = await untilAborted(parts.next(), abortSignal);
         if (done) break;
         watchdog.touch();
-        if (part.type === 'text-delta' && part.textDelta) {
+        if (part.type === 'text-delta' && part.textDelta && !broken) {
           text += part.textDelta;
           emit(part.textDelta);
         } else if (part.type === 'error') {
+          // Text can be lost here ("does NOT know Go"), and the stream may go on and end with `stop`. So no more text, and
+          // the answer is not complete. The rest is read for the token count.
+          broken = true;
           this.logger.error(`candidate turn: the answer failed: ${errorCode(part.error)}`);
         } else if (part.type === 'finish') {
           finishReason = part.finishReason;
@@ -178,7 +182,7 @@ export class LabosAgentCandidateService {
     } finally {
       watchdog.stop();
     }
-    return { text, complete: finishReason === 'stop' && text.trim().length > 0 };
+    return { text, complete: !broken && finishReason === 'stop' && text.trim().length > 0 };
   }
 
   /** Plain text: a structured output goes to Anthropic as a tool. No questions when the call fails: the answer is there. */
@@ -258,7 +262,10 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 
 /** The name and status of an error. Never its message: it can hold the request, which has the CV and the question. */
 function errorCode(error: unknown): string {
-  const { name, statusCode } = (error ?? {}) as { name?: unknown; statusCode?: unknown };
+  type Coded = { name?: unknown; statusCode?: unknown; lastError?: { statusCode?: unknown } | null };
+  const { name, statusCode: ownStatus, lastError } = (error ?? {}) as Coded;
+  // After its retries the SDK throws an AI_RetryError, which has the provider error in `lastError`.
+  const statusCode = ownStatus ?? lastError?.statusCode;
   return [typeof name === 'string' ? name : 'unknown error', typeof statusCode === 'number' ? statusCode : '']
     .join(' ')
     .trim();

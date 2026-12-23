@@ -308,7 +308,14 @@ describe('CandidatePoolService', () => {
         ['broken', false],
         ['fine', true],
       ]);
-      expect(logged.mock.calls).toEqual([['candidate summary of broken cannot be read: Error']]);
+      expect(items.map((item) => [item.uid, item.agentReadsCv]).sort()).toEqual([
+        ['broken', false],
+        ['fine', true],
+      ]);
+      expect(logged.mock.calls).toEqual([
+        ['candidate summary of broken cannot be read: Error'],
+        ['CV of broken cannot be read: Error'],
+      ]);
     });
   });
 

@@ -321,6 +321,14 @@ Each item of `GET /v1/candidate-pool` SHALL have `aiSummary`: null, or `source` 
 
 Each item of `GET /v1/candidate-pool` SHALL have `agentAvailable`. It SHALL be true only when `CANDIDATE_AGENT_ENABLED` is on, the candidate is in `CANDIDATE_AGENT_MEMBER_UIDS` (or it is `all`), and the caller has the LabOS agent (`LabosAgentAccessService.isEnabled`). It SHALL be false when the agent access cannot be read, and the list SHALL still answer. The agent checks all of it again on each message (LAB-3783, "Candidate turns" in `labos-agent`).
 
+Each item SHALL also have `agentReadsCv`: true only when the agent's input for the candidate comes from the parsed CV. The list and the input (`buildSummaryInput`) SHALL use one function for this rule. It SHALL NOT depend on the caller or the switch. `hasCv` SHALL stay true for every uploaded CV, so a client SHALL use `agentReadsCv`, not `hasCv`, to say that the agent read the CV.
+
+#### Scenario: A CV that the agent cannot read yet
+
+- **GIVEN** a candidate whose CV is `PROCESSING` or `FAILED`, or whose parse has no job and no skill
+- **WHEN** a lead lists the pool
+- **THEN** `hasCv` is true and `agentReadsCv` is false
+
 #### Scenario: Only the listed candidate
 
 - **GIVEN** the switch is on with the uid of one candidate, and a lead who has the agent

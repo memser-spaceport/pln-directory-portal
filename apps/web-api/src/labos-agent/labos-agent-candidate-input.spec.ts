@@ -61,6 +61,31 @@ describe('candidateInput', () => {
     expect(input.hash).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it.each([
+    'linkedinHandler',
+    'githubHandler',
+    'twitterHandler',
+    'telegramHandler',
+    'discordHandler',
+    'blueskyHandler',
+  ] as const)('removes the %s from the role and skills when there is no CV or bio', (field) => {
+    const fields = {
+      bio: null,
+      role: 'Engineer, github zq-coder77',
+      skills: [],
+      customSkills: ['github: zq-coder77', 'SQL'],
+    };
+    // As in the summary, a label loses a handle only where it is written as one (after the name of a platform).
+    // Without the handle on the profile the word stays, so it is the handle that removes it.
+    expect(JSON.stringify(candidateInput(person({ ...fields, githubHandler: null }), NOW).data)).toContain(
+      'zq-coder77'
+    );
+    const { source, data } = candidateInput(person({ ...fields, githubHandler: null, [field]: 'zq-coder77' }), NOW);
+    expect(source).toBe('basic');
+    expect(JSON.stringify(data)).not.toContain('zq-coder77');
+    expect(JSON.stringify(data)).toContain('SQL');
+  });
+
   it('gives another hash when the CV is removed', () => {
     const before = candidateInput(person({ cvImport: cv('SUCCEEDED', CV) }), NOW);
     expect(candidateInput(person(), NOW).hash).not.toBe(before.hash);
@@ -69,6 +94,15 @@ describe('candidateInput', () => {
 
   it.each([
     ['Dr. Ana Morgan', 'Ana'],
+    ['Dr Ana Morgan', 'Ana'],
+    ['Mr Ana Morgan', 'Ana'],
+    ['Prof Dr Ana Morgan', 'Ana'],
+    ['Dr', ''],
+    // The family name is first: no first name rather than a wrong one.
+    ['de la Cruz Ana', ''],
+    ['De La Cruz Ana', ''],
+    ['Ana de la Cruz', 'Ana'],
+    ['Van Nguyen', 'Van'],
     ['J. Robert Smith', 'Robert'],
     ['Zoë', 'Zoë'],
     ['ana@mail.example', ''],

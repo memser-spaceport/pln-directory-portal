@@ -69,6 +69,12 @@ export const CandidatePoolItemSchema = z.object({
    * and the caller has the agent. Show "Ask the agent" only when it is true.
    */
   agentAvailable: z.boolean(),
+  /**
+   * Whether the agent reads the text of the CV (LAB-3783). Not the same as `hasCv`, which is true for every uploaded file:
+   * a CV that is still being read, could not be read or has nothing in it gives false. It does not depend on the caller
+   * or the switch, so read it together with `agentAvailable`.
+   */
+  agentReadsCv: z.boolean(),
 });
 export type CandidatePoolItem = z.infer<typeof CandidatePoolItemSchema>;
 

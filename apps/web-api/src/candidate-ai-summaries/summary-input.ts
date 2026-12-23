@@ -81,7 +81,7 @@ type RawExperience = { title: string; company: string; description: string; isCu
  */
 export function buildSummaryInput(member: SummaryMember, now: Date): SummaryInputResult {
   const cv = member.cvImport;
-  const parsed = cv?.status === MemberCvImportStatus.SUCCEEDED ? readCvPayload(cv.payload) : null;
+  const parsed = parsedCv(cv);
   if (parsed) return ready(member, MemberAiSummarySource.CV, parsed);
 
   if (cv?.status === MemberCvImportStatus.PROCESSING) {
@@ -101,6 +101,18 @@ export function buildSummaryInput(member: SummaryMember, now: Date): SummaryInpu
       start: entry.startDate.toISOString(),
     })),
   });
+}
+
+type StoredCv = { status: MemberCvImportStatus; payload: Prisma.JsonValue } | null;
+
+/** The CV as a source: its parse succeeded and has a job or a skill. */
+function parsedCv(cv: StoredCv): RawSource | null {
+  return cv?.status === MemberCvImportStatus.SUCCEEDED ? readCvPayload(cv.payload) : null;
+}
+
+/** Whether `buildSummaryInput` takes the CV of the member, without the cost of the input (LAB-3783). */
+export function isCvTheSource(cv: StoredCv): boolean {
+  return parsedCv(cv) !== null;
 }
 
 type RawSource = { role?: string; skills?: string[]; bio?: string; experiences: RawExperience[] };

@@ -1,6 +1,7 @@
 jest.mock('../members/members.service', () => ({ MembersService: class MembersService {} }));
 
-import { JobSearchStatus } from '@prisma/client';
+import { JobSearchStatus, MemberCvImportStatus } from '@prisma/client';
+import { candidateInput } from '../labos-agent/labos-agent-candidate-input';
 import { InMemoryPrisma } from '../pl-events/fixtures/in-memory-prisma';
 import { candidateAgentScope } from './candidate-agent.constants';
 import { CandidatePoolService } from './candidate-pool.service';
@@ -42,7 +43,7 @@ const CANDIDATES: Record<string, [inPool: boolean, member: object]> = {
   'not an aspirant': [false, { policyAssignmentsV2: [] }],
 };
 
-function world() {
+function world(looking: object = {}) {
   const members = [
     ...Object.entries(VIEWERS).map(([uid, [, member]]) => ({
       uid,
@@ -75,12 +76,13 @@ function world() {
       image: null,
       location: null,
       ...member,
+      ...(uid === 'looking' ? looking : {}),
     })),
   ];
   const teamMemberRole = Object.entries(VIEWERS).flatMap(([memberUid, [, , role]]) =>
     role ? [{ memberUid, teamUid: 't-acme', teamLead: false, role: null, endDate: null, ...role }] : []
   );
-  const prisma = new InMemoryPrisma({
+  const client = new InMemoryPrisma({
     member: members,
     team: [
       team('t-acme', 'ACTIVE', 'PL Portfolio'),
@@ -89,8 +91,22 @@ function world() {
     ],
     teamMemberRole,
     jobOpening: [],
-  }).client() as never;
-  const findMemberByEmail = jest.fn(async (email: string) => members.find((member) => member.uid === email) ?? null);
+  }).client() as unknown as Record<string, Record<string, (args: unknown) => unknown>>;
+  /** Every read of the database, in order. */
+  const reads: string[] = [];
+  const prisma = new Proxy(client, {
+    get: (tables, model: string) =>
+      new Proxy(tables[model], {
+        get: (table, method: string) => (args: unknown) => {
+          reads.push(`${model}.${method}`);
+          return table[method](args);
+        },
+      }),
+  }) as never;
+  const findMemberByEmail = jest.fn(async (email: string) => {
+    reads.push('findMemberByEmail');
+    return members.find((member) => member.uid === email) ?? null;
+  });
   const isEnabled = jest.fn().mockResolvedValue(true);
   const pool = new CandidatePoolService(
     prisma,
@@ -99,7 +115,7 @@ function world() {
     {} as never,
     { isEnabled } as never
   );
-  return { pool, findMemberByEmail, isEnabled, teamMemberRole };
+  return { pool, reads, isEnabled, teamMemberRole };
 }
 
 const env = { ...process.env };
@@ -158,11 +174,34 @@ describe('candidateForAgent', () => {
     ['on with an empty list', 'true', ' , '],
     ['on without this candidate', 'true', 'no status'],
     ['on with `all` as one of the items', 'true', 'all,no status'],
-  ])('switch %s: nobody, and nothing is read', async (_name, enabled, uids) => {
+  ])('switch %s: nobody, and nothing is read about the candidate', async (_name, enabled, uids) => {
     setSwitch(enabled, uids);
-    const { pool, findMemberByEmail } = world();
+    const { pool, reads } = world();
     await expect(pool.candidateForAgent('admin', 'looking')).resolves.toBeNull();
-    expect(findMemberByEmail).not.toHaveBeenCalled();
+    expect(reads).toEqual(['findMemberByEmail']);
+  });
+
+  it.each(['no role', 'ended role', 'nobody'])(
+    'caller %s: the same reads for a listed, an unlisted and an unknown uid, so the time tells nothing',
+    async (caller) => {
+      setSwitch('true', 'looking');
+      const readsFor = async (memberUid: string) => {
+        const { pool, reads } = world();
+        await expect(pool.candidateForAgent(caller, memberUid)).resolves.toBeNull();
+        return reads;
+      };
+      const listed = await readsFor('looking');
+      expect(listed[0]).toBe('findMemberByEmail');
+      expect(listed).not.toContain('member.findFirst');
+      expect(await readsFor('no status')).toEqual(listed);
+      expect(await readsFor('not a member')).toEqual(listed);
+    }
+  );
+
+  it('reads the candidate for a caller who may ask, so the reads above are really recorded', async () => {
+    const { pool, reads } = world();
+    await pool.candidateForAgent('lead', 'looking');
+    expect(reads).toEqual(['findMemberByEmail', expect.stringMatching(/^teamMemberRole\./), 'member.findFirst']);
   });
 
   it.each([
@@ -210,5 +249,46 @@ describe('agentAvailable on the list', () => {
     const w = world();
     await expect(available(w)).resolves.toEqual([]);
     expect(w.isEnabled).not.toHaveBeenCalled();
+  });
+});
+
+describe('agentReadsCv on the list', () => {
+  afterAll(() => {
+    process.env = env;
+  });
+  const parsed = { role: 'Engineer', skills: ['Go'], experiences: [] };
+  const cv = (status: MemberCvImportStatus, payload: unknown) => ({
+    status,
+    payload,
+    uploadedAt: new Date(),
+    updatedAt: new Date(),
+    originalFilename: 'cv.pdf',
+  });
+  const CVS: Array<[string, boolean, ReturnType<typeof cv> | null]> = [
+    ['parsed', true, cv('SUCCEEDED', parsed)],
+    ['parsed, with nothing in it', false, cv('SUCCEEDED', { role: 'Engineer', skills: [], experiences: [] })],
+    // The parse of the CV before it is not the CV of now.
+    ['still processing', false, cv('PROCESSING', parsed)],
+    ['failed', false, cv('FAILED', parsed)],
+    ['none', false, null],
+  ];
+
+  // With the summaries on, the list reads the row with another select.
+  describe.each([
+    ['off', undefined],
+    ['on', 'true'],
+  ])('summaries %s', (_name, summaries) => {
+    it.each(CVS)('CV %s: %s, as in the input of the agent', async (_cv, reads, cvImport) => {
+      setSwitch('true', 'all');
+      if (summaries) {
+        process.env.CANDIDATE_AI_SUMMARIES_ENABLED = summaries;
+        process.env.CANDIDATE_AI_SUMMARIES_MEMBER_UIDS = 'all';
+      }
+      const { pool } = world({ cvImport });
+      const item = (await pool.list('lead')).candidates.find(({ uid }) => uid === 'looking');
+      expect(item).toMatchObject({ agentReadsCv: reads, hasCv: cvImport !== null });
+      const candidate = await pool.candidateForAgent('lead', 'looking');
+      expect(candidate && candidateInput(candidate, new Date()).source === 'cv').toBe(reads);
+    });
   });
 });

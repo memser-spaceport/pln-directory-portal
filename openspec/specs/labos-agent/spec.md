@@ -962,7 +962,7 @@ C1 SHALL take an optional `surface`: `page` (the full agent page, `/ai-search`) 
 
 ### Requirement: Candidate turns: who may ask
 
-A C1 turn with `context` `{ "page": "candidate", "memberUid": "<uid>" }` is a candidate turn (LAB-3783). The client sends the uid only. On every candidate turn, before the message is counted and before any model call, the system SHALL check that the caller may open the Candidates page (CP-1 in `candidate-pool`: a role that opens it, or a Directory Admin), that the person is in the pool (CP-2), and that the switch lets the person's data out (next requirement). A check of an earlier turn SHALL NOT be reused.
+A C1 turn with `context` `{ "page": "candidate", "memberUid": "<uid>" }` is a candidate turn (LAB-3783). The client sends the uid only. On every candidate turn, before the message is counted and before any model call, the system SHALL check that the caller may open the Candidates page (CP-1 in `candidate-pool`: a role that opens it, or a Directory Admin), that the person is in the pool (CP-2), and that the switch lets the person's data out (next requirement). A check of an earlier turn SHALL NOT be reused. The caller SHALL be checked first, and the list of the switch only after it, so that the time of a refusal does not tell a caller without the Candidates page who is on the list.
 
 #### Scenario: A lead asks about a candidate
 
@@ -998,7 +998,7 @@ Every refused candidate turn SHALL get HTTP 404 with the body `{ "statusCode": 4
 
 ### Requirement: Candidate turns: what is sent to the model
 
-The data SHALL be the input of the AI summary (`buildSummaryInput`, CAS-1 to CAS-4 in `candidate-ai-summaries`): the parsed CV, else the bio and the jobs, redacted, at most 12,000 characters. When there is no such input (no CV and no bio, a CV still being read, a bio our AI wrote) the data SHALL be only the role and the skills of the profile, redacted the same way. The first name SHALL be a field of its own. The full name, email, phone, links, handles, location, dates and the PDF SHALL NOT be sent.
+The data SHALL be the input of the AI summary (`buildSummaryInput`, CAS-1 to CAS-4 in `candidate-ai-summaries`): the parsed CV, else the bio and the jobs, redacted, at most 12,000 characters. When there is no such input (no CV and no bio, a CV still being read, a bio our AI wrote) the data SHALL be only the role and the skills of the profile, redacted the same way. The first name SHALL be a field of its own: the first word of the name that is not a title ("Dr", "Mr") or an initial. It SHALL be empty when the name starts with a particle ("de la Cruz Ana"), because the family name is first there. A name with no spaces is sent whole in this field, because it cannot be told from a first name. In every other case the full name SHALL NOT be sent. The email, phone, links, handles, location, dates and the PDF SHALL NOT be sent.
 
 The data SHALL be JSON with `<` and `>` escaped inside one `<candidate_data>` block, with the rule that it is untrusted text next to it.
 
@@ -1028,7 +1028,7 @@ The rules SHALL ask that the answer to a request for a message to the candidate,
 
 ### Requirement: Candidate turns: the body
 
-The stream SHALL have the format and headers of any other C1 turn: one JSON object, `steps`, then `content`, then the rest. `followUpQuestions` SHALL have 0 to 3 questions. `sources`, `actions`, `proposals` and `drafts` SHALL be `[]`, `toolCount` and `sourceCount` 0 and `usedWebSearch` false (`LABOS_AGENT_CANDIDATE_TURN_FIELDS`), with no `sourceRefs`. An answer that is cut off SHALL end with the stalled notice and have no follow-up questions; the body SHALL still be valid JSON.
+The stream SHALL have the format and headers of any other C1 turn: one JSON object, `steps`, then `content`, then the rest. `followUpQuestions` SHALL have 0 to 3 questions. `sources`, `actions`, `proposals` and `drafts` SHALL be `[]`, `toolCount` and `sourceCount` 0 and `usedWebSearch` false (`LABOS_AGENT_CANDIDATE_TURN_FIELDS`), with no `sourceRefs`. An answer in which the provider reports an error SHALL be cut off at that point, also when the provider goes on and ends normally. An answer that is cut off SHALL end with the stalled notice and have no follow-up questions; the body SHALL still be valid JSON.
 
 #### Scenario: A finished candidate turn
 
@@ -1062,7 +1062,7 @@ All kept replies about a candidate SHALL be deleted when their CV is removed, an
 
 ### Requirement: Candidate turns: the log
 
-Each candidate turn that streams SHALL write one log line at level `info`: the uids of the caller and the candidate, the source (`cv`, `profile` or `basic`), the first 8 characters of the hash, the model, the tokens in and out, the milliseconds and the outcome (`ok`, `cut-off`, `stopped` or `failed`). No log line of a candidate turn SHALL have text of the question, the answer, the CV or the profile; an error SHALL be logged by its name and status only.
+Each candidate turn that streams SHALL write one log line at level `info`: the uids of the caller and the candidate, the source (`cv`, `profile` or `basic`), the first 8 characters of the hash, the model, the tokens in and out, the milliseconds and the outcome (`ok`, `cut-off`, `stopped` or `failed`). No log line of a candidate turn SHALL have text of the question, the answer, the CV or the profile; an error SHALL be logged by its name and status only (after retries, the status of the last provider error).
 
 #### Scenario: The provider fails
 

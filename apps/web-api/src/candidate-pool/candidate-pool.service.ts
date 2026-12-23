@@ -6,7 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { MemberCvImportStatus, Prisma } from '@prisma/client';
 import {
   CANDIDATES_ANNOUNCEMENT_UI_FLAG,
   CandidateAiSummary,
@@ -20,7 +20,7 @@ import {
   candidateSummaryScope,
   isInCandidateSummaryScope,
 } from '../candidate-ai-summaries/candidate-ai-summaries.constants';
-import { SummaryMember, summaryMemberSelect } from '../candidate-ai-summaries/summary-input';
+import { isCvTheSource, SummaryMember, summaryMemberSelect } from '../candidate-ai-summaries/summary-input';
 import {
   letOthersRun,
   shownSummary,
@@ -78,7 +78,12 @@ type AspirantRow = {
   location: { city: string | null; country: string } | null;
   skills: Array<{ title: string }>;
   experiences: Array<{ title: string; company: string; description: string | null; startDate: Date }>;
-  cvImport: { uploadedAt: Date | null; originalFilename: string; payload: Prisma.JsonValue } | null;
+  cvImport: {
+    status: MemberCvImportStatus;
+    uploadedAt: Date | null;
+    originalFilename: string;
+    payload: Prisma.JsonValue;
+  } | null;
 };
 
 /** A person of the pool, with what the LabOS agent may build its input from (LAB-3783). */
@@ -147,12 +152,15 @@ export class CandidatePoolService {
   /**
    * The person the caller may ask the LabOS agent about (LAB-3783), or null for every reason they may not: the switch, a
    * caller who cannot open the page, a person who is not in the pool. The agent calls it on each message.
+   *
+   * The caller first, then the list of the switch: the other way round, the time of the 404 tells a caller who cannot
+   * open the page which uids are on the list.
    */
   async candidateForAgent(userEmail: string | undefined, memberUid: string): Promise<AgentCandidate | null> {
-    if (!isInCandidateAgentScope(memberUid)) return null;
     const viewer = await this.findViewer(userEmail);
     if (!viewer) return null;
     if (!viewer.isDirectoryAdmin && (await this.pageRoles(viewer.uid)).length === 0) return null;
+    if (!isInCandidateAgentScope(memberUid)) return null;
     return this.prisma.member.findFirst({
       where: { uid: memberUid, ...eligibleAspirantWhere() },
       select: { ...summaryMemberSelect, role: true, customSkills: true, skills: { select: { title: true } } },
@@ -163,7 +171,7 @@ export class CandidatePoolService {
     // Nobody is in scope when the flag is off or the member list is empty.
     if (candidateSummaryScope().length === 0) {
       const rows = await this.prisma.member.findMany({ where: eligibleAspirantWhere(), select: aspirantSelect });
-      return rows.map((row) => toItem(row as AspirantRow, null));
+      return rows.map((row) => toItem(row as AspirantRow, null, this.agentReadsCv(row as AspirantRow)));
     }
     const rows = await this.prisma.member.findMany({
       where: eligibleAspirantWhere(),
@@ -173,7 +181,7 @@ export class CandidatePoolService {
     const items: CandidatePoolItem[] = [];
     for (const [index, row] of (rows as unknown as AspirantRowWithSummary[]).entries()) {
       await letOthersRun(index);
-      items.push(toItem(row, this.summaryOf(row, now)));
+      items.push(toItem(row, this.summaryOf(row, now), this.agentReadsCv(row)));
     }
     return items;
   }
@@ -189,6 +197,16 @@ export class CandidatePoolService {
     } catch (error) {
       this.logger.error(`candidate summary of ${row.uid} cannot be read: ${(error as Error)?.name ?? 'unknown error'}`);
       return null;
+    }
+  }
+
+  /** False for a broken row, which must not close the page. */
+  private agentReadsCv(row: AspirantRow): boolean {
+    try {
+      return isCvTheSource(row.cvImport);
+    } catch (error) {
+      this.logger.error(`CV of ${row.uid} cannot be read: ${(error as Error)?.name ?? 'unknown error'}`);
+      return false;
     }
   }
 
@@ -331,7 +349,7 @@ const aspirantSelect: Prisma.MemberSelect = {
   location: { select: { city: true, country: true } },
   skills: { select: { title: true } },
   experiences: { select: { title: true, company: true, description: true, startDate: true } },
-  cvImport: { select: { uploadedAt: true, originalFilename: true, payload: true } },
+  cvImport: { select: { status: true, uploadedAt: true, originalFilename: true, payload: true } },
 };
 
 /** The row's own fields and everything the summary's hash is made of (LAB-3740). */
@@ -342,7 +360,7 @@ const aspirantWithSummarySelect = {
   aiSummary: { select: shownSummarySelect },
 };
 
-function toItem(row: AspirantRow, aiSummary: CandidateAiSummary | null): CandidatePoolItem {
+function toItem(row: AspirantRow, aiSummary: CandidateAiSummary | null, agentReadsCv: boolean): CandidatePoolItem {
   const skills = dedupeSkillTitles([...row.skills.map((skill) => skill.title), ...row.customSkills]);
   const hasCv = Boolean(row.cvImport?.uploadedAt);
   const place = formatPoolLocation(row.location);
@@ -384,6 +402,7 @@ function toItem(row: AspirantRow, aiSummary: CandidateAiSummary | null): Candida
     // Not in `searchText`: a search must find what the person wrote.
     aiSummary,
     agentAvailable: false,
+    agentReadsCv,
   };
 }
 
