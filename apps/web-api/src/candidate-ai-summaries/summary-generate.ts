@@ -1,6 +1,7 @@
 import { generateObject, LanguageModel } from 'ai';
 import { MemberAiSummarySource } from '@prisma/client';
 import { MEMBER_CV_PARSE_AI_PROVIDER_ENV } from '../member-cv-imports/member-cv-imports.constants';
+import { isPassingApiError } from '../member-cv-imports/member-cv-parse-log';
 import { AiProviderService } from '../shared/ai-provider.service';
 import { SUMMARY_MODEL_TIMEOUT_MS } from './candidate-ai-summaries.constants';
 import { checkSummary, SummaryCheckCode, SummaryOutput, SummaryViolation } from './summary-checks';
@@ -16,7 +17,7 @@ export type GenerateSummaryResult =
   | ({
       ok: false;
       errorCode: SummaryErrorCode;
-      /** The provider was busy or could not be reached (429, 5xx, connection), so the same call may work soon. */
+      /** The provider was busy or could not be reached (429, 5xx, a lost connection): the same call may work soon. */
       isRetryable?: boolean;
       /** Model output that a check rejected, for the eval report only. Never log or store it. */
       rejected?: { output: SummaryOutput | null; violations: SummaryViolation[] };
@@ -50,8 +51,7 @@ export async function generateCandidateSummary(
     return { ok: false, errorCode: violations[0]?.code ?? 'INVALID_SHAPE', rejected: { output, violations }, ...call };
   } catch (error) {
     const errorCode = abort.signal.aborted ? 'MODEL_TIMEOUT' : errorCodeOf(error);
-    const isRetryable =
-      errorCode === 'MODEL_ERROR' && (error as { isRetryable?: unknown } | null)?.isRetryable === true;
+    const isRetryable = errorCode === 'MODEL_ERROR' && isPassingApiError(error);
     return { ok: false, errorCode, ...(isRetryable && { isRetryable }), model, inputTokens: null, outputTokens: null };
   } finally {
     clearTimeout(timer);

@@ -120,6 +120,7 @@ describe('filler', () => {
     'Builds a job search using a skills taxonomy.',
     'Builds agents using shared knowledge bases.',
     'Builds dashboards using Tableau and teaches writing skills.',
+    'Writes tests using Go and teaches skills.',
   ])('passes: %s', (point) => {
     expect(point).not.toMatch(SKILL_FILLER);
   });
@@ -152,6 +153,7 @@ describe('the prompt', () => {
 
   it.each(['CV', 'PROFILE'] as const)('states the tense both ways and forbids filler, for a %s', (source) => {
     const system = systemOf(source);
+    expect(system).toContain('- "isCurrent" says whether the person still has the job.');
     expect(system).toContain('a job with "isCurrent": true in the present tense ("Builds...", "Works at...")');
     expect(system).toContain('a job with "isCurrent": false in the past tense ("Built...", "Worked at...")');
     expect(system).toContain('Never write about an ended job as if it goes on, or about a current job as if it ended.');

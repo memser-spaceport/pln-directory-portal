@@ -128,18 +128,24 @@ describe('generateCandidateSummary', () => {
 });
 
 describe('what may be tried again soon', () => {
-  const apiError = (isRetryable: unknown) => Object.assign(new Error('x'), { name: 'AI_APICallError', isRetryable });
+  const apiError = (isRetryable: boolean, extra: object = {}) =>
+    Object.assign(new Error('x'), { name: 'AI_APICallError', isRetryable, ...extra });
   const resultOf = async (error: unknown) => {
     generateObjectMock.mockRejectedValue(error);
     return generateCandidateSummary(aiProvider, inputOf('backend'));
   };
 
-  it('is what the SDK says can be retried: 429, 5xx and a lost connection', async () => {
-    expect(await resultOf(apiError(true))).toMatchObject({ errorCode: 'MODEL_ERROR', isRetryable: true });
+  it.each([
+    ['503', apiError(true, { statusCode: 503 })],
+    ['429', apiError(true, { statusCode: 429 })],
+    ['no connection', apiError(true)],
+    ['a connection lost inside the answer', apiError(false, { statusCode: 200, cause: { code: 'ECONNRESET' } })],
+  ])('is %s', async (_, error) => {
+    expect(await resultOf(error)).toMatchObject({ errorCode: 'MODEL_ERROR', isRetryable: true });
   });
 
   it.each([
-    ['another API error', apiError(false)],
+    ['a rejected request', apiError(false, { statusCode: 400 })],
     ['another error', new Error('x')],
     ['an answer of the wrong shape', { name: 'AI_NoObjectGeneratedError', isRetryable: true }],
   ])('is not %s', async (_, error) => {
