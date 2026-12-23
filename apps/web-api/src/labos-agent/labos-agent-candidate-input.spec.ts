@@ -167,6 +167,14 @@ describe('candidateInput', () => {
     });
   });
 
+  it('a repeated skill takes no place of another one', () => {
+    const others = Array.from({ length: 79 }, (_, index) => `Skill ${index}`);
+    const customSkills = [...Array.from({ length: 50 }, () => 'SQL'), ...others, 'One too many'];
+    const { source, data } = candidateInput(person({ bio: null, skills: [{ title: 'SQL' }], customSkills }), NOW);
+    expect(source).toBe('basic');
+    expect(data).toMatchObject({ skills: ['SQL', ...others] });
+  });
+
   // The list of the frontend: both show the same first name.
   it.each(['Dr', 'Doctor', 'Prof', 'Professor', 'Mr', 'Mrs', 'Ms', 'Miss', 'Mx', 'Sir', 'Dame', 'Rev'])(
     'the title %s is no first name, with or without a dot',

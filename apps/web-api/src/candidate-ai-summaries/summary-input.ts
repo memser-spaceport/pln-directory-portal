@@ -166,8 +166,7 @@ const skillLabels = (skills: string[], name: NameMatcher) =>
   skills
     .slice(0, RAW_ENTRIES_MAX)
     .map((skill) => skillLabel(skill, name))
-    .filter(Boolean)
-    .slice(0, SKILLS_MAX);
+    .filter(Boolean);
 
 const fieldLabel = (value: string | null | undefined, name: NameMatcher) =>
   cut(redactLabel(firstChars(value ?? '', RAW_LABEL_MAX), name), LABEL_MAX);
@@ -175,7 +174,7 @@ const fieldLabel = (value: string | null | undefined, name: NameMatcher) =>
 /** The role and the skills of the profile, with the redaction and the limits of the input. */
 export function profileLabels(member: SummaryMember, role: string | null, skills: string[]) {
   const name = matcherOf(member);
-  return { role: fieldLabel(role, name), skills: [...new Set(skillLabels(skills, name))] };
+  return { role: fieldLabel(role, name), skills: [...new Set(skillLabels(skills, name))].slice(0, SKILLS_MAX) };
 }
 
 function matcherOf(member: SummaryMember): NameMatcher {
@@ -199,7 +198,7 @@ function ready(member: SummaryMember, source: MemberAiSummarySource, raw: RawSou
     .slice(0, EXPERIENCES_MAX)
     .map((entry) => ({ ...entry, title: label(entry.title), company: label(entry.company) }));
   const role = label(raw.role);
-  const skills = skillLabels(raw.skills ?? [], name);
+  const skills = skillLabels(raw.skills ?? [], name).slice(0, SKILLS_MAX);
   const keep = [role, ...skills, ...labelled.flatMap((entry) => [entry.title, entry.company])].filter(Boolean);
 
   let left = RAW_PROSE_TOTAL;
