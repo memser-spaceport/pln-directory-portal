@@ -73,6 +73,9 @@ export function skillsOfOneJob(skills: string[], jobs: Array<{ title: string; de
 /** Any word for a length of time. In an answer it may only be part of a time of the data, copied as it is. */
 const TIME_WORD =
   /(?<![a-z])(?:multi-?)?(?:years?|yrs?|months?|decades?|century|centuries)(?:long)?(?![a-z])|(?<=\d\s?)(?:y|mos?)(?![a-z])|\bsince (?:[^\s.;]+ ){0,3}(?:19|20)\d{2}\b/gi;
+/** Whole phrases with such a word that name no length. "One academic year" and "a full fiscal year" do name one. */
+const NO_LENGTH =
+  /(?<![\w-])(?:(?:year|month)[- ]end|end[- ]of[- ]year|once a year|per (?:year|month)|(?<!\b(?:an?|one|two|three|four|five|six|half|full|whole|entire|past|last|\d+) )(?:fiscal|financial|academic) year)(?![\w-])/gi;
 /** What may stand before a length. A list of the forbidden words ("over", "upwards of") would never be complete. */
 const BEFORE_LENGTH = /(?:^|[,;:(–—]\s?|\s-\s|\b(?:for|spent|spending|with|and|worked|has|having|each)\s(?:the\s)?)$/i;
 const NOT_BEFORE =
@@ -242,12 +245,16 @@ export function checkTimes(raw: string, data: SummaryData, names: Range[]): Time
   const employers = employersIn(text, jobs);
   const isInName = (start: number, end: number) =>
     [...names, ...employers.map((at): Range => [at.start, at.end])].some(([from, to]) => from <= start && end <= to);
+  const noLength = [...text.matchAll(NO_LENGTH)].map(
+    (match): Range => [match.index ?? 0, (match.index ?? 0) + match[0].length]
+  );
   const times = timesIn(text, jobs).filter(({ start, end }) => !isInName(start, end));
   for (const match of text.matchAll(TIME_WORD)) {
     const start = match.index ?? 0;
     const end = start + match[0].length;
     const isKnown = times.some((time) => time.start <= start && end <= time.end);
-    if (!isKnown && !isInName(start, end)) return { allowed: [], wrong: match[0] };
+    const isPhrase = noLength.some(([from, to]) => from <= start && end <= to);
+    if (!isKnown && !isPhrase && !isInName(start, end)) return { allowed: [], wrong: match[0] };
   }
   const skills = 'bio' in data ? [] : skillsIn(text, data.skills, jobs);
 

@@ -346,7 +346,13 @@ describe('a time in an answer', () => {
     'Backend engineer at Quayside Hosting for 5 years and counting.',
     'Runs payments at Larkfield Payments roughly since 2021.',
     'Runs payments at Larkfield Payments since early 2021.',
-    'Prepares the budget once a year.',
+    'Prepares accounts for one academic year.',
+    'Prepares accounts for a full financial year.',
+    'Prepares accounts over 3 fiscal years.',
+    'Prepares the accounts of the past fiscal year.',
+    'Prepares accounts once a year for years.',
+    'Prepares year-end accounts, over a decade in all.',
+    'Prepares year-ending accounts for a team.',
     // Of another topic in the same sentence.
     'Works in Go, with 5 years in the payments industry overall.',
     'Works at Quayside Hosting, with 5 years in the payments industry.',
@@ -452,6 +458,37 @@ describe('a time in an answer', () => {
       'METRIC_OR_AWARD',
       'NAME_NOT_IN_SOURCE',
     ]);
+  });
+
+  it.each([
+    'Prepares the year-end accounts of a shop.',
+    'Prepares the year end accounts of a shop.',
+    'Prepares the month-end accounts of a shop.',
+    'Prepares the accounts at the end of year.',
+    'Prepares the end-of-year accounts of a shop.',
+    'Prepares the budget once a year.',
+    'Prepares the budget per year and per month.',
+    'Prepares monthly budgets for a shop.',
+    'Prepares yearly budgets for a shop.',
+    'Prepares annual budgets for a shop.',
+    'Reviews the budgets annually for a shop.',
+    'Plans the budget of the fiscal year.',
+    'Plans the budget of the financial year.',
+    'Plans the lessons of the academic year.',
+  ])('is not a phrase that names no length: %s', (text) => {
+    expect(codesOf(text)).toEqual([[], []]);
+    const bio = inputWith([], 'I prepare budgets, lessons and accounts for a shop.');
+    expect(codesOf(text, bio)[0]).toEqual([]);
+  });
+
+  it('must still match the data next to such a phrase', () => {
+    const input = inputWith([job('Quayside Hosting', '3 years')]);
+    const text = (time: string) => `Prepared year-end accounts for ${time} at Quayside Hosting.`;
+    expect(codesOf(text('3 years'), input)).toEqual([[], []]);
+    expect(codesOf(text('4 years'), input)[1]).toContain('TIME_NOT_IN_DATA');
+    expect(codesOf('Prepared accounts for 3 years at Quayside Hosting.', inputWith(JOBS))[1]).toContain(
+      'TIME_NOT_IN_DATA'
+    );
   });
 
   it('does not let another number, year or metric through', () => {
