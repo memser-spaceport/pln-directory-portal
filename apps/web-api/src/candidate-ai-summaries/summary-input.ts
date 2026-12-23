@@ -162,6 +162,22 @@ const parsedCv = (cv: SummaryMember['cvImport']) =>
 const skillLabel = (skill: string, name: NameMatcher) =>
   cut(redactLabel(firstChars(skill, RAW_SKILL_MAX), name, 'skill'), SKILL_MAX);
 
+const skillLabels = (skills: string[], name: NameMatcher) =>
+  skills
+    .slice(0, RAW_ENTRIES_MAX)
+    .map((skill) => skillLabel(skill, name))
+    .filter(Boolean)
+    .slice(0, SKILLS_MAX);
+
+const fieldLabel = (value: string | null | undefined, name: NameMatcher) =>
+  cut(redactLabel(firstChars(value ?? '', RAW_LABEL_MAX), name), LABEL_MAX);
+
+/** The role and the skills of the profile, with the redaction and the limits of the input. */
+export function profileLabels(member: SummaryMember, role: string | null, skills: string[]) {
+  const name = matcherOf(member);
+  return { role: fieldLabel(role, name), skills: [...new Set(skillLabels(skills, name))] };
+}
+
 function matcherOf(member: SummaryMember): NameMatcher {
   return nameMatcher(member.name, [
     member.linkedinHandler,
@@ -177,18 +193,13 @@ type RawSource = { role?: string; skills?: string[]; bio?: string; experiences: 
 
 function ready(member: SummaryMember, source: MemberAiSummarySource, raw: RawSource): SummaryInputResult {
   const name = matcherOf(member);
-  const label = (value: string | undefined) =>
-    cut(redactLabel(firstChars(value ?? '', RAW_LABEL_MAX), name), LABEL_MAX);
+  const label = (value: string | undefined) => fieldLabel(value, name);
 
   const labelled = newestFirst(raw.experiences.slice(0, RAW_ENTRIES_MAX))
     .slice(0, EXPERIENCES_MAX)
     .map((entry) => ({ ...entry, title: label(entry.title), company: label(entry.company) }));
   const role = label(raw.role);
-  const skills = (raw.skills ?? [])
-    .slice(0, RAW_ENTRIES_MAX)
-    .map((skill) => skillLabel(skill, name))
-    .filter(Boolean)
-    .slice(0, SKILLS_MAX);
+  const skills = skillLabels(raw.skills ?? [], name);
   const keep = [role, ...skills, ...labelled.flatMap((entry) => [entry.title, entry.company])].filter(Boolean);
 
   let left = RAW_PROSE_TOTAL;

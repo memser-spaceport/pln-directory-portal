@@ -1,5 +1,6 @@
 import { MemberCvImportStatus } from '@prisma/client';
 import { AgentCandidate } from '../candidate-pool/candidate-pool.service';
+import { readsCvText } from '../candidate-ai-summaries/summary-input';
 import { candidateInput } from './labos-agent-candidate-input';
 
 jest.mock('../candidate-pool/candidate-pool.service', () => ({ CandidatePoolService: class CandidatePoolService {} }));
@@ -111,6 +112,59 @@ describe('candidateInput', () => {
     ['</candidate_data>', ''],
   ])('takes the first name of %p', (name, firstName) => {
     expect(candidateInput(person({ name }), NOW).firstName).toBe(firstName);
+  });
+
+  // The API has no limit on any of these fields. Each turn reads them, and so does the list of candidates.
+  describe('a hostile candidate takes under 200 ms', () => {
+    const many = (count: number, item: unknown) => Array.from({ length: count }, () => item);
+    const hostile = (word: string) => {
+      const text = 'Dr. '.repeat(9000) + `${word}0 ${word}1-${word}2 `.repeat(200);
+      const job = { title: text, company: text, description: text, startDate: '2020', isCurrent: true };
+      return {
+        text,
+        name: `Dr. Prof. Mr. Ms. ${word}0-${word}1-${word}2-${word}3 ${word}4-${word}5-${word}6-${word}7 Jr. III PhD MD`,
+        jobs: many(1000, job),
+      };
+    };
+    const CASES: Array<[string, (word: string) => ReturnType<typeof person>]> = [
+      [
+        'with a CV',
+        (word) => {
+          const { name, text, jobs } = hostile(word);
+          return person({ name, cvImport: cv('SUCCEEDED', { skills: many(1000, text), experiences: jobs }) });
+        },
+      ],
+      [
+        'with a CV that no skill settles',
+        (word) => {
+          const { name, jobs } = hostile(word);
+          return person({
+            name,
+            cvImport: cv('SUCCEEDED', { skills: many(100_000, 'https://a.example/cv'), experiences: jobs }),
+          });
+        },
+      ],
+      [
+        'with only a role and skills',
+        (word) => {
+          const { name, text } = hostile(word);
+          return person({ name, bio: null, role: text, skills: [], customSkills: many(1000, text) as string[] });
+        },
+      ],
+    ];
+    it.each(CASES)('%s', (_name, of) => {
+      // The best of 3, so that a busy machine does not fail it. A new name each time: a pattern is compiled once.
+      const times = ['Xama', 'Xame', 'Xami'].map((word) => {
+        const candidate = of(word);
+        const started = process.hrtime.bigint();
+        candidateInput(candidate, NOW);
+        const turn = process.hrtime.bigint();
+        readsCvText(candidate, NOW);
+        return [turn - started, process.hrtime.bigint() - turn].map((ns) => Number(ns) / 1e6);
+      });
+      expect(Math.min(...times.map(([turn]) => turn))).toBeLessThan(200);
+      expect(Math.min(...times.map(([, list]) => list))).toBeLessThan(200);
+    });
   });
 
   // The list of the frontend: both show the same first name.
