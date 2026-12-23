@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Custom event calendars (LAB-3664, Goal LAB-3663): a member saves a named set of All Events filters, shares it privately, with members or by link, and follows focus areas, cities and other members' shared calendars. The backend stores and guards calendars and follows; the frontend counts and lists the matching events with the All Events filter. The backend also lists every city and host name on visible events, so a calendar can filter by one with no upcoming event (LAB-3712).
+Custom event calendars (LAB-3664, Goal LAB-3663): a member saves a named set of All Events filters, shares it privately, with members or by link, and follows focus areas, cities and other members' shared calendars. The backend stores and guards calendars and follows; the frontend counts and lists the matching events with the All Events filter. For notifications the backend decides which events a calendar holds, by the same rules (LAB-3751). It finds changed events every minute and tells followers and owners in the app. The backend also lists every city and host name on visible events, so a calendar can filter by one with no upcoming event (LAB-3712).
 
 ## Requirements
 
@@ -20,9 +20,9 @@ Custom event calendars (LAB-3664, Goal LAB-3663): a member saves a named set of 
 - **WHEN** a member creates two calendars
 - **THEN** their uids differ and each matches `^[A-Za-z0-9_-]{22}$`
 
-### Requirement: Filters are stored and guarded, not evaluated
+### Requirement: Filters are stored and guarded
 
-Each filter list SHALL be trimmed, without empty values and without repeats ignoring case (first spelling kept), at most 20 values of at most 120 characters. `focus` SHALL hold only `FA1`..`FA4`, upper-cased. A calendar SHALL have at least one value across the four lists. The backend SHALL NOT count a calendar's events: the frontend runs the All Events filter over these lists.
+Each filter list SHALL be trimmed, without empty values and without repeats ignoring case (first spelling kept), at most 20 values of at most 120 characters. `focus` SHALL hold only `FA1`..`FA4`, upper-cased. A calendar SHALL have at least one value across the four lists. No route SHALL return a calendar's events or their number: the frontend runs the All Events filter over these lists.
 
 #### Scenario: Normalised filters
 
@@ -33,6 +33,261 @@ Each filter list SHALL be trimmed, without empty values and without repeats igno
 
 - **WHEN** a focus area name, `FA5`, 21 distinct cities or no value at all is sent
 - **THEN** the answer is 400 and nothing is written
+
+### Requirement: Filters are evaluated for notifications by the page's rules
+
+For notifications the backend SHALL decide whether an event is in a calendar exactly as the calendar page does. An event SHALL match a filter list when it has any one of its values, and a calendar when it matches every list that is not empty. Values SHALL be compared whole, ignoring case. The query of `GET /v1/irl/events` SHALL NOT be used for this: it matches hosts and tags differently.
+
+#### Scenario: Several lists
+
+- **GIVEN** a calendar with focus `FA1` and `FA4` and the city Lisbon
+- **WHEN** an event tagged `FA4` is in Lisbon, and another tagged `FA4` is in Berlin
+- **THEN** the first is in the calendar and the second is not
+
+#### Scenario: Whole values
+
+- **WHEN** a calendar has the topic `AI` and an event has the tag `AI agents`
+- **THEN** the event is not in the calendar
+
+### Requirement: The values an event has for each filter list
+
+An event's values, trimmed, SHALL be: `focus`, its tags that are `FA1`..`FA4` in any case; `topic`, its other tags; `city`, its gathering's name up to the first comma, and none for "Others", "Online" or no gathering; `host`, the names of its host and co-hosts.
+
+#### Scenario: Co-host
+
+- **WHEN** a calendar has the host `BlueYard` and an event has the co-host `BlueYard`
+- **THEN** the event is in the calendar
+
+#### Scenario: City names
+
+- **WHEN** a calendar has the city `New York` and an event is in the gathering `new york`
+- **THEN** the event is in the calendar
+
+#### Scenario: Online is not a city
+
+- **WHEN** a calendar has the city `Online` and an event is in the gathering `Online`
+- **THEN** the event is not in the calendar
+
+#### Scenario: Focus area tag
+
+- **WHEN** an event has the tag `fa4`
+- **THEN** it is in a calendar with the focus area `FA4` and not in one with the topic `fa4`
+
+### Requirement: A followed focus area or city is a calendar of that value
+
+For notifications a `FOCUS_AREA` follow SHALL count as a calendar with that one focus area, and a `CITY` follow as one with that one city. A follow of any other kind SHALL have no filters of its own, and SHALL never be read as empty filters, which match every event.
+
+#### Scenario: City follow
+
+- **GIVEN** a member follows the city Lisbon
+- **WHEN** an event is in `Lisbon, Portugal`
+- **THEN** the event matches the follow
+
+### Requirement: One case table for both repositories
+
+`libs/contracts/src/pl-event-calendar-match.cases.json` SHALL hold events, filters and the expected result. The frontend repository SHALL keep the same file, and each repository SHALL run its own matcher on every case. A change of a rule SHALL change both copies.
+
+#### Scenario: A rule changes on one side
+
+- **WHEN** one matcher stops counting co-hosts
+- **THEN** a case fails in that repository
+
+### Requirement: The pages can read which notifications are on
+
+`GET /v1/irl/calendar-notifications` SHALL answer 200 `{ inApp, email }` to anyone, signed in or not. `inApp` SHALL be true only when `EVENT_CALENDAR_IN_APP_ENABLED` is `true`, and `email` only when `EVENT_CALENDAR_EMAIL_ENABLED` is `true`, `EVENT_CALENDAR_EMAIL_DRY_RUN` is `false` and `inApp` is true; letter case and spaces around the value are ignored. Both are off by default. The answer SHALL carry `Cache-Control: no-store` and skip the response cache.
+
+#### Scenario: Default
+
+- **GIVEN** neither variable is set
+- **WHEN** a signed-out visitor reads the route
+- **THEN** the answer is `{ inApp: false, email: false }`
+
+#### Scenario: Email without in-app
+
+- **GIVEN** `EVENT_CALENDAR_EMAIL_ENABLED` is `True` and `EVENT_CALENDAR_IN_APP_ENABLED` is not set
+- **WHEN** the route is read
+- **THEN** `email` is false
+
+#### Scenario: Email in a dry run
+
+- **GIVEN** in-app and email are on and `EVENT_CALENDAR_EMAIL_DRY_RUN` is not set
+- **WHEN** the route is read
+- **THEN** `email` is false, so no page promises an email that is not sent
+
+### Requirement: Changed events are found by comparing, not at the writes
+
+While `inApp` is on, a scan SHALL run every minute and compare visible events that have not ended with a stored snapshot, whoever wrote them. One API instance SHALL scan at a time (Postgres advisory lock); the snapshot, the changes and the claims SHALL be stored in one transaction. A scan with nothing changed SHALL read no event in full. While `inApp` is off no scan SHALL run.
+
+#### Scenario: Two instances
+
+- **WHEN** two instances scan at the same moment and one event is new
+- **THEN** each recipient gets one notice
+
+#### Scenario: Switched off
+
+- **GIVEN** `EVENT_CALENDAR_IN_APP_ENABLED` is not `true`
+- **WHEN** a minute passes
+- **THEN** no table is read
+
+### Requirement: What counts as a change
+
+An event SHALL be NEW when it first becomes visible, UPDATED when its shown date, time or place (online, city or venue address) changes, and REMOVED when it is deleted, or rejected after it was approved, before it ended. A gathering given another city SHALL count as a new place of its events. An edit of tags, hosts, name or text, a new spelling of a city or address, and an event's end SHALL tell nobody. An approved event sent back to pending SHALL NOT be new again.
+
+#### Scenario: Renamed gathering
+
+- **GIVEN** an event in the gathering Lisbon
+- **WHEN** the gathering is renamed to Porto
+- **THEN** the event has a new place, though its own row did not change
+
+#### Scenario: Natural end
+
+- **WHEN** an event ends, and is deleted a day later
+- **THEN** nobody is told
+
+#### Scenario: Tag edit
+
+- **WHEN** an event gets another focus area tag
+- **THEN** nobody is told, and its next change is matched with the new tag
+
+### Requirement: A removed event
+
+An event that is deleted, or rejected after it was approved, before it ended SHALL be told as removed from Events, with its last known date and city. No notice SHALL say that an event is cancelled: events have no cancelled state.
+
+#### Scenario: Deleted event
+
+- **WHEN** the event "Demo Day" on Apr 10 in Lisbon is deleted
+- **THEN** the notice says "Demo Day was removed from Events" and "It was listed for Apr 10 in Lisbon."
+- **AND** it opens the calendars page
+
+### Requirement: A removed copy is not told
+
+A removal SHALL tell nobody while a visible event that has not ended has the same name (letter case and outer spaces aside) and the same start date. The start date SHALL be the calendar day of the start, each event's read in its own time zone (else its gathering's, else UTC). Time of day, end and city SHALL NOT count. This SHALL be checked when the removal is found, and again for a notice sent late.
+
+#### Scenario: Duplicate cleaned up
+
+- **GIVEN** two visible events "Demo Day" and "demo day " that both start on Apr 10
+- **WHEN** one of them is deleted
+- **THEN** nobody is told
+
+#### Scenario: Another day in its own zone
+
+- **GIVEN** "Demo Day" starts on Apr 10 in Lisbon, and another "Demo Day" at 01:00 on Apr 11 in Tokyo, still Apr 10 in UTC
+- **WHEN** the one in Lisbon is deleted
+- **THEN** the removal is told
+
+#### Scenario: The copy is not visible
+
+- **GIVEN** the other "Demo Day" is pending, rejected, deleted or over
+- **WHEN** this one is deleted
+- **THEN** the removal is told
+
+### Requirement: A submission and its quick fixes are one notice
+
+A change SHALL be told once the event's last edit is 2 minutes old, with the values it has then.
+
+#### Scenario: Quick fix
+
+- **WHEN** an event is approved and its date is corrected a minute later
+- **THEN** there is one notice, for a new event, with the corrected date
+
+### Requirement: No backlog
+
+The first scan, and a scan more than 30 minutes after the last one (switched off, an outage), SHALL only store what it finds and tell nobody, then or later. After a shorter gap the changes made in it SHALL be told.
+
+#### Scenario: Switched on
+
+- **GIVEN** 10 upcoming events
+- **WHEN** the in-app switch is turned on for the first time
+- **THEN** nobody is told about them, and the next new event is told
+
+### Requirement: Who is told about a change
+
+A change SHALL be told to the members who follow a matching focus area, city, or `MEMBERS` or `LINK` calendar, and to the owners of matching calendars who are subscribed to their own. A calendar matches on the event as it was or as it is. It SHALL NOT be told to the event's submitter, its hosts and co-hosts, a member the directory does not show, a deleted or Rejected member, or anyone who subscribed after the change was made.
+
+#### Scenario: Moved event
+
+- **WHEN** an event moves from Lisbon to Berlin
+- **THEN** the followers of both cities are told, each once
+
+#### Scenario: Calendar made private
+
+- **GIVEN** a member follows a calendar that its owner has made `PRIVATE`
+- **WHEN** a matching event is added
+- **THEN** the owner is told and the follower is not
+
+#### Scenario: Subscribed between the change and the scan
+
+- **GIVEN** an event is published at 10:01 and the next scan that can tell it is at 10:04
+- **WHEN** a member follows its city, or makes a matching calendar, at 10:02
+- **THEN** they are not told about it
+
+### Requirement: The time of a change
+
+A change SHALL count from the event's last edit; from the gathering's last edit when the gathering was renamed or got another time zone and that is what differs; and from the scan when the event is gone from the database.
+
+#### Scenario: Renamed gathering, then a tag edit
+
+- **GIVEN** a gathering is renamed at 10:01 and one of its events gets a tag at 10:04
+- **WHEN** a member follows the event's focus area at 10:02
+- **THEN** they are not told about the new place
+
+### Requirement: A notice sent late is checked again
+
+A notice that an instance stored and did not send SHALL be sent by a later scan within 30 minutes. Before that the member SHALL be checked again, and the event: a member who would not be told any more, an event that is deleted or rejected, and a removed event that is back SHALL be skipped for good. While the event is in review or a draft again the notice SHALL wait, within the same 30 minutes.
+
+#### Scenario: Back in review for a while
+
+- **GIVEN** an instance stopped before it sent a notice about a new event
+- **WHEN** the event is sent back to pending and approved again 15 minutes later
+- **THEN** the notice is sent then
+
+#### Scenario: Unfollowed meanwhile
+
+- **GIVEN** an instance stopped before it sent a notice
+- **WHEN** the member unfollows the calendar before the next scan
+- **THEN** the notice is not sent
+
+### Requirement: One notice per change and member
+
+A member SHALL get at most one notice for one change, however many of their calendars match, and another for a later change of the same event. A notice SHALL be claimed under a unique key before it is sent; a failed one is not sent again.
+
+#### Scenario: Three matching calendars
+
+- **WHEN** a new event matches three calendars of one member
+- **THEN** the member gets one notice
+
+#### Scenario: New, then moved
+
+- **GIVEN** a member was told about a new event
+- **WHEN** its date changes later
+- **THEN** the member is told about the new date
+
+### Requirement: Five notices a day, then one summary
+
+A member SHALL get at most 5 notices about changes per UTC day, the soonest events of a scan first. The first change over that SHALL give one more, "More changes in your calendars today", which links to `/events/calendars`, has no number, and is sent once a day. A notice that was skipped, or dropped after 30 minutes, SHALL NOT count, and a summary that was SHALL NOT use up the day's one.
+
+#### Scenario: Many events at once
+
+- **WHEN** 30 events are added in a member's calendars
+- **THEN** the member gets notices for the 5 soonest and one summary
+
+### Requirement: A notice names no calendar
+
+No text, link or metadata of a notice SHALL carry a calendar's name, uid or owner. A private calendar's name is its owner's only, and the notice about an event is the same whichever calendar matched.
+
+#### Scenario: Private calendar
+
+- **WHEN** an owner and a follower of a city are told about one event that also matches the owner's private calendar
+- **THEN** both get the same notice, without the calendar's name
+
+### Requirement: An owner is subscribed to their own calendar
+
+The owner SHALL be subscribed to each calendar they own, existing ones included, until they turn it off with `DELETE /v1/irl/calendar-follows?type=EVENT_CALENDAR&value=<uid>`; `POST /v1/irl/calendar-follows` SHALL turn it on again, for a calendar of any visibility. `isFollowed` SHALL tell the owner, and only the owner, their choice. No follow row SHALL be written, `updatedAt` SHALL NOT change, and the calendar SHALL NOT be listed in `followed.calendars`.
+
+#### Scenario: Off and on
+
+- **WHEN** an owner unfollows their private calendar, and later follows it
+- **THEN** its `isFollowed` is false and then true, and other members see no difference
 
 ### Requirement: Every city and host of visible events can be offered
 
@@ -146,13 +401,13 @@ A calendar SHALL carry `owner` `{ uid, name, image }` when the owner is not dele
 - **WHEN** its owner deletes it
 - **THEN** both follows are gone and the members' other follows remain
 
-### Requirement: Members follow focus areas, cities and shared calendars
+### Requirement: Members follow focus areas, cities, shared calendars and their own
 
-`POST /v1/irl/calendar-follows` with `{ type, value }` SHALL need a signed-in member and answer 201 `{ following: true, type, value }`. `FOCUS_AREA` SHALL accept `FA1`..`FA4` in any case and store the code. `CITY` SHALL accept 1 to 120 characters after trimming. `EVENT_CALENDAR` SHALL accept another member's `MEMBERS` or `LINK` calendar. Following twice SHALL keep one row, and two parallel follows of one key SHALL both answer 201: the row is inserted with `ON CONFLICT DO NOTHING`.
+`POST /v1/irl/calendar-follows` with `{ type, value }` SHALL need a signed-in member and answer 201 `{ following: true, type, value }`. `FOCUS_AREA` SHALL accept `FA1`..`FA4` in any case and store the code. `CITY` SHALL accept 1 to 120 characters after trimming. `EVENT_CALENDAR` SHALL accept another member's `MEMBERS` or `LINK` calendar, and the member's own. Following twice, also in parallel, SHALL keep one row (`ON CONFLICT DO NOTHING`) and answer 201 each time.
 
-#### Scenario: Own, private or unknown calendar
+#### Scenario: Private or unknown calendar
 
-- **WHEN** a member follows their own calendar, another member's private one, or an unknown uid
+- **WHEN** a member follows another member's private calendar or an unknown uid
 - **THEN** the answer is the same 404 and nothing is written
 
 ### Requirement: A city is one follow whatever its case
@@ -173,12 +428,18 @@ A member SHALL have at most one `CITY` follow per city ignoring case. The first 
 
 ### Requirement: Unfollow is idempotent and confirms nothing
 
-`DELETE /v1/irl/calendar-follows?type=&value=` SHALL need a signed-in member, remove only the caller's follow, and answer 200 `{ following: false, type, value }` even when nothing was followed or the uid is unknown. Its query SHALL be validated like the follow body.
+`DELETE /v1/irl/calendar-follows?type=&value=` SHALL need a signed-in member, remove only the caller's follow, and answer 200 `{ following: false, type, value }` even when nothing was followed or the uid is unknown. Its query SHALL be validated like the follow body. It SHALL also remove the caller's email frequency for that calendar, so a new subscription starts weekly; deleting a calendar removes every member's frequency for it.
 
 #### Scenario: Unknown calendar
 
 - **WHEN** a member unfollows an unknown calendar uid
 - **THEN** the answer is 200 with `following: false`
+
+#### Scenario: Subscribing again starts weekly
+
+- **GIVEN** a member set a city, or their own calendar, to off
+- **WHEN** they unsubscribe and subscribe again
+- **THEN** its email frequency is weekly
 
 ### Requirement: The Your calendars lists
 
@@ -208,3 +469,235 @@ Every calendar and calendar-follow route SHALL answer per viewer and skip the re
 
 - **WHEN** the owner and then a signed-out visitor read the same `PRIVATE` calendar
 - **THEN** the owner gets 200 and the visitor 404
+
+### Requirement: Calendar emails are off by default
+
+The calendar emails SHALL run only while `EVENT_CALENDAR_IN_APP_ENABLED` and `EVENT_CALENDAR_EMAIL_ENABLED` are `true`. They SHALL be a dry run unless `EVENT_CALENDAR_EMAIL_DRY_RUN` is `false`: it logs counts and member uids and writes nothing a real run reads. `IS_EMAIL_ENABLED` SHALL decide whether SES is called, as for activation emails. Switched off, a run touches no table.
+
+#### Scenario: Dry run, then a real run
+
+- **GIVEN** a dry run listed an email
+- **WHEN** a real run follows
+- **THEN** it sends that email once, and the dry run claimed, closed and set nothing
+
+### Requirement: An event soon goes right away
+
+Every minute, a new event (S1), or a new date, time or place or a removal (S2), SHALL go right away when the event, for S2 its old or new start, starts before the member's next weekly send. One function (`nextWeeklySend`) SHALL give that border for both jobs: the first Monday 08:00 in the member's zone after now.
+
+#### Scenario: Monday 07:00, added on Sunday
+
+- **GIVEN** a member in New York and an event that starts Monday 07:00 there
+- **WHEN** it is added on Sunday
+- **THEN** it goes right away; one at Monday 09:00 waits for the weekly email
+
+### Requirement: A frequency per calendar
+
+Each calendar of a member SHALL have a frequency: `WEEKLY` (no row), `INSTANT` ("As it happens": every new event and change right away, without the "didn't wait for Monday" line) or `OFF`. An event in several of the member's calendars SHALL be one email, with the highest frequency of them; the weekly email shows it only through weekly calendars.
+
+#### Scenario: Two calendars
+
+- **GIVEN** an event in a weekly city and an "As it happens" focus area
+- **WHEN** it is added
+- **THEN** one email goes right away, and the Monday email names only the city
+
+### Requirement: Three right-away emails a day, then one combined email
+
+A member SHALL get at most 3 right-away emails in their local day. Later ones SHALL be held, and the next hourly run SHALL send all held items as one combined email (`combined:<UTC hour>`). A held item SHALL not expire by age; one with nothing left to tell is closed and logged; none is dropped silently. The combined email SHALL name only calendars not set to off; with all of them off, there is none.
+
+#### Scenario: Five at once
+
+- **WHEN** five events due right away are found at once
+- **THEN** three go right away and the next hourly run sends one email with the other two
+
+#### Scenario: Set to off after the hold
+
+- **GIVEN** two items are held for a member through a city and a focus area
+- **WHEN** the member sets the focus area to off before the hourly run
+- **THEN** the combined email names only the city
+
+### Requirement: The weekly email
+
+The weekly email (S3) SHALL go once per ISO week (`weekly:<week>`) to a member with something to tell, from Monday 08:00 to the end of that Monday in their zone, so a run missed at 08:00 loses nothing. It SHALL hold everything since the last one from weekly calendars, the right-away ones included; with nothing, there is no email.
+
+#### Scenario: An outage at 08:00
+
+- **WHEN** the first run that Monday is at 23:30 their time
+- **THEN** the email goes; a run after their midnight waits for the next Monday
+
+### Requirement: What a calendar email tells
+
+An email SHALL compare what the member last knew with the event now: added then removed, or changed back, is nothing; an event that is over is dropped; an event in review waits. A removed event SHALL read "was removed from Events", never "cancelled". Dates and times SHALL be in the event's own zone.
+
+#### Scenario: Changed back
+
+- **WHEN** an event's date changes and changes back before the email
+- **THEN** no email tells it
+
+### Requirement: Who gets a calendar email
+
+Recipients SHALL be found by the in-app notices' rule, asked again at send time with the calendars and frequencies of then and as of the change: a subscription made after the change does not bring it. An owner gets emails only while their notices are on and their frequency is not off. Members without an email, with an inactive one, deleted, service accounts, or with calendar emails off get none.
+
+#### Scenario: Owner set to off
+
+- **GIVEN** an owner's own calendar is set to off
+- **WHEN** an event in it is added
+- **THEN** the owner gets no email
+
+### Requirement: Old subscriptions and the switch-on
+
+By default only subscriptions, and owners' calendars turned on, from the first real run on SHALL bring emails (`emailSendingStartedAt`), decided in one function, `calendarEmailSubscribedFrom`. The first real run SHALL close every item written before it, and a right-away item older than two days goes only in the weekly email, so nobody gets a backlog.
+
+#### Scenario: Switch-on
+
+- **GIVEN** the scan wrote items before the first real run
+- **WHEN** the first real run and the next Monday come
+- **THEN** none of them is sent
+
+### Requirement: An email names only calendars the reader can open
+
+An email SHALL name a calendar only when the reader can open it now: their own, or one that is not private. Focus areas and cities can always be named. A follower of a calendar made private again SHALL get no email through it.
+
+#### Scenario: Made private
+
+- **GIVEN** a follower of a shared calendar
+- **WHEN** its owner makes it private before the email goes
+- **THEN** the follower gets nothing, and the owner's email names it
+
+### Requirement: Each calendar email goes at most once
+
+Each email SHALL be claimed (member and send key, unique) right before it is sent, one at a time. An error on one email SHALL not stop the others; before SES was called it frees that email. A row left `CLAIMED`, by a crash or an SES error that may mean it was sent, SHALL count as sent: its items are never sent again. Only an error SES surely did not take SHALL be tried again, 3 times in a run; after that the row is `FAILED`, its items open again and its key is freed for up to 3 runs.
+
+#### Scenario: Two runs at once
+
+- **WHEN** two pods run the job at the same time
+- **THEN** one email goes
+
+#### Scenario: A database error on one email
+
+- **GIVEN** four members are due an email
+- **WHEN** a database call fails for the first one
+- **THEN** the other three are sent in the same run
+
+### Requirement: Calendar email settings
+
+`GET` and `PUT v1/notification/settings/:memberUid/calendar-update-emails` SHALL be for the member themself only (403 for anyone else, admins too). `GET` answers `{ memberUid, calendarUpdateEmailsEnabled, calendars }`, the calendars the member can open in "Your calendars" order. `PUT` takes `calendarUpdateEmailsEnabled`, `all` or `calendars` and answers the same body; a calendar not listed is a 400.
+
+#### Scenario: Another member
+
+- **WHEN** a member or an admin reads another member's settings
+- **THEN** the answer is 403 and nothing is read
+
+### Requirement: The signed links of a calendar email
+
+`POST v1/calendar-update-emails/read`, `/stop` and `/resume` SHALL take a signed token for one calendar or for all. `read` changes nothing. A calendar stop sets it off and keeps the old frequency, which resume restores (weekly if none); the all stop turns calendar emails off and keeps each frequency. A calendar resume SHALL never turn the member-wide switch on. 400, 401 or 404: the link is invalid.
+
+#### Scenario: Mail scanner
+
+- **WHEN** a mail scanner opens the stop link
+- **THEN** the page's `read` call changes nothing
+
+### Requirement: Calendar emails are not activation emails
+
+Calendar emails SHALL not count toward, nor be held back by, the activation emails' 7-day gap, and SHALL write no activation send.
+
+#### Scenario: After an activation email
+
+- **GIVEN** a member got an activation email yesterday
+- **WHEN** an event due right away is added
+- **THEN** the calendar email goes
+
+### Requirement: An event the member never heard of is new
+
+An item SHALL compare with what the member last knew. When no email told the member of an event that was new to them, a later change SHALL be told as a new event (S1) with what it is now, and its removal SHALL be nothing.
+
+#### Scenario: New, then moved before any email
+
+- **GIVEN** an event in April waits for the weekly email
+- **WHEN** it moves to this Friday
+- **THEN** the right-away email says it is new, on Friday
+
+### Requirement: The words of a change
+
+A time change SHALL show the start, or the whole time range when only the end moved. When nothing stayed the same (date, time and place in one edit), the email SHALL have no "is the same" sentence.
+
+#### Scenario: Only the end moved
+
+- **WHEN** an event's end moves from 9:00 PM to 10:00 PM
+- **THEN** the subject says it is now 6:00 – 10:00 PM, and the email says it was 6:00 – 9:00 PM
+
+### Requirement: Monday takes what came before 08:00
+
+The weekly email of a Monday SHALL take only items written before that Monday 08:00 in the member's zone; later ones wait for the next Monday.
+
+#### Scenario: After a quiet week
+
+- **GIVEN** nothing came in a week
+- **WHEN** an event is added on Monday at 11:00 the member's time
+- **THEN** no weekly email goes that day; it is in the next Monday's
+
+### Requirement: Monday tells what no right-away email told
+
+The weekly email SHALL also hold the events of "As it happens" calendars that no right-away email told or holds (a calendar switched after the event waited, or an item too old to go right away).
+
+#### Scenario: Switched to As it happens
+
+- **GIVEN** an April event waits for Monday
+- **WHEN** the member switches that calendar to "As it happens"
+- **THEN** Monday's email still tells it
+
+### Requirement: At most 10 events in a list email
+
+The weekly and combined emails SHALL list at most 10 events, new ones first, then "And N more" linking `/events/calendars`; the subject and preview count all of them.
+
+#### Scenario: 14 new events
+
+- **WHEN** a member's week has 14 new events
+- **THEN** the email lists 10 and says "And 4 more"
+
+### Requirement: A long gap gives no backlog
+
+A real run more than 3 days after the last real run (`lastRunAt`; a dry run does not count) SHALL close the open items of both lanes, but those written in the last 10 minutes.
+
+#### Scenario: Off for five weeks
+
+- **GIVEN** items were open when the emails were switched off for five weeks
+- **WHEN** they are switched on again
+- **THEN** none of those items is sent; a new event found a minute before is
+
+### Requirement: A dry run shows what old subscriptions would bring
+
+Before the first real run, a dry run of the scan SHALL log how many members would get items, and for how many changes, if every subscription counted. Counts only.
+
+#### Scenario: Deciding the switch-on rule
+
+- **GIVEN** a member followed a city before the first real run
+- **WHEN** a dry run finds an event there
+- **THEN** no item is written, and the log says 1 member would get items for 1 change
+
+### Requirement: The member's zone
+
+The zone that decides when a member's emails go SHALL come from their profile location: the zone point nearest to them gives the clock (offsets in January and July), and the zone of their country with that clock is used, the more populous one first. No country: America/New_York.
+
+#### Scenario: Austin
+
+- **WHEN** a member in Austin, Texas gets a weekly email, in January or July
+- **THEN** it goes Monday 08:00 Central time
+
+### Requirement: Each distinct change is matched once
+
+The send-time check of who still hears of a change SHALL match each distinct change once and look members up in the result, whatever the number of members.
+
+#### Scenario: 2,000 members, 20 events
+
+- **WHEN** 2,000 members follow a city that gets 20 events
+- **THEN** the weekly run matches 20 changes, not 40,000
+
+### Requirement: A stop link of a calendar made private
+
+A stop or resume link of a calendar made private that the member still follows SHALL work as for any calendar, without its name (`calendarName` null). A calendar the member no longer follows SHALL change nothing.
+
+#### Scenario: Made private
+
+- **GIVEN** a member follows a calendar that is then made private
+- **WHEN** they click its stop link in an older email
+- **THEN** the calendar is set to off, unnamed, and resume puts its frequency back

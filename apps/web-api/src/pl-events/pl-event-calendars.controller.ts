@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Header,
   HttpCode,
   Param,
   Query,
@@ -25,6 +26,7 @@ import { NoCache } from '../decorators/no-cache.decorator';
 import { UserTokenValidation } from '../guards/user-token-validation.guard';
 import { OptionalUserTokenCheckGuard } from '../guards/user-token-check.guard';
 import { MembersService } from '../members/members.service';
+import { calendarNotificationSwitches } from './pl-event-calendar-notifications.constants';
 import { PLEventCalendarsService } from './pl-event-calendars.service';
 
 const server = initNestServer(apiEventCalendars);
@@ -42,7 +44,7 @@ function parse<T>(schema: { safeParse: (input: unknown) => any }, input: unknown
 }
 
 /**
- * Event calendars and calendar follows (LAB-3664). Every route answers per viewer, so none is cached. `mine` is
+ * Event calendars and calendar follows (LAB-3664). No route is cached: most answer per viewer. `mine` is
  * declared before `:uid`, so the static path is matched first.
  *
  * `GET /v1/irl/events/facets` (LAB-3712) is here and not with the event form lookups: those answer 404 while
@@ -58,6 +60,14 @@ export class PLEventCalendarsController {
   @NoCache()
   async getFacets() {
     return await this.calendars.facets();
+  }
+
+  /** Public, and `no-store`: a page that reads an old answer would promise a notification that is not sent. */
+  @Api(server.route.getPLEventCalendarNotifications)
+  @NoCache()
+  @Header('Cache-Control', 'no-store')
+  getNotificationSwitches() {
+    return calendarNotificationSwitches();
   }
 
   @Api(server.route.getMyPLEventCalendars)

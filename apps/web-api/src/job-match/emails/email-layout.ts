@@ -106,6 +106,12 @@ export function emailShell(
     phoneSwap?: boolean;
     /** The activation footer without the `FOOTER_REASON` line: the email gives its own reason (Candidates launch, LAB-3725). */
     hideFooterReason?: boolean;
+    /**
+     * The activation footer's "why you get this" line, for an email that goes for another reason (the calendar update
+     * email, LAB-3751). Without it: `FOOTER_REASON`, as in every other email. `null`: no reason line, for an email that
+     * says it in its body (the calendar emails).
+     */
+    footerReason?: string | null;
   } & EmailFooterLinks
 ): string {
   return `<!DOCTYPE html>
@@ -151,7 +157,7 @@ export function emailShell(
 ${args.rawRows.join('\n')}
 ${
   args.stopUrl !== undefined
-    ? activationFooter(args.stopUrl, args.activationPreferencesUrl, args.hideFooterReason)
+    ? activationFooter(args.stopUrl, args.activationPreferencesUrl, args.hideFooterReason ? null : args.footerReason)
     : footer(args.preferencesUrl, args.unsubscribeUrl)
 }
           </table>
@@ -209,7 +215,7 @@ export const UNSUBSCRIBE_TEXT = 'Unsubscribe';
  * sign-off and divider, then the reason in 11px and, 8px below, "Manage preferences" and "Unsubscribe" in 12px, 8px
  * apart. "Unsubscribe" is the stop link. The two links sit in their own cells so Outlook keeps the gap.
  */
-function activationFooter(stopUrl: string, preferencesUrl: string, hideReason = false): string {
+function activationFooter(stopUrl: string, preferencesUrl: string, why: string | null = FOOTER_REASON): string {
   const reason = `font-family: ${INTER}; font-size: 11px; line-height: 14px; font-weight: 400; color: ${COLORS.caption};`;
   const footerLink = (href: string, text: string) =>
     `<a href="${escapeHtml(href)}" style="${font({
@@ -224,7 +230,7 @@ function activationFooter(stopUrl: string, preferencesUrl: string, hideReason = 
                         </tr>
                       </table>`;
   return signOff(reason, [
-    ...(hideReason ? [] : [`<p style="margin: 0; text-align: center; ${reason}">${escapeHtml(FOOTER_REASON)}</p>`]),
+    ...(why === null ? [] : [`<p style="margin: 0; text-align: center; ${reason}">${escapeHtml(why)}</p>`]),
     links,
   ]);
 }
