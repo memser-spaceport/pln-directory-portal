@@ -13,7 +13,10 @@ export const CvReparseRequestSchema = z
       .union([z.literal('all'), z.array(z.string().trim().min(1)).min(1).max(CV_REPARSE_MAX_MEMBER_UIDS)])
       .optional(),
     batchSize: z.number().int().min(1).max(CV_REPARSE_MAX_BATCH).default(CV_REPARSE_DEFAULT_BATCH),
-    /** Also reads the listed CVs that an earlier run took, such as one that a restart cut off. */
+    /**
+     * Also reads the listed CVs that an earlier run took, such as one that a restart cut off. Send it in the first request
+     * only: a later one would free CVs that were really read.
+     */
     retryClaimed: z.boolean().default(false),
   })
   .strict()
@@ -25,8 +28,8 @@ export const CvReparseRequestSchema = z
   });
 
 /**
- * The status after the re-read, or why there is none. `TRY_AGAIN`: an API or storage error, the old status stays and a
- * later call reads the CV again. `CHANGED_BY_MEMBER`: replaced or removed during the re-read, whose result is dropped.
+ * The status after the re-read, or why there is none. `TRY_AGAIN`: an API or storage error, or no time for a
+ * second read; the old status stays and a later call reads the CV again. `CHANGED_BY_MEMBER`: replaced or removed during the re-read, whose result is dropped.
  */
 export const CvReparseResultSchema = z.union([
   MemberCvImportStatusSchema,
@@ -52,7 +55,7 @@ export const CvReparseDryRunResponseSchema = z.object({
   fileNotChecked: z.number().int(),
   /** Taken by an earlier run, and still without jobs. */
   alreadyReread: z.object({ total: z.number().int(), memberUids: z.array(z.string()) }),
-  estimate: z.object({ modelCalls: RangeSchema, costUsd: RangeSchema }),
+  estimate: z.object({ modelCalls: RangeSchema, costUsd: RangeSchema, assumption: z.string() }),
 });
 
 export const CvReparseRunResponseSchema = z.object({

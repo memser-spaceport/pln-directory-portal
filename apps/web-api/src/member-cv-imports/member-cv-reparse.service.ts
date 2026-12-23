@@ -13,6 +13,7 @@ import { AwsService } from '../utils/aws/aws.service';
 import {
   CV_PARSE_MAX_CALLS,
   CV_REPARSE_CLAIM_IN_USE_MS,
+  CV_REPARSE_COST_ASSUMPTION,
   CV_REPARSE_COST_PER_CALL_USD,
   CV_REPARSE_END_MS,
   CV_REPARSE_FILE_CHECKS_AT_ONCE,
@@ -102,7 +103,11 @@ export class MemberCvReparseService {
       },
       fileNotChecked: toRead.filter((row) => !files.has(row.uid)).length,
       alreadyReread: { total: claimed.length, memberUids: claimed.map((row) => row.memberUid) },
-      estimate: { modelCalls: calls, costUsd: { min: cost(calls.min), max: cost(calls.max) } },
+      estimate: {
+        modelCalls: calls,
+        costUsd: { min: cost(calls.min), max: cost(calls.max) },
+        assumption: CV_REPARSE_COST_ASSUMPTION,
+      },
     };
   }
 
@@ -115,6 +120,7 @@ export class MemberCvReparseService {
     const clock = {
       lastCallStart: requestStart + CV_REPARSE_LAST_CALL_START_MS,
       end: requestStart + CV_REPARSE_END_MS,
+      needsSecondRead: true,
     };
     const results: CvReparseRunResponse['results'] = [];
     let stoppedBy: CvReparseRunResponse['stoppedBy'] = null;

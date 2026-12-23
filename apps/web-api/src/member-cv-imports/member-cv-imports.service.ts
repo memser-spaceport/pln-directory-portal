@@ -80,7 +80,17 @@ type CvReadLog = {
 };
 
 /** The times, in ms since the epoch, after which no model call starts and at which an open one is stopped. */
-export type CvParseClock = { lastCallStart: number; end: number };
+export type CvParseClock = {
+  lastCallStart: number;
+  end: number;
+  /** When there is no time left for a second read that is needed, the first one is no result but an error. */
+  needsSecondRead?: boolean;
+};
+
+class CvReadCutShortError extends Error {
+  readonly name = 'CvReadCutShortError';
+  readonly code = 'NO_TIME_FOR_SECOND_READ';
+}
 
 export type StoredCvRow = {
   memberUid: string;
@@ -470,8 +480,9 @@ export class MemberCvImportsService {
    * Reads a stored CV again (LAB-3784), and gives the status it has then. The status changes only with the answer of
    * the model: no `PROCESSING` meanwhile, and an error keeps the old one. `null`: another request has taken this CV.
    *
-   * An API or storage error gives the claim back, so that a later request reads the CV again. The claim stays when a
-   * new read would end the same way: a missing or broken file, or answers that do not match the schema.
+   * An API or storage error, or no time for a second read, gives the claim back, so that a later request reads the CV
+   * again. The claim stays when a new read would end the same way: a missing or broken file, or answers that do not
+   * match the schema.
    */
   async readStoredCv(row: StoredCvRow, clock: CvParseClock): Promise<CvReparseResult | null> {
     const { memberUid, uid: importUid } = row;
@@ -581,8 +592,13 @@ export class MemberCvImportsService {
           skills: payload.skills.length,
           finishReason: reason,
         });
-        if (hasJobs || isSecondRead || !isReadable(text) || !canCallAgain()) return payload;
+        if (hasJobs || isSecondRead || !isReadable(text)) return payload;
+        if (!canCallAgain()) {
+          if (clock.needsSecondRead) throw new CvReadCutShortError();
+          return payload;
+        }
       } catch (error) {
+        if (error instanceof CvReadCutShortError) throw error;
         const isInvalidAnswer = isInvalidAnswerError(error);
         this.logRead({ ...line, outcome: isInvalidAnswer ? 'INVALID_ANSWER' : 'MODEL_ERROR', finishReason, error });
         if (!isInvalidAnswer) {
@@ -594,7 +610,8 @@ export class MemberCvImportsService {
           kind = 'api-retry';
           continue;
         }
-        if (isSecondRead || !canCallAgain()) throw error;
+        if (isSecondRead) throw error;
+        if (!canCallAgain()) throw clock.needsSecondRead ? new CvReadCutShortError() : error;
       }
       isSecondRead = true;
       kind = 'second-read';

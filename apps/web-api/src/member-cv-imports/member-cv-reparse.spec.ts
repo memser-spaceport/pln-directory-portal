@@ -13,9 +13,11 @@ jest.mock('../shared/prisma.service', () => ({ PrismaService: class PrismaServic
 jest.mock('../shared/ai-provider.service', () => ({ AiProviderService: class AiProviderService {} }));
 
 import { ForbiddenException, Logger } from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { generateObject } from 'ai';
 import { CvReparseRequestSchema, CvReparseResponseSchema } from 'libs/contracts/src/schema/member-cv-reparse';
 import { CANDIDATE_SUMMARY_SOURCE_CHANGED } from '../candidate-ai-summaries/candidate-ai-summaries.events';
+import { UserTokenValidation } from '../guards/user-token-validation.guard';
 import { InMemoryPrisma } from '../pl-events/fixtures/in-memory-prisma';
 import { MemberCvImportsService } from './member-cv-imports.service';
 import { extractPdfText } from './member-cv-pdf.util';
@@ -192,6 +194,12 @@ describe('the re-read of stored CVs (LAB-3784)', () => {
       expect(generateObjectMock).not.toHaveBeenCalled();
     });
 
+    it('checks the session token', () => {
+      expect(Reflect.getMetadata(GUARDS_METADATA, MemberCvReparseController.prototype.run)).toEqual([
+        UserTokenValidation,
+      ]);
+    });
+
     it('reads 3 CVs per call unless the body says otherwise', () => {
       expect(CvReparseRequestSchema.parse({})).toEqual({ dryRun: true, batchSize: 3, retryClaimed: false });
       expect(CvReparseRequestSchema.parse({ batchSize: 5 }).batchSize).toBe(5);
@@ -231,7 +239,11 @@ describe('the re-read of stored CVs (LAB-3784)', () => {
           skipped: { deletedMember: 1, rejectedMember: 2, fileMissing: 1 },
           fileNotChecked: 0,
           alreadyReread: { total: 1, memberUids: ['claimed'] },
-          estimate: { modelCalls: { min: 2, max: 8 }, costUsd: { min: 0.002, max: 0.008 } },
+          estimate: {
+            modelCalls: { min: 2, max: 8 },
+            costUsd: { min: 0.012, max: 0.048 },
+            assumption: expect.stringContaining('3,000 tokens in and 1,500 out'),
+          },
         });
         expect(snapshot()).toBe(before);
         expect(aws.getObjectBuffer).not.toHaveBeenCalled();
@@ -353,6 +365,18 @@ describe('the re-read of stored CVs (LAB-3784)', () => {
       });
       expect(stored('ada')).toMatchObject(kept({ reparsedAt: null }));
       expect(emit).not.toHaveBeenCalled();
+    });
+
+    it('gives back only its own claim', async () => {
+      setUp([cv('ada')]);
+      const later = new Date(START.getTime() + 1000);
+      generateObjectMock.mockImplementation(async () => {
+        // Freed by `retryClaimed` and taken by another request.
+        stored('ada').reparsedAt = later;
+        throw rejectedRequest();
+      });
+      await run();
+      expect(stored('ada').reparsedAt).toEqual(later);
     });
 
     it('gives the claim back when the result cannot be saved', async () => {
@@ -491,6 +515,32 @@ describe('the re-read of stored CVs (LAB-3784)', () => {
       expect((await run()).results[1]).toMatchObject({ newStatus: 'TRY_AGAIN' });
       expect(generateObjectMock).toHaveBeenCalledTimes(2);
       expect(seconds()).toBe(39);
+    });
+
+    it.each([
+      ['empty', NO_JOBS],
+      ['invalid', invalidAnswer()],
+    ])('does not take an %s first read for the result when it is too late for the second one', async (_name, first) => {
+      setUp([cv('a'), cv('b')]);
+      // The second CV starts at 19 and its first read ends at 41. The jobs are there for a second read.
+      generateObjectMock
+        .mockImplementationOnce(takes(17_000, FOUND))
+        .mockImplementationOnce(takes(22_000, first))
+        .mockImplementation(takes(1000, FOUND));
+      const answer = await run();
+      expect(answer).toMatchObject({ done: 1, remaining: 1 });
+      expect(answer.results[1]).toEqual({ memberUid: 'b', oldStatus: 'NOTHING_FOUND', newStatus: 'TRY_AGAIN' });
+      expect(stored('b')).toMatchObject({ status: 'NOTHING_FOUND', reparsedAt: null });
+      expect(generateObjectMock).toHaveBeenCalledTimes(2);
+      expect((await run()).results).toEqual([expect.objectContaining({ memberUid: 'b', newStatus: 'SUCCEEDED' })]);
+    });
+
+    it('takes a late empty read for the result when a second one is not needed', async () => {
+      setUp([cv('a'), cv('b')]);
+      extractPdfTextMock.mockResolvedValue('Page 1');
+      generateObjectMock.mockImplementationOnce(takes(17_000, FOUND)).mockImplementationOnce(takes(22_000, NO_JOBS));
+      expect((await run()).results[1]).toMatchObject({ newStatus: 'NOTHING_FOUND' });
+      expect(stored('b').reparsedAt).not.toBeNull();
     });
 
     it('asks no model when the file takes too long to read', async () => {

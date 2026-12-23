@@ -57,5 +57,7 @@ export const CV_REPARSE_CLAIM_IN_USE_MS = 2 * 60_000;
 
 export const CV_REPARSE_FILE_CHECKS_AT_ONCE = 10;
 
-/** A rough figure for the estimate of the dry run. */
-export const CV_REPARSE_COST_PER_CALL_USD = 0.001;
+/** For the estimate of the dry run, rounded up from about $0.0047. */
+export const CV_REPARSE_COST_PER_CALL_USD = 0.006;
+export const CV_REPARSE_COST_ASSUMPTION =
+  'An estimate: $0.006 per model call, for about 3,000 tokens in and 1,500 out (thinking included) at $0.30 and $2.50 per 1M tokens, rounded up';

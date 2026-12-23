@@ -237,13 +237,19 @@ The status SHALL NOT change during a re-read, and SHALL change only with an answ
 
 ### Requirement: CV-13. A re-read request ends before 60 seconds
 
-CVs SHALL be read one after another, 2 seconds apart, inside the request. The times count from its start: no CV starts after 20 seconds, no model call starts after 40 seconds, and a call that is open at 50 seconds is stopped and counts as an API error. The limits of CV-5, CV-7 and CV-8 also apply. The download of a file is given 8 seconds. The answer SHALL say how many CVs of the scope remain.
+CVs SHALL be read one after another, 2 seconds apart, inside the request. The times count from its start: no CV starts after 20 seconds, no model call starts after 40 seconds, and a call that is open at 50 seconds is stopped and counts as an API error. The limits of CV-5, CV-7 and CV-8 also apply. The download of a file is given 8 seconds. When there is no time for a second read that CV-2 asks for, the first one SHALL NOT be the result: the claim is given back, the status stays and the answer is `TRY_AGAIN`. The answer SHALL say how many CVs of the scope remain.
 
 #### Scenario: A late CV hangs
 
 - **GIVEN** a CV that starts at 19 seconds
 - **WHEN** its model calls hang
 - **THEN** the request ends by 50 seconds, the claim is given back, and the status is unchanged
+
+#### Scenario: No time for the second read
+
+- **GIVEN** a CV that starts at 19 seconds
+- **WHEN** its first read gives an empty list or an invalid answer at 41 seconds
+- **THEN** the answer is `TRY_AGAIN`, and a later request reads the CV again
 
 #### Scenario: Slow reads
 
