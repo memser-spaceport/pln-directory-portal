@@ -171,6 +171,7 @@ export class PLEventCalendarEmailSender {
       const file = path.join(os.tmpdir(), `calendar-email-${email.memberUid}-${Date.now()}.html`);
       fs.writeFileSync(file, email.html, 'utf-8');
       this.logger.log(
+        'info',
         `Calendar email preview (IS_EMAIL_ENABLED is not true) to ${maskEmail(email.to)}: file://${file}`
       );
     } catch (error) {

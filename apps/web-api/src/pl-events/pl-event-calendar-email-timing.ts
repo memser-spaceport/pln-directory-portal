@@ -15,30 +15,65 @@ export const CALENDAR_EMAIL_FALLBACK_ZONE = 'America/New_York';
 
 export type MemberPlace = { country: string | null; latitude: number | null; longitude: number | null } | null;
 
+/** Each zone's main point (lat/long) and countries, from moment-timezone's own data: no new dependency. */
+type ZoneMeta = {
+  zones: Record<string, { name: string; lat: number; long: number }>;
+  countries: Record<string, { zones: string[] }>;
+};
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const ZONE_META: ZoneMeta = require('moment-timezone/data/meta/latest.json');
+const ZONE_POINTS = Object.values(ZONE_META.zones);
+
+/** Great-circle distance in km. */
+function distanceKm(lat1: number, long1: number, lat2: number, long2: number): number {
+  const rad = (degrees: number) => (degrees * Math.PI) / 180;
+  const a =
+    Math.sin(rad(lat2 - lat1) / 2) ** 2 +
+    Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(long2 - long1) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(a));
+}
+
+/** A zone's UTC offsets in January and July: two zones with the same pair keep the same clock all year. */
+const clockOf = (zone: string) =>
+  `${moment.tz('2027-01-15T12:00:00Z', zone).utcOffset()}/${moment.tz('2027-07-15T12:00:00Z', zone).utcOffset()}`;
+const peopleIn = (zone: string) => moment.tz.zone(zone)?.population ?? 0;
+
 /**
- * The member's zone, guessed from their profile location: the zones of their country, then the one whose UTC offset
- * now is closest to the longitude's (longitude / 15 hours), the larger one on a tie, so San Francisco is America/Los_Angeles and Boston is
- * America/New_York. No country or no zone for it: `CALENDAR_EMAIL_FALLBACK_ZONE`. No new dependency: moment-timezone
- * lists a country's zones, `countryCodeOf` reads the country name.
+ * The member's zone, guessed from their profile location (LAB-3751 review: by place, not by an offset that moves with
+ * summer time). The zone point nearest to the member, in any country, gives the clock (its offsets in January and
+ * July); the zone of the member's country with that clock is the answer, the one more people live in when there are
+ * several. When the country has no zone with that clock, its nearest zone point. No point: the country's first zone.
+ * No country, or none we know: `CALENDAR_EMAIL_FALLBACK_ZONE`.
+ *
+ * Measured on 66 cities with known zones: 63 right. Wrong: Kansas City (Eastern), San Antonio (Mountain), Calgary
+ * (Arizona), as the nearest zone point is across a zone line; they get the email an hour early or late.
  */
-export function memberEmailZone(place: MemberPlace, at: Date): string {
+export function memberEmailZone(place: MemberPlace): string {
   const code = countryCodeOf(place?.country);
-  const zones = code ? moment.tz.zonesForCountry(code) ?? [] : [];
+  const zones = code ? ZONE_META.countries[code]?.zones ?? moment.tz.zonesForCountry(code) ?? [] : [];
   if (!zones.length) return CALENDAR_EMAIL_FALLBACK_ZONE;
-  if (zones.length === 1 || place?.longitude === null || place?.longitude === undefined) return zones[0];
-  const wanted = (place.longitude / 15) * 60;
-  // The closest offset; on a tie (Detroit and New York) the zone more people live in.
-  const people = (zone: string) => moment.tz.zone(zone)?.population ?? 0;
-  let best = zones[0];
-  let bestGap = Infinity;
-  for (const zone of zones) {
-    const gap = Math.abs(moment.tz(at, zone).utcOffset() - wanted);
-    if (gap < bestGap || (gap === bestGap && people(zone) > people(best))) {
-      best = zone;
-      bestGap = gap;
-    }
+  const { latitude, longitude } = place ?? {};
+  if (
+    zones.length === 1 ||
+    latitude === null ||
+    latitude === undefined ||
+    longitude === null ||
+    longitude === undefined
+  ) {
+    return zones[0];
   }
-  return best;
+  const nearest = (points: { name: string; lat: number; long: number }[]) =>
+    points.reduce(
+      (best, point) => {
+        const km = distanceKm(latitude, longitude, point.lat, point.long);
+        return km < best.km ? { name: point.name, km } : best;
+      },
+      { name: '', km: Infinity }
+    ).name;
+  const clock = clockOf(nearest(ZONE_POINTS));
+  const sameClock = zones.filter((zone) => clockOf(zone) === clock).sort((a, b) => peopleIn(b) - peopleIn(a));
+  if (sameClock.length) return sameClock[0];
+  return nearest(zones.flatMap((zone) => (ZONE_META.zones[zone] ? [ZONE_META.zones[zone]] : []))) || zones[0];
 }
 
 /**
@@ -66,6 +101,19 @@ export function weeklyWindow(zone: string, now: Date): { open: boolean; key: str
     open: local.isoWeekday() === CALENDAR_WEEKLY_SEND.isoWeekday && local.hour() >= CALENDAR_WEEKLY_SEND.hour,
     key: `weekly:${local.format('GGGG-[W]WW')}`,
   };
+}
+
+/**
+ * This week's weekly send in the member's zone: Monday 08:00 of the ISO week `now` is in. The weekly email of that week
+ * carries only items written before it; later ones wait for next Monday (LAB-3751 review).
+ */
+export function thisWeeklySend(zone: string, now: Date): Date {
+  return moment
+    .tz(now, zone)
+    .isoWeekday(CALENDAR_WEEKLY_SEND.isoWeekday)
+    .startOf('day')
+    .hour(CALENDAR_WEEKLY_SEND.hour)
+    .toDate();
 }
 
 /** The start of the member's day, for the cap on right-away emails. */

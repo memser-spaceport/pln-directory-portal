@@ -15,6 +15,7 @@ import { webUiBase } from '../job-openings/job-openings-url';
 import { displayCity } from '../team-update-email/team-update-email.event';
 import { CalendarEventState, shownDays, zoneOf } from './pl-event-calendar-changes';
 import { CALENDARS_LINK, calendarEventLink } from './pl-event-calendar-notice';
+import { CALENDAR_EMAIL_LIST_CAP } from './pl-event-calendar-notifications.constants';
 
 /**
  * The calendar emails (LAB-3751, Figma 13642:1002): S1 "New in X" and S2 "X has a new date", sent right away, and S3
@@ -156,6 +157,11 @@ function startTime(state: CalendarEventState): string {
   return state.isAllDay ? 'All day' : moment.tz(state.startDate, zoneOf(state.timezone)).format('h:mm A');
 }
 
+/** The time a TIME change names: the start, or the whole range when the start stayed and the end moved. */
+function changedTime(state: CalendarEventState, other: CalendarEventState): string {
+  return startTime(state) === startTime(other) ? timeRange(state) : startTime(state);
+}
+
 /** "PST" where the zone has a name; "UTC+1" where moment only knows the offset ("+01"). */
 function zoneAbbr(at: moment.Moment): string {
   const abbr = at.format('z');
@@ -276,8 +282,13 @@ function updateWords(event: CalendarEmailUpdate, now: Date) {
   const name = state.name;
   const wasSoon = soonWord(before, now);
   const isSoon = soonWord(state, now);
+  // Nothing stayed the same (date, time and place in one edit): no sentence.
   const sameAs = (parts: string[]) =>
-    parts.length === 2 ? `${parts[0]} and ${parts[1].toLowerCase()} are the same.` : `${parts[0]} is the same.`;
+    parts.length === 2
+      ? `${parts[0]} and ${parts[1].toLowerCase()} are the same.`
+      : parts.length === 1
+      ? `${parts[0]} is the same.`
+      : '';
   switch (change) {
     case 'DATE':
       return {
@@ -292,8 +303,8 @@ function updateWords(event: CalendarEmailUpdate, now: Date) {
     case 'TIME':
       return {
         heading: `${name} has a new time`,
-        subject: `New time: ${name} is now ${startTime(state)}`,
-        preheader: `It was ${startTime(before)}. ${sameAs(unchanged(event, ['Date', 'Place']))}`,
+        subject: `New time: ${name} is now ${changedTime(state, before)}`,
+        preheader: `It was ${changedTime(before, state)}. ${sameAs(unchanged(event, ['Date', 'Place']))}`,
         wasSoon,
         isSoon,
       };
@@ -609,17 +620,25 @@ function listEmail(
   args: WeeklyEmailArgs,
   copy: { subject: (counts: string[]) => string; heading: string; sub: (counts: string[]) => string; promise: string }
 ): CalendarEmailContent {
-  const added = byDate(args.added);
-  const updated = byDate(args.updated);
-  if (!added.length && !updated.length) throw new Error('A calendar list email needs at least one event');
+  const allAdded = byDate(args.added);
+  const allUpdated = byDate(args.updated);
+  if (!allAdded.length && !allUpdated.length) throw new Error('A calendar list email needs at least one event');
+  // At most CALENDAR_EMAIL_LIST_CAP rows, new events first; the counts still say all (an import week can bring 200).
+  const added = allAdded.slice(0, CALENDAR_EMAIL_LIST_CAP);
+  const updated = allUpdated.slice(0, CALENDAR_EMAIL_LIST_CAP - added.length);
+  const more = allAdded.length + allUpdated.length - added.length - updated.length;
   const counts = [
-    ...(added.length ? [plural(added.length, 'new event', 'new events')] : []),
-    ...(updated.length ? [plural(updated.length, 'update', 'updates')] : []),
+    ...(allAdded.length ? [plural(allAdded.length, 'new event', 'new events')] : []),
+    ...(allUpdated.length ? [plural(allUpdated.length, 'update', 'updates')] : []),
   ];
   const subject = copy.subject(counts);
   const heading = copy.heading;
   const sub = copy.sub(counts);
-  const previewParts = [...added.map((event) => event.state.name), ...updated.map((event) => updatePhrase(event))];
+  const previewParts = [
+    ...added.map((event) => event.state.name),
+    ...updated.map((event) => updatePhrase(event)),
+    ...(more ? [`${more} more`] : []),
+  ];
   const preheader =
     previewParts.length === 1
       ? `${previewParts[0]}.`
@@ -648,6 +667,16 @@ function listEmail(
             'Updated',
             updated.map((event) => weeklyRow(event, event))
           ),
+        ]
+      : []),
+    ...(more
+      ? [
+          spacer(16),
+          `<p style="margin: 0; ${font({ size: 14, line: 20, color: COLORS.meta })}">${link(
+            args.calendarsUrl,
+            escapeHtml(moreText(more)),
+            { size: 14, line: 20 }
+          )}</p>`,
         ]
       : []),
     spacer(24),
@@ -679,6 +708,7 @@ function listEmail(
     '',
     ...(added.length ? ['New events', '', ...added.flatMap((event) => textRow(event, null))] : []),
     ...(updated.length ? ['Updated', '', ...updated.flatMap((event) => textRow(event, event))] : []),
+    ...(more ? [`${moreText(more)}: ${args.calendarsUrl}`, ''] : []),
     `See your calendars: ${args.calendarsUrl}`,
     '',
     `${reason} Change frequency: ${args.changeFrequencyUrl}`,
@@ -686,6 +716,8 @@ function listEmail(
   ].join('\n');
   return { subject, preheader, html, text };
 }
+
+const moreText = (more: number) => `And ${more} more`;
 
 /** "a new date for BCI Builders Night", for the preview text. */
 function updatePhrase(event: CalendarEmailUpdate): string {
@@ -726,8 +758,8 @@ function weeklyLines(event: CalendarEmailEvent, update: CalendarEmailUpdate | nu
     case 'TIME':
       return [
         [
-          { text: `${shortDays(state)} · ${startTime(state)}`, strong: true },
-          { text: startTime(before), struck: true },
+          { text: `${shortDays(state)} · ${changedTime(state, before)}`, strong: true },
+          { text: changedTime(before, state), struck: true },
         ],
         [{ text: placeWord(state) }],
       ];

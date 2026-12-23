@@ -73,7 +73,7 @@ export class PLEventCalendarScanService {
     if (found.outcome === 'locked') return { ...found, sent: 0 };
     const sent = await this.deliver(now);
     if (found.changes || found.outcome === 'refilled') {
-      this.logger.log(`Calendar scan ${found.outcome}: ${found.changes} changes, ${sent} notices sent`);
+      this.logger.log('info', `Calendar scan ${found.outcome}: ${found.changes} changes, ${sent} notices sent`);
     }
     return { ...found, sent };
   }
@@ -147,6 +147,24 @@ export class PLEventCalendarScanService {
     );
     for (const data of chunk(items, WRITE_CHUNK)) {
       await tx.pLEventCalendarEmailItem.createMany({ data, skipDuplicates: true });
+    }
+    if (calendarEmailMode() === 'dry-run' && !state?.emailSendingStartedAt && subscribedFrom) {
+      // Before the first real run the rule above lets no subscription in, so the dry run would show nothing. This line
+      // says what it would be if every subscription counted (`calendarEmailSubscribedFrom` returning `undefined`), to
+      // decide that rule on real numbers. Counts only, no member uid.
+      const everyone = await calendarChangeRecipients(
+        tx,
+        stored.map(({ change }) => change),
+        {}
+      );
+      const members = new Set(everyone.flatMap((uids) => [...uids]));
+      const changes = everyone.filter((uids) => uids.size).length;
+      this.logger.log(
+        'info',
+        `Calendar email dry run: no email items, as only subscriptions from the first real run count; ` +
+          `if every subscription counted, ${members.size} member${members.size === 1 ? '' : 's'} would get items ` +
+          `for ${changes} change${changes === 1 ? '' : 's'}`
+      );
     }
   }
 

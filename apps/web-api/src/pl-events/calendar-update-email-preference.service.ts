@@ -172,8 +172,9 @@ export class CalendarUpdateEmailPreferenceService {
 
   /**
    * A signed link (`read`, `stop`, `resume`). `all`: the member-wide switch. A calendar: its frequency; a stop keeps
-   * what it turned off and the resume puts that back (weekly when nothing was kept). A calendar the member no longer
-   * has (unfollowed, made private, or their own with notices off) changes nothing: name and frequency null.
+   * what it turned off and the resume puts that back (weekly when nothing was kept). A calendar made private that the
+   * member still follows works the same, unnamed (name null). A calendar the member no longer has (unfollowed, or their
+   * own with notices off) changes nothing: name and frequency null.
    * 404 for an unknown member. A repeat succeeds.
    */
   async fromLink(
@@ -193,15 +194,26 @@ export class CalendarUpdateEmailPreferenceService {
           frequency: null,
         };
       }
-      const calendar = (await this.calendars(memberUid, tx)).find((row) => calendarKeyId(row) === calendarKeyId(scope));
+      const listed = (await this.calendars(memberUid, tx)).find((row) => calendarKeyId(row) === calendarKeyId(scope));
+      const setting = await tx.pLEventCalendarEmailSetting.findUnique({
+        where: {
+          memberUid_calendarKind_calendarValue: { memberUid, calendarKind: scope.kind, calendarValue: scope.value },
+        },
+        select: { frequency: true, frequencyBeforeStop: true },
+      });
+      // A calendar made private that the member still follows is not listed, and the email no longer names it, but
+      // the stop in an older email still works: it is stored, unnamed, so the calendar stays off if it is shared again.
+      // An own calendar has no Follow row: with its notices off it is not listed and nothing is stored.
+      const stillFollowed =
+        !listed &&
+        (await tx.follow.count({
+          where: { memberUid, entityType: scope.kind as FollowEntityType, entityUid: scope.value },
+        })) > 0;
+      const calendar: { name: string | null; frequency: CalendarEmailFrequency } | null =
+        listed ??
+        (stillFollowed ? { name: null, frequency: setting?.frequency ?? DEFAULT_CALENDAR_EMAIL_FREQUENCY } : null);
       let frequency: CalendarEmailFrequency | null = calendar?.frequency ?? null;
       if (calendar && action !== 'read') {
-        const setting = await tx.pLEventCalendarEmailSetting.findUnique({
-          where: {
-            memberUid_calendarKind_calendarValue: { memberUid, calendarKind: scope.kind, calendarValue: scope.value },
-          },
-          select: { frequencyBeforeStop: true },
-        });
         if (action === 'stop' && calendar.frequency !== 'OFF') {
           frequency = await this.setFrequency(tx, memberUid, scope, 'OFF', calendar.frequency);
         } else if (action === 'resume' && calendar.frequency === 'OFF') {

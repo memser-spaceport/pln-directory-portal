@@ -3,11 +3,12 @@ import { PLEventCalendarChangeKind, PLEventStatus, Prisma } from '@prisma/client
 import { randomUUID } from 'crypto';
 import { chunk } from 'lodash';
 import type { CalendarEmailFrequency } from 'libs/contracts/src/schema/calendar-update-emails';
+import * as tokens from '../activation-emails/activation-email-token.util';
 import {
   CalendarEmailStopScope,
   hasActivationEmailTokenSecret,
-  issueCalendarEmailStopToken,
 } from '../activation-emails/activation-email-token.util';
+import { errorText } from '../activation-emails/activation-email.service';
 import { webUiBase } from '../job-openings/job-openings-url';
 import { PrismaService } from '../shared/prisma.service';
 import {
@@ -44,15 +45,19 @@ import {
   memberEmailZone,
   MemberPlace,
   nextWeeklySend,
+  thisWeeklySend,
   weeklyWindow,
 } from './pl-event-calendar-email-timing';
 import {
+  CALENDAR_EMAIL_GAP_KEEP_MS,
   CALENDAR_EMAIL_ITEM_MAX_AGE_MS,
+  CALENDAR_EMAIL_MAX_GAP_MS,
   CALENDAR_INSTANT_EMAILS_PER_DAY,
   calendarEmailMode,
   calendarEmailSubscribedFrom,
 } from './pl-event-calendar-notifications.constants';
-import { CalendarKey, calendarChangeMatches, calendarKeyId } from './pl-event-calendar-recipients';
+import * as recipients from './pl-event-calendar-recipients';
+import { CalendarKey, calendarKeyId } from './pl-event-calendar-recipients';
 import { CALENDARS_LINK } from './pl-event-calendar-notice';
 import { shownCopyKeys } from './pl-event-calendar-scan.service';
 import { VISIBLE_PL_EVENT_WHERE } from './pl-event-visibility';
@@ -86,6 +91,11 @@ export type CalendarEmailRunResult = {
   failed: number;
   /** SES may have it: kept as CLAIMED, never sent again. */
   unconfirmed: number;
+  /**
+   * An error on one email (a database error, a template error): logged, and the run goes on with the next one. Before
+   * SES was called the email is released (its row deleted, its items open again); after, its row stays CLAIMED.
+   */
+  errors: number;
 };
 
 type Item = {
@@ -94,6 +104,9 @@ type Item = {
   eventUid: string;
   changeUid: string;
   createdAt: Date;
+  instantEmailUid: string | null;
+  instantHeldAt: Date | null;
+  instantClosedAt: Date | null;
   change: { kind: PLEventCalendarChangeKind; before: unknown; changedAt: Date; detectedAt: Date };
 };
 
@@ -133,6 +146,7 @@ const EMPTY_RESULT = (): CalendarEmailRunResult => ({
   previews: 0,
   failed: 0,
   unconfirmed: 0,
+  errors: 0,
 });
 
 /**
@@ -153,10 +167,12 @@ const EMPTY_RESULT = (): CalendarEmailRunResult => ({
  * draft again waits. Who gets it is asked again with the same rule (`calendarChangeMatches`), with the frequencies and
  * names of now. An event in two calendars is one email; the highest frequency of its calendars wins.
  *
- * At most once: in one transaction under an advisory lock each email is claimed (`PLEventCalendarEmailSender.claim`,
- * unique member + send key) and its items are closed on it; SES is called after the commit. A row left CLAIMED (a
- * crash, or SES may have it) counts as sent: its items are never sent again. Only an error SES surely did not take is
- * retried; after the last try the row is FAILED, its key freed and its items open again.
+ * At most once: the plan is made under an advisory lock (one pod at a time), then each email is claimed on its own
+ * right before it is sent (`PLEventCalendarEmailSender.claim`, unique member + send key, with its items closed on it in
+ * the same small transaction), so a crash or a deploy loses at most the email being sent. A row left CLAIMED (a crash,
+ * or SES may have it) counts as sent: its items are never sent again. Only an error SES surely did not take is
+ * retried; after the last try the row is FAILED, its key freed and its items open again. An error on one email does
+ * not stop the others; before SES was called it releases that email.
  *
  * A dry run reads only: no lock, no claim, no closed or held item, no `emailSendingStartedAt`.
  */
@@ -203,6 +219,7 @@ export class PLEventCalendarEmailService {
       result.emails = fresh.map(describe);
       result.held = planned.hold.length;
       this.logger.log(
+        'info',
         `DRY RUN calendar emails: ${fresh.length} would be sent, ${planned.hold.length} items would be held` +
           (fresh.length ? `: ${result.emails.join(', ')}` : '')
       );
@@ -210,29 +227,49 @@ export class PLEventCalendarEmailService {
     }
 
     this.sender.assertReady();
-    const claimed = await this.prisma.$transaction(
+    const planned = await this.prisma.$transaction(
       async (tx) => {
         const [lock] = await tx.$queryRaw<{ locked: boolean }[]>`
           SELECT pg_try_advisory_xact_lock(hashtext(${LOCK_KEY})) AS "locked"`;
         if (!lock?.locked) return null;
         const startedAt = await this.start(tx, now);
-        return this.claim(tx, now, await plan(tx, startedAt), result);
+        const made = await plan(tx, startedAt);
+        await this.closeAndHold(tx, now, made, result);
+        return made.emails;
       },
       { maxWait: 10_000, timeout: 60_000 }
     );
-    if (!claimed) return { ...result, outcome: 'locked' };
+    if (!planned) return { ...result, outcome: 'locked' };
     result.outcome = 'ran';
-    for (const email of claimed) {
-      const status = await this.deliver(email, now);
-      if (status === 'SENT') result.sent += 1;
-      else if (status === 'PREVIEW') result.previews += 1;
-      else if (status === 'FAILED') result.failed += 1;
-      else result.unconfirmed += 1;
+    let claimed = 0;
+    for (const email of planned) {
+      let rowUid: string | null = null;
+      const progress = { sesCalled: false };
+      try {
+        rowUid = await this.prisma.$transaction((tx) => this.claimOne(tx, email, now));
+        // Claimed before (another pod, or this week's email went): the items stay open for the next one.
+        if (!rowUid) continue;
+        claimed += 1;
+        result.emails.push(describe(email));
+        const status = await this.deliver({ ...email, rowUid }, now, progress);
+        if (status === 'SENT') result.sent += 1;
+        else if (status === 'PREVIEW') result.previews += 1;
+        else if (status === 'FAILED') result.failed += 1;
+        else result.unconfirmed += 1;
+      } catch (error) {
+        result.errors += 1;
+        this.logger.error(
+          `Calendar email ${describe(email)} failed ${progress.sesCalled ? 'after' : 'before'} SES: ${errorText(error)}`
+        );
+        if (rowUid && !progress.sesCalled) await this.release(rowUid, email.lane);
+      }
     }
-    if (claimed.length || result.held) {
+    if (claimed || result.held || result.errors) {
       this.logger.log(
-        `Calendar emails: ${claimed.length} claimed (${result.emails.join(', ')}), ${result.held} items held, ` +
-          `${result.sent} sent, ${result.previews} previews, ${result.failed} failed, ${result.unconfirmed} unconfirmed`
+        'info',
+        `Calendar emails: ${claimed} claimed (${result.emails.join(', ')}), ${result.held} items held, ` +
+          `${result.sent} sent, ${result.previews} previews, ${result.failed} failed, ${result.unconfirmed} unconfirmed, ` +
+          `${result.errors} errors`
       );
     }
     return result;
@@ -247,17 +284,28 @@ export class PLEventCalendarEmailService {
       create: { id: 1, emailSendingStartedAt: startedAt, lastRunAt: now },
       update: { emailSendingStartedAt: startedAt, lastRunAt: now },
     });
-    if (!state?.emailSendingStartedAt) {
-      // The first real run: what the scan wrote before it (a dry run, or the rule let earlier subscribers in) is a
-      // backlog, in both lanes.
+    const closeBefore = async (cutoff: Date) => {
       await tx.pLEventCalendarEmailItem.updateMany({
-        where: { instantClosedAt: null, createdAt: { lt: now } },
+        where: { instantClosedAt: null, createdAt: { lt: cutoff } },
         data: { instantClosedAt: now },
       });
       await tx.pLEventCalendarEmailItem.updateMany({
-        where: { weeklyClosedAt: null, createdAt: { lt: now } },
+        where: { weeklyClosedAt: null, createdAt: { lt: cutoff } },
         data: { weeklyClosedAt: now },
       });
+    };
+    if (!state?.emailSendingStartedAt) {
+      // The first real run: what the scan wrote before it (a dry run, or the rule let earlier subscribers in) is a
+      // backlog, in both lanes.
+      await closeBefore(now);
+    } else if (state.lastRunAt && now.getTime() - state.lastRunAt.getTime() > CALENDAR_EMAIL_MAX_GAP_MS) {
+      // Off, in a dry run or down for days: what was open then, or written meanwhile, is a backlog too. The newest
+      // items, written since the scan saw the email on again, still go.
+      await closeBefore(new Date(now.getTime() - CALENDAR_EMAIL_GAP_KEEP_MS));
+      this.logger.log(
+        'info',
+        `Calendar emails: first real run since ${state.lastRunAt.toISOString()}; older items closed`
+      );
     }
     // Too old for "right away": nobody gets a backlog after an outage or while the email was off.
     await tx.pLEventCalendarEmailItem.updateMany({
@@ -271,34 +319,8 @@ export class PLEventCalendarEmailService {
     return startedAt;
   }
 
-  /** Claims each planned email and closes its items on it; holds and closes the rest. */
-  private async claim(
-    tx: Db,
-    now: Date,
-    plan: Plan,
-    result: CalendarEmailRunResult
-  ): Promise<(Planned & { rowUid: string })[]> {
-    const claimed: (Planned & { rowUid: string })[] = [];
-    for (const email of plan.emails) {
-      const rowUid = await this.sender.claim(tx, {
-        uid: randomUUID(),
-        memberUid: email.member.uid,
-        sendKey: email.sendKey,
-        events: email.events,
-        now,
-      });
-      // Claimed before (another run, or this week's email went): the items stay open for the next one.
-      if (!rowUid) continue;
-      claimed.push({ ...email, rowUid });
-      result.emails.push(describe(email));
-      const data =
-        email.lane === 'instant'
-          ? { instantEmailUid: rowUid, instantClosedAt: now }
-          : { weeklyEmailUid: rowUid, weeklyClosedAt: now };
-      for (const uids of chunk(email.itemUids, WRITE_CHUNK)) {
-        await tx.pLEventCalendarEmailItem.updateMany({ where: { uid: { in: uids } }, data });
-      }
-    }
+  /** In the plan's transaction: closes what has nothing to tell and holds what is past the day's cap. */
+  private async closeAndHold(tx: Db, now: Date, plan: Plan, result: CalendarEmailRunResult): Promise<void> {
     for (const { lane, uids } of plan.close) {
       for (const part of chunk(uids, WRITE_CHUNK)) {
         await tx.pLEventCalendarEmailItem.updateMany({
@@ -314,7 +336,54 @@ export class PLEventCalendarEmailService {
       });
     }
     result.held = plan.hold.length;
-    return claimed;
+  }
+
+  /**
+   * Right before sending: claims one email and closes its items on it, in one small transaction. Null when the key was
+   * claimed before, or when another run closed every item of it meanwhile (then the claim is undone).
+   */
+  private async claimOne(tx: Db, email: Planned, now: Date): Promise<string | null> {
+    const rowUid = await this.sender.claim(tx, {
+      uid: randomUUID(),
+      memberUid: email.member.uid,
+      sendKey: email.sendKey,
+      events: email.events,
+      now,
+    });
+    if (!rowUid) return null;
+    const open = email.lane === 'instant' ? { instantClosedAt: null } : { weeklyClosedAt: null };
+    const data =
+      email.lane === 'instant'
+        ? { instantEmailUid: rowUid, instantClosedAt: now }
+        : { weeklyEmailUid: rowUid, weeklyClosedAt: now };
+    let closed = 0;
+    for (const uids of chunk(email.itemUids, WRITE_CHUNK)) {
+      closed += (await tx.pLEventCalendarEmailItem.updateMany({ where: { uid: { in: uids }, ...open }, data })).count;
+    }
+    if (!closed) {
+      await tx.pLEventCalendarEmail.deleteMany({ where: { uid: rowUid } });
+      return null;
+    }
+    return rowUid;
+  }
+
+  /** An email that failed before SES was called: its row goes, so the key is free, and its items open again. */
+  private async release(rowUid: string, lane: Lane): Promise<void> {
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.pLEventCalendarEmailItem.updateMany({
+          where: lane === 'instant' ? { instantEmailUid: rowUid } : { weeklyEmailUid: rowUid },
+          data:
+            lane === 'instant'
+              ? { instantEmailUid: null, instantClosedAt: null }
+              : { weeklyEmailUid: null, weeklyClosedAt: null },
+        });
+        await tx.pLEventCalendarEmail.deleteMany({ where: { uid: rowUid } });
+      });
+    } catch (error) {
+      // The row stays CLAIMED and counts as sent: lost, never doubled.
+      this.logger.error(`Calendar email row ${rowUid} not released: ${errorText(error)}`);
+    }
   }
 
   /** The planned emails whose key nobody claimed yet: what a dry run reports. */
@@ -428,16 +497,17 @@ export class PLEventCalendarEmailService {
     for (const group of groups) {
       const member = members.get(group.memberUid);
       const freqs = frequencies.get(group.memberUid);
-      const anyOn = group.keys.some((key) => frequencyOf(freqs, key) !== 'OFF');
+      const onKeys = group.keys.filter((key) => frequencyOf(freqs, key) !== 'OFF');
       // Nothing left to tell (changed back, over, unsubscribed): closed, and counted in the log.
-      if (!member || !group.entry || !anyOn) {
+      if (!member || !group.entry || !onKeys.length) {
         plan.close[0].uids.push(...group.items.map((item) => item.uid));
         continue;
       }
-      byMember.set(group.memberUid, [...(byMember.get(group.memberUid) ?? []), group]);
+      // A calendar set to off since the hold is not named.
+      byMember.set(group.memberUid, [...(byMember.get(group.memberUid) ?? []), { ...group, keys: onKeys }]);
     }
     if (plan.close[0].uids.length) {
-      this.logger.log(`Calendar emails: ${plan.close[0].uids.length} held items had nothing left to tell`);
+      this.logger.log('info', `Calendar emails: ${plan.close[0].uids.length} held items had nothing left to tell`);
     }
     for (const [memberUid, list] of byMember) {
       const member = members.get(memberUid)!;
@@ -483,20 +553,37 @@ export class PLEventCalendarEmailService {
       waiting.map((row) => row.memberUid),
       now
     );
-    const open = [...zones].filter(([, zone]) => weeklyWindow(zone, now).open).map(([uid]) => uid);
-    if (!open.length) return plan;
+    // This Monday's email takes what was written before this Monday 08:00 in the member's zone; later items wait for
+    // next Monday, so a quiet week does not give an S3 at any hour of Monday.
+    const bySend = new Map<number, string[]>();
+    for (const [uid, zone] of zones) {
+      if (!weeklyWindow(zone, now).open) continue;
+      const send = thisWeeklySend(zone, now).getTime();
+      bySend.set(send, [...(bySend.get(send) ?? []), uid]);
+    }
+    if (!bySend.size) return plan;
 
-    const groups = await this.groups(db, now, startedAt, { weeklyClosedAt: null, memberUid: { in: open } });
+    const groups = await this.groups(db, now, startedAt, {
+      weeklyClosedAt: null,
+      OR: [...bySend].map(([send, uids]) => ({ memberUid: { in: uids }, createdAt: { lt: new Date(send) } })),
+    });
     const { members, frequencies, extras, names } = await this.context(db, groups, now);
     const byMember = new Map<string, Group[]>();
     for (const group of groups) {
       const freqs = frequencies.get(group.memberUid);
       const weeklyKeys = group.keys.filter((key) => frequencyOf(freqs, key) === 'WEEKLY');
-      if (!members.has(group.memberUid) || !group.entry || !weeklyKeys.length) {
+      // An "As it happens" calendar's event that no right-away email told (it waited for Monday before the member
+      // switched, or it is too old to go right away): Monday tells it, or nobody would.
+      const instantKeys = group.keys.filter((key) => frequencyOf(freqs, key) === 'INSTANT');
+      const untold = group.items.every(
+        (item) => !item.instantEmailUid && !(item.instantHeldAt && !item.instantClosedAt)
+      );
+      const keys = weeklyKeys.length ? weeklyKeys : untold ? instantKeys : [];
+      if (!members.has(group.memberUid) || !group.entry || !keys.length) {
         plan.close[0].uids.push(...group.items.map((item) => item.uid));
         continue;
       }
-      byMember.set(group.memberUid, [...(byMember.get(group.memberUid) ?? []), { ...group, keys: weeklyKeys }]);
+      byMember.set(group.memberUid, [...(byMember.get(group.memberUid) ?? []), { ...group, keys }]);
     }
     for (const [memberUid, list] of byMember) {
       const member = members.get(memberUid)!;
@@ -546,11 +633,15 @@ export class PLEventCalendarEmailService {
         eventUid: true,
         changeUid: true,
         createdAt: true,
+        instantEmailUid: true,
+        instantHeldAt: true,
+        instantClosedAt: true,
         change: { select: { kind: true, before: true, changedAt: true, detectedAt: true } },
       },
       orderBy: [{ createdAt: 'asc' }, { uid: 'asc' }],
     });
     if (!items.length) return [];
+    const neverTold = await this.neverTold(db, items);
 
     const eventUids = [...new Set(items.map((item) => item.eventUid))];
     const [shown, inReview] = await Promise.all([
@@ -589,7 +680,10 @@ export class PLEventCalendarEmailService {
       ...group,
       entry: finalEntry(
         group.eventUid,
-        (group.items[0].change.before ?? null) as CalendarEventState | null,
+        // What the member last knew: nothing, when the event was new to them and no email told it yet.
+        neverTold.has(`${group.memberUid} ${group.eventUid}`)
+          ? null
+          : ((group.items[0].change.before ?? null) as CalendarEventState | null),
         current.get(group.eventUid) ?? null,
         now
       ),
@@ -613,24 +707,65 @@ export class PLEventCalendarEmailService {
       }
     }
 
-    // Who still hears of it, by the same rule as when the item was written, and through which calendars now.
-    const told = groups.filter((group) => group.entry);
-    const matches = await calendarChangeMatches(
-      db,
+    // Who still hears of it, by the same rule as when the item was written, and through which calendars now. Each
+    // distinct change is matched once (members x events changes would build members x members maps, LAB-3751 review),
+    // and each member is looked up in its result.
+    const told = groups.flatMap((group) => (group.entry ? [{ group, entry: group.entry }] : []));
+    const distinct = new Map<string, number>();
+    const changes: Parameters<typeof recipients.calendarChangeMatches>[1] = [];
+    const indexOf = told.map(({ group: { eventUid, items }, entry }) => {
       // As of the member's latest change: a subscription made after it, before the send, does not bring it.
-      told.map(({ entry, eventUid, items }) => ({
-        before: entry!.before,
-        after: entry!.after,
-        changedAt: new Date(Math.max(...items.map((item) => item.change.changedAt.getTime()))),
-        ownMemberUids: current.get(eventUid)?.ownMemberUids ?? [],
-      })),
-      { subscribedFrom: calendarEmailSubscribedFrom(startedAt, now) }
-    );
-    told.forEach((group, index) => {
-      group.keys = matches[index].get(group.memberUid) ?? [];
+      const changedAt = new Date(Math.max(...items.map((item) => item.change.changedAt.getTime())));
+      const key = `${eventUid} ${changedAt.getTime()} ${JSON.stringify(entry.before)} ${JSON.stringify(entry.after)}`;
+      let index = distinct.get(key);
+      if (index === undefined) {
+        index = changes.length;
+        distinct.set(key, index);
+        changes.push({
+          before: entry.before,
+          after: entry.after,
+          changedAt,
+          ownMemberUids: current.get(eventUid)?.ownMemberUids ?? [],
+        });
+      }
+      return index;
+    });
+    const matches = await recipients.calendarChangeMatches(db, changes, {
+      subscribedFrom: calendarEmailSubscribedFrom(startedAt, now),
+    });
+    told.forEach(({ group }, position) => {
+      group.keys = matches[indexOf[position]].get(group.memberUid) ?? [];
       if (!group.keys.length) group.entry = null;
     });
     return groups;
+  }
+
+  /**
+   * The members and events of `items` that were new to the member (an item of the NEW change) and that no email told
+   * yet, in either lane: such an event is told as new, with what it is now, not as changed (LAB-3751 review).
+   */
+  private async neverTold(db: Db, items: Item[]): Promise<Set<string>> {
+    const rows = await db.pLEventCalendarEmailItem.findMany({
+      where: {
+        memberUid: { in: [...new Set(items.map((item) => item.memberUid))] },
+        eventUid: { in: [...new Set(items.map((item) => item.eventUid))] },
+      },
+      select: {
+        memberUid: true,
+        eventUid: true,
+        instantEmailUid: true,
+        weeklyEmailUid: true,
+        change: { select: { kind: true } },
+      },
+    });
+    const isNew = new Set<string>();
+    const told = new Set<string>();
+    for (const row of rows) {
+      const key = `${row.memberUid} ${row.eventUid}`;
+      if (row.change.kind === PLEventCalendarChangeKind.NEW) isNew.add(key);
+      if (row.instantEmailUid || row.weeklyEmailUid) told.add(key);
+    }
+    return new Set([...isNew].filter((key) => !told.has(key)));
   }
 
   /** Members to mail (with zone), their frequencies, event extras and calendar names, for a set of groups. */
@@ -680,7 +815,7 @@ export class PLEventCalendarEmailService {
             uid: row.uid,
             email: row.email as string,
             name: row.name,
-            zone: memberEmailZone(row.location as MemberPlace, now),
+            zone: memberEmailZone(row.location as MemberPlace),
           },
         ])
     );
@@ -691,7 +826,7 @@ export class PLEventCalendarEmailService {
       where: { uid: { in: uids } },
       select: { uid: true, location: { select: { country: true, latitude: true, longitude: true } } },
     });
-    return new Map(rows.map((row) => [row.uid, memberEmailZone(row.location as MemberPlace, now)]));
+    return new Map(rows.map((row) => [row.uid, memberEmailZone(row.location as MemberPlace)]));
   }
 
   /** Host name and banner of each event, for a removed one too. */
@@ -715,16 +850,24 @@ export class PLEventCalendarEmailService {
     return new Map(rows.map((row) => [row.uid, row.name]));
   }
 
-  /** Renders one claimed email with its own links and hands it to the sender. */
-  private async deliver(planned: Planned & { rowUid: string }, now: Date): Promise<CalendarEmailSendStatus> {
+  /**
+   * Renders one claimed email with its own links and hands it to the sender. `progress.sesCalled` turns true when the
+   * sender is called: an error before it means SES never saw the email.
+   */
+  private async deliver(
+    planned: Planned & { rowUid: string },
+    now: Date,
+    progress: { sesCalled: boolean }
+  ): Promise<CalendarEmailSendStatus> {
     const token = (scope: CalendarEmailStopScope) =>
-      issueCalendarEmailStopToken(planned.member.uid, planned.member.email, scope, now.getTime());
+      tokens.issueCalendarEmailStopToken(planned.member.uid, planned.member.email, scope, now.getTime());
     const all = token('all');
     const content = planned.content({
       stopAll: stopUrl(all),
       stopCalendar: (key) => stopUrl(token({ kind: key.kind, value: key.value })),
     });
     const lane = planned.lane;
+    progress.sesCalled = true;
     return this.sender.send(
       planned.rowUid,
       { memberUid: planned.member.uid, to: planned.member.email, token: all, ...content },
@@ -878,7 +1021,7 @@ const withUtm = (path: string) => `${webUiBase()}${path}${path.includes('?') ? '
 /** "See your calendars": the same page as the in-app notices' link. */
 const calendarsUrl = () => withUtm(CALENDARS_LINK);
 /** "Change frequency": the event calendars block of email settings. */
-const changeFrequencyUrl = () => withUtm('/settings/email#event-calendars');
+const changeFrequencyUrl = () => `${withUtm('/settings/email')}#event-calendars`;
 const stopUrl = (token: string) => withUtm(`/settings/email/calendar-updates/stop?token=${encodeURIComponent(token)}`);
 
 const describe = (email: Pick<Planned, 'kind' | 'member' | 'events'>) =>

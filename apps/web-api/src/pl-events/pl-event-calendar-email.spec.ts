@@ -9,8 +9,11 @@ import {
   PLEventCalendarEmailService,
 } from './pl-event-calendar-email.service';
 import { FAILED_KEY_MARK, PLEventCalendarEmailSender } from './pl-event-calendar-email-sender';
-import { memberEmailZone, nextWeeklySend, weeklyWindow } from './pl-event-calendar-email-timing';
+import moment from 'moment-timezone';
+import { memberEmailZone, nextWeeklySend, thisWeeklySend, weeklyWindow } from './pl-event-calendar-email-timing';
 import * as switches from './pl-event-calendar-notifications.constants';
+import * as recipients from './pl-event-calendar-recipients';
+import * as tokens from '../activation-emails/activation-email-token.util';
 import { PLEventCalendarScanService } from './pl-event-calendar-scan.service';
 import { PLEventCalendarsService } from './pl-event-calendars.service';
 import { CalendarUpdateEmailPreferenceService } from './calendar-update-email-preference.service';
@@ -86,7 +89,7 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       }),
     };
     scanner = new PLEventCalendarScanService(db(), { create: jest.fn() } as any);
-    emails = newEmails();
+    emails = keptAlive(newEmails());
     await gathering('lisbon', 'Lisbon, Portugal', 'Europe/Lisbon');
     await gathering('berlin', 'Berlin', 'Europe/Berlin');
     await member('bob');
@@ -100,6 +103,29 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
     const sender = new PLEventCalendarEmailSender(db(), ses as any);
     (sender as any).pause = jest.fn(async () => undefined);
     return new PLEventCalendarEmailService(db(), sender);
+  }
+
+  /**
+   * In production the right-away job runs every minute, so a real run is never days after the last one. The spec's
+   * calls jump days (Wednesday, then Monday): this wrapper sets `lastRunAt` a minute before each call, as those runs
+   * would have. The tests of a long gap (off, a dry run) use `newEmails()` itself.
+   */
+  function keptAlive(service: PLEventCalendarEmailService): PLEventCalendarEmailService {
+    const touch = (now: Date) =>
+      db().pLEventCalendarEmailState.updateMany({
+        where: { id: 1, lastRunAt: { lt: new Date(now.getTime() - 60_000) } },
+        data: { lastRunAt: new Date(now.getTime() - 60_000) },
+      });
+    return new Proxy(service, {
+      get: (target, key) =>
+        key === 'runInstant' || key === 'runHourly'
+          ? async (now: Date) => {
+              // Only real runs move `lastRunAt`: a dry run or the switch off does not.
+              if (switches.calendarEmailMode() === 'on') await touch(now);
+              return (target as any)[key](now);
+            }
+          : (target as any)[key],
+    });
   }
 
   const gathering = (uid: string, location: string, timezone: string | null = null) =>
@@ -263,6 +289,74 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       await emails.runInstant(at(12));
       expect(mails).toHaveLength(1);
       expect(subjects()).toEqual(['New in Lisbon: Event r, this Friday']);
+    });
+
+    it('an event the member was never told of is new, also when it changed since: S1 with what it is now', async () => {
+      await event('april');
+      await scan(6);
+      expect(await emails.runInstant(at(7))).toMatchObject({ emails: [] });
+      await edit('april', 8, SOON);
+      await scan(11);
+      await emails.runInstant(at(12));
+      expect(subjects()).toEqual(['New in Lisbon: Event april, this Friday']);
+      // Removed before anyone told them: nothing.
+      await event('gone');
+      await scan(14);
+      await edit('gone', 15, { isDeleted: true });
+      await scan(18);
+      expect(await emails.runInstant(at(19))).toMatchObject({ emails: [] });
+    });
+
+    it('an event a Monday email told, moved before the next one: a new date, not a new event', async () => {
+      await event('april');
+      await scan(6);
+      expect(await emails.runHourly(MONDAY_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
+      // Tuesday 9 March: the scan runs every minute; the event moves to Friday 12 March.
+      const tuesday = 6 * 24 * 60;
+      await scan(tuesday - 10);
+      await edit('april', tuesday - 9, {
+        startDate: utc('2027-03-12T18:00:00Z'),
+        endDate: utc('2027-03-12T21:00:00Z'),
+      });
+      await scan(tuesday);
+      expect(await emails.runInstant(at(tuesday + 1))).toMatchObject({ emails: ['instant bob 1'] });
+      expect(mails[1].subject).toBe('New date: Event april is now Mar 12');
+    });
+
+    it('date, time and place changed in one edit: no "is the same" sentence about nothing', async () => {
+      await known('all', SOON);
+      await edit('all', 4, {
+        startDate: utc('2027-03-06T10:00:00Z'),
+        endDate: utc('2027-03-06T12:00:00Z'),
+        locationUid: 'berlin',
+      });
+      await scan(7);
+      await emails.runInstant(at(8));
+      expect(mails).toHaveLength(1);
+      expect(mails[0].html).not.toContain('undefined');
+      expect(mails[0].text).not.toContain('undefined');
+      expect(mails[0].html).not.toMatch(/is the same|are the same/);
+    });
+
+    it('only the end time changed: the subject and the old line show the range, not the same start twice', async () => {
+      await known('t', SOON);
+      await edit('t', 4, { endDate: utc('2027-03-05T22:00:00Z') });
+      await scan(7);
+      await emails.runInstant(at(8));
+      expect(mails[0].subject).toBe('New time: Event t is now 6:00 – 10:00 PM WET');
+      expect(mails[0].html).toContain('It was 6:00 – 9:00 PM WET.');
+    });
+
+    it('an event back in review waits; it is not told as removed, and goes when it is approved again', async () => {
+      await known('k', SOON);
+      await edit('k', 4, { startDate: utc('2027-03-06T18:00:00Z'), endDate: utc('2027-03-06T21:00:00Z') });
+      await scan(7);
+      await edit('k', 8, { status: 'PENDING' });
+      expect(await emails.runInstant(at(9))).toMatchObject({ emails: [] });
+      expect((await items())[0]).toMatchObject({ instantClosedAt: null });
+      await edit('k', 10, { status: 'APPROVED' });
+      await emails.runInstant(at(11));
+      expect(subjects()).toEqual(['New date: Event k is now Mar 6']);
     });
 
     it('"As it happens": every new event right away, without the "didn’t wait" line', async () => {
@@ -453,6 +547,51 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       await scan(late);
       expect(await emails.runInstant(at(late + 1))).toMatchObject({ sent: 0, held: 1 });
     });
+
+    it('held items are never dropped for their age: the combined email still carries them days later', async () => {
+      for (const [index, day] of [4, 5, 6, 7, 4].entries()) await event(`e${index}`, soonOn(day));
+      await scan(6);
+      expect(await emails.runInstant(at(7))).toMatchObject({ sent: 3, held: 2 });
+      const later = 2.5 * 24 * 60;
+      expect(await emails.runHourly(at(later))).toMatchObject({ emails: ['combined bob 2'], sent: 1 });
+    });
+
+    it('a calendar set to off after the hold: no combined email, and nothing names it', async () => {
+      await follow('bob', 'FOCUS_AREA', 'FA4', at(2));
+      for (const [index, day] of [4, 5, 6, 7, 4].entries()) await event(`e${index}`, soonOn(day));
+      await scan(6);
+      await emails.runInstant(at(7));
+      await frequency('bob', 'FOCUS_AREA', 'FA4', 'OFF');
+      await emails.runHourly(utc('2027-03-03T16:05:00Z'));
+      const combined = mails[3];
+      expect(combined.subject).toBe('More from your calendars: 2 new events');
+      expect(combined.text).not.toContain('Neurotech');
+      expect(combined.text).toContain('You’re subscribed to the Lisbon calendar');
+    });
+
+    it('every calendar of the held items set to off: no combined email', async () => {
+      for (const [index, day] of [4, 5, 6, 7, 4].entries()) await event(`e${index}`, soonOn(day));
+      await scan(6);
+      await emails.runInstant(at(7));
+      await frequency('bob', 'CITY', 'Lisbon', 'OFF');
+      expect(await emails.runHourly(utc('2027-03-03T16:05:00Z'))).toMatchObject({ emails: [] });
+      expect(mails).toHaveLength(3);
+    });
+
+    it('at most 10 events in a combined email, then "and N more" to the calendars page', async () => {
+      const days = [4, 4, 4, 5, 5, 5, 6, 6, 6, 7, 7, 7, 4, 5, 6];
+      for (const [index, day] of days.entries()) await event(`e${index}`, soonOn(day));
+      await scan(6);
+      expect(await emails.runInstant(at(7))).toMatchObject({ sent: 3, held: 12 });
+      await emails.runHourly(utc('2027-03-03T16:05:00Z'));
+      const combined = mails[3];
+      expect(combined.subject).toBe('More from your calendars: 12 new events');
+      expect(combined.text.match(/View event:/g)).toHaveLength(10);
+      expect(combined.text).toContain(
+        'And 2 more: https://app.test/events/calendars?utm_source=calendar_email&utm_medium=email'
+      );
+      expect(combined.html).toContain('And 2 more');
+    });
   });
 
   describe('weekly: S3', () => {
@@ -517,6 +656,74 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
     });
   });
 
+  describe('weekly: what goes, and when', () => {
+    it('a calendar switched to As it happens after the event waited: Monday still tells it', async () => {
+      await event('april');
+      await scan(6);
+      expect(await emails.runInstant(at(7))).toMatchObject({ emails: [] });
+      await frequency('bob', 'CITY', 'Lisbon', 'INSTANT');
+      expect(await emails.runHourly(MONDAY_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
+    });
+
+    it('told right away through an As it happens calendar: not again on Monday', async () => {
+      await frequency('bob', 'CITY', 'Lisbon', 'INSTANT');
+      await event('april');
+      await scan(6);
+      expect(await emails.runInstant(at(7))).toMatchObject({ emails: ['instant bob 1'] });
+      expect(await emails.runHourly(MONDAY_RUN)).toMatchObject({ emails: [] });
+    });
+
+    it('after a quiet week, what is added on Monday after 08:00 waits for next Monday', async () => {
+      // Monday 2027-03-08, 15:00 in New York: a refill scan, then an event for April.
+      await scanner.scan(utc('2027-03-08T19:50:00Z'));
+      await event('late', { updatedAt: utc('2027-03-08T19:52:00Z') });
+      await scanner.scan(utc('2027-03-08T19:55:00Z'));
+      expect((await items()).map((item: any) => item.eventUid)).toEqual(['late']);
+      expect(await emails.runHourly(utc('2027-03-08T20:05:00Z'))).toMatchObject({ emails: [] });
+      // Next Monday 08:00 in New York (summer time from 14 March) = 12:00 UTC.
+      expect(await emails.runHourly(utc('2027-03-15T12:05:00Z'))).toMatchObject({ emails: ['weekly bob 1'] });
+    });
+
+    it('only the end time changed: the weekly row shows the range', async () => {
+      await known('t');
+      await edit('t', 4, { endDate: utc('2027-04-10T18:00:00Z') });
+      await scan(7);
+      await emails.runHourly(MONDAY_RUN);
+      expect(mails[0].text).toContain('Sat, Apr 10 · 10:00 AM – 7:00 PM WEST (was 10:00 AM – 6:00 PM WEST)');
+    });
+
+    it('"Change frequency": the query goes before the anchor', async () => {
+      await event('april');
+      await scan(6);
+      await emails.runHourly(MONDAY_RUN);
+      expect(mails[0].text).toContain(
+        'Change frequency: https://app.test/settings/email?utm_source=calendar_email&utm_medium=email#event-calendars'
+      );
+    });
+
+    it('the cap counts updates too: 8 new and 5 updated list 8 and 2, then "And 3 more"', async () => {
+      for (let index = 0; index < 5; index += 1) await known(`u${index}`);
+      for (let index = 0; index < 5; index += 1) {
+        await edit(`u${index}`, 4, { startDate: utc('2027-04-11T09:00:00Z'), endDate: utc('2027-04-11T17:00:00Z') });
+      }
+      for (let index = 0; index < 8; index += 1) await event(`n${index}`);
+      await scan(7);
+      await emails.runHourly(MONDAY_RUN);
+      expect(mails[0].subject).toBe('This week in your calendars: 8 new events, 5 updates');
+      expect(mails[0].text.match(/View event:/g)).toHaveLength(10);
+      expect(mails[0].text).toContain('And 3 more: https://app.test/events/calendars?utm_source=calendar_email');
+    });
+
+    it('at most 10 events in the weekly email, then "and N more"', async () => {
+      for (let index = 0; index < 14; index += 1) await event(`w${index}`);
+      await scan(6);
+      await emails.runHourly(MONDAY_RUN);
+      expect(mails[0].subject).toBe('This week in your calendars: 14 new events');
+      expect(mails[0].text.match(/View event:/g)).toHaveLength(10);
+      expect(mails[0].text).toContain('And 4 more: https://app.test/events/calendars?utm_source=calendar_email');
+    });
+  });
+
   describe('who gets it', () => {
     it('only subscriptions from the first real run on (Q2): an older follower gets nothing', async () => {
       await member('ann');
@@ -574,6 +781,31 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       expect(mails).toHaveLength(1);
     });
 
+    it('a service account gets nothing', async () => {
+      await member('svc', { isServiceAccount: true });
+      await follow('svc', 'CITY', 'Lisbon', at(2));
+      await event('soon', SOON);
+      await scan(6);
+      await emails.runInstant(at(7));
+      expect(mails.map((mail) => mail.to[0])).toEqual(['bob@example.com']);
+    });
+
+    it('the send-time check drops service accounts too, even if the recipient rule let one in', async () => {
+      await member('svc', { isServiceAccount: true });
+      const mailable: Map<string, unknown> = await (newEmails() as any).mailable(db(), ['svc', 'bob'], at(7));
+      expect([...mailable.keys()]).toEqual(['bob']);
+    });
+
+    it('the cut-off for old subscriptions holds at send time too: an older As it happens follow does not count', async () => {
+      await follow('bob', 'FOCUS_AREA', 'FA4', LONG_AGO);
+      await frequency('bob', 'FOCUS_AREA', 'FA4', 'INSTANT');
+      await event('april');
+      await scan(6);
+      expect(await emails.runInstant(at(7))).toMatchObject({ emails: [] });
+      await emails.runHourly(MONDAY_RUN);
+      expect(mails[0].text).not.toContain('Neurotech');
+    });
+
     it('preference off: nothing, and the right-away items close', async () => {
       await db().notificationSetting.create({ data: { memberUid: 'bob', calendarUpdateEmailsEnabled: false } });
       await event('soon', SOON);
@@ -619,6 +851,175 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
     expect(mails).toEqual([]);
     expect((await items()).every((item: any) => !item.instantEmailUid && !item.instantClosedAt)).toBe(true);
     expect(await emails.runInstant(at(8))).toMatchObject({ outcome: 'ran', sent: 1 });
+  });
+
+  describe('one email at a time', () => {
+    const others = async () => {
+      for (const uid of ['ann', 'cid', 'dan']) {
+        await member(uid);
+        await follow(uid, 'CITY', 'Lisbon', at(2));
+      }
+    };
+
+    it('each email is claimed right before it is sent', async () => {
+      await others();
+      await event('soon', SOON);
+      await scan(6);
+      const claimedWhenSent: number[] = [];
+      ses.sendHtmlEmail.mockImplementation(async (mail: Mail) => {
+        claimedWhenSent.push((await rows()).length);
+        mails.push(mail);
+        return { MessageId: 'm' };
+      });
+      expect(await emails.runInstant(at(7))).toMatchObject({ sent: 4 });
+      expect(claimedWhenSent).toEqual([1, 2, 3, 4]);
+    });
+
+    it('a database error on one email does not stop the others', async () => {
+      await others();
+      await event('soon', SOON);
+      await scan(6);
+      const refused = Object.assign(new Error('Address refused'), { statusCode: 400 });
+      ses.sendHtmlEmail.mockRejectedValueOnce(refused).mockRejectedValueOnce(refused).mockRejectedValueOnce(refused);
+      const real = db().$transaction.bind(db());
+      let calls = 0;
+      jest.spyOn(db(), '$transaction').mockImplementation(((...args: any[]) => {
+        calls += 1;
+        // The FAILED row's transaction of the first email (after its claim) meets a pool error.
+        if (calls === 3) return Promise.reject(new Error('Timed out fetching a new connection from the pool'));
+        return (real as any)(...args);
+      }) as any);
+      const result = await emails.runInstant(at(7));
+      expect(result).toMatchObject({ sent: 3, errors: 1 });
+      expect(mails).toHaveLength(3);
+    });
+
+    it('an error before SES was called releases the email: the next run sends it', async () => {
+      await event('soon', SOON);
+      await scan(6);
+      const issue = tokens.issueCalendarEmailStopToken;
+      jest.spyOn(tokens, 'issueCalendarEmailStopToken').mockImplementationOnce(() => {
+        throw new Error('signing failed');
+      });
+      expect(await emails.runInstant(at(7))).toMatchObject({ sent: 0, errors: 1 });
+      expect(await rows()).toEqual([]);
+      expect(await items()).toEqual([expect.objectContaining({ instantClosedAt: null, instantEmailUid: null })]);
+      (tokens.issueCalendarEmailStopToken as jest.Mock).mockImplementation(issue);
+      expect(await emails.runInstant(at(8))).toMatchObject({ sent: 1 });
+    });
+
+    it('an error after SES was called keeps the row: never sent twice', async () => {
+      await event('soon', SOON);
+      await scan(6);
+      const sender = new PLEventCalendarEmailSender(db(), ses as any);
+      const raw = new PLEventCalendarEmailService(db(), sender);
+      const send = sender.send.bind(sender);
+      jest.spyOn(sender, 'send').mockImplementationOnce(async (...args: Parameters<typeof send>) => {
+        await send(...args);
+        throw new Error('connection lost after SES');
+      });
+      expect(await raw.runInstant(at(7))).toMatchObject({ errors: 1 });
+      expect(await rows()).toEqual([expect.objectContaining({ status: 'SENT' })]);
+      await raw.runInstant(at(8));
+      expect(mails).toHaveLength(1);
+    });
+
+    it('another run closed the items between the plan and the claim: no email, no row', async () => {
+      await event('soon', SOON);
+      await scan(6);
+      const raw = newEmails() as any;
+      const claimOne = raw.claimOne.bind(raw);
+      raw.claimOne = jest.fn(async (tx: any, email: any, now: Date) => {
+        await tx.pLEventCalendarEmailItem.updateMany({ data: { instantClosedAt: now } });
+        return claimOne(tx, email, now);
+      });
+      expect(await raw.runInstant(at(7))).toMatchObject({ emails: [], sent: 0 });
+      expect(await rows()).toEqual([]);
+      expect(mails).toEqual([]);
+    });
+
+    it('matches each change once, whatever the number of members', async () => {
+      for (let index = 0; index < 30; index += 1) {
+        await member(`m${index}`);
+        await follow(`m${index}`, 'CITY', 'Lisbon', at(2));
+      }
+      for (const uid of ['a', 'b', 'c']) await event(uid);
+      await scan(6);
+      const spy = jest.spyOn(recipients, 'calendarChangeMatches');
+      await emails.runInstant(at(7));
+      await emails.runHourly(MONDAY_RUN);
+      expect(spy).toHaveBeenCalled();
+      for (const [, changes] of spy.mock.calls) expect(changes.length).toBeLessThanOrEqual(3);
+    });
+  });
+
+  describe('a long gap', () => {
+    it('emails off for 5 weeks: what was open then goes out neither right away nor on Monday', async () => {
+      const raw = newEmails();
+      await frequency('bob', 'CITY', 'Lisbon', 'INSTANT');
+      const june = (day: number) => ({
+        startDate: utc(`2027-06-0${day}T18:00:00Z`),
+        endDate: utc(`2027-06-0${day}T21:00:00Z`),
+      });
+      for (const day of [1, 2, 3, 4, 5]) await event(`j${day}`, june(day));
+      await scan(6);
+      expect(await raw.runInstant(at(7))).toMatchObject({ sent: 3, held: 2 });
+      process.env.EVENT_CALENDAR_EMAIL_ENABLED = 'false';
+      expect(await raw.runHourly(utc('2027-03-15T12:05:00Z'))).toMatchObject({ outcome: 'off' });
+      process.env.EVENT_CALENDAR_EMAIL_ENABLED = 'true';
+      // The scan kept running meanwhile (here: one refill), and writes a new event a few minutes before the first real
+      // run; that one still goes.
+      await scanner.scan(utc('2027-04-12T11:55:00Z'));
+      await event('fresh', { ...june(9), updatedAt: utc('2027-04-12T11:58:00Z') });
+      await scanner.scan(utc('2027-04-12T12:01:00Z'));
+      expect(await raw.runInstant(utc('2027-04-12T12:04:00Z'))).toMatchObject({
+        outcome: 'ran',
+        emails: ['instant bob 1'],
+      });
+      expect(mails).toHaveLength(4);
+      expect(mails[3].subject).toContain('Event fresh');
+      // Monday 12 April, 08:05 in New York: nothing old in the weekly email either.
+      expect(await raw.runHourly(utc('2027-04-12T12:05:00Z'))).toMatchObject({ outcome: 'ran', emails: [] });
+      expect(
+        (await items())
+          .filter((item: any) => item.eventUid !== 'fresh')
+          .every((item: any) => item.instantClosedAt && item.weeklyClosedAt)
+      ).toBe(true);
+    });
+
+    it('a dry run for 3 weeks: what it saw is no backlog for the first real Monday', async () => {
+      const raw = newEmails();
+      process.env.EVENT_CALENDAR_EMAIL_DRY_RUN = 'true';
+      await event('april');
+      await scan(6);
+      expect(await raw.runInstant(at(7))).toMatchObject({ outcome: 'dry-run' });
+      expect(await raw.runHourly(MONDAY_RUN)).toMatchObject({ outcome: 'dry-run', emails: ['weekly bob 1'] });
+      process.env.EVENT_CALENDAR_EMAIL_DRY_RUN = 'false';
+      expect(await raw.runHourly(utc('2027-03-22T12:05:00Z'))).toMatchObject({ outcome: 'ran', emails: [] });
+    });
+
+    it('a dry run before the first real run says how many would get items if old subscriptions counted', async () => {
+      await db().pLEventCalendarEmailState.deleteMany({});
+      process.env.EVENT_CALENDAR_EMAIL_DRY_RUN = 'true';
+      const log = jest.spyOn((scanner as any).logger, 'log');
+      await event('april');
+      await scan(6);
+      expect(await items()).toEqual([]);
+      // Level first: web-api's winston logger takes `log(level, text)`, a bare `log(text)` is no log line there.
+      expect(log.mock.calls.map(([level, line]) => `${level} ${line}`)).toContainEqual(
+        'info ' +
+          'Calendar email dry run: no email items, as only subscriptions from the first real run count; ' +
+          'if every subscription counted, 1 member would get items for 1 change'
+      );
+    });
+
+    it('a gap under 3 days is an outage: Monday still sends what was open', async () => {
+      const raw = newEmails();
+      await event('april');
+      await scan(6);
+      await raw.runInstant(utc('2027-03-06T12:00:00Z'));
+      expect(await raw.runHourly(MONDAY_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
+    });
   });
 
   describe('at most once', () => {
@@ -676,9 +1077,12 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       await event('soon', SOON);
       await scan(6);
       const crashing = newEmails();
-      (crashing as any).deliver = jest.fn(async () => {
+      // The pod stops between the claim and SES: nothing of this run runs after it, the release neither.
+      const stop = async () => {
         throw new Error('pod stopped');
-      });
+      };
+      (crashing as any).deliver = jest.fn(stop);
+      (crashing as any).release = jest.fn(stop);
       await expect(crashing.runInstant(at(7))).rejects.toThrow('pod stopped');
       const [row] = await rows();
       expect(row.status).toBe('CLAIMED');
@@ -793,7 +1197,31 @@ describe('calendar email timing', () => {
     ['no location', null, 'America/New_York'],
     ['a country nobody knows', { country: 'Atlantis', latitude: 0, longitude: 0 }, 'America/New_York'],
   ])('the zone of a member in %s', (_where, place, zone) => {
-    expect(memberEmailZone(place, now)).toBe(zone);
+    expect(memberEmailZone(place)).toBe(zone);
+  });
+
+  describe.each([
+    ['January', utc('2027-01-13T15:00:00Z')],
+    ['July', utc('2027-07-14T15:00:00Z')],
+  ])('the zone in %s, by the nearest zone with the member’s country', (_month, when) => {
+    it.each<[string, string, number, number, string]>([
+      ['New York', 'United States', 40.71, -74.0, 'America/New_York'],
+      ['San Francisco', 'United States', 37.77, -122.42, 'America/Los_Angeles'],
+      ['Chicago', 'United States', 41.88, -87.63, 'America/Chicago'],
+      ['Austin', 'United States', 30.27, -97.74, 'America/Chicago'],
+      ['Toronto', 'Canada', 43.65, -79.38, 'America/Toronto'],
+      ['Lisbon', 'Portugal', 38.72, -9.14, 'Europe/Lisbon'],
+      ['Madrid', 'Spain', 40.42, -3.7, 'Europe/Madrid'],
+      ['Sydney', 'Australia', -33.87, 151.21, 'Australia/Sydney'],
+      // Same offset in January, not in July: the clock is both months.
+      ['Denver', 'United States', 39.74, -104.99, 'America/Denver'],
+      ['Phoenix', 'United States', 33.45, -112.07, 'America/Phoenix'],
+    ])('%s', (_city, country, latitude, longitude, zone) => {
+      const found = memberEmailZone({ country, latitude, longitude });
+      expect(found).toBe(zone);
+      // The weekly email that week goes at 08:00 on the member's clock, summer time or not.
+      expect(moment.tz(thisWeeklySend(found, when), zone).format('ddd HH:mm')).toBe('Mon 08:00');
+    });
   });
 
   it('the weekly window and its key', () => {

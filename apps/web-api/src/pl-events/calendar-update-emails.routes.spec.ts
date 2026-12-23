@@ -352,8 +352,8 @@ describe('POST v1/calendar-update-emails/read, /stop and /resume (LAB-3751)', ()
   });
 
   it.each([
+    // A calendar made private that the member still follows is stored, unnamed: its own test below.
     ['unfollowed', 'CITY', 'Berlin'],
-    ['made private again', 'EVENT_CALENDAR', 'bea-hidden'],
     ['own, notices off', 'EVENT_CALENDAR', 'own-quiet'],
   ] as const)(
     'a calendar the member no longer has (%s): 200, no name, no frequency, nothing written',
@@ -400,6 +400,35 @@ describe('POST v1/calendar-update-emails/read, /stop and /resume (LAB-3751)', ()
     await expect(controller.resume({ token: allToken() })).resolves.toMatchObject({
       calendarUpdateEmailsEnabled: true,
     });
+  });
+
+  it('a calendar made private that the member still follows: the stop is stored, without its name', async () => {
+    const { controller, frequencies } = setup();
+    const token = calendarToken('EVENT_CALENDAR', 'bea-hidden');
+    await expect(controller.read({ token })).resolves.toMatchObject({ calendarName: null, frequency: 'WEEKLY' });
+    await expect(controller.stop({ token }, undefined)).resolves.toMatchObject({
+      scope: 'calendar',
+      calendarName: null,
+      frequency: 'OFF',
+    });
+    expect(frequencies()).toEqual(['m1 EVENT_CALENDAR bea-hidden OFF WEEKLY']);
+    await expect(controller.resume({ token })).resolves.toMatchObject({ calendarName: null, frequency: 'WEEKLY' });
+    expect(frequencies()).toEqual(['m1 EVENT_CALENDAR bea-hidden WEEKLY null']);
+  });
+
+  it('a calendar the member does not follow: nothing is stored', async () => {
+    const { controller, frequencies } = setup();
+    const token = calendarToken('CITY', 'Porto');
+    await expect(controller.stop({ token }, undefined)).resolves.toMatchObject({ calendarName: null, frequency: null });
+    expect(frequencies()).toEqual([]);
+  });
+
+  it('the one-click POST is form-encoded: the JSON-only middleware leaves the stop route out', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const source: string = require('fs').readFileSync(require('path').join(__dirname, '../app.module.ts'), 'utf8');
+    const block = source.slice(source.indexOf('.apply(ContentTypeMiddleware)'));
+    const excluded = block.slice(0, block.indexOf('.forRoutes('));
+    expect(excluded).toContain("{ path: 'v1/calendar-update-emails/stop', method: RequestMethod.POST }");
   });
 
   it('takes the token from the query for a mail client’s one-click POST (form body)', async () => {

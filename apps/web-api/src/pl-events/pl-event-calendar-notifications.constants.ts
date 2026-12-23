@@ -37,10 +37,23 @@ export const CALENDAR_EMAIL_SCHEDULE = {
 } as const;
 
 /**
- * Changes this old do not go right away any more (they still go in the weekly email): a missed run or a short outage
- * is caught up, a long one, or the time the email was off or in a dry run, gives nobody a backlog.
+ * Changes this old do not go right away any more (they still go in the weekly email, and a held one in the combined
+ * email): a missed run or a short outage is caught up.
  */
 export const CALENDAR_EMAIL_ITEM_MAX_AGE_MS = 2 * 24 * 60 * 60 * 1000;
+
+/**
+ * A real run this long after the last real one (`lastRunAt`; a dry run does not count) closes every open item in both
+ * lanes but the newest (`CALENDAR_EMAIL_GAP_KEEP_MS`): the time the email was off, in a dry run or down gives nobody a
+ * backlog. A shorter outage (a day) is caught up.
+ */
+export const CALENDAR_EMAIL_MAX_GAP_MS = 3 * 24 * 60 * 60 * 1000;
+
+/** After such a gap, items the scan wrote this recently still go: the scan runs every minute, as the email does. */
+export const CALENDAR_EMAIL_GAP_KEEP_MS = 10 * 60 * 1000;
+
+/** Events listed in a weekly or combined email; past it, "And N more" links the calendars page. */
+export const CALENDAR_EMAIL_LIST_CAP = 10;
 
 /** Right-away emails per member and local day; the rest go together in the next combined email. */
 export const CALENDAR_INSTANT_EMAILS_PER_DAY = 3;

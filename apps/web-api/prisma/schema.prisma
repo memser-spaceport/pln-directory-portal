@@ -1068,7 +1068,7 @@ model PLEventCalendarEmail {
   /// `combined:<hourly run>`, `weekly:<ISO week in the member's zone>`.
   sendKey      String
   status       PLEventCalendarEmailStatus
-  /// Events in the email, the ones past the cap included.
+  /// Events the email tells, also those past the 10 it lists ("And N more").
   events       Int
   sesMessageId String?
   /// Why it failed or may not have gone, without email addresses.
