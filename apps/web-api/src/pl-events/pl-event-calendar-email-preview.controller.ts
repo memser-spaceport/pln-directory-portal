@@ -46,7 +46,7 @@ export class PLEventCalendarEmailPreviewController {
     const parsed = CalendarEmailPreviewRequestSchema.safeParse(body ?? {});
     if (!parsed.success) {
       throw new BadRequestException(
-        'memberUids must be 1 to 20 non-empty strings; at an ISO time with an offset (2027-01-11T13:05:00Z) when given; no other keys'
+        'memberUids must be 1 to 20 member uids; at an ISO time with an offset (2027-01-11T13:05:00Z), a real date in 2000 to 2100, when given; no other keys'
       );
     }
     const { memberUids, at } = parsed.data;

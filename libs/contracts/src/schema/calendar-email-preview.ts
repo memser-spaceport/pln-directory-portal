@@ -9,13 +9,25 @@ import { z } from 'zod';
 /** A date and time with its offset: a bare date or a local time would mean another moment on another server. */
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
+/** The characters of a member uid; anything else (a NUL, say) would fail in the database. */
+const MEMBER_UID = /^[A-Za-z0-9_-]+$/;
+
+/** `Date.parse` rolls 30 February over to March, and Postgres cannot take every year. */
+const isRealTime = (value: string) => {
+  const day = value.slice(0, 10);
+  const [year, month, date] = day.split('-').map(Number);
+  if (year < 2000 || year > 2100) return false;
+  const calendar = new Date(Date.UTC(year, month - 1, date));
+  return calendar.toISOString().startsWith(day) && !Number.isNaN(Date.parse(value));
+};
+
 export const CalendarEmailPreviewRequestSchema = z
   .object({
-    memberUids: z.array(z.string().trim().min(1)).min(1).max(20),
+    memberUids: z.array(z.string().trim().regex(MEMBER_UID)).min(1).max(20),
     /** Plan as of this time (`2027-01-11T13:05:00Z`), e.g. the member's next Monday 08:05. Default: now. */
     at: z
       .string()
-      .refine((value) => ISO_TIME.test(value) && !Number.isNaN(Date.parse(value)))
+      .refine((value) => ISO_TIME.test(value) && isRealTime(value))
       .optional(),
   })
   // A misspelled key is a 400, not a preview of now.

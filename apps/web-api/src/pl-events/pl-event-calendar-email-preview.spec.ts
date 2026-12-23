@@ -198,6 +198,14 @@ describe.each(BACKENDS)('calendar email preview route %s', (name, open) => {
       ['a uid that is not text', { memberUids: [1] }],
       ['a time that is not one', { memberUids: ['bob'], at: 'next Monday' }],
       ['a month that is not one', { memberUids: ['bob'], at: '2027-13-08T13:05:00Z' }],
+      ['a day that is not in the month', { memberUids: ['bob'], at: '2027-02-30T10:00:00Z' }],
+      ['29 February out of a leap year', { memberUids: ['bob'], at: '2027-02-29T10:00:00Z' }],
+      ['a year before 2000', { memberUids: ['bob'], at: '1999-12-31T23:59:00Z' }],
+      ['year 0000', { memberUids: ['bob'], at: '0000-03-08T13:05:00Z' }],
+      ['a year after 2100', { memberUids: ['bob'], at: '2101-01-01T00:00:00Z' }],
+      ['a uid with a NUL character', { memberUids: ['bob\u0000'] }],
+      ['a uid with a control character', { memberUids: ['bo\u0007b'] }],
+      ['a uid with a space inside', { memberUids: ['bo b'] }],
       ['a time without an offset', { memberUids: ['bob'], at: '2027-03-08T13:05:00' }],
       ['a date only', { memberUids: ['bob'], at: '2027-03-08' }],
       ['an unknown key', { memberUids: ['bob'], At: NOW }],
@@ -208,6 +216,13 @@ describe.each(BACKENDS)('calendar email preview route %s', (name, open) => {
       expect(response.body.message).toEqual(expect.stringContaining('memberUids must be 1 to 20'));
       expect(spy).not.toHaveBeenCalled();
     });
+
+    it.each(['2000-01-01T00:00:00Z', '2028-02-29T10:00:00Z', '2100-12-31T23:59:00-05:00'])(
+      'a real date within 2000 to 2100 passes: %s',
+      async (when) => {
+        expect((await post({ memberUids: ['ck9_Ab-1'], at: when })).status).toBe(200);
+      }
+    );
 
     it('20 uids pass, and an offset in the time is honoured', async () => {
       const spy = jest.spyOn(service, 'preview');

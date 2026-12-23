@@ -742,7 +742,7 @@ The preview route SHALL answer 404, as an unknown route does, unless `EVENT_CALE
 
 #### Scenario: A bad body
 
-- **WHEN** the body has 21 uids, a time without an offset, or an unknown key
+- **WHEN** the body has 21 uids, a uid with other characters than letters, digits, `_` and `-`, a time without an offset, a date that does not exist, a year outside 2000 to 2100, or an unknown key
 - **THEN** the route answers 400
 
 ### Requirement: The preview only reads
