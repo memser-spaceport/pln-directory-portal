@@ -104,6 +104,8 @@ export function emailShell(
     logoAlign?: 'left';
     /** The rows use `swapOnPhone` (LAB-3728). Without it the page's CSS stays as it is in every other email. */
     phoneSwap?: boolean;
+    /** The activation footer without the `FOOTER_REASON` line: the email gives its own reason (Candidates launch, LAB-3725). */
+    hideFooterReason?: boolean;
     /**
      * The activation footer's "why you get this" line, for an email that goes for another reason (the calendar update
      * email, LAB-3751). Without it: `FOOTER_REASON`, as in every other email. `null`: no reason line, for an email that
@@ -155,7 +157,7 @@ export function emailShell(
 ${args.rawRows.join('\n')}
 ${
   args.stopUrl !== undefined
-    ? activationFooter(args.stopUrl, args.activationPreferencesUrl, args.footerReason)
+    ? activationFooter(args.stopUrl, args.activationPreferencesUrl, args.hideFooterReason ? null : args.footerReason)
     : footer(args.preferencesUrl, args.unsubscribeUrl)
 }
           </table>
