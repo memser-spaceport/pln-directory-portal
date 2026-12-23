@@ -901,6 +901,84 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       expect(await emails.runHourly(utc('2027-03-15T12:05:00Z'))).toMatchObject({ emails: ['weekly bob 1'] });
     });
 
+    describe('a late weekly email (LAB-3790)', () => {
+      // Monday 2027-03-08, 10:00 in New York (after the 08:00 send); the email goes late, at 11:05.
+      const MONDAY_10AM = (utc('2027-03-08T15:00:00Z').getTime() - T0.getTime()) / 60_000;
+      const LATE_RUN = utc('2027-03-08T16:05:00Z');
+      const NEXT_MONDAY_RUN = utc('2027-03-15T12:05:00Z');
+      const day = (date: string) => ({ startDate: utc(`${date}T09:00:00Z`), endDate: utc(`${date}T17:00:00Z`) });
+
+      async function lateEmail() {
+        await known('t');
+        await edit('t', 4, day('2027-04-11'));
+        await scan(7);
+        // After this Monday's send, before the email goes: the email tells the event as it is now. First a refill scan
+        // after the days without one.
+        await scan(MONDAY_10AM - 10);
+        await edit('t', MONDAY_10AM, day('2027-04-12'));
+        await scan(MONDAY_10AM + 5);
+        expect(await emails.runHourly(LATE_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
+        expect(mails[0].text).toContain('Mon, Apr 12');
+        expect(await items()).toEqual([
+          expect.objectContaining({ weeklyClosedAt: LATE_RUN }),
+          expect.objectContaining({ weeklyClosedAt: LATE_RUN }),
+        ]);
+      }
+
+      it('a change it told is not told again next Monday', async () => {
+        await lateEmail();
+        expect(await emails.runHourly(NEXT_MONDAY_RUN)).toMatchObject({ emails: [] });
+        expect(mails).toHaveLength(1);
+      });
+
+      it('a change after it goes next Monday, compared with what it told', async () => {
+        await lateEmail();
+        await scan(MONDAY_10AM + 110);
+        await edit('t', MONDAY_10AM + 120, day('2027-04-13'));
+        await scan(MONDAY_10AM + 125);
+        expect(await emails.runHourly(NEXT_MONDAY_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
+        expect(mails[1].text).toContain('Tue, Apr 13');
+        expect(mails[1].text).toContain('was Mon, Apr 12');
+      });
+
+      it('a change the scan has not recorded yet waits for next Monday, and goes once', async () => {
+        await known('t');
+        await edit('t', 4, day('2027-04-11'));
+        await scan(7);
+        await scan(MONDAY_10AM - 10);
+        await scan(MONDAY_10AM + 50);
+        // Saved after the last scan: the email does not tell it, and leaves no item open for it.
+        await edit('t', MONDAY_10AM + 55, day('2027-04-12'));
+        expect(await emails.runHourly(LATE_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
+        expect(mails[0].text).toContain('Sun, Apr 11');
+        expect(mails[0].text).not.toContain('Apr 12');
+        await scan(MONDAY_10AM + 70);
+        expect(await emails.runHourly(NEXT_MONDAY_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
+        expect(mails[1].text).toContain('Mon, Apr 12');
+        expect(mails[1].text).toContain('was Sun, Apr 11');
+        expect(await emails.runHourly(utc('2027-03-22T12:05:00Z'))).toMatchObject({ emails: [] });
+      });
+
+      it('a scan that commits while the email is planned: the event waits, then goes once', async () => {
+        await known('t');
+        await edit('t', 4, day('2027-04-11'));
+        await scan(7);
+        await scan(MONDAY_10AM - 10);
+        await edit('t', MONDAY_10AM, day('2027-04-12'));
+        const snapshots = db().pLEventCalendarSnapshot;
+        const read = snapshots.findMany.bind(snapshots);
+        jest.spyOn(snapshots, 'findMany').mockImplementationOnce(async (...args: any[]) => {
+          // After the plan read the last scan time, before it reads the record.
+          await scan(MONDAY_10AM + 5);
+          return (read as any)(...args);
+        });
+        expect(await emails.runHourly(LATE_RUN)).toMatchObject({ emails: [] });
+        expect(await emails.runHourly(NEXT_MONDAY_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
+        expect(mails[0].text).toContain('Mon, Apr 12');
+        expect(await emails.runHourly(utc('2027-03-22T12:05:00Z'))).toMatchObject({ emails: [] });
+      });
+    });
+
     it('only the end time changed: the weekly row shows the range', async () => {
       await known('t');
       await edit('t', 4, { endDate: utc('2027-04-10T18:00:00Z') });

@@ -724,13 +724,24 @@ A time change SHALL show the start, or the whole time range when only the end mo
 
 ### Requirement: Monday takes what came before 08:00
 
-The weekly email of a Monday SHALL take only items written before that Monday 08:00 in the member's zone; later ones wait for the next Monday.
+The weekly email of a Monday SHALL tell only events with an item written before that Monday 08:00 in the member's zone; an event with later items only waits for the next Monday. The weekly email SHALL tell each event as the last scan recorded it, and SHALL take that event's items up to that scan, also from after 08:00: next Monday tells only what the scan recorded after the email. An event that a scan changed after that read, or that is shown now and not in the record (or the reverse), SHALL wait for the next email.
 
 #### Scenario: After a quiet week
 
 - **GIVEN** nothing came in a week
 - **WHEN** an event is added on Monday at 11:00 the member's time
 - **THEN** no weekly email goes that day; it is in the next Monday's
+
+#### Scenario: A late weekly email
+
+- **GIVEN** an event moved last week, and it moves again on Monday at 10:00 the member's time
+- **WHEN** the weekly email goes at 11:00 with the new date
+- **THEN** next Monday's email does not tell that move again; a move after 11:00 is in it
+
+#### Scenario: A change the scan has not recorded yet
+
+- **WHEN** an event moves just before the late weekly email, and no scan recorded it yet
+- **THEN** that email does not tell the move, and next Monday's email tells it once
 
 ### Requirement: Monday tells what no right-away email told
 
