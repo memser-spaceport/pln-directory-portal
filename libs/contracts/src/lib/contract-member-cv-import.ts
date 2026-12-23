@@ -6,6 +6,7 @@ import {
   MemberCvImportAcceptedSchema,
   MemberCvImportLatestSchema,
 } from '../schema/member-cv-import';
+import { CvReparseRequestSchema, CvReparseResponseSchema } from '../schema/member-cv-reparse';
 
 const contract = initContract();
 
@@ -44,5 +45,14 @@ export const apiMemberCvImports = contract.router({
       204: contract.response<null>(),
     },
     summary: "Remove the member's stored CV file and import row",
+  },
+  reparseStoredCvs: {
+    method: 'POST',
+    path: `${getAPIVersionAsPath('1')}/admin/cv-imports/reparse`,
+    body: CvReparseRequestSchema,
+    responses: {
+      200: CvReparseResponseSchema,
+    },
+    summary: 'Directory Admins: read stored CVs again that gave nothing or failed, one small batch per call',
   },
 });

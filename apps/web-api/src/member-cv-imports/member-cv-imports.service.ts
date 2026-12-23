@@ -11,6 +11,7 @@ import { MemberCvImportStatus, Prisma } from '@prisma/client';
 import { generateObject } from 'ai';
 import { randomUUID } from 'crypto';
 import { ZodError } from 'zod';
+import type { CvReparseResult } from 'libs/contracts/src/schema/member-cv-reparse';
 import {
   ApplyMemberCvImport,
   ApplyMemberCvImportResponseSchema,
@@ -36,6 +37,7 @@ import {
   CV_PARSE_MAX_CALLS,
   CV_PARSE_READABLE_MIN_LETTERS,
   CV_PREVIEW_URL_TTL_SECONDS,
+  CV_REPARSE_STORAGE_TIMEOUT_MS,
   MEMBER_CV_PARSE_AI_PROVIDER_ENV,
   YEAR_MONTH_REGEX,
 } from './member-cv-imports.constants';
@@ -75,6 +77,27 @@ type CvReadLog = {
   skills?: number;
   finishReason?: string;
   error?: unknown;
+};
+
+/** The times, in ms since the epoch, after which no model call starts and at which an open one is stopped. */
+export type CvParseClock = {
+  lastCallStart: number;
+  end: number;
+  /** When there is no time left for a second read that is needed, the first one is no result but an error. */
+  needsSecondRead?: boolean;
+};
+
+class CvReadCutShortError extends Error {
+  readonly name = 'CvReadCutShortError';
+  readonly code = 'NO_TIME_FOR_SECOND_READ';
+}
+
+export type StoredCvRow = {
+  memberUid: string;
+  uid: string;
+  status: MemberCvImportStatus;
+  s3Bucket: string;
+  s3Key: string;
 };
 
 @Injectable()
@@ -126,6 +149,7 @@ export class MemberCvImportsService {
             payload: Prisma.DbNull,
             errorCode: null,
             errorMessage: null,
+            reparsedAt: null,
           },
         })
       );
@@ -426,7 +450,10 @@ export class MemberCvImportsService {
         return;
       }
 
-      const payload = await this.readProfile(memberUid, importUid, text, parseStart);
+      const payload = await this.readProfile(memberUid, importUid, text, {
+        lastCallStart: parseStart + CV_PARSE_LAST_CALL_START_MS,
+        end: Infinity,
+      });
       if (payload.experiences.length === 0) {
         await this.finishIfCurrent(memberUid, importUid, {
           status: MemberCvImportStatus.NOTHING_FOUND,
@@ -449,6 +476,58 @@ export class MemberCvImportsService {
     }
   }
 
+  /**
+   * Reads a stored CV again (LAB-3784), and gives the status it has then. The status changes only with the answer of
+   * the model: no `PROCESSING` meanwhile, and an error keeps the old one. `null`: another request has taken this CV.
+   *
+   * An API or storage error, or no time for a second read, gives the claim back, so that a later request reads the CV
+   * again. The claim stays when a new read would end the same way: a missing or broken file, or answers that do not
+   * match the schema.
+   */
+  async readStoredCv(row: StoredCvRow, clock: CvParseClock): Promise<CvReparseResult | null> {
+    const { memberUid, uid: importUid } = row;
+    const claimedAt = new Date();
+    const { count } = await this.prisma.memberCvImport.updateMany({
+      where: { uid: importUid, reparsedAt: null },
+      data: { reparsedAt: claimedAt },
+    });
+    if (count === 0) return null;
+
+    try {
+      const buffer = await withDeadline(
+        this.awsService.getObjectBuffer(row.s3Bucket, row.s3Key),
+        CV_REPARSE_STORAGE_TIMEOUT_MS
+      );
+      if (!buffer) return 'FILE_MISSING';
+      const text = await this.readPdf(memberUid, importUid, buffer).catch(() => '');
+      if (!text) return row.status;
+      if (Date.now() > clock.lastCallStart) return this.releaseClaim(row, claimedAt);
+
+      const payload = await this.readProfile(memberUid, importUid, text, clock);
+      const hasJobs = payload.experiences.length > 0;
+      const status = hasJobs ? MemberCvImportStatus.SUCCEEDED : MemberCvImportStatus.NOTHING_FOUND;
+      const saved = await this.finishIfCurrent(memberUid, importUid, {
+        status,
+        payload: hasJobs ? (payload as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
+        errorCode: null,
+        errorMessage: null,
+      });
+      return saved ? status : 'CHANGED_BY_MEMBER';
+    } catch (error) {
+      if (isInvalidAnswerError(error)) return row.status;
+      this.logger.error(`CV re-read error for ${importUid}: ${JSON.stringify(safeErrorDetails(error))}`);
+      return this.releaseClaim(row, claimedAt);
+    }
+  }
+
+  private async releaseClaim(row: StoredCvRow, claimedAt: Date): Promise<CvReparseResult> {
+    const { count } = await this.prisma.memberCvImport.updateMany({
+      where: { memberUid: row.memberUid, uid: row.uid, reparsedAt: claimedAt },
+      data: { reparsedAt: null },
+    });
+    return count > 0 ? 'TRY_AGAIN' : 'CHANGED_BY_MEMBER';
+  }
+
   private async readPdf(memberUid: string, importUid: string, buffer: Buffer): Promise<string> {
     const start = Date.now();
     try {
@@ -467,13 +546,13 @@ export class MemberCvImportsService {
    * Reads the CV with the model (LAB-3782). It is read a second time when a readable CV gave no complete job, or when
    * the answer did not match the schema (such as no list of jobs). An API error that may pass does not use up a read:
    * the same read is tried again after each of `CV_PARSE_API_RETRY_DELAYS_MS`. The last call decides: an error there is
-   * a failed parse, not a CV without jobs. `CV_PARSE_MAX_CALLS` and `CV_PARSE_LAST_CALL_START_MS` come before all this.
+   * a failed parse, not a CV without jobs. `CV_PARSE_MAX_CALLS` and the clock come before all this.
    */
   private async readProfile(
     memberUid: string,
     importUid: string,
     text: string,
-    parseStart: number
+    clock: CvParseClock
   ): Promise<ParsedCvProfile> {
     const prompt = `Extract the profile from this CV text:\n\n${text.slice(0, CV_IMPORT_MAX_TEXT_CHARS)}`;
     const model = this.aiProvider.getModelName(MEMBER_CV_PARSE_AI_PROVIDER_ENV);
@@ -485,11 +564,10 @@ export class MemberCvImportsService {
     for (let attempt = 1; ; attempt++) {
       const start = Date.now();
       const line = { memberUid, importUid, textLength: text.length, model, attempt, kind, start };
-      const canCallAgain = (waitMs = 0) =>
-        attempt < CV_PARSE_MAX_CALLS && Date.now() + waitMs - parseStart <= CV_PARSE_LAST_CALL_START_MS;
+      const canCallAgain = (waitMs = 0) => attempt < CV_PARSE_MAX_CALLS && Date.now() + waitMs <= clock.lastCallStart;
       let finishReason: string | undefined;
       try {
-        const { object, finishReason: reason } = await withTimeLimit((abortSignal) =>
+        const { object, finishReason: reason } = await withTimeLimit(clock.end, (abortSignal) =>
           generateObject({
             model: withFinishReason(
               this.aiProvider.getResponsesModel(MEMBER_CV_PARSE_AI_PROVIDER_ENV, { useSearchGrounding: false }),
@@ -514,8 +592,13 @@ export class MemberCvImportsService {
           skills: payload.skills.length,
           finishReason: reason,
         });
-        if (hasJobs || isSecondRead || !isReadable(text) || !canCallAgain()) return payload;
+        if (hasJobs || isSecondRead || !isReadable(text)) return payload;
+        if (!canCallAgain()) {
+          if (clock.needsSecondRead) throw new CvReadCutShortError();
+          return payload;
+        }
       } catch (error) {
+        if (error instanceof CvReadCutShortError) throw error;
         const isInvalidAnswer = isInvalidAnswerError(error);
         this.logRead({ ...line, outcome: isInvalidAnswer ? 'INVALID_ANSWER' : 'MODEL_ERROR', finishReason, error });
         if (!isInvalidAnswer) {
@@ -527,7 +610,8 @@ export class MemberCvImportsService {
           kind = 'api-retry';
           continue;
         }
-        if (isSecondRead || !canCallAgain()) throw error;
+        if (isSecondRead) throw error;
+        if (!canCallAgain()) throw clock.needsSecondRead ? new CvReadCutShortError() : error;
       }
       isSecondRead = true;
       kind = 'second-read';
@@ -574,13 +658,14 @@ export class MemberCvImportsService {
     memberUid: string,
     importUid: string,
     data: Prisma.MemberCvImportUpdateInput
-  ): Promise<void> {
+  ): Promise<boolean> {
     const { count } = await this.prisma.memberCvImport.updateMany({
       where: { memberUid, uid: importUid },
       data,
     });
     // Also after a failed parse: the bio is the source then.
     if (count > 0) candidateSummarySourceChanged(this.eventEmitter, { memberUid, immediate: true });
+    return count > 0;
   }
 
   private async assertCanManage(memberUid: string, requestorEmail: string) {
@@ -715,10 +800,13 @@ function isInvalidAnswerError(error: unknown): boolean {
   return (error as Error | undefined)?.name === 'AI_NoObjectGeneratedError';
 }
 
-/** Stops the call after `CV_PARSE_CALL_TIMEOUT_MS`. The error is one that may pass, with a code of its own for the log. */
-async function withTimeLimit<T>(call: (abortSignal: AbortSignal) => Promise<T>): Promise<T> {
+/**
+ * Stops the call after `CV_PARSE_CALL_TIMEOUT_MS`, or at `end` when that is earlier. The error is one that may pass, with
+ * a code of its own for the log.
+ */
+async function withTimeLimit<T>(end: number, call: (abortSignal: AbortSignal) => Promise<T>): Promise<T> {
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), CV_PARSE_CALL_TIMEOUT_MS);
+  const timer = setTimeout(() => abort.abort(), Math.min(CV_PARSE_CALL_TIMEOUT_MS, end - Date.now()));
   try {
     return await call(abort.signal);
   } catch (error) {
@@ -731,6 +819,17 @@ async function withTimeLimit<T>(call: (abortSignal: AbortSignal) => Promise<T>):
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Stops waiting for `work`, which itself goes on: the storage client takes no signal. */
+export function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(Object.assign(new Error('No answer in time'), { name: 'TimeoutError', code: 'STORAGE_TIMEOUT' })),
+      ms
+    );
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
 }
 
 const LOST_CONNECTION_CODES = ['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'UND_ERR_SOCKET'];
