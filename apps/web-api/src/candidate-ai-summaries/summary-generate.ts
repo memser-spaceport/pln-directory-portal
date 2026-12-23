@@ -1,6 +1,6 @@
 import { generateObject, LanguageModel } from 'ai';
 import { MemberAiSummarySource } from '@prisma/client';
-import { MEMBER_CV_PARSE_AI_PROVIDER_ENV } from '../member-cv-imports/member-cv-imports.constants';
+import { MEMBER_CV_PARSE_MODEL, MEMBER_CV_PARSE_MODEL_OPTIONS } from '../member-cv-imports/member-cv-imports.constants';
 import { isPassingApiError } from '../member-cv-imports/member-cv-parse-log';
 import { AiProviderService } from '../shared/ai-provider.service';
 import { SUMMARY_MODEL_TIMEOUT_MS } from './candidate-ai-summaries.constants';
@@ -28,18 +28,15 @@ export type GenerateSummaryResult =
  * the calls. It does not throw, and an error holds no candidate text.
  */
 export async function generateCandidateSummary(
-  aiProvider: Pick<AiProviderService, 'getResponsesModel' | 'getModelName'>,
+  aiProvider: Pick<AiProviderService, 'getResponsesModel'>,
   input: SummaryInput
 ): Promise<GenerateSummaryResult> {
-  const model = aiProvider.getModelName(MEMBER_CV_PARSE_AI_PROVIDER_ENV);
+  const model = MEMBER_CV_PARSE_MODEL;
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), SUMMARY_MODEL_TIMEOUT_MS);
   try {
     const { object, usage } = await generateObject({
-      // Grounding is on by default for Gemini: it would send the text to a search and add outside facts.
-      model: withoutTemperature(
-        aiProvider.getResponsesModel(MEMBER_CV_PARSE_AI_PROVIDER_ENV, { useSearchGrounding: false })
-      ),
+      model: withoutTemperature(aiProvider.getResponsesModel(undefined, MEMBER_CV_PARSE_MODEL_OPTIONS)),
       schema: input.source === MemberAiSummarySource.CV ? CvSummaryOutputSchema : ProfileSummaryOutputSchema,
       ...buildSummaryPrompt(input),
       maxRetries: 0,

@@ -17,7 +17,8 @@ import { memoryDatabase, postgresDatabase, ScanDatabase, testDatabaseUrl } from 
  * `EVENT_CALENDAR_TEST_DATABASE_URL` (docs/EVENTS.md): the prefilter, the lock and the unique claims are the database's.
  */
 
-const T0 = new Date('2027-03-01T10:00:00.000Z');
+/** Friday: default events on Apr 10 start before the next Monday 08:00 send, so they still get an individual notice. */
+const T0 = new Date('2027-04-09T10:00:00.000Z');
 const at = (minutes: number) => new Date(T0.getTime() + minutes * 60_000);
 const LONG_AGO = new Date('2027-01-01T00:00:00.000Z');
 const DAY = 24 * 60;
@@ -256,9 +257,12 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
     });
 
     it('the year is shown when only the first day was in another one', async () => {
-      await event('e', { startDate: new Date('2027-12-30T09:00:00Z'), endDate: new Date('2028-01-02T17:00:00Z') });
+      await event('e');
       await started();
-      await edit('e', 1, { startDate: new Date('2028-01-01T09:00:00Z') });
+      await edit('e', 1, {
+        startDate: new Date('2028-01-01T09:00:00Z'),
+        endDate: new Date('2028-01-02T17:00:00Z'),
+      });
       await scan(4);
       expect(sent.map((dto) => dto.description)).toEqual(['Now Jan 1–2, 2028 in Lisbon.']);
     });
@@ -355,12 +359,12 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
     });
 
     it('an all-day event runs to the end of its last day in its own zone', async () => {
-      // Stored as the start of its last day; 01:00 UTC on Mar 2 is still Mar 1 in New York.
+      // Stored as the start of its last day; 01:00 UTC on Apr 10 is still Apr 9 in New York.
       await gathering('ny', 'New York', 'America/New_York');
       const day = {
         isAllDay: true,
-        startDate: new Date('2027-03-01T05:00:00Z'),
-        endDate: new Date('2027-03-01T05:00:00Z'),
+        startDate: new Date('2027-04-09T04:00:00Z'),
+        endDate: new Date('2027-04-09T04:00:00Z'),
       };
       await event('open', { locationUid: 'ny', ...day });
       await started();
@@ -375,8 +379,8 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
     it('an all-day event that moves on its last day is told', async () => {
       const day = {
         isAllDay: true,
-        startDate: new Date('2027-03-01T00:00:00Z'),
-        endDate: new Date('2027-03-01T00:00:00Z'),
+        startDate: new Date('2027-04-09T00:00:00Z'),
+        endDate: new Date('2027-04-09T00:00:00Z'),
       };
       await event('e', day);
       await started();
@@ -814,9 +818,9 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       expect(told()).toEqual(['ann: Event e has a new place', 'ann: New event: Event e']);
     });
 
-    const onDay = (day: number) => ({
-      startDate: new Date(Date.UTC(2027, 3, day, 9)),
-      endDate: new Date(Date.UTC(2027, 3, day, 17)),
+    const onDay = (minute: number) => ({
+      startDate: new Date(Date.UTC(2027, 3, 10, 9, minute)),
+      endDate: new Date(Date.UTC(2027, 3, 10, 17, minute)),
     });
 
     it('30 new events at once: the 5 soonest, then one summary without a number', async () => {
@@ -1311,6 +1315,101 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       expect(JSON.stringify(dto)).not.toMatch(/secret/i);
       expect(Object.keys(dto.metadata).every((key) => ['trigger', 'change', 'eventUid'].includes(key))).toBe(true);
     }
+  });
+
+  describe('soon notices and the Monday summary', () => {
+    /** Monday 2027-04-12 08:00 in New York, the fallback zone of a member with no location. */
+    const MONDAY_8AM = (12 - 9) * DAY + 2 * 60;
+    const later = {
+      startDate: new Date('2027-04-20T09:00:00.000Z'),
+      endDate: new Date('2027-04-20T17:00:00.000Z'),
+    };
+
+    it('a soon new event still gets an individual notice', async () => {
+      await started();
+      await event('soon', { updatedAt: at(1) });
+      await scan(4);
+      expect(told()).toEqual(['ann: New event: Event soon']);
+    });
+
+    it('a later new event waits, then one Monday summary, even for a single change', async () => {
+      await started();
+      await event('later', { ...later, updatedAt: at(1) });
+      await scan(4);
+      expect(sent).toEqual([]);
+      await keepScanning(4, MONDAY_8AM);
+      await scan(MONDAY_8AM);
+      expect(sent).toEqual([
+        {
+          category: 'EVENT',
+          recipientUid: 'ann',
+          isPublic: false,
+          title: 'New events this week',
+          description: 'Open your calendars to see them.',
+          link: '/events/calendars',
+          linkText: 'View calendars',
+          metadata: { trigger: 'event-calendar', change: 'WEEKLY' },
+        },
+      ]);
+      await scan(MONDAY_8AM + 1);
+      expect(sent).toHaveLength(1);
+    });
+
+    it('sends the Monday summary later that Monday when 08:00 was missed', async () => {
+      await started();
+      await event('later', { ...later, updatedAt: at(1) });
+      await scan(4);
+      await keepScanning(4, MONDAY_8AM - 20);
+      expect(sent).toEqual([]);
+      await scan(MONDAY_8AM + 3 * 60);
+      expect(told()).toEqual(['ann: New events this week']);
+    });
+
+    it('sends no Monday summary when the week had nothing to tell', async () => {
+      await started();
+      await keepScanning(0, MONDAY_8AM);
+      await scan(MONDAY_8AM);
+      expect(sent).toEqual([]);
+    });
+
+    it('a member without the calendar gets neither the soon notice nor the Monday summary', async () => {
+      await member('ann');
+      await scan(0);
+      await event('soon', { updatedAt: at(1) });
+      await event('later', { ...later, updatedAt: at(1) });
+      await scan(4);
+      await keepScanning(4, MONDAY_8AM);
+      await scan(MONDAY_8AM);
+      expect(sent).toEqual([]);
+    });
+
+    it('a move from soon to later still gets an individual notice, as the old start is soon', async () => {
+      await event('e');
+      await started();
+      await edit('e', 1, later);
+      await scan(4);
+      expect(told()).toEqual(['ann: Event e has a new date']);
+    });
+
+    it('a later removal waits for the Monday summary', async () => {
+      await event('e', later);
+      await started();
+      await edit('e', 1, { isDeleted: true });
+      await scan(4);
+      expect(sent).toEqual([]);
+      await keepScanning(4, MONDAY_8AM);
+      await scan(MONDAY_8AM);
+      expect(told()).toEqual(['ann: New events this week']);
+    });
+
+    it('does not send the Monday summary before 08:00 in the member zone', async () => {
+      await started();
+      await event('later', { ...later, updatedAt: at(1) });
+      await scan(4);
+      await keepScanning(4, MONDAY_8AM - 60);
+      await scan(MONDAY_8AM - 60);
+      expect(sent).toEqual([]);
+    });
   });
 });
 

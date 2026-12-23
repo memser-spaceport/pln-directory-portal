@@ -760,7 +760,7 @@ describe('CandidateAiSummariesService', () => {
         member({ uid: `m${index}`, bio: `I write service number ${index}.` })
       );
 
-    it('makes at most 20 a run, two at a time, and the next run goes on', async () => {
+    it('makes at most 40 a run, two at a time, and the next run goes on', async () => {
       const { service, db } = setup(many(SUMMARY_SWEEP_LIMIT + 5));
       let open = 0;
       let most = 0;
@@ -771,16 +771,19 @@ describe('CandidateAiSummariesService', () => {
         open -= 1;
         return GOOD;
       });
-      await expect(service.sweep()).resolves.toEqual({ due: 25, outcomes: { generated: 20 } });
+      await expect(service.sweep()).resolves.toEqual({
+        due: SUMMARY_SWEEP_LIMIT + 5,
+        outcomes: { generated: SUMMARY_SWEEP_LIMIT },
+      });
       expect(most).toBe(2);
       await expect(service.sweep()).resolves.toEqual({ due: 5, outcomes: { generated: 5 } });
-      expect(db.all('memberAiSummary')).toHaveLength(25);
+      expect(db.all('memberAiSummary')).toHaveLength(SUMMARY_SWEEP_LIMIT + 5);
       await expect(service.sweep()).resolves.toEqual({ due: 0, outcomes: {} });
     });
 
-    it('runs only the members on the list, also when more than 20 others are due before them', async () => {
+    it('runs only the members on the list, also when more than 40 others are due before them', async () => {
       process.env.CANDIDATE_AI_SUMMARIES_MEMBER_UIDS = 'm24, m23';
-      const { service, db } = setup(many(25));
+      const { service, db } = setup(many(SUMMARY_SWEEP_LIMIT + 5));
       await expect(service.sweep()).resolves.toEqual({ due: 2, outcomes: { generated: 2 } });
       expect(
         db

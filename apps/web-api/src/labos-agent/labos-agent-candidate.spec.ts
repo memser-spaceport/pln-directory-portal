@@ -450,9 +450,25 @@ describe('a chat turn about a candidate', () => {
       }
     });
 
+    it('a bio and no CV: says that the data is the profile and has no CV text', async () => {
+      Object.assign(w.candidate, { cvImport: null, bio: 'Builds payment systems.' });
+      await w.request('lead', { message: 'Draft a message' });
+      expect(calls()).toHaveLength(2);
+      for (const { prompt } of calls()) {
+        expect(prompt).toContain(
+          'It comes from the LabOS profile of the candidate: the role, the skills, the bio and the jobs. The data has no CV text: when the member asks about the CV, say that the data you have has no CV text.'
+        );
+        expect(prompt).toContain(
+          '{"firstName":"Ana","role":"Engineer","skills":["Rust"],"bio":"Builds payment systems."'
+        );
+      }
+    });
+
     it.each([
       ['no CV and no bio', { cvImport: null }],
       ['a CV that is still being read', { cvImport: cvRow({}, 'PROCESSING') }],
+      ['a CV that failed', { cvImport: cvRow({}, 'FAILED') }],
+      ['a CV with nothing left', { cvImport: cvRow({ skills: ['https://ana.example/cv'], experiences: [] }) }],
       ['a bio our AI wrote', { cvImport: null, bio: 'BIO-MARK. Bio is AI generated & may not be accurate.' }],
     ])('%s: the first name, role and skills only', async (_name, fields) => {
       Object.assign(w.candidate, fields);
@@ -460,7 +476,9 @@ describe('a chat turn about a candidate', () => {
       expect(json().content).toBe(ANSWER);
       const [{ prompt }] = calls();
       expect(prompt).toContain('{"firstName":"Ana","role":"Engineer","skills":["Rust"],"experiences":[]}');
-      expect(prompt).toContain('There is no CV or bio to read');
+      expect(prompt).toContain(
+        'The data has no CV or bio text: when the member asks about the CV or for more, say that the data you have has no CV or bio text.'
+      );
       expect(prompt).not.toMatch(/BIO-MARK|CV-MARK/);
       expect(logged.join()).toContain('basic');
     });
@@ -722,11 +740,47 @@ describe('followUpQuestions', () => {
   });
 });
 
-it.each([
+describe.each([
   ['answer', CANDIDATE_ANSWER_SYSTEM_PROMPT],
   ['follow-up', CANDIDATE_FOLLOW_UPS_SYSTEM_PROMPT],
-])('the %s prompt keeps the verb of the candidate data', (_, prompt) => {
-  expect(prompt.split('\n')).toContain(
-    '- Keep the verb the candidate data uses for their own work. Never upgrade it to built, led or designed.'
+])('the rules of the %s prompt', (_, prompt) => {
+  it.each([
+    [
+      'the verb of the data',
+      '- Keep the verb the candidate data uses for their own work. Never upgrade it to built, led or designed.',
+    ],
+    [
+      'the same strength in another language',
+      '- This holds in every language. When you answer in another language than the data, use a verb of the same strength, never a stronger one: "runs the clusters" must not become a verb that means leads, directs or manages people.',
+    ],
+    [
+      'what the data does not show can be in the CV or the profile',
+      '- The candidate data is only a part of the CV and the profile. When something is not in it, say that the data you have does not show it, never that the CV or the profile does not have it: not "the CV gives no education", but "the data I have does not show education".',
+    ],
+    [
+      'an ended job in the past',
+      '- A job with "isCurrent": false is over: write about it in the past tense, or as a noun phrase where the past tense would show a gender. Never write about it as if it goes on.',
+    ],
+    ['no personal traits', '- guesses about age, gender, origin, health, family or other personal traits.'],
+    [
+      'the time of a job as it is, with no totals',
+      '- "time" on a job says how long the person had it ("3 years") or since when they have it ("since 2021"). Copy it exactly and name it only for that job; in another language, translate only its words. "skills" on a job lists the skills whose time is the "time" of that job: "3 years of Go at X" is right when Go is one of them. Never work out, add up, round or reword a time, and never work out a total or an age from it. Name no time about the candidate that is not in the data (a message may say "next week"); when the member asks about the time of a job without one, say that the data does not have it.',
+    ],
+    [
+      'no gender from the name',
+      '- he, she, his, her or the same in another language, unless the candidate data says it. The first name and the member\'s message do not count. Use the first name or "they". In a language where verbs or adjectives show gender, choose neutral forms where possible: the present tense only for a current job, and for an ended job a noun phrase (in Russian "Опыт: поддержка кластеров в X, 3 года") or the plural "they";',
+    ],
+    [
+      'no invented praise',
+      '- words that praise or rate the candidate or their work, such as careful, strong or excellent, unless the data has them. Praise in the data is what the candidate says: write "they describe themselves as an excellent engineer", never as your own claim, and leave it out of a message to the candidate. Plain words such as current, former, previous or main are fine;',
+    ],
+  ])('%s', (_name, line) => {
+    expect(prompt.split('\n')).toContain(line);
+  });
+});
+
+it('asks for follow-ups that the member can send to the agent', () => {
+  expect(CANDIDATE_FOLLOW_UPS_SYSTEM_PROMPT).toContain(
+    'Each one is a question from the member to you, for example "What do they do in the current job?". Never ask the member anything, such as "Which skills do you want to know more about?".'
   );
 });

@@ -388,9 +388,10 @@ While in-app is on, `PLEventCalendarScanJob` scans every minute (LAB-3751):
    or text, say nothing. Events have no cancelled state, so a notice says "was removed from Events", never "cancelled". A
    removal says nothing while a copy is shown: a visible event that is not over, with the same name (case and outer spaces
    aside) and the same start day, each in its own event's time zone.
-3. **Claim** (`pl-event-calendar-recipients.ts`). Followers and subscribed owners of matching calendars, one
-   `PLEventCalendarNotice` per member and change, 5 per member and UTC day, then one summary. Changes stay in
-   `PLEventCalendarChange` for 90 days.
+3. **Claim** (`pl-event-calendar-recipients.ts`). Followers and subscribed owners of matching calendars. A soon change
+   (the email rule: start, or old or new start, before the member's next Monday 08:00) gets one `PLEventCalendarNotice`
+   per member, 5 per member and UTC day, then one summary. A later change is held in `PLEventCalendarWeeklyItem` for
+   that Monday's in-app summary. Changes stay in `PLEventCalendarChange` for 90 days.
 4. **Refresh the web app.** After the commit and before the first notice, a scan that found a change calls the web app's
    `POST /api/revalidate` once with the tag `all-events` (`CacheService.revalidateTags`, `WEB_UI_BASE_URL`,
    `REVALIDATE_API_TOKEN`): the web app keeps the events list for 5 minutes, and a notice would name a date its pages do
@@ -405,7 +406,8 @@ While in-app is on, `PLEventCalendarScanJob` scans every minute (LAB-3751):
    doubled. Claims of another scan are left alone until they are 30 seconds old, as that pod may still wait for the web
    app. Claims a stopped pod left are sent for 30 minutes, after the member and the event are checked again; one that is
    not true any more, or older, gets `skippedAt` and does not count toward the 5 or the summary of the day. While the
-   event is in review or a draft again its claim waits.
+   event is in review or a draft again its claim waits. From Monday 08:00 to the end of that Monday in the member's
+   zone, one summary "New events this week" goes if any held item is still true.
 
 Only who subscribed before the change was made is told (`changedAt`: the event's last edit, or its gathering's when the
 gathering was renamed; the scan's time for a row gone from the database). A row keeps only its last edit, so an unrelated
