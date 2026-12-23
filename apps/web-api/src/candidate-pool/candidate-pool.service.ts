@@ -27,11 +27,13 @@ import {
   ShownSummaryRow,
   shownSummarySelect,
 } from '../candidate-ai-summaries/summary-read';
+import { LabosAgentAccessService } from '../labos-agent/labos-agent-access.service';
 import { toWireJobSearchStatus } from '../members/job-search-status';
 import { MembersService } from '../members/members.service';
 import { PrismaService } from '../shared/prisma.service';
 import { AwsService } from '../utils/aws/aws.service';
 import { defaultMemberServicesFrom } from '../utils/email/member-services-from';
+import { candidateAgentScope, isInCandidateAgentScope } from './candidate-agent.constants';
 import { candidatesPageRoleWhere } from './candidates-launch-audience';
 import { CandidatesLaunchAudienceService } from './candidates-launch-audience.service';
 import { renderPoolReachOutEmail } from './candidate-pool-reach-out-email';
@@ -79,6 +81,13 @@ type AspirantRow = {
   cvImport: { uploadedAt: Date | null; originalFilename: string; payload: Prisma.JsonValue } | null;
 };
 
+/** A person of the pool, with what the LabOS agent may build its input from (LAB-3783). */
+export type AgentCandidate = SummaryMember & {
+  role: string | null;
+  customSkills: string[];
+  skills: Array<{ title: string }>;
+};
+
 type AspirantRowWithSummary = AspirantRow & SummaryMember & { aiSummary: ShownSummaryRow | null };
 
 @Injectable()
@@ -89,7 +98,8 @@ export class CandidatePoolService {
     private readonly prisma: PrismaService,
     private readonly membersService: MembersService,
     private readonly awsService: AwsService,
-    private readonly launchAudience: CandidatesLaunchAudienceService
+    private readonly launchAudience: CandidatesLaunchAudienceService,
+    private readonly agentAccess: LabosAgentAccessService
   ) {}
 
   async access(userEmail: string | undefined): Promise<CandidatePoolAccessResponse> {
@@ -124,8 +134,29 @@ export class CandidatePoolService {
     if (!viewer.isDirectoryAdmin && leadTeams.length === 0) {
       throw new ForbiddenException(POOL_FORBIDDEN);
     }
-    const candidates = sortPoolItems(await this.poolItems());
-    return { candidates, leadTeams };
+    const items = await this.poolItems();
+    // No access read while the switch lets nobody's data out.
+    const hasAgent = candidateAgentScope().length > 0 && (await this.agentAccess.isEnabled(viewer.uid));
+    const candidates = items.map((item) => ({
+      ...item,
+      agentAvailable: hasAgent && isInCandidateAgentScope(item.uid),
+    }));
+    return { candidates: sortPoolItems(candidates), leadTeams };
+  }
+
+  /**
+   * The person the caller may ask the LabOS agent about (LAB-3783), or null for every reason they may not: the switch, a
+   * caller who cannot open the page, a person who is not in the pool. The agent calls it on each message.
+   */
+  async candidateForAgent(userEmail: string | undefined, memberUid: string): Promise<AgentCandidate | null> {
+    if (!isInCandidateAgentScope(memberUid)) return null;
+    const viewer = await this.findViewer(userEmail);
+    if (!viewer) return null;
+    if (!viewer.isDirectoryAdmin && (await this.pageRoles(viewer.uid)).length === 0) return null;
+    return this.prisma.member.findFirst({
+      where: { uid: memberUid, ...eligibleAspirantWhere() },
+      select: { ...summaryMemberSelect, role: true, customSkills: true, skills: { select: { title: true } } },
+    });
   }
 
   private async poolItems(): Promise<CandidatePoolItem[]> {

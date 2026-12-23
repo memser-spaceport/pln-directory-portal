@@ -62,6 +62,7 @@ describe('CandidatePoolService', () => {
   const audienceIncludes = jest.fn();
   const sendHtmlEmail = jest.fn();
   const isEmailServiceEnabled = jest.fn();
+  const agentIsEnabled = jest.fn();
 
   const service = new CandidatePoolService(
     {
@@ -71,7 +72,8 @@ describe('CandidatePoolService', () => {
     } as never,
     { findMemberByEmail } as never,
     { sendHtmlEmail, isEmailServiceEnabled } as never,
-    { includes: audienceIncludes } as never
+    { includes: audienceIncludes } as never,
+    { isEnabled: agentIsEnabled } as never
   );
 
   beforeEach(() => {
