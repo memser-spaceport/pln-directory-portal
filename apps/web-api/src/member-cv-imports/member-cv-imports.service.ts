@@ -38,6 +38,7 @@ import {
   YEAR_MONTH_REGEX,
 } from './member-cv-imports.constants';
 import { CV_PARSE_SECOND_READ_PROMPT, CV_PARSE_SYSTEM_PROMPT, CvParseLlmProfileSchema } from './member-cv-parse.schema';
+import { safeErrorDetails, withFinishReason } from './member-cv-parse-log';
 import { assertPdfFile, extractPdfText } from './member-cv-pdf.util';
 
 type MulterFile = {
@@ -432,8 +433,7 @@ export class MemberCvImportsService {
         payload: payload as unknown as Prisma.InputJsonValue,
       });
     } catch (error) {
-      // Not the message: a Prisma error prints the data it was given, which is the CV.
-      this.logger.error(`CV parse error for ${importUid}: ${errorLabel(error)}`);
+      this.logger.error(`CV parse error for ${importUid}: ${JSON.stringify(safeErrorDetails(error))}`);
       await this.finishIfCurrent(memberUid, importUid, {
         status: MemberCvImportStatus.FAILED,
         errorCode: 'PARSE_FAILED',
@@ -459,7 +459,8 @@ export class MemberCvImportsService {
   /**
    * Reads the CV with the model, at most `CV_PARSE_MAX_READS` times (LAB-3782). The second read is made when a readable
    * CV gave no complete job, when the answer did not match the schema (such as no list of jobs), or after an API error
-   * that may pass. The last read decides: an error there is a failed parse, not a CV without jobs.
+   * that may pass. The last read decides: an error there is a failed parse, not a CV without jobs. The limit comes
+   * first: when the first read failed and the second one gives no jobs, there is no third read.
    */
   private async readProfile(memberUid: string, importUid: string, text: string): Promise<ParsedCvProfile> {
     const prompt = `Extract the profile from this CV text:\n\n${text.slice(0, CV_IMPORT_MAX_TEXT_CHARS)}`;
@@ -470,9 +471,13 @@ export class MemberCvImportsService {
       const isLast = attempt >= CV_PARSE_MAX_READS;
       const start = Date.now();
       const line = { memberUid, importUid, textLength: text.length, model, attempt, start };
+      let finishReason: string | undefined;
       try {
-        const { object, finishReason } = await generateObject({
-          model: this.aiProvider.getResponsesModel(MEMBER_CV_PARSE_AI_PROVIDER_ENV, { useSearchGrounding: false }),
+        const { object, finishReason: reason } = await generateObject({
+          model: withFinishReason(
+            this.aiProvider.getResponsesModel(MEMBER_CV_PARSE_AI_PROVIDER_ENV, { useSearchGrounding: false }),
+            (ended) => (finishReason = ended)
+          ),
           schema: CvParseLlmProfileSchema,
           system,
           prompt,
@@ -488,13 +493,13 @@ export class MemberCvImportsService {
           jobsFound: object.experiences.length,
           jobsKept: payload.experiences.length,
           skills: payload.skills.length,
-          finishReason,
+          finishReason: reason,
         });
         if (hasJobs || isLast || !isReadable(text)) return payload;
         system = `${CV_PARSE_SYSTEM_PROMPT}\n\n${CV_PARSE_SECOND_READ_PROMPT}`;
       } catch (error) {
         const isInvalidAnswer = isInvalidAnswerError(error);
-        this.logRead({ ...line, outcome: isInvalidAnswer ? 'INVALID_ANSWER' : 'MODEL_ERROR', error });
+        this.logRead({ ...line, outcome: isInvalidAnswer ? 'INVALID_ANSWER' : 'MODEL_ERROR', finishReason, error });
         if (isLast || !(isInvalidAnswer || isPassingApiError(error))) throw error;
         if (isInvalidAnswer) {
           system = `${CV_PARSE_SYSTEM_PROMPT}\n\n${CV_PARSE_SECOND_READ_PROMPT}`;
@@ -505,7 +510,7 @@ export class MemberCvImportsService {
     }
   }
 
-  /** One line per read. Counts, ids and names of errors only: never text of the CV or of the model. */
+  /** One line per read. Counts, ids and codes only: never text of the CV, of the model or of an error message. */
   private logRead({ start, error, ...read }: CvReadLog): void {
     const line = {
       memberUid: read.memberUid,
@@ -519,7 +524,7 @@ export class MemberCvImportsService {
       skills: read.skills ?? null,
       finishReason: read.finishReason ?? null,
       ms: Date.now() - start,
-      ...(error === undefined ? {} : { error: errorLabel(error) }),
+      ...(error === undefined ? {} : safeErrorDetails(error)),
     };
     logInfo(this.logger, `cv parse: ${JSON.stringify(line)}`);
   }
@@ -685,12 +690,6 @@ function isInvalidAnswerError(error: unknown): boolean {
 
 function isPassingApiError(error: unknown): boolean {
   return (error as { isRetryable?: boolean } | undefined)?.isRetryable === true;
-}
-
-/** An error for the log without its message, which can hold text of the CV. */
-function errorLabel(error: unknown): string {
-  const { name, statusCode, code } = (error ?? {}) as { name?: string; statusCode?: number; code?: string };
-  return [name ?? 'Error', statusCode ?? code].filter(Boolean).join(' ');
 }
 
 export function yearMonthToDate(value: string): Date {

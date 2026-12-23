@@ -24,7 +24,7 @@ The schema sent to the model SHALL mark every field as required, at the top leve
 
 ### Requirement: CV-2. A second read before nothing is found
 
-When the text has at least 40 letters and a read gives no job to keep, whatever its skills, the system SHALL read the CV once more, and the prompt SHALL say that the first read found no job. It SHALL also read once more after an invalid answer, or after an API error that may pass (a 2 second wait, the same prompt).
+When the text has at least 40 letters and a read gives no job to keep, whatever its skills, the system SHALL read the CV once more, and the prompt SHALL say that the first read found no job. It SHALL also read once more after an invalid answer, or after an API error that may pass (a 2 second wait, the same prompt). The limit of 2 calls (CV-5) comes first.
 
 #### Scenario: The second read finds the job
 
@@ -43,6 +43,12 @@ When the text has at least 40 letters and a read gives no job to keep, whatever 
 - **GIVEN** a PDF whose text is a page number and a name
 - **WHEN** the first read gives an empty list
 - **THEN** the import is `NOTHING_FOUND` after 1 model call
+
+#### Scenario: The first read fails and the second one is empty
+
+- **GIVEN** a readable CV
+- **WHEN** the first read ends in an API error or an invalid answer, and the second one gives an empty list
+- **THEN** the import is `NOTHING_FOUND`, and there is no third call
 
 ### Requirement: CV-5. At most 2 model calls, and the last one decides
 
@@ -66,7 +72,27 @@ A job without a title or without a company SHALL be dropped from the payload. Th
 
 ### Requirement: CV-4. One log line per read
 
-Each read SHALL log one `cv parse:` line at the level `info` with the member uid, import uid, text length, model, attempt, outcome, jobs found, jobs kept, number of skills, finish reason and duration. A PDF that cannot be read SHALL log one line with attempt 0. No log line of the parse SHALL hold text of the CV or of the model, and an error SHALL be logged by its name and code only.
+Each read SHALL log one `cv parse:` line at the level `info` with the member uid, import uid, text length, model, attempt, outcome, jobs found, jobs kept, number of skills, finish reason and duration. A PDF that cannot be read SHALL log one line with attempt 0.
+
+#### Scenario: One job is found
+
+- **GIVEN** a CV with one job
+- **WHEN** the first read gives the job
+- **THEN** there is one line with attempt 1, outcome `JOBS_FOUND`, `jobsFound` 1 and `jobsKept` 1
+
+### Requirement: CV-6. A failed read is explained without any text
+
+The line of a failed read SHALL also hold the name of the error and, when known, the HTTP status, the status word of the provider, the code of the error or its cause, and the length of the answer. The finish reason SHALL be logged also when the answer could not be used. No log line of the parse SHALL hold text of the CV, of the model or of an error message.
+
+#### Scenario: Three kinds of invalid answer
+
+- **WHEN** an answer has no list of jobs, is cut off, or is blocked for safety
+- **THEN** the outcome is `INVALID_ANSWER` each time, and the finish reason is `stop`, `length` or `content-filter`
+
+#### Scenario: The provider rejects the request
+
+- **WHEN** the API answers 400 with a status word and a message
+- **THEN** the line has `httpStatus` 400 and `providerStatus` `INVALID_ARGUMENT`, and not the message
 
 #### Scenario: Saving the result fails
 

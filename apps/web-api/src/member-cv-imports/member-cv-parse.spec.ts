@@ -5,7 +5,7 @@ jest.mock('@ai-sdk/anthropic', () => ({ anthropic: jest.fn(), createAnthropic: j
 jest.mock('./member-cv-pdf.util', () => ({ extractPdfText: jest.fn(), assertPdfFile: jest.fn() }));
 jest.mock('./member-cv-imports.constants', () => ({
   ...jest.requireActual('./member-cv-imports.constants'),
-  CV_PARSE_RETRY_DELAY_MS: 0,
+  CV_PARSE_RETRY_DELAY_MS: 7,
 }));
 jest.mock('../utils/cache/cache.service', () => ({ CacheService: class CacheService {} }));
 jest.mock('../utils/location-transfer/location-transfer.service', () => ({
@@ -19,10 +19,12 @@ jest.mock('../shared/ai-provider.service', () => ({ AiProviderService: class AiP
 import { Logger } from '@nestjs/common';
 import { generateObject } from 'ai';
 import zodToJsonSchema from 'zod-to-json-schema';
+import { CV_PARSE_RETRY_DELAY_MS } from './member-cv-imports.constants';
 import { MemberCvImportsService, normalizeParsedProfile } from './member-cv-imports.service';
 import { extractPdfText } from './member-cv-pdf.util';
 import { CvParseLlmProfileSchema } from './member-cv-parse.schema';
 
+const doGenerate = jest.fn();
 const generateObjectMock = generateObject as unknown as jest.Mock;
 const extractPdfTextMock = extractPdfText as jest.Mock;
 
@@ -39,7 +41,15 @@ const JOB = {
   location: null,
 };
 const EMPTY = { role: null, location: null, skills: [] as string[], experiences: [] as unknown[] };
+/** What `generateObject` does: it asks the model, then gives the object or throws an error without the finish reason. */
 const answer = (object: unknown, finishReason = 'stop') => ({ object, finishReason });
+const endsWith =
+  (finishReason: string, error: Error) =>
+  async ({ model }: any) => {
+    doGenerate.mockResolvedValueOnce({ finishReason });
+    await model.doGenerate({});
+    throw error;
+  };
 const named = (name: string, extra: object = {}) => Object.assign(new Error(`${name}: ${CV_TEXT}`), { name, ...extra });
 
 describe('the CV parse (LAB-3782)', () => {
@@ -52,12 +62,13 @@ describe('the CV parse (LAB-3782)', () => {
     jest.resetAllMocks();
     updateMany.mockResolvedValue({ count: 1 });
     extractPdfTextMock.mockResolvedValue(CV_TEXT);
+    doGenerate.mockResolvedValue({ finishReason: 'stop' });
     info = jest.spyOn(Logger.prototype, 'log').mockImplementation();
     error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
     service = new MemberCvImportsService(
       { memberCvImport: { updateMany } } as never,
       {} as never,
-      { getResponsesModel: () => 'mock-model', getModelName: () => 'gemini-test' } as never,
+      { getResponsesModel: () => ({ doGenerate }), getModelName: () => 'gemini-test' } as never,
       {} as never,
       {} as never,
       {} as never,
@@ -213,6 +224,61 @@ describe('the CV parse (LAB-3782)', () => {
       expect(saved()).toEqual([expect.objectContaining({ status: 'FAILED', errorCode: 'PARSE_FAILED' })]);
     });
 
+    it.each([
+      ['an invalid answer', () => named('AI_NoObjectGeneratedError')],
+      ['an API error', () => named('AI_APICallError', { isRetryable: true, statusCode: 503 })],
+    ])('is the last one after %s: an empty list is NOTHING_FOUND, with no third call', async (_name, failure) => {
+      generateObjectMock.mockRejectedValueOnce(failure()).mockResolvedValue(answer(EMPTY));
+      await parse();
+      expect(generateObjectMock).toHaveBeenCalledTimes(2);
+      expect(saved()).toEqual([expect.objectContaining({ status: 'NOTHING_FOUND' })]);
+    });
+
+    describe('the wait before it', () => {
+      const waits = (timer: jest.SpyInstance) => timer.mock.calls.filter(([, ms]) => ms === CV_PARSE_RETRY_DELAY_MS);
+
+      it('is 2 seconds', () => {
+        expect(jest.requireActual('./member-cv-imports.constants').CV_PARSE_RETRY_DELAY_MS).toBe(2000);
+      });
+
+      it('comes after an API error, and the second call waits for it', async () => {
+        generateObjectMock
+          .mockRejectedValueOnce(named('AI_APICallError', { isRetryable: true, statusCode: 503 }))
+          .mockResolvedValueOnce(answer({ ...EMPTY, experiences: [JOB] }));
+        const timer = jest.spyOn(global, 'setTimeout').mockImplementation((() => 0) as never);
+        const parsing = parse();
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(waits(timer)).toHaveLength(1);
+        expect(generateObjectMock).toHaveBeenCalledTimes(1);
+        (waits(timer)[0][0] as () => void)();
+        await parsing;
+        expect(generateObjectMock).toHaveBeenCalledTimes(2);
+      });
+
+      it.each([
+        ['an empty list', () => generateObjectMock.mockResolvedValue(answer(EMPTY)), 2],
+        ['an invalid answer', () => generateObjectMock.mockRejectedValue(named('AI_NoObjectGeneratedError')), 2],
+        [
+          'an API error that will not pass',
+          () => generateObjectMock.mockRejectedValue(named('AI_APICallError', { isRetryable: false })),
+          1,
+        ],
+      ])('does not come after %s', async (_name, arrange, calls) => {
+        arrange();
+        const timer = jest.spyOn(global, 'setTimeout');
+        await parse();
+        expect(generateObjectMock).toHaveBeenCalledTimes(calls);
+        expect(waits(timer)).toHaveLength(0);
+      });
+
+      it('does not come after the last read', async () => {
+        generateObjectMock.mockRejectedValue(named('AI_APICallError', { isRetryable: true }));
+        const timer = jest.spyOn(global, 'setTimeout');
+        await parse();
+        expect(waits(timer)).toHaveLength(1);
+      });
+    });
+
     it('is not made after an error that will not pass', async () => {
       generateObjectMock.mockRejectedValue(named('AI_APICallError', { isRetryable: false, statusCode: 400 }));
       await parse();
@@ -254,10 +320,91 @@ describe('the CV parse (LAB-3782)', () => {
       await parse();
       expect(lines()).toMatchObject([
         { attempt: 1, outcome: 'INVALID_ANSWER', error: 'AI_NoObjectGeneratedError', jobsFound: null, jobsKept: null },
-        { attempt: 2, outcome: 'MODEL_ERROR', error: 'AI_APICallError 503' },
+        { attempt: 2, outcome: 'MODEL_ERROR', error: 'AI_APICallError', httpStatus: 503 },
         { attempt: 0, outcome: 'UNREADABLE_PDF', textLength: 0 },
         { attempt: 0, outcome: 'PDF_ERROR', textLength: null, error: 'PdfError' },
       ]);
+    });
+
+    describe('explains a failed read', () => {
+      const invalid = (extra: object = {}) => named('AI_NoObjectGeneratedError', extra);
+      const apiError = (extra: object) => named('AI_APICallError', { isRetryable: false, ...extra });
+      const LEAK = `Bad request: ${CV_TEXT}`;
+
+      it.each([
+        [
+          'an answer without the list of jobs',
+          endsWith('stop', invalid({ text: '{"role":"Gardener"}' })),
+          { outcome: 'INVALID_ANSWER', finishReason: 'stop', answerLength: 19 },
+        ],
+        [
+          'an answer that was cut off',
+          endsWith('length', invalid({ text: '{"role":"Gard' })),
+          { outcome: 'INVALID_ANSWER', finishReason: 'length', answerLength: 13 },
+        ],
+        [
+          'a safety block, with no answer',
+          endsWith('content-filter', invalid()),
+          { outcome: 'INVALID_ANSWER', finishReason: 'content-filter' },
+        ],
+        [
+          'a rejected request',
+          async () => {
+            throw apiError({
+              statusCode: 400,
+              data: { error: { code: 400, message: LEAK, status: 'INVALID_ARGUMENT' } },
+              responseBody: LEAK,
+              requestBodyValues: { contents: LEAK },
+            });
+          },
+          { outcome: 'MODEL_ERROR', finishReason: null, httpStatus: 400, providerStatus: 'INVALID_ARGUMENT' },
+        ],
+        [
+          'a lost connection',
+          async () => {
+            throw apiError({ cause: Object.assign(new Error(LEAK), { code: 'ECONNRESET' }) });
+          },
+          { outcome: 'MODEL_ERROR', finishReason: null, code: 'ECONNRESET' },
+        ],
+        [
+          'text in the place of a code',
+          async () => {
+            throw apiError({ data: { error: { status: LEAK } }, code: LEAK, cause: { code: CV_TEXT } });
+          },
+          { outcome: 'MODEL_ERROR', finishReason: null },
+        ],
+      ])('%s', async (_name, ask, expected) => {
+        generateObjectMock.mockImplementation(ask);
+        await parse();
+        const name = expected.outcome === 'INVALID_ANSWER' ? 'AI_NoObjectGeneratedError' : 'AI_APICallError';
+        expect(lines()[0]).toEqual({
+          ...base,
+          attempt: 1,
+          jobsFound: null,
+          jobsKept: null,
+          skills: null,
+          ms: expect.any(Number),
+          error: name,
+          ...expected,
+        });
+        const logged = JSON.stringify([...info.mock.calls, ...error.mock.calls]);
+        expect(logged).not.toMatch(/Ada|Gard|Made Up|roses|Oct 2021|Bad request/);
+      });
+
+      it('does not give the second read the finish reason of the first', async () => {
+        generateObjectMock.mockImplementationOnce(endsWith('length', invalid())).mockRejectedValueOnce(apiError({}));
+        await parse();
+        expect(lines().map(({ finishReason }) => finishReason)).toEqual(['length', null]);
+      });
+
+      it('also in the error line, when the save fails', async () => {
+        generateObjectMock.mockResolvedValue(answer({ ...EMPTY, experiences: [JOB] }));
+        updateMany.mockRejectedValueOnce(named('PrismaClientKnownRequestError', { code: 'P2002' }));
+        await parse();
+        expect(error).toHaveBeenCalledWith(
+          'CV parse error for import-1: {"error":"PrismaClientKnownRequestError","code":"P2002"}'
+        );
+      });
     });
 
     it('never holds text of the CV, also when the save fails', async () => {
