@@ -30,7 +30,11 @@ import {
   candidateReplyKey,
   LabosAgentCandidateReplies,
 } from './labos-agent-candidate-replies';
-import { CANDIDATE_ANSWER_SYSTEM_PROMPT, followUpQuestions } from './labos-agent-candidate-prompt';
+import {
+  CANDIDATE_ANSWER_SYSTEM_PROMPT,
+  CANDIDATE_FOLLOW_UPS_SYSTEM_PROMPT,
+  followUpQuestions,
+} from './labos-agent-candidate-prompt';
 import { CANDIDATE_STALLED_NOTICE, LabosAgentCandidateService } from './labos-agent-candidate.service';
 import { LabosAgentChatLimit } from './labos-agent-chat-limit';
 import { LabosAgentController } from './labos-agent.controller';
@@ -716,4 +720,13 @@ describe('followUpQuestions', () => {
     expect(followUpQuestions('A?\nB?\nC?\nD?')).toEqual(['A?', 'B?', 'C?']);
     expect(followUpQuestions('')).toEqual([]);
   });
+});
+
+it.each([
+  ['answer', CANDIDATE_ANSWER_SYSTEM_PROMPT],
+  ['follow-up', CANDIDATE_FOLLOW_UPS_SYSTEM_PROMPT],
+])('the %s prompt keeps the verb of the candidate data', (_, prompt) => {
+  expect(prompt.split('\n')).toContain(
+    '- Keep the verb the candidate data uses for their own work. Never upgrade it to built, led or designed.'
+  );
 });
