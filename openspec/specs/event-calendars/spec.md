@@ -247,6 +247,25 @@ A notice that an instance stored and did not send SHALL be sent by a later scan 
 - **WHEN** the member unfollows the calendar before the next scan
 - **THEN** the notice is not sent
 
+### Requirement: The web app drops its events list before the notices
+
+A scan that found at least one change SHALL ask the web app once to drop its cached events list (tag `all-events`), after the changes are stored and before the first notice of that scan is sent. One second after that call, whatever its answer, and before the first notice, it SHALL open the web app's `/events/all` and `/api/events/past` once each, at the same time and without the token, so that the lists of coming and past events are read again; when the first call was not made, as the web app's address or the token is not set, it SHALL NOT. A scan that found no change, and a silent fill, SHALL make none of these calls. The notices SHALL wait at most 2 seconds for each call, 5 seconds in all, and SHALL be sent also when a call fails or gets no answer; each such call SHALL be logged once, without the token: as an error, except that a page over its 2 seconds is information, as that is expected while the web app's cache is cold. The API's own cache SHALL stay as it is.
+
+#### Scenario: Two events moved in one scan
+
+- **WHEN** a scan finds a new date for two events
+- **THEN** the web app is asked once, `/events/all` and `/api/events/past` are opened once each, and then the notices go out
+
+#### Scenario: The web app does not answer
+
+- **WHEN** a scan finds a change and the web app answers none of the calls
+- **THEN** the notices go out after 5 seconds, and each call is logged once, the first as an error and the pages as information
+
+#### Scenario: Only tags edited
+
+- **WHEN** a scan finds only an event with other tags
+- **THEN** the web app is not asked
+
 ### Requirement: One notice per change and member
 
 A member SHALL get at most one notice for one change, however many of their calendars match, and another for a later change of the same event. A notice SHALL be claimed under a unique key before it is sent; a failed one is not sent again.

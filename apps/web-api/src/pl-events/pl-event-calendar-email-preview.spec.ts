@@ -1,5 +1,6 @@
 // The services' own imports reach heavy graphs; the scan only calls `create`.
 jest.mock('../push-notifications/push-notifications.service', () => ({ PushNotificationsService: class {} }));
+jest.mock('../utils/cache/cache.service', () => ({ CacheService: class {} }));
 
 import { INestApplication, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -100,7 +101,7 @@ describe.each(BACKENDS)('calendar email preview route %s', (name, open) => {
     ses.isEmailServiceEnabled = jest.fn(() => true);
     ses.sendHtmlEmail = jest.fn(async () => ({ MessageId: 'msg' }));
     await database.reset();
-    scanner = new PLEventCalendarScanService(db(), { create: jest.fn() } as any);
+    scanner = new PLEventCalendarScanService(db(), { create: jest.fn() } as any, { revalidateTags: jest.fn() } as any);
     sender = new PLEventCalendarEmailSender(db(), ses as any);
     service = new PLEventCalendarEmailService(db(), sender);
     await db().pLEventLocation.create({

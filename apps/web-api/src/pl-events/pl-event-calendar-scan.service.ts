@@ -4,6 +4,7 @@ import { randomUUID } from 'crypto';
 import { chunk } from 'lodash';
 import { PushNotificationsService } from '../push-notifications/push-notifications.service';
 import { PrismaService } from '../shared/prisma.service';
+import { CacheService } from '../utils/cache/cache.service';
 import {
   CALENDAR_SCAN_EVENT_SELECT,
   CalendarChange,
@@ -38,6 +39,13 @@ export const CALENDAR_NOTICES_PER_DAY = 5;
 const KEEP_MS = 90 * DAY_MS;
 /** One calendar day starts and ends at most this far apart over all time zones (UTC-12 to UTC+14). */
 const SAME_DAY_MS = 50 * 60 * MINUTE_MS;
+/** The web app's cache tag of the events list, which it keeps for 5 minutes, and what reads it: the page, and the past events. */
+const WEB_EVENTS_LIST_TAG = 'all-events';
+const WEB_EVENTS_LIST_PAGES = ['/events/all', '/api/events/past'];
+/** For each call; the pages are opened at the same time. With the pause the notices wait at most 5 seconds. */
+const WEB_APP_TIMEOUT_MS = 2_000;
+/** A dropped tag reaches all regions of the web app's host in about 300 ms; before that a page may show the old copy. */
+const WEB_APP_SPREAD_MS = 1_000;
 const SCAN_LOCK_KEY = 'pl-event-calendar-scan';
 const WRITE_CHUNK = 1000;
 
@@ -66,16 +74,33 @@ const utc = (date: Date) => Prisma.sql`(${date.toISOString()}::timestamptz AT TI
 export class PLEventCalendarScanService {
   private readonly logger = new Logger(PLEventCalendarScanService.name);
 
-  constructor(private readonly prisma: PrismaService, private readonly pushNotifications: PushNotificationsService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly pushNotifications: PushNotificationsService,
+    private readonly cache: CacheService
+  ) {}
 
   async scan(now: Date = new Date()): Promise<CalendarScanResult> {
     const found = await this.prisma.$transaction((tx) => this.record(tx, now), { maxWait: 10_000, timeout: 50_000 });
     if (found.outcome === 'locked') return { ...found, sent: 0 };
+    // After the commit: the calls hold neither the transaction nor the lock, and the list read again has the change.
+    if (found.changes) await this.refreshWebEventsList();
     const sent = await this.deliver(now);
     if (found.changes || found.outcome === 'refilled') {
       this.logger.log('info', `Calendar scan ${found.outcome}: ${found.changes} changes, ${sent} notices sent`);
     }
     return { ...found, sent };
+  }
+
+  /**
+   * Most writes of events do not go through the web app, so it would show the old date behind a notice about the new
+   * one. Drops its events list, then opens its pages once so that the new list is read. Never throws.
+   */
+  private async refreshWebEventsList(): Promise<void> {
+    const asked = await this.cache.revalidateTags([WEB_EVENTS_LIST_TAG], WEB_APP_TIMEOUT_MS);
+    if (!asked) return;
+    await new Promise((resolve) => setTimeout(resolve, WEB_APP_SPREAD_MS));
+    await this.cache.warmPages(WEB_EVENTS_LIST_PAGES, WEB_APP_TIMEOUT_MS);
   }
 
   private async record(tx: Tx, now: Date): Promise<Omit<CalendarScanResult, 'sent'>> {
