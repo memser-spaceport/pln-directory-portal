@@ -24,6 +24,7 @@ import { LogService } from '../shared/log.service';
 import { DEFAULT_MEMBER_ROLES, MemberRole, isDirectoryAdmin } from '../utils/constants';
 import { hashFileName } from '../utils/hashing';
 import { buildMultiRelationMapping, copyObj } from '../utils/helper/helper';
+import { saveContribution } from './project-contribution-update';
 import { CacheService } from '../utils/cache/cache.service';
 import { MembersHooksService } from './members.hooks.service';
 import { toPreferencePatch } from './member-preferences';
@@ -1105,18 +1106,29 @@ export class MembersService {
   }
 
   async createMemberFromSignUpData(signUpData: any): Promise<Member> {
+    const member = await this.prisma.$transaction((tx) => this.createSignUpMember(tx, signUpData));
+    this.startSignUpFollowUps(member, signUpData.email);
+    return member;
+  }
+
+  /** Database part of a sign-up. The caller starts the follow-ups after its commit. */
+  private async createSignUpMember(tx: Prisma.TransactionClient, signUpData: any): Promise<Member> {
     // Every caller is a self-service sign-up (anonymous, or any logged-in user on the legacy
     // POST /v1/participants-request); verification is an admin action, so never honour it here.
     const memberData = { ...signUpData };
     delete memberData.isVerified;
-    let createdMember: any;
-    await this.prisma.$transaction(async (tx) => {
-      const { member } = await this.prepareMemberFromParticipantRequest(null, memberData, null, tx);
-      await this.mapLocationToMember(memberData, null, member, tx);
-      createdMember = await this.createMember(member, tx);
-      await this.membersHooksService.postCreateActions(createdMember, memberData.email);
-    });
-    return createdMember;
+    const { member } = await this.prepareMemberFromParticipantRequest(null, memberData, null, tx);
+    await this.mapLocationToMember(memberData, null, member, tx);
+    return this.createMember(member, tx);
+  }
+
+  /**
+   * The outside calls after a sign-up (cache, Airtable, analytics). Call it only after the commit: inside the
+   * transaction a slow call lets Prisma close it, and the new member is lost (LAB-3781). Not awaited: the person must
+   * not wait for these services. `postCreateActions` logs its own failures and never rejects.
+   */
+  private startSignUpFollowUps(member: Member, requestorEmail: string): void {
+    void this.membersHooksService.postCreateActions(member, requestorEmail);
   }
 
   async updateMemberFromParticipantsRequest(
@@ -1702,10 +1714,7 @@ export class MembersService {
           ...(contribution.role && { role: contribution.role.trim() }),
         };
 
-        return tx.projectContribution.update({
-          where: { uid: contribution.uid },
-          data: { ...trimmedContribution },
-        });
+        return saveContribution(tx, trimmedContribution);
       });
       await Promise.all(updatePromises);
     }
@@ -3632,12 +3641,12 @@ export class MembersService {
       project?: { projectUid?: string } | string;
     }
   ): Promise<{ uid: string }> {
-    // create a new member with accessLevel=L0 (existing flow; drops client-supplied isVerified)
-    const member = await this.createMemberFromSignUpData(signUpDto);
+    // in one txn — create the member (drops client-supplied isVerified), persist Member.role /
+    // Member.teamEmail (if provided) and handle team + role. If the team cannot be attached, no
+    // member is left behind, so the person can sign up again with the same email.
+    const member = await this.prisma.$transaction(async (tx) => {
+      const created = await this.createSignUpMember(tx, signUpDto);
 
-    // in one txn — persist Member.role / Member.teamEmail (if provided) and
-    // handle team + role
-    await this.prisma.$transaction(async (tx) => {
       // persist Member.role and Member.teamEmail from request, both of which
       // stand even if no team is provided. teamEmail lands on Member rather
       // than on the TeamMemberRole it describes precisely because the company
@@ -3653,15 +3662,17 @@ export class MembersService {
       }
       if (Object.keys(memberUpdate).length > 0) {
         await tx.member.update({
-          where: { uid: member.uid },
+          where: { uid: created.uid },
           data: memberUpdate,
         });
       }
 
       // create/resolve team and upsert TeamMemberRole
-      await this.attachTeamAndRoleTx(tx, member.uid, options);
-      await this.attachProjectTx(tx, member.uid, options.project, options.role);
+      await this.attachTeamAndRoleTx(tx, created.uid, options);
+      await this.attachProjectTx(tx, created.uid, options.project, options.role);
+      return created;
     });
+    this.startSignUpFollowUps(member, signUpDto.email);
 
     return { uid: member.uid };
   }

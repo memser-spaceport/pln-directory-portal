@@ -8,6 +8,7 @@ import {
   Param,
   ForbiddenException,
 } from '@nestjs/common';
+import { ApiBody } from '@nestjs/swagger';
 import { Api, initNestServer } from '@ts-rest/nest';
 import { Request } from 'express';
 import { NoCache } from '../decorators/no-cache.decorator';
@@ -18,16 +19,22 @@ import { PrismaQueryBuilder } from '../utils/prisma-query-builder';
 import { prismaQueryableFieldsFromZod } from '../utils/prisma-queryable-fields-from-zod';
 import { UserTokenValidation } from '../guards/user-token-validation.guard';
 import {
-  CreateMemberInteractionSchemaDto,
-  CreateMemberFeedbackSchemaDto,
   MemberFollowUpQueryParams,
   ResponseMemberFollowUpWithRelationsSchema,
   MemberFollowUpStatus,
   MemberFollowUpType,
+  CreateMemberInteractionSchemaDto,
+  CreateMemberFeedbackSchemaDto,
 } from 'libs/contracts/src/schema';
 import { ApiQueryFromZod } from '../decorators/api-query-from-zod';
 import { ApiOkResponseFromZod } from '../decorators/api-response-from-zod';
 import { OfficeHoursService } from './office-hours.service';
+import {
+  CheckLinkBodySchema,
+  FeedbackBodySchema,
+  InteractionBodySchema,
+  parseOfficeHoursBody,
+} from './office-hours-save-fields';
 import { MemberFollowUpsService } from '../member-follow-ups/member-follow-ups.service';
 
 const server = initNestServer(apiMemberInteractions);
@@ -42,15 +49,16 @@ export class OfficeHoursController {
   ) {}
 
   @Api(server.route.createMemberInteraction)
-  @UsePipes(ZodValidationPipe)
+  @ApiBody({ type: CreateMemberInteractionSchemaDto })
   @UseGuards(UserTokenValidation)
-  async createMemberInteraction(@Body() body: CreateMemberInteractionSchemaDto, @Req() request: Request): Promise<any> {
+  async createMemberInteraction(@Body() rawBody: unknown, @Req() request: Request): Promise<any> {
+    const body = parseOfficeHoursBody(InteractionBodySchema, rawBody);
     const member: any = await this.memberService.findMemberByEmail(request['userEmail']);
     const interval = parseInt(process.env.INTERACTION_INTERVAL_DELAY_IN_MILLISECONDS || '1800000');
     const result: any = await this.interactionService.findInteractions({
       where: {
         sourceMemberUid: member?.uid,
-        targetMemberUid: body?.targetMemberUid,
+        targetMemberUid: body.targetMemberUid,
         createdAt: {
           gte: new Date(new Date().getTime() - interval),
         },
@@ -79,7 +87,7 @@ export class OfficeHoursController {
         return recentScheduleMeeting;
       }
     }
-    return await this.interactionService.createInteraction(body as any, member);
+    return await this.interactionService.createInteraction(body, member);
   }
 
   @Api(server.route.getMemberInteractionFollowUps)
@@ -108,13 +116,14 @@ export class OfficeHoursController {
   }
 
   @Api(server.route.createMemberInteractionFeedback)
-  @UsePipes(ZodValidationPipe)
+  @ApiBody({ type: CreateMemberFeedbackSchemaDto })
   @UseGuards(UserTokenValidation)
   async createMemberInteractionFeedback(
     @Param('uid') interactionFollowUpUid: string,
-    @Body() body: CreateMemberFeedbackSchemaDto,
+    @Body() rawBody: unknown,
     @Req() request: Request
   ): Promise<any> {
+    const body = parseOfficeHoursBody(FeedbackBodySchema, rawBody);
     const member: any = await this.memberService.findMemberByEmail(request['userEmail']);
     const followUps = await this.followUpService.getFollowUps({
       where: {
@@ -128,7 +137,7 @@ export class OfficeHoursController {
     if (followUps && followUps.length === 0) {
       throw new NotFoundException(`There is no follow-up associated with the given ID: ${interactionFollowUpUid}`);
     }
-    return await this.interactionService.createInteractionFeedback(body as any, member, followUps?.[0]);
+    return await this.interactionService.createInteractionFeedback(body, member, followUps?.[0]);
   }
 
   @Api(server.route.closeMemberInteractionFollowUp)
@@ -167,10 +176,10 @@ export class OfficeHoursController {
   }
 
   @Api(server.route.checkOfficeHoursLink)
-  @UsePipes(ZodValidationPipe)
   @UseGuards(UserTokenValidation)
-  async checkOfficeHoursLink(@Body() body: any) {
-    return await this.interactionService.checkProvidedLink(body.link);
+  async checkOfficeHoursLink(@Body() body: unknown) {
+    const { link } = parseOfficeHoursBody(CheckLinkBodySchema, body);
+    return await this.interactionService.checkProvidedLink(link || '');
   }
 
   @Api(server.route.reportBrokenOfficeHoursAttempt)

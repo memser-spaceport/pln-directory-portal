@@ -30,11 +30,11 @@ export interface RenderedPoolEmail {
 }
 
 /**
- * One note from a portfolio lead to a Job Aspirant. No role, because the pool is not one posting.
+ * One note from someone who may open the Candidates page (a lead, a founder, a recruiter, an admin) to a Job Aspirant. No role, because the pool is not one posting.
  * The candidate replies to the sender (Reply-To is set by the caller).
  */
 export function renderPoolReachOutEmail(input: PoolReachOutEmailInput): RenderedPoolEmail {
-  const senderName = oneLine(input.senderName) || 'A team lead';
+  const senderName = oneLine(input.senderName) || 'A LabOS member';
   const senderFirst = firstName(input.senderName);
   const candidateFirst = firstName(input.candidateName);
   const role = oneLine(input.senderRole);

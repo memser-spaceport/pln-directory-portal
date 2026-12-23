@@ -47,7 +47,7 @@
 - Purpose: Tracks project information, their teams, and contributions
 - Key fields:
   - Basic info: name, tagline, description, logo
-  - Status: lookingForFunding, isFeatured, isDeleted
+  - Status: status (ACTIVE or INACTIVE, set only by an admin's decision), lookingForFunding, isFeatured, isDeleted
   - Details: projectLinks, kpis, readMe, score
 - Relationships:
   - Has one Creator (Member)
@@ -56,6 +56,18 @@
   - Has many ProjectFocusAreas
   - Has many ProjectContributions
   - Can have Asks
+  - Has one optional ProjectActivityAssessment
+
+### ProjectActivityAssessment
+- Latest activity evidence of a project (GitHub commits, website, maintainer team) and the last admin decision
+- Purpose: Proposes ACTIVE, INACTIVE or UNCLASSIFIED for an admin to decide on; a check never changes the Project
+- Key fields:
+  - Assessment: proposal, reasons, evidence, checkedAt, lastError
+  - Website failures in a row: websiteFailures, websiteFailedAt
+  - Decision: decidedStatus, decidedOnProposal, decidedAt, decidedByEmail, decisionNote
+  - Run lease: claimedAt
+- Relationships:
+  - Belongs to one Project
 
 ## Supporting Entities
 
@@ -145,7 +157,7 @@
     - venueAddress, latitude, longitude: Venue line and position
     - isAllDay: True when the dates carry no time of day
     - registrationUrl, meetingUrl: Links
-    - privateDetails: JSON read only by the submitter, a directory admin and a curator (host and co-host emails, the address parts the gathering was resolved from)
+    - privateDetails: JSON read only by the submitter, a directory admin and a curator (host and co-host emails, the address parts the gathering was resolved from). It also holds the hosts' saved links and email matches; no member, partner or public route returns the email matches (the internal routes and the admin event DELETE return the raw row)
   - Indexes: (status, isDeleted, startDate); GIN on tags; unique (sourceTeamUid, externalId)
   - Metrics:
     - eventsCount: Number of related events

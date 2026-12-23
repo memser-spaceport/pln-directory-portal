@@ -7,6 +7,7 @@ import {
   TeamQueryParams,
   TeamFilterQueryParams,
 } from '../schema/team';
+import { ProfileSuggestionsResponseSchema } from '../schema/profile-suggestions';
 import { getAPIVersionAsPath } from '../utils/versioned-path';
 
 const contract = initContract();
@@ -46,6 +47,14 @@ export const apiTeam = contract.router({
       200: ResponseTeamWithRelationsSchema,
     },
     summary: 'Get a team',
+  },
+  getTeamSuggestions: {
+    method: 'GET',
+    path: `${getAPIVersionAsPath('1')}/teams/:uid/suggestions`,
+    responses: {
+      200: ProfileSuggestionsResponseSchema,
+    },
+    summary: 'Up to 3 public team profiles similar to this one, the same for every visitor',
   },
   modifyTeam: {
     method: 'PUT',

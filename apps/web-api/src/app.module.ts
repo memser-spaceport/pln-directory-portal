@@ -78,7 +78,9 @@ import { ArticleRequestsModule } from './article-requests/article-requests.modul
 import { JobOpeningsModule } from './job-openings/job-openings.module';
 import { JobMatchModule } from './job-match/job-match.module';
 import { TeamHiringModule } from './team-hiring/team-hiring.module';
+import { CandidateAiSummariesModule } from './candidate-ai-summaries/candidate-ai-summaries.module';
 import { CandidatePoolModule } from './candidate-pool/candidate-pool.module';
+import { CandidatesLaunchEmailModule } from './candidates-launch-email/candidates-launch-email.module';
 import { JobAlertsModule } from './job-alerts/job-alerts.module';
 import { TeamNewsModule } from './team-news/team-news.module';
 import { NetworkOverviewModule } from './network-overview/network-overview.module';
@@ -90,6 +92,7 @@ import { MemberInterestProfileModule } from './member-interest-profile/member-in
 import { AnonViewsModule } from './anon-views/anon-views.module';
 import { TeamClosureReviewModule } from './team-closure-review/team-closure-review.module';
 import { TeamActivityScorecardModule } from './team-activity-scorecard/team-activity-scorecard.module';
+import { ProjectActivityModule } from './project-activity/project-activity.module';
 import { JobBoardUnreadableModule } from './job-board-unreadable/job-board-unreadable.module';
 import { InvestorOutreachModule } from './investor-outreach/investor-outreach.module';
 import { PathfinderModule } from './pathfinder/pathfinder.module';
@@ -110,6 +113,7 @@ import { ActivationEmailsModule } from './activation-emails/activation-emails.mo
 import { TeamViewersModule } from './team-viewers/team-viewers.module';
 import { NewRolesEmailModule } from './new-roles-email/new-roles-email.module';
 import { MemberViewersModule } from './member-viewers/member-viewers.module';
+import { ProfileSuggestionsModule } from './profile-suggestions/profile-suggestions.module';
 import { ViewedTeamEmailModule } from './viewed-team-email/viewed-team-email.module';
 import { TeamUpdateEmailModule } from './team-update-email/team-update-email.module';
 import { ViewedMemberEmailModule } from './viewed-member-email/viewed-member-email.module';
@@ -212,6 +216,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     JobMatchModule,
     TeamHiringModule,
     CandidatePoolModule,
+    CandidateAiSummariesModule,
     JobAlertsModule,
     TeamNewsModule,
     NetworkOverviewModule,
@@ -222,6 +227,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     MemberInterestProfileModule,
     TeamClosureReviewModule,
     TeamActivityScorecardModule,
+    ProjectActivityModule,
     AnonViewsModule,
     JobBoardUnreadableModule,
     InvestorOutreachModule,
@@ -245,7 +251,9 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     MemberViewersModule,
     ViewedTeamEmailModule,
     TeamUpdateEmailModule,
+    CandidatesLaunchEmailModule,
     ViewedMemberEmailModule,
+    ProfileSuggestionsModule,
   ],
   providers: [
     {
@@ -318,7 +326,8 @@ export class AppModule {
         { path: 'register', method: RequestMethod.POST },
         { path: 'mcp', method: RequestMethod.ALL },
         // A mail client's List-Unsubscribe one-click POST is form-encoded (RFC 8058, LAB-3506).
-        { path: 'v1/activation-emails/stop', method: RequestMethod.POST }
+        { path: 'v1/activation-emails/stop', method: RequestMethod.POST },
+        { path: 'v1/calendar-update-emails/stop', method: RequestMethod.POST }
       )
       .forRoutes(
         { path: '*', method: RequestMethod.POST },

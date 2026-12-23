@@ -41,6 +41,7 @@ import {
   toPrismaJobSearchStatus,
   toWireJobSearchStatus,
 } from '../members/job-search-status';
+import { saveContribution } from '../members/project-contribution-update';
 
 @Injectable()
 export class MemberService {
@@ -1258,12 +1259,7 @@ export class MemberService {
       });
     }
     if (contributionIdsToUpdate.length > 0) {
-      const updatePromises = contributionIdsToUpdate.map((contribution: any) =>
-        tx.projectContribution.update({
-          where: { uid: contribution.uid },
-          data: { ...contribution },
-        })
-      );
+      const updatePromises = contributionIdsToUpdate.map((contribution: any) => saveContribution(tx, contribution));
       await Promise.all(updatePromises);
     }
     if (contributionsToCreate.length > 0) {

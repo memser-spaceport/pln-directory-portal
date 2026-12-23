@@ -45,7 +45,8 @@ describe('NotificationSettingsController activation-emails routes', () => {
       {} as never,
       {} as never,
       new ActivationEmailPreferenceService(prisma as never),
-      analytics as never
+      analytics as never,
+      {} as never
     );
     const request = (email: string) => ({ userEmail: email } as never);
     return { controller, prisma, analytics, request };

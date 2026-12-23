@@ -38,6 +38,14 @@ import { PLEventContributorsController } from './pl-event-contributors.controlle
 import { PLEventContributorsService } from './pl-event-contributors.service';
 import { PLEventCalendarsController } from './pl-event-calendars.controller';
 import { PLEventCalendarsService } from './pl-event-calendars.service';
+import { PLEventCalendarScanJob } from './pl-event-calendar-scan.job';
+import { PLEventCalendarScanService } from './pl-event-calendar-scan.service';
+import { PLEventCalendarEmailJob } from './pl-event-calendar-email.job';
+import { PLEventCalendarEmailService } from './pl-event-calendar-email.service';
+import { PLEventCalendarEmailSender } from './pl-event-calendar-email-sender';
+import { PLEventCalendarEmailPreviewController } from './pl-event-calendar-email-preview.controller';
+import { CalendarUpdateEmailPreferenceService } from './calendar-update-email-preference.service';
+import { CalendarUpdateEmailsPublicController } from './calendar-update-emails-public.controller';
 import { PLEventHostLinksBackfillController } from './pl-event-host-links-backfill.controller';
 import { PLEventHostLinksBackfillService } from './pl-event-host-links-backfill.service';
 import { IntegrationKeysModule } from '../integration-keys/integration-keys.module';
@@ -59,6 +67,8 @@ import { ActivationEmailsCoreModule } from '../activation-emails/activation-emai
     IrlGatheringPushConfigController,
     IrlGatheringPushNotificationsController,
     PLEventHostLinksBackfillController,
+    CalendarUpdateEmailsPublicController,
+    PLEventCalendarEmailPreviewController,
   ],
   providers: [
     PLEventsService,
@@ -80,6 +90,12 @@ import { ActivationEmailsCoreModule } from '../activation-emails/activation-emai
     PLEventCurationService,
     PLEventContributorsService,
     PLEventCalendarsService,
+    PLEventCalendarScanService,
+    PLEventCalendarScanJob,
+    PLEventCalendarEmailService,
+    PLEventCalendarEmailSender,
+    PLEventCalendarEmailJob,
+    CalendarUpdateEmailPreferenceService,
     PLEventHostLinksBackfillService,
   ],
   exports: [

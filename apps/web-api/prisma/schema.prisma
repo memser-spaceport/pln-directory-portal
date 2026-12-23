@@ -215,6 +215,10 @@ model Member {
   memberRoles                        MemberRole[]
   following                          Follow[]                          @relation("MemberFollowing")
   eventCalendars                     PLEventCalendar[]                 @relation("MemberEventCalendars")
+  eventCalendarNotices               PLEventCalendarNotice[]
+  eventCalendarEmails                PLEventCalendarEmail[]
+  eventCalendarEmailItems            PLEventCalendarEmailItem[]
+  eventCalendarEmailSettings         PLEventCalendarEmailSetting[]
   inviteCode                         MemberInviteCode?
   preferences                        Json?
   /// One-time UI callout dismissals, as a flat map of key -> true.
@@ -247,6 +251,9 @@ model Member {
   notificationSetting                NotificationSetting?
   /// Activation-email signals (LAB-3506), kept off Member so no member read returns them.
   activity                           MemberActivity?
+  /// AI summary for the Candidates page (LAB-3740), kept off Member so no member read returns it.
+  aiSummary                          MemberAiSummary?
+  aiSummaryCalls                     MemberAiSummaryCall[]
   linkedinProfile                    LinkedInProfile?
   accessLevel                        String?
   role                               String?
@@ -676,6 +683,17 @@ model ProjectContribution {
   project        Project?  @relation(fields: [projectUid], references: [uid])
 }
 
+enum ProjectStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum ProjectActivityProposal {
+  ACTIVE
+  INACTIVE
+  UNCLASSIFIED
+}
+
 model Project {
   id                 Int                   @id @default(autoincrement())
   uid                String                @unique @default(cuid())
@@ -698,6 +716,8 @@ model Project {
   createdAt          DateTime              @default(now())
   updatedAt          DateTime              @updatedAt
   isDeleted          Boolean               @default(false)
+  /// Set only by a directory admin's decision; never by a project save or by the activity check.
+  status             ProjectStatus         @default(ACTIVE)
   isFeatured         Boolean?              @default(false)
   osoProjectName     String?
   projectFocusAreas  ProjectFocusArea[]
@@ -705,6 +725,38 @@ model Project {
   relatedQuestions   DiscoveryQuestion[]   @relation("ProjectRelatedDiscoveryQuestions")
   asks               Ask[]
   tags               String[]
+  activityAssessment ProjectActivityAssessment?
+}
+
+/// Latest activity evidence of a project and the last admin decision on its status. Kept apart from Project so that a
+/// check never changes Project.updatedAt, and because the evidence is for admins only.
+model ProjectActivityAssessment {
+  id                Int                      @id @default(autoincrement())
+  uid               String                   @unique @default(cuid())
+  projectUid        String                   @unique
+  project           Project                  @relation(fields: [projectUid], references: [uid], onDelete: Cascade)
+  proposal          ProjectActivityProposal  @default(UNCLASSIFIED)
+  /// [{ code, detail }]
+  reasons           Json                     @default("[]")
+  /// { github, website, team, createdAt }; null until the first successful check.
+  evidence          Json?
+  /// Counted failures of the website in a row, at least 24 hours apart.
+  websiteFailures   Int                      @default(0)
+  websiteFailedAt   DateTime?
+  /// When the stored evidence was read.
+  checkedAt         DateTime?
+  /// Lease: set while a run works on the project.
+  claimedAt         DateTime?
+  /// Why the latest check could not finish; null when it did.
+  lastError         String?
+  decidedStatus     ProjectStatus?
+  /// The proposal at the time of the decision.
+  decidedOnProposal ProjectActivityProposal?
+  decidedAt         DateTime?
+  decidedByEmail    String?
+  decisionNote      String?                  @db.VarChar(500)
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
 }
 
 model PLEventLocation {
@@ -920,10 +972,187 @@ model PLEventCalendar {
   /// Event tags other than focus areas.
   topic       String[]                  @default([])
   visibility  PLEventCalendarVisibility @default(PRIVATE)
+  /// LAB-3751: the owner gets notices about it. Only the owner sees and changes it, by (un)following their calendar.
+  ownerNotified Boolean                   @default(true)
+  /// LAB-3751: when the owner last turned notices on; null: on since `createdAt`. Decides the email cut-off for owners.
+  ownerNotifiedAt DateTime?
   createdAt   DateTime                  @default(now())
   updatedAt   DateTime                  @updatedAt
 
   @@index([ownerUid])
+}
+
+/// LAB-3751: an event as calendar notices last knew it. The scan compares live events with it, so it finds every
+/// change whoever wrote it. No foreign key: the row must outlive a hard-deleted event, to tell it was removed.
+model PLEventCalendarSnapshot {
+  eventUid          String   @id
+  /// What a notice shows and what calendars match on (`CalendarEventState`).
+  state             Json
+  /// Tells a renamed gathering from a move to another one.
+  gatheringUid      String?
+  /// `PLEvent.updatedAt`, `PLEventLocation.location` and `.timezone` when read: while they are the same, the event is
+  /// not read again.
+  eventUpdatedAt    DateTime
+  gathering         String?
+  gatheringTimezone String?
+  /// When the event is over. An event that is gone after this was not removed.
+  endsAt            DateTime
+  /// The submitter and the members it links as hosts and co-hosts: they are never told about their own event.
+  ownMemberUids     String[] @default([])
+
+  @@index([endsAt])
+}
+
+enum PLEventCalendarChangeKind {
+  NEW
+  UPDATED
+  /// Deleted, or rejected after it was approved. Not "cancelled": `PLEvent` has no such state.
+  REMOVED
+}
+
+/// LAB-3751: one change of an event that calendars tell about. Kept 90 days.
+model PLEventCalendarChange {
+  uid        String                    @id @default(cuid())
+  eventUid   String
+  kind       PLEventCalendarChangeKind
+  /// UPDATED only: date, time, place.
+  fields     String[]                  @default([])
+  /// `CalendarEventState` before (null for NEW) and after (null for REMOVED).
+  before     Json?
+  after      Json?
+  /// When it was made, as far as the rows tell. Nobody who subscribed after this is told about it.
+  changedAt  DateTime
+  detectedAt DateTime
+  notices    PLEventCalendarNotice[]
+  emailItems PLEventCalendarEmailItem[]
+
+  @@index([detectedAt])
+}
+
+/// LAB-3751: a claim on one in-app notice, written before it is sent. Unique per member and change, so a member in
+/// several matching calendars gets one, and per member and day for the "More changes" summary. Kept 90 days.
+model PLEventCalendarNotice {
+  uid       String                 @id @default(cuid())
+  member    Member                 @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
+  memberUid String
+  /// `change:<change uid>` or `summary:<UTC date>`.
+  dedupeKey String
+  change    PLEventCalendarChange? @relation(fields: [changeUid], references: [uid], onDelete: Cascade)
+  changeUid String?
+  /// Place in its batch: the soonest event first.
+  position  Int
+  createdAt DateTime
+  /// Set just before the notice is handed over, so no notice is sent twice.
+  sentAt    DateTime?
+  /// Set instead of `sentAt` when a claim a stopped pod left is not true any more.
+  skippedAt DateTime?
+
+  @@unique([memberUid, dedupeKey])
+  @@index([createdAt])
+  @@index([changeUid])
+}
+
+/// LAB-3751: one change for one member's calendar emails, written by the scan with the same recipients as the in-app
+/// notices (only subscriptions from the email cut-off on). It has two lanes: right away (S1/S2, or the combined email
+/// when the day's cap is reached: `instantHeldAt`) and weekly (S3). A lane is closed when an email told it, or when
+/// there was nothing left to tell. Goes with its change after 90 days.
+model PLEventCalendarEmailItem {
+  uid             String                @id @default(cuid())
+  member          Member                @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
+  memberUid       String
+  change          PLEventCalendarChange @relation(fields: [changeUid], references: [uid], onDelete: Cascade)
+  changeUid       String
+  eventUid        String
+  createdAt       DateTime
+  /// The right-away (or combined) email that told it; null when closed without one.
+  instantEmail    PLEventCalendarEmail? @relation("CalendarEmailInstantItems", fields: [instantEmailUid], references: [uid], onDelete: SetNull)
+  instantEmailUid String?
+  /// Past the day's cap of right-away emails: waits for the next hourly combined email.
+  instantHeldAt   DateTime?
+  instantClosedAt DateTime?
+  /// The weekly email that told it; null when closed without one.
+  weeklyEmail     PLEventCalendarEmail? @relation("CalendarEmailWeeklyItems", fields: [weeklyEmailUid], references: [uid], onDelete: SetNull)
+  weeklyEmailUid  String?
+  weeklyClosedAt  DateTime?
+
+  @@unique([memberUid, changeUid])
+  @@index([instantClosedAt, createdAt])
+  @@index([weeklyClosedAt, memberUid])
+  @@index([instantEmailUid])
+  @@index([weeklyEmailUid])
+}
+
+/// LAB-3751: how often one member gets emails about one calendar: a focus area or city they follow, a shared calendar
+/// they follow, or their own (`calendarKind` EVENT_CALENDAR, `calendarValue` the uid). No row: WEEKLY. Email only: the
+/// subscription and the in-app notices stay.
+model PLEventCalendarEmailSetting {
+  uid                 String                         @id @default(cuid())
+  member              Member                         @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
+  memberUid           String
+  calendarKind        FollowEntityType
+  calendarValue       String
+  frequency           PLEventCalendarEmailFrequency  @default(WEEKLY)
+  /// What an "Unsubscribe from X" link turned off; its resume link puts it back.
+  frequencyBeforeStop PLEventCalendarEmailFrequency?
+  updatedAt           DateTime                       @updatedAt
+
+  @@unique([memberUid, calendarKind, calendarValue])
+}
+
+enum PLEventCalendarEmailFrequency {
+  WEEKLY
+  /// "As it happens": every new event and change right away.
+  INSTANT
+  OFF
+}
+
+/// LAB-3751: one calendar email to one member, claimed (unique member + `sendKey`) before SES is called, so the same
+/// email never goes twice. A CLAIMED row that stays (a crash, or SES may have sent it) is never sent again.
+model PLEventCalendarEmail {
+  uid          String                     @id @default(cuid())
+  member       Member                     @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
+  memberUid    String
+  /// `<kind>:<period or change>`: what makes two emails the same one: `instant:<event>:<first change>`,
+  /// `combined:<hourly run>`, `weekly:<ISO week in the member's zone>`.
+  sendKey      String
+  status       PLEventCalendarEmailStatus
+  /// Events the email tells, also those past the 10 it lists ("And N more").
+  events       Int
+  sesMessageId String?
+  /// Why it failed or may not have gone, without email addresses.
+  error        String?
+  createdAt    DateTime
+  sentAt       DateTime?
+  instantItems PLEventCalendarEmailItem[]   @relation("CalendarEmailInstantItems")
+  weeklyItems  PLEventCalendarEmailItem[]   @relation("CalendarEmailWeeklyItems")
+
+  @@unique([memberUid, sendKey])
+  @@index([memberUid, createdAt])
+}
+
+enum PLEventCalendarEmailStatus {
+  /// Claimed, SES not answered yet; stays when the pod stopped or SES may have it. Counts as sent.
+  CLAIMED
+  SENT
+  /// SES refused it before taking it; its items go with the next email.
+  FAILED
+  /// `IS_EMAIL_ENABLED` off: a local preview file only. Counts as sent.
+  PREVIEW
+}
+
+/// LAB-3751: one row (`id` 1). `emailSendingStartedAt` is set by the first email run with the switch on and dry run
+/// off; by default only subscriptions made from then on bring emails (`calendarEmailSubscribedFrom`).
+model PLEventCalendarEmailState {
+  id                    Int       @id @default(1)
+  emailSendingStartedAt DateTime?
+  lastRunAt             DateTime?
+}
+
+/// LAB-3751: one row (`id` 1), the last calendar scan. No row or an old one: the next scan refills the snapshot and
+/// tells nobody.
+model PLEventCalendarScanState {
+  id         Int      @id @default(1)
+  lastScanAt DateTime
 }
 
 model FocusArea {
@@ -1156,8 +1385,58 @@ model MemberCvImport {
   payload          Json?
   errorCode        String?
   errorMessage     String?
+  /// When an admin's re-read took this CV (LAB-3784). Null: not re-read, or its last re-read ended in an API error.
+  reparsedAt       DateTime?
   createdAt        DateTime             @default(now())
   updatedAt        DateTime             @updatedAt
+}
+
+enum MemberAiSummarySource {
+  CV
+  PROFILE
+}
+
+enum MemberAiSummaryStatus {
+  RUNNING
+  READY
+  FAILED
+}
+
+/// The AI-written summary of one candidate (LAB-3740). `inputHash` is the hash of what was sent to the model:
+/// a reader shows the summary only while the hash of the current input is the same.
+model MemberAiSummary {
+  memberUid        String                @id
+  member           Member                @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
+  source           MemberAiSummarySource
+  status           MemberAiSummaryStatus
+  inputHash        String
+  promptVersion    Int
+  brief            String?
+  points           String[]              @default([])
+  model            String?
+  generatedAt      DateTime?
+  inputTokens      Int?
+  outputTokens     Int?
+  attempts         Int                   @default(0)
+  /// Runs in a row in which the provider failed. They are no attempts.
+  providerFailures Int                   @default(0)
+  nextAttemptAt    DateTime?
+  errorCode        String?
+  claimToken       String?
+  claimedUntil     DateTime?
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+}
+
+/// The last model calls for one member (LAB-3740): one row per slot, a slot is used again after 24 hours. It limits
+/// the cost per member. Not in `MemberAiSummary`, whose row a new CV deletes.
+model MemberAiSummaryCall {
+  memberUid String
+  member    Member   @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
+  slot      Int
+  calledAt  DateTime
+
+  @@id([memberUid, slot])
 }
 
 enum RecommendationRunStatus {
@@ -1238,6 +1517,8 @@ model NotificationSetting {
   suggestedCandidatesEmailEnabled Boolean @default(true)
   /// Activation emails (LAB-3399 F1, J3, ...); on unless turned off (LAB-3506).
   activationEmailsEnabled         Boolean @default(true)
+  /// The daily email about events in the member's calendars; on unless turned off (LAB-3751).
+  calendarUpdateEmailsEnabled     Boolean @default(true)
 }
 
 model LinkedInProfile {

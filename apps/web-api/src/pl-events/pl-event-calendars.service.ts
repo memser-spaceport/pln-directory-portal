@@ -24,14 +24,14 @@ import { VISIBLE_PL_EVENT_WHERE } from './pl-event-visibility';
 export type CalendarViewer = { uid: string } | null;
 
 /** The Follow entity types this feature writes. Team follows stay in `FollowsService`. */
-const CALENDAR_FOLLOW_TYPES: FollowEntityType[] = [
+export const CALENDAR_FOLLOW_TYPES: FollowEntityType[] = [
   FollowEntityType.FOCUS_AREA,
   FollowEntityType.CITY,
   FollowEntityType.EVENT_CALENDAR,
 ];
 
 /** Calendars another member can see and follow. */
-const SHARED_VISIBILITIES: PLEventCalendarVisibility[] = [
+export const SHARED_VISIBILITIES: PLEventCalendarVisibility[] = [
   PLEventCalendarVisibility.MEMBERS,
   PLEventCalendarVisibility.LINK,
 ];
@@ -46,6 +46,7 @@ const CALENDAR_SELECT = {
   host: true,
   topic: true,
   visibility: true,
+  ownerNotified: true,
   createdAt: true,
   updatedAt: true,
   owner: { select: { uid: true, name: true, image: { select: { url: true } } } },
@@ -83,7 +84,8 @@ export function assertCanReadCalendar(
 
 /**
  * Custom event calendars and the follows of focus areas, cities and shared calendars (LAB-3664). It stores and
- * guards the filters only: the frontend runs the All Events filter over them for counts and dates.
+ * guards the filters: the frontend runs the All Events filter over them for counts and dates, and
+ * `PLEventCalendarScanService` matches them for notices (LAB-3751).
  */
 @Injectable()
 export class PLEventCalendarsService {
@@ -201,6 +203,9 @@ export class PLEventCalendarsService {
     await this.findOwned(uid, memberUid);
     await this.prisma.$transaction(async (tx) => {
       await tx.follow.deleteMany({ where: { entityType: FollowEntityType.EVENT_CALENDAR, entityUid: uid } });
+      await tx.pLEventCalendarEmailSetting.deleteMany({
+        where: { calendarKind: FollowEntityType.EVENT_CALENDAR, calendarValue: uid },
+      });
       await tx.pLEventCalendar.deleteMany({ where: { uid, ownerUid: memberUid } });
     });
     return { uid, deleted: true };
@@ -208,8 +213,8 @@ export class PLEventCalendarsService {
 
   /**
    * Idempotent. A city is one follow whatever its case; the first spelling is kept and returned; at most
-   * `PL_EVENT_CITY_FOLLOWS_PER_MEMBER_MAX` cities per member. A calendar must be another member's MEMBERS or LINK
-   * calendar, else 404.
+   * `PL_EVENT_CITY_FOLLOWS_PER_MEMBER_MAX` cities per member. A calendar must be the member's own or another member's
+   * MEMBERS or LINK calendar, else 404. Your own is followed from the start (LAB-3751), and has no follow row.
    *
    * The row is written with `createMany({ skipDuplicates })` (`ON CONFLICT DO NOTHING`), so two parallel follows of
    * one key both answer `following: true`: Prisma 4.4's `upsert` reads, then inserts, and the second insert fails.
@@ -220,10 +225,12 @@ export class PLEventCalendarsService {
         where: { uid: target.value },
         select: { ownerUid: true, visibility: true },
       });
-      // Private, unknown and your own calendar give one answer: owners do not follow their own (LAB-3664, t1).
-      if (!calendar || calendar.visibility === PLEventCalendarVisibility.PRIVATE || calendar.ownerUid === memberUid) {
-        throw notFound();
+      if (calendar?.ownerUid === memberUid) {
+        await this.setOwnerNotified(target.value, memberUid, true);
+        return { following: true, type: target.type, value: target.value };
       }
+      // Private and unknown give one answer.
+      if (!calendar || calendar.visibility === PLEventCalendarVisibility.PRIVATE) throw notFound();
     }
     if (target.type === 'CITY') {
       const value = await this.prisma.$transaction((tx) => this.followCity(tx, memberUid, target.value));
@@ -256,8 +263,30 @@ export class PLEventCalendarsService {
     await db.follow.createMany({ data: [{ memberUid, entityType, entityUid }], skipDuplicates: true });
   }
 
-  /** Idempotent, and it never answers 404: any uid gets the same answer, so it confirms nothing. */
+  /**
+   * Whether the owner gets notices about their own calendar (LAB-3751). Raw SQL, as Prisma would set `updatedAt`, which
+   * everyone who opens the calendar reads. Does nothing to another member's calendar. Turning it on (from off) stores
+   * when, for the email's cut-off (`calendarEmailSubscribedFrom`); a repeat keeps the first time.
+   */
+  private async setOwnerNotified(uid: string, ownerUid: string, notified: boolean): Promise<void> {
+    await this.prisma.$executeRaw`
+      UPDATE "PLEventCalendar"
+      SET "ownerNotifiedAt" = CASE
+          WHEN ${notified}::boolean AND NOT "ownerNotified"
+          THEN (${new Date().toISOString()}::timestamptz AT TIME ZONE 'UTC')
+          ELSE "ownerNotifiedAt"
+        END,
+        "ownerNotified" = ${notified}
+      WHERE "uid" = ${uid} AND "ownerUid" = ${ownerUid}`;
+  }
+
+  /**
+   * Idempotent, and it never answers 404: any uid gets the same answer, so it confirms nothing. The calendar's email
+   * frequency goes with the follow (LAB-3751): subscribing again starts at weekly, as the pages promise; the same for
+   * the owner's own calendar.
+   */
   async unfollow(memberUid: string, target: PLEventCalendarFollowBody): Promise<ResponsePLEventCalendarFollow> {
+    if (target.type === 'EVENT_CALENDAR') await this.setOwnerNotified(target.value, memberUid, false);
     const entityType = FollowEntityType[target.type];
     const key = target.value.toLowerCase();
     const values =
@@ -265,7 +294,12 @@ export class PLEventCalendarsService {
         ? (await this.cityFollows(this.prisma, memberUid)).filter((stored) => stored.toLowerCase() === key)
         : [target.value];
     if (values.length) {
-      await this.prisma.follow.deleteMany({ where: { memberUid, entityType, entityUid: { in: values } } });
+      await this.prisma.$transaction(async (tx) => {
+        await tx.follow.deleteMany({ where: { memberUid, entityType, entityUid: { in: values } } });
+        await tx.pLEventCalendarEmailSetting.deleteMany({
+          where: { memberUid, calendarKind: entityType, calendarValue: { in: values } },
+        });
+      });
     }
     return { following: false, type: target.type, value: values[0] ?? target.value };
   }
@@ -317,8 +351,8 @@ export class PLEventCalendarsService {
         ? { uid: row.owner.uid, name: row.owner.name, image: row.owner.image?.url ?? null }
         : null,
       isOwner,
-      // Callers pass true only for a viewer's follow of another member's calendar.
-      isFollowed: followed,
+      // Callers pass true only for a viewer's follow of another member's calendar. An owner reads their own choice.
+      isFollowed: isOwner ? row.ownerNotified : followed,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };

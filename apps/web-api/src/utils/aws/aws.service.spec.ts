@@ -93,6 +93,16 @@ describe('AwsService.sendHtmlEmail', () => {
     expect(headers).toContain('List-Unsubscribe-Post: List-Unsubscribe=One-Click');
   });
 
+  it('gives the SES client the SDK default retries unless maxRetries is passed (LAB-3728)', async () => {
+    process.env.IS_EMAIL_ENABLED = 'true';
+    const SES = jest.requireMock('aws-sdk').default.SES as jest.Mock;
+    SES.mockClear();
+    await new AwsService().sendHtmlEmail(args);
+    expect(Object.keys(SES.mock.calls[0][0])).not.toContain('maxRetries');
+    await new AwsService().sendHtmlEmail({ ...args, maxRetries: 0 });
+    expect(SES.mock.calls[1][0]).toMatchObject({ maxRetries: 0 });
+  });
+
   it('rejects when SES fails', async () => {
     process.env.IS_EMAIL_ENABLED = 'true';
     sendRawEmail.mockReturnValue({ promise: () => Promise.reject(new Error('ses down')) });

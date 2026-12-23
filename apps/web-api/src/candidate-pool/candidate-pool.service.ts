@@ -6,23 +6,41 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { JobOpeningStatus, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import {
+  CANDIDATES_ANNOUNCEMENT_UI_FLAG,
+  CandidateAiSummary,
   CandidatePoolAccessResponse,
+  CandidatePoolAnnouncementResponse,
   CandidatePoolItem,
   CandidatePoolLeadTeam,
   CandidatePoolResponse,
 } from 'libs/contracts/src/schema/candidate-pool';
-import { portfolioTeamRoleWhere } from '../intro-requests/intro-requester-where';
-import { HIDDEN_JOB_OPENING_STATUSES } from '../job-openings/job-openings-query.service';
+import {
+  candidateSummaryScope,
+  isInCandidateSummaryScope,
+} from '../candidate-ai-summaries/candidate-ai-summaries.constants';
+import { readsCvText, SummaryMember, summaryMemberSelect } from '../candidate-ai-summaries/summary-input';
+import {
+  letOthersRun,
+  shownSummary,
+  ShownSummaryRow,
+  shownSummarySelect,
+} from '../candidate-ai-summaries/summary-read';
+import { LabosAgentAccessService } from '../labos-agent/labos-agent-access.service';
 import { toWireJobSearchStatus } from '../members/job-search-status';
 import { MembersService } from '../members/members.service';
 import { PrismaService } from '../shared/prisma.service';
 import { AwsService } from '../utils/aws/aws.service';
 import { defaultMemberServicesFrom } from '../utils/email/member-services-from';
+import { candidateAgentScope, isInCandidateAgentScope } from './candidate-agent.constants';
+import { candidatesPageRoleWhere } from './candidates-launch-audience';
+import { CandidatesLaunchAudienceService } from './candidates-launch-audience.service';
 import { renderPoolReachOutEmail } from './candidate-pool-reach-out-email';
+import { isCandidatesLaunchModalEnabled } from './candidates-launch-modal.constants';
 import {
   buildSearchText,
+  candidateHaystack,
   completenessScore,
   dedupeSkillTitles,
   eligibleAspirantWhere,
@@ -31,6 +49,7 @@ import {
   stripToText,
   yearsOfWork,
 } from './candidate-pool.logic';
+import { openRolesWhere } from './open-roles-where';
 
 const POOL_FORBIDDEN = 'You cannot open the candidate pool';
 
@@ -42,40 +61,73 @@ type Viewer = {
   isDirectoryAdmin: boolean;
 };
 
-type AspirantRow = {
-  uid: string;
-  name: string;
-  bio: string | null;
+type PageRole = { teamLead: boolean; team: { uid: string; name: string } };
+
+type AspirantRow = Omit<SummaryMember, 'cvImport'> & {
   aboutYou: string | null;
   role: string | null;
   currentCompany: string | null;
   createdAt: Date;
   jobSearchStatus: Parameters<typeof toWireJobSearchStatus>[0];
-  linkedinHandler: string | null;
-  githubHandler: string | null;
   customSkills: string[];
   image: { url: string } | null;
   location: { city: string | null; country: string } | null;
   skills: Array<{ title: string }>;
-  experiences: Array<{ title: string; company: string; description: string | null; startDate: Date }>;
-  cvImport: { uploadedAt: Date | null; originalFilename: string; payload: Prisma.JsonValue } | null;
+  cvImport: (NonNullable<SummaryMember['cvImport']> & { originalFilename: string }) | null;
 };
+
+/** A person of the pool, with what the LabOS agent may build its input from (LAB-3783). */
+export type AgentCandidate = SummaryMember & {
+  role: string | null;
+  customSkills: string[];
+  skills: Array<{ title: string }>;
+};
+
+type AspirantRowWithSummary = AspirantRow & { aiSummary: ShownSummaryRow | null };
+
+type CvAnswers = Map<string, { madeOf: string; answer: boolean }>;
 
 @Injectable()
 export class CandidatePoolService {
   private readonly logger = new Logger(CandidatePoolService.name);
+  /**
+   * `agentReadsCv` per candidate of the last list, with what it was made of. Redacting takes a pattern for each name: for
+   * 500 candidates over a second, each time the server has been idle (LAB-3783).
+   */
+  private cvAnswers: CvAnswers = new Map();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly membersService: MembersService,
-    private readonly awsService: AwsService
+    private readonly awsService: AwsService,
+    private readonly launchAudience: CandidatesLaunchAudienceService,
+    private readonly agentAccess: LabosAgentAccessService
   ) {}
 
   async access(userEmail: string | undefined): Promise<CandidatePoolAccessResponse> {
     const viewer = await this.findViewer(userEmail);
     if (!viewer) return { canAccess: false, leadTeams: [] };
-    const leadTeams = await this.leadTeams(viewer.uid);
-    return { canAccess: viewer.isDirectoryAdmin || leadTeams.length > 0, leadTeams };
+    const roles = await this.pageRoles(viewer.uid);
+    // Members type their own title (LAB-3743): keep a trace of who gets in by one alone. The uid only.
+    if (!viewer.isDirectoryAdmin && roles.length > 0 && !roles.some((role) => role.teamLead)) {
+      this.logger.log(`candidate pool access by role title only: ${viewer.uid}`);
+    }
+    return { canAccess: viewer.isDirectoryAdmin || roles.length > 0, leadTeams: await this.withOpenRoles(roles) };
+  }
+
+  /**
+   * The Candidates launch modal (LAB-3729): the switch is on (`CANDIDATES_LAUNCH_MODAL_ENABLED`), the member is in the
+   * launch audience and has not closed it yet. While the switch is off nothing is read from the database.
+   */
+  async announcement(userEmail: string | undefined): Promise<CandidatePoolAnnouncementResponse> {
+    if (!isCandidatesLaunchModalEnabled()) return { show: false };
+    const viewer = await this.findViewer(userEmail);
+    if (!viewer) return { show: false };
+    const row = await this.prisma.member.findUnique({ where: { uid: viewer.uid }, select: { uiFlags: true } });
+    if (!row) return { show: false };
+    const flags = (row.uiFlags as Record<string, unknown> | null) ?? {};
+    if (flags[CANDIDATES_ANNOUNCEMENT_UI_FLAG] === true) return { show: false };
+    return { show: await this.launchAudience.includes(viewer.uid) };
   }
 
   async list(userEmail: string | undefined): Promise<CandidatePoolResponse> {
@@ -84,12 +136,101 @@ export class CandidatePoolService {
     if (!viewer.isDirectoryAdmin && leadTeams.length === 0) {
       throw new ForbiddenException(POOL_FORBIDDEN);
     }
+    const items = await this.poolItems();
+    // No access read while the switch lets nobody's data out.
+    const hasAgent = candidateAgentScope().length > 0 && (await this.agentAccess.isEnabled(viewer.uid));
+    const candidates = items.map((item) => ({
+      ...item,
+      agentAvailable: hasAgent && isInCandidateAgentScope(item.uid),
+    }));
+    return { candidates: sortPoolItems(candidates), leadTeams };
+  }
+
+  /**
+   * The person the caller may ask the LabOS agent about (LAB-3783), or null for every reason they may not: the switch, a
+   * caller who cannot open the page, a person who is not in the pool. The agent calls it on each message.
+   *
+   * The caller first, then the list of the switch: the other way round, the time of the 404 tells a caller who cannot
+   * open the page which uids are on the list.
+   */
+  async candidateForAgent(userEmail: string | undefined, memberUid: string): Promise<AgentCandidate | null> {
+    const viewer = await this.findViewer(userEmail);
+    if (!viewer) return null;
+    if (!viewer.isDirectoryAdmin && (await this.pageRoles(viewer.uid)).length === 0) return null;
+    if (!isInCandidateAgentScope(memberUid)) return null;
+    return this.prisma.member.findFirst({
+      where: { uid: memberUid, ...eligibleAspirantWhere() },
+      select: { ...summaryMemberSelect, role: true, customSkills: true, skills: { select: { title: true } } },
+    });
+  }
+
+  /**
+   * What the page's role filter looks in, one text per candidate on the page now (LAB-3725): the launch email uses it to
+   * leave out a filter that would show nobody. One query, no summaries.
+   */
+  async searchTexts(): Promise<string[]> {
+    const rows = await this.prisma.member.findMany({ where: eligibleAspirantWhere(), select: aspirantSelect });
+    return rows.map((row) => candidateHaystack(toItem(row as AspirantRow, null, false)));
+  }
+
+  private async poolItems(): Promise<CandidatePoolItem[]> {
+    // Nobody is in scope when the flag is off or the member list is empty.
+    if (candidateSummaryScope().length === 0) {
+      const rows = await this.prisma.member.findMany({ where: eligibleAspirantWhere(), select: aspirantSelect });
+      return this.toItems(rows as unknown as AspirantRow[], () => null);
+    }
     const rows = await this.prisma.member.findMany({
       where: eligibleAspirantWhere(),
-      select: aspirantSelect,
+      select: aspirantWithSummarySelect,
     });
-    const candidates = sortPoolItems(rows.map((row) => toItem(row as AspirantRow)));
-    return { candidates, leadTeams };
+    return this.toItems(rows as unknown as AspirantRowWithSummary[], (row, now) => this.summaryOf(row, now));
+  }
+
+  private async toItems<Row extends AspirantRow>(
+    rows: Row[],
+    summaryOf: (row: Row, now: Date) => CandidateAiSummary | null
+  ): Promise<CandidatePoolItem[]> {
+    const now = new Date();
+    const items: CandidatePoolItem[] = [];
+    const answers: CvAnswers = new Map();
+    for (const [index, row] of rows.entries()) {
+      await letOthersRun(index);
+      items.push(toItem(row, summaryOf(row, now), this.agentReadsCv(row, now, answers)));
+    }
+    this.cvAnswers = answers;
+    return items;
+  }
+
+  /**
+   * Null for a member who is not on the list, also when a summary is stored. One broken row must not close the page:
+   * that candidate has no summary then.
+   */
+  private summaryOf(row: AspirantRowWithSummary, now: Date): CandidateAiSummary | null {
+    if (!isInCandidateSummaryScope(row.uid)) return null;
+    try {
+      return shownSummary(row, row.aiSummary, now);
+    } catch (error) {
+      this.logger.error(`candidate summary of ${row.uid} cannot be read: ${(error as Error)?.name ?? 'unknown error'}`);
+      return null;
+    }
+  }
+
+  /**
+   * Whether the agent's input for this candidate has text of the CV after the redaction, so the page never says
+   * "read the CV" of an empty one. False for a broken row, which must not close the page.
+   */
+  private agentReadsCv(row: AspirantRow, now: Date, answers: CvAnswers): boolean {
+    if (!row.cvImport) return false;
+    try {
+      const madeOf = cvAnswerKey(row);
+      const known = this.cvAnswers.get(row.uid);
+      const answer = known?.madeOf === madeOf ? known.answer : readsCvText(row, now);
+      answers.set(row.uid, { madeOf, answer });
+      return answer;
+    } catch (error) {
+      this.logger.error(`CV of ${row.uid} cannot be read: ${(error as Error)?.name ?? 'unknown error'}`);
+      return false;
+    }
   }
 
   async reachOut(userEmail: string | undefined, memberUid: string, message: string): Promise<{ sent: true }> {
@@ -145,7 +286,7 @@ export class CandidatePoolService {
   }
 
   /**
-   * A current PL Portfolio lead may open a pool Job Aspirant's CV.
+   * Whoever may open the page through a role (`candidatesPageRoleWhere`) may open a pool Job Aspirant's CV.
    * Directory admins are already allowed by the CV service before this runs.
    */
   async canViewAspirantCv(viewerUid: string, memberUid: string): Promise<boolean> {
@@ -177,23 +318,31 @@ export class CandidatePoolService {
     };
   }
 
-  private async leadTeams(memberUid: string): Promise<CandidatePoolLeadTeam[]> {
-    const roles = await this.prisma.teamMemberRole.findMany({
-      where: { memberUid, teamLead: true, ...portfolioTeamRoleWhere(new Date()) },
-      select: { team: { select: { uid: true, name: true } } },
+  /** The roles that open the page to this member. A team they lead comes first: the reach-out email names the first one. */
+  private pageRoles(memberUid: string): Promise<PageRole[]> {
+    return this.prisma.teamMemberRole.findMany({
+      where: candidatesPageRoleWhere(memberUid, new Date()),
+      select: { teamLead: true, team: { select: { uid: true, name: true } } },
+      orderBy: { teamLead: 'desc' },
     });
+  }
+
+  /**
+   * The teams of those roles: the ones they lead, and the ones where they have a founder or recruiting title (LAB-3743).
+   * The field keeps the name `leadTeams` for the deployed frontend.
+   */
+  private async leadTeams(memberUid: string): Promise<CandidatePoolLeadTeam[]> {
+    return this.withOpenRoles(await this.pageRoles(memberUid));
+  }
+
+  private async withOpenRoles(roles: PageRole[]): Promise<CandidatePoolLeadTeam[]> {
     const teams = new Map<string, string>();
     for (const role of roles) {
       if (role.team) teams.set(role.team.uid, role.team.name);
     }
     if (teams.size === 0) return [];
     const openings = await this.prisma.jobOpening.findMany({
-      where: {
-        teamUid: { in: [...teams.keys()] },
-        inactiveAt: null,
-        publishedAt: { not: null },
-        status: { notIn: HIDDEN_JOB_OPENING_STATUSES as JobOpeningStatus[] },
-      },
+      where: openRolesWhere([...teams.keys()]),
       select: { uid: true, roleTitle: true, teamUid: true },
       orderBy: { publishedAt: 'desc' },
     });
@@ -207,26 +356,42 @@ export class CandidatePoolService {
   }
 }
 
+/** The row's own fields and everything the input of the summary and the agent is made of (LAB-3740, LAB-3783). */
 const aspirantSelect: Prisma.MemberSelect = {
-  uid: true,
-  name: true,
-  bio: true,
+  ...summaryMemberSelect,
   aboutYou: true,
   role: true,
   currentCompany: true,
   createdAt: true,
   jobSearchStatus: true,
-  linkedinHandler: true,
-  githubHandler: true,
   customSkills: true,
   image: { select: { url: true } },
   location: { select: { city: true, country: true } },
   skills: { select: { title: true } },
-  experiences: { select: { title: true, company: true, description: true, startDate: true } },
-  cvImport: { select: { uploadedAt: true, originalFilename: true, payload: true } },
+  cvImport: { select: { ...summaryMemberSelect.cvImport.select, originalFilename: true } },
 };
 
-function toItem(row: AspirantRow): CandidatePoolItem {
+const aspirantWithSummarySelect = {
+  ...aspirantSelect,
+  aiSummary: { select: shownSummarySelect },
+};
+
+/** Everything `agentReadsCv` depends on. `updatedAt` changes with each write of the CV and its parse. */
+function cvAnswerKey(row: AspirantRow): string {
+  const { cvImport: cv } = row;
+  return JSON.stringify([
+    cv && [cv.status, cv.updatedAt, cv.uploadedAt],
+    row.name,
+    row.linkedinHandler,
+    row.githubHandler,
+    row.twitterHandler,
+    row.telegramHandler,
+    row.discordHandler,
+    row.blueskyHandler,
+  ]);
+}
+
+function toItem(row: AspirantRow, aiSummary: CandidateAiSummary | null, agentReadsCv: boolean): CandidatePoolItem {
   const skills = dedupeSkillTitles([...row.skills.map((skill) => skill.title), ...row.customSkills]);
   const hasCv = Boolean(row.cvImport?.uploadedAt);
   const place = formatPoolLocation(row.location);
@@ -265,13 +430,19 @@ function toItem(row: AspirantRow): CandidatePoolItem {
       ...row.experiences.flatMap((entry) => [entry.title, entry.company, stripToText(entry.description)]),
       ...cvBits(row.cvImport?.payload),
     ]),
+    // Not in `searchText`: a search must find what the person wrote.
+    aiSummary,
+    agentAvailable: false,
+    agentReadsCv,
   };
 }
 
 function cvBits(payload: Prisma.JsonValue | null | undefined): string[] {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
   const record = payload as Record<string, unknown>;
-  const skills = Array.isArray(record.skills) ? record.skills.filter((skill): skill is string => typeof skill === 'string') : [];
+  const skills = Array.isArray(record.skills)
+    ? record.skills.filter((skill): skill is string => typeof skill === 'string')
+    : [];
   const experiences = Array.isArray(record.experiences) ? record.experiences : [];
   const fromJobs = experiences.flatMap((entry) => {
     if (!entry || typeof entry !== 'object') return [];

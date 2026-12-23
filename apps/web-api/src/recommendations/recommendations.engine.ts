@@ -101,6 +101,17 @@ export interface RecommendationFactors {
   matchedKeywords: string[];
 }
 
+/** How two titles or roles are compared. `profile-suggestions` ranks by the same rule. */
+export function normalizeText(text: string): string {
+  return text
+    .toLowerCase()
+    .trim()
+    .replace(/[,&|-]/g, ' ') // Replace separators with spaces
+    .replace(/\s+and\s+/g, ' ') // Replace "and" with space
+    .replace(/\s+/g, ' ') // Normalize multiple spaces to single space
+    .trim();
+}
+
 export class RecommendationsEngine {
   public getRecommendations(
     targetMember: MemberWithRelations,
@@ -561,12 +572,6 @@ export class RecommendationsEngine {
   }
 
   private normalizeText(text: string): string {
-    return text
-      .toLowerCase()
-      .trim()
-      .replace(/[,&|-]/g, ' ') // Replace separators with spaces
-      .replace(/\s+and\s+/g, ' ') // Replace "and" with space
-      .replace(/\s+/g, ' ') // Normalize multiple spaces to single space
-      .trim();
+    return normalizeText(text);
   }
 }

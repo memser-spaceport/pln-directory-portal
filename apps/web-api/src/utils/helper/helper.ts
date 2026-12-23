@@ -96,6 +96,15 @@ export const buildMultiRelationMapping = (field: string, rawData: any, type: str
 };
 
 /**
+ * Keeps only a model's own columns of `data`.
+ *
+ * @param data - The raw data input
+ * @param columns - The model's Prisma scalar field enum, e.g. `Prisma.ProjectContributionScalarFieldEnum`
+ */
+export const pickColumns = <T extends object>(data: T, columns: Record<string, string>): Partial<T> =>
+  Object.fromEntries(Object.entries(data).filter(([key]) => Object.values(columns).includes(key))) as Partial<T>;
+
+/**
  * Extracts the filename from a given URL.
  * @param url - The URL of the image.
  * @returns The extracted filename.

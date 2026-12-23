@@ -107,6 +107,8 @@ export class AwsService {
     replyTo?: string;
     /** Extra MIME headers, e.g. `List-Unsubscribe` (LAB-3506). Left out when not given, so other mail is unchanged. */
     headers?: Record<string, string>;
+    /** SDK retries; 0 for an email that must never go out twice. Left out: the SDK default (3). */
+    maxRetries?: number;
   }) {
     if (!this.isEmailServiceEnabled()) return null;
     const cc = args.cc ?? [];
@@ -125,7 +127,7 @@ export class AwsService {
     const rawMessage = await new Promise<Buffer>((resolve, reject) => {
       mail.compile().build((err, message) => (err ? reject(err) : resolve(message)));
     });
-    const AWS_SES = new AWS.SES(CONFIG);
+    const AWS_SES = new AWS.SES(args.maxRetries === undefined ? CONFIG : { ...CONFIG, maxRetries: args.maxRetries });
     return await AWS_SES.sendRawEmail({
       Destinations: [...args.to, ...cc, ...bcc],
       RawMessage: { Data: rawMessage.toString() },

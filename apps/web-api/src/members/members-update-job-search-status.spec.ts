@@ -32,7 +32,8 @@ describe('MemberController — updateMemberByUid job search status', () => {
       {} as any,
       {
         memberEdited: jest.fn(),
-      } as any
+      } as any,
+      { emit: jest.fn() } as any
     );
 
     return { controller, updateMemberByUid };

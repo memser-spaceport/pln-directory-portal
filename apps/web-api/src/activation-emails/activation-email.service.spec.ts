@@ -1,6 +1,8 @@
 jest.mock('fs', () => ({ ...jest.requireActual('fs'), writeFileSync: jest.fn() }));
 
+import { Logger } from '@nestjs/common';
 import { ActivationEmailService, type ActivationEmailInput } from './activation-email.service';
+import { ACTIVATION_EMAIL_KINDS } from './activation-emails.constants';
 import { activationEmailHash, verifyActivationEmailStopToken } from './activation-email-token.util';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -788,6 +790,279 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       });
     });
 
+    describe('the Candidates launch (LAB-3728)', () => {
+      const launch = () => input({ kind: 'candidates-launch', notSeenSince: null });
+
+      it('goes out the day after any other activation email', async () => {
+        for (const kind of ACTIVATION_EMAIL_KINDS.filter((other) => other !== 'candidates-launch')) {
+          const { service, sends, addMember } = setup();
+          addMember('m1');
+          sends.push(sent('s0', kind, daysAgo(1)), sent('s1', kind, NOW));
+          await expect(service.skipReason(launch(), NOW)).resolves.toBeNull();
+          await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'sent' });
+        }
+      });
+
+      it('goes to a member once, ever', async () => {
+        const { service, aws, sends, addMember } = setup();
+        addMember('m1');
+        sends.push(sent('s0', 'candidates-launch', daysAgo(900)));
+        await expect(service.skipReason(launch(), NOW)).resolves.toBe('cap');
+        await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+        expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
+      });
+
+      it('counts for the gap of every other kind, and not past it', async () => {
+        for (const kind of ACTIVATION_EMAIL_KINDS.filter((other) => other !== 'candidates-launch')) {
+          const { service, sends, addMember } = setup();
+          addMember('m1');
+          const other = input({ kind, teamUid: 't1', aboutMemberUid: 'maya', notSeenSince: null });
+          sends.push(sent('s0', 'candidates-launch', daysAgo(1)));
+          await expect(service.skipReason(other, NOW)).resolves.toBe('cap');
+          sends[0].sentAt = daysAgo(8);
+          await expect(service.skipReason(other, NOW)).resolves.toBeNull();
+        }
+      });
+
+      it('is claimed by only one of two overlapping senders', async () => {
+        const { service, aws, sends, addMember } = setup();
+        addMember('m1');
+        const results = await Promise.all([service.send(launch(), NOW), service.send(launch(), NOW)]);
+        expect(results).toEqual(expect.arrayContaining([{ status: 'sent' }, { status: 'skipped', reason: 'cap' }]));
+        expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(1);
+        expect(sends).toHaveLength(1);
+      });
+
+      const serverError = () => Object.assign(new Error('SES'), { statusCode: 503, code: 'ServiceUnavailable' });
+
+      it('sends without SDK retries, and keeps the claim when SES gives a 5xx: failed, send-unconfirmed', async () => {
+        const { service, aws, sends, addMember } = setup();
+        addMember('m1');
+        aws.sendHtmlEmail.mockRejectedValueOnce(serverError());
+        await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'failed', reason: 'send-unconfirmed' });
+        expect(aws.sendHtmlEmail).toHaveBeenCalledWith(expect.objectContaining({ maxRetries: 0 }));
+        expect(sends).toHaveLength(1);
+        await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+        expect(aws.sendHtmlEmail).toHaveBeenCalledTimes(1);
+      });
+
+      it('releases the claim on a 4xx: failed, and the next try sends', async () => {
+        const { service, aws, sends, addMember } = setup();
+        addMember('m1');
+        aws.sendHtmlEmail.mockRejectedValueOnce(
+          Object.assign(new Error('SES'), { statusCode: 400, code: 'Throttling' })
+        );
+        await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'failed' });
+        expect(sends).toHaveLength(0);
+        await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'sent' });
+      });
+
+      // Error shapes as aws-sdk v2 (2.1692) gives them for a local fake HTTP server, not made up (LAB-3728).
+      const sdkError = (fields: Record<string, unknown>) => Object.assign(new Error('x'), fields);
+      const maybeSentCases: Array<[string, Record<string, unknown>]> = [
+        ['a 503 with an HTML body: message null, numeric code', { message: null, code: 503, statusCode: 503 }],
+        ['a 500 with XML', { message: 'We are down', code: 'InternalFailure', statusCode: 500 }],
+        ['a 200 whose body cannot be read', { message: 'Unclosed root tag', code: 'XMLParserError', statusCode: 200 }],
+        [
+          'a 200 whose body came too late',
+          { message: 'Connection timed out after 500ms', code: 'TimeoutError', statusCode: 200 },
+        ],
+        ['a dropped connection', { message: 'socket hang up', code: 'TimeoutError' }],
+        ['a reset connection', { message: 'read ECONNRESET', code: 'ECONNRESET' }],
+        [
+          'a message that only mentions a certificate',
+          { message: "Parse error near 'certificate has expired'", code: 'NetworkingError' },
+        ],
+        ['a 3xx', { message: null, code: 302, statusCode: 302 }],
+        [
+          'a reset during the TLS handshake (not clearly a refused certificate)',
+          {
+            message: 'Client network socket disconnected before secure TLS connection was established',
+            code: 'NetworkingError',
+          },
+        ],
+      ];
+      const notSentCases: Array<[string, Record<string, unknown>]> = [
+        ['a 400 with an empty body: message null, numeric code', { message: null, code: 400, statusCode: 400 }],
+        ['a 400 Throttling', { message: 'Rate exceeded', code: 'Throttling', statusCode: 400 }],
+        [
+          'credentials, whose endpoint answered 500',
+          { message: 'Missing credentials in config', code: 'CredentialsError', statusCode: 500 },
+        ],
+        [
+          'credentials, whose endpoint could not be reached',
+          { code: 'CredentialsError', syscall: 'connect', errno: -61 },
+        ],
+        [
+          'the SDK connect timeout',
+          { message: 'Socket timed out without establishing a connection', code: 'TimeoutError' },
+        ],
+        [
+          'an OS connect timeout',
+          { message: 'connect ETIMEDOUT 10.255.255.1:443', code: 'TimeoutError', errno: -60, syscall: 'connect' },
+        ],
+        ['a self-signed certificate', { message: 'self-signed certificate', code: 'NetworkingError' }],
+        ['an expired certificate', { message: 'certificate has expired', code: 'NetworkingError' }],
+        [
+          'a certificate for another host',
+          {
+            message: "Hostname/IP does not match certificate's altnames: IP: 127.0.0.1 is not in the cert's list: ",
+            code: 'NetworkingError',
+          },
+        ],
+        [
+          'an unknown host (UnknownEndpoint, the SDK code for any socket error with an errno, from getaddrinfo)',
+          {
+            message: 'Inaccessible host',
+            code: 'UnknownEndpoint',
+            originalError: { code: 'NetworkingError', errno: -3001, syscall: 'getaddrinfo' },
+          },
+        ],
+      ];
+      // UnknownEndpoint and NetworkingError say nothing about when it broke; the syscall does.
+      const unknownEndpoint = (syscall: string, errno: number) => ({
+        message: 'Inaccessible host',
+        code: 'UnknownEndpoint',
+        originalError: { code: 'NetworkingError', errno, syscall },
+      });
+      maybeSentCases.push(
+        ['no route while reading the answer', unknownEndpoint('read', -65)],
+        ['the network going down mid-call', unknownEndpoint('read', -50)],
+        ['a connection aborted while writing', unknownEndpoint('write', -53)],
+        ['a write to a closed connection', { message: 'write EPIPE', code: 'TimeoutError', syscall: 'write' }]
+      );
+      const refused = { code: 'ECONNREFUSED', syscall: 'connect' };
+      notSentCases.push(
+        ['a refused connection', unknownEndpoint('connect', -61)],
+        [
+          'a TLS handshake that failed (EPROTO, which Node reports as a write)',
+          {
+            ...unknownEndpoint('write', -71),
+            originalError: {
+              code: 'NetworkingError',
+              errno: -71,
+              syscall: 'write',
+              message: 'write EPROTO 40224BF801000000:error:0A00010B:SSL routines:ssl3_get_record:wrong version number',
+            },
+          },
+        ],
+        ['a host refused on every address', { message: '', code: 'NetworkingError', errors: [refused, refused] }],
+        ['no region: no request was made', { message: 'Missing region in config', code: 'ConfigError' }],
+        ['a mail that could not be built', { message: 'ENOENT: no such file', code: 'ENOENT', syscall: 'open' }]
+      );
+      // Written out, not read from the service: a code dropped from its list must fail here.
+      const notConnectedCodes = [
+        'ECONNREFUSED',
+        'ENOTFOUND',
+        'EAI_AGAIN',
+        'EHOSTUNREACH',
+        'ENETUNREACH',
+        'CERT_HAS_EXPIRED',
+        'CERT_NOT_YET_VALID',
+        'DEPTH_ZERO_SELF_SIGNED_CERT',
+        'SELF_SIGNED_CERT_IN_CHAIN',
+        'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+        'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+        'ERR_TLS_CERT_ALTNAME_INVALID',
+      ];
+
+      // Written out, as Node and OpenSSL word them.
+      const refusedCertificateMessages = [
+        'self-signed certificate',
+        'self signed certificate in certificate chain',
+        'certificate has expired',
+        'certificate is not yet valid',
+        'unable to verify the first certificate',
+        'unable to get local issuer certificate',
+        'unable to get issuer certificate',
+        "Hostname/IP does not match certificate's altnames: Host: ses.example is not in the cert's altnames: DNS:other.example",
+      ];
+
+      it.each(maybeSentCases)('keeps the claim after %s', async (_name, fields) => {
+        const { service, aws, sends, addMember } = setup();
+        addMember('m1');
+        aws.sendHtmlEmail.mockRejectedValueOnce(sdkError(fields));
+        await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'failed', reason: 'send-unconfirmed' });
+        expect(sends).toHaveLength(1);
+        await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'skipped', reason: 'cap' });
+      });
+
+      it.each(notSentCases)('releases the claim after %s', async (_name, fields) => {
+        const { service, aws, sends, addMember } = setup();
+        addMember('m1');
+        aws.sendHtmlEmail.mockRejectedValueOnce(sdkError(fields));
+        await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'failed' });
+        expect(sends).toHaveLength(0);
+        await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'sent' });
+      });
+
+      it.each(notConnectedCodes)(
+        'releases the claim for a socket error with the code %s (EAI_AGAIN: a DNS server that did not answer)',
+        async (code) => {
+          const { service, aws, sends, addMember } = setup();
+          addMember('m1');
+          aws.sendHtmlEmail.mockRejectedValueOnce(sdkError({ code: 'NetworkingError', originalError: { code } }));
+          await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'failed' });
+          expect(sends).toHaveLength(0);
+        }
+      );
+
+      it.each(refusedCertificateMessages)(
+        'releases the claim for a certificate the SDK reports as "%s"',
+        async (message) => {
+          const { service, aws, sends, addMember } = setup();
+          addMember('m1');
+          aws.sendHtmlEmail.mockRejectedValueOnce(sdkError({ message, code: 'NetworkingError' }));
+          await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'failed' });
+          expect(sends).toHaveLength(0);
+        }
+      );
+
+      it('releases the claim for an error code with no wrapper, and still keeps it for a 5xx that carries one', async () => {
+        const { service, aws, sends, addMember } = setup();
+        addMember('m1');
+        aws.sendHtmlEmail.mockRejectedValueOnce(sdkError({ code: 'CERT_HAS_EXPIRED' }));
+        await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'failed' });
+        expect(sends).toHaveLength(0);
+        // A message that reads like a certificate error, from SES itself with an HTTP status: SES has the email.
+        aws.sendHtmlEmail.mockRejectedValueOnce(
+          sdkError({ message: 'certificate has expired', code: 'InternalFailure', statusCode: 500 })
+        );
+        await expect(service.send(launch(), NOW)).resolves.toEqual({ status: 'failed', reason: 'send-unconfirmed' });
+        expect(sends).toHaveLength(1);
+      });
+
+      it('a message-less error of another kind releases the claim and returns failed', async () => {
+        const { service, aws, sends, addMember } = setup();
+        addMember('m1');
+        aws.sendHtmlEmail.mockRejectedValueOnce(sdkError({ message: null, code: 400, statusCode: 400 }));
+        await expect(service.send(input({ kind: 'new-roles' }), NOW)).resolves.toEqual({ status: 'failed' });
+        expect(sends).toHaveLength(0);
+        await expect(service.send(input({ kind: 'new-roles' }), NOW)).resolves.toEqual({ status: 'sent' });
+      });
+
+      it('leaves every other kind as before: a 5xx releases the claim, and the SDK keeps its default retries', async () => {
+        for (const kind of ACTIVATION_EMAIL_KINDS.filter((other) => other !== 'candidates-launch')) {
+          const { service, aws, sends, addMember } = setup();
+          addMember('m1');
+          const other = input({ kind, teamUid: 't1', aboutMemberUid: 'maya', notSeenSince: null });
+          aws.sendHtmlEmail.mockRejectedValueOnce(serverError());
+          await expect(service.send(other, NOW)).resolves.toEqual({ status: 'failed' });
+          expect(sends).toHaveLength(0);
+          // No `maxRetries` key at all, not `undefined`.
+          expect(Object.keys(aws.sendHtmlEmail.mock.calls[0][0])).not.toContain('maxRetries');
+        }
+      });
+
+      it('has no LABOS_EMAIL copy', async () => {
+        process.env.LABOS_EMAIL = 'labos-copy@example.com';
+        const { service, aws, addMember } = setup();
+        addMember('m1');
+        await service.send(launch(), NOW);
+        expect(aws.sendHtmlEmail).toHaveBeenCalledWith(expect.objectContaining({ bcc: [] }));
+      });
+    });
+
     it('caps F1 with no team only by the gap', async () => {
       const { service, sends, addMember } = setup();
       addMember('m1');
@@ -802,6 +1077,77 @@ describe('ActivationEmailService.send (LAB-3506)', () => {
       addMember('m1');
       sends.push({ uid: 's0', memberUid: 'm2', kind: 'new-roles', teamUid: null, sentAt: daysAgo(1) });
       await expect(service.send(input(), NOW)).resolves.toEqual({ status: 'sent' });
+    });
+
+    describe('reading what SES threw (LAB-3728)', () => {
+      const hostile = {
+        get message(): string {
+          throw new Error('getter');
+        },
+      };
+      const thrown: Array<[string, unknown]> = [
+        ['null', null],
+        ['undefined', undefined],
+        ['a string', 'ses down'],
+        ['an object with no message', {}],
+        ['a number', 500],
+        ['a numeric code and no message', { message: null, code: 400 }],
+      ];
+
+      it.each(thrown)('never throws on %s: failed, and the claim is released', async (_name, error) => {
+        for (const kind of ['new-roles', 'candidates-launch'] as const) {
+          const { service, aws, sends, addMember } = setup();
+          addMember('m1');
+          aws.sendHtmlEmail.mockRejectedValueOnce(error);
+          await expect(service.send(input({ kind, notSeenSince: null }), NOW)).resolves.toEqual({ status: 'failed' });
+          expect(sends).toHaveLength(0);
+        }
+      });
+
+      it('never throws on an object whose message getter throws: released, and for the launch kept (not clear)', async () => {
+        const other = setup();
+        other.addMember('m1');
+        other.aws.sendHtmlEmail.mockRejectedValueOnce(hostile);
+        await expect(other.service.send(input(), NOW)).resolves.toEqual({ status: 'failed' });
+        expect(other.sends).toHaveLength(0);
+        const launch = setup();
+        launch.addMember('m1');
+        launch.aws.sendHtmlEmail.mockRejectedValueOnce(hostile);
+        await expect(
+          launch.service.send(input({ kind: 'candidates-launch', notSeenSince: null }), NOW)
+        ).resolves.toEqual({
+          status: 'failed',
+          reason: 'send-unconfirmed',
+        });
+        expect(launch.sends).toHaveLength(1);
+      });
+
+      it('logs the code when there is no message, and no email address either way', async () => {
+        const logged: string[] = [];
+        const spy = jest
+          .spyOn(Logger.prototype, 'error')
+          .mockImplementation((text: unknown) => void logged.push(String(text)));
+        try {
+          const { service, aws, addMember } = setup();
+          addMember('m1');
+          aws.sendHtmlEmail.mockRejectedValueOnce(
+            Object.assign(new Error('x'), { message: null, code: 400, statusCode: 400 })
+          );
+          await service.send(input(), NOW);
+          addMember('m2');
+          aws.sendHtmlEmail.mockRejectedValueOnce(new Error('Email address is not verified: m2@example.com'));
+          await service.send(input({ memberUid: 'm2' }), NOW);
+          addMember('m3');
+          aws.sendHtmlEmail.mockRejectedValueOnce(null);
+          await service.send(input({ memberUid: 'm3' }), NOW);
+        } finally {
+          spy.mockRestore();
+        }
+        expect(logged[0]).toMatch(/failed: 400$/);
+        expect(logged[1]).toMatch(/failed: Email address is not verified: \[email\]$/);
+        expect(logged[2]).toMatch(/failed: null$/);
+        expect(logged.join('\n')).not.toContain('@example.com');
+      });
     });
 
     it('returns failed and leaves no send row when SES rejects the email', async () => {

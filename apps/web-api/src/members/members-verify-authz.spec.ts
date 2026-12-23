@@ -31,7 +31,8 @@ describe('MemberController — isVerified authorization', () => {
         {} as any,
         logger as any,
         {} as any,
-        { memberEdited: jest.fn() } as any
+        { memberEdited: jest.fn() } as any,
+        { emit: jest.fn() } as any
       ),
     };
   }

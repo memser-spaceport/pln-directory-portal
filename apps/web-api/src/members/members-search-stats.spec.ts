@@ -86,12 +86,12 @@ describe('MembersService.searchMembersStats', () => {
     });
   });
 
-  it('counts each project once, skipping deleted projects', async () => {
+  it('counts each project once, skipping deleted and inactive projects', async () => {
     const { service, prisma } = build({ members: 2, scheduleMeetingSum: 0, teams: 0, projects: 3 });
     await service.searchMembersStats(FILTERS);
     const where = firstArg(prisma.member.count).where;
     expect(firstArg(prisma.project.count)).toEqual({
-      where: { isDeleted: false, contributions: { some: { member: where } } },
+      where: { isDeleted: false, status: 'ACTIVE', contributions: { some: { member: where } } },
     });
   });
 

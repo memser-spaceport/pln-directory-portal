@@ -52,7 +52,8 @@ describe('createMemberAndAttach — anonymous sign-up hardening', () => {
       logger: { info: jest.fn() },
       prisma: { $transaction: jest.fn((fn) => fn(tx)) },
       teamService: { findTeamByUid: jest.fn().mockResolvedValue({ uid: 'existing-team' }), findTeamByName: jest.fn() },
-      createMemberFromSignUpData: jest.fn().mockResolvedValue({ uid: 'm1' }),
+      createSignUpMember: jest.fn().mockResolvedValue({ uid: 'm1' }),
+      membersHooksService: { postCreateActions: jest.fn() },
       attachProjectTx: jest.fn().mockResolvedValue(undefined),
     });
     return { service, tx };

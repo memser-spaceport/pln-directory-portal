@@ -63,12 +63,23 @@ export class OfficeHoursService {
     private readonly memberSignals: MemberSignalsService
   ) {}
 
-  async createInteraction(interaction: Prisma.MemberInteractionUncheckedCreateInput, loggedInMember) {
+  async createInteraction(
+    interaction: Pick<
+      Prisma.MemberInteractionUncheckedCreateInput,
+      'type' | 'data' | 'hasFollowUp' | 'targetMemberUid'
+    >,
+    loggedInMember
+  ) {
     try {
+      // Only the interaction's own fields are saved, whatever else the caller passes.
+      const { type, data, hasFollowUp, targetMemberUid } = interaction;
       const booking = this.prisma.$transaction(async (tx) => {
         const result = await tx.memberInteraction.create({
           data: {
-            ...interaction,
+            type,
+            data: data ?? undefined,
+            hasFollowUp,
+            targetMemberUid,
             sourceMemberUid: loggedInMember?.uid,
           },
         });
@@ -136,7 +147,12 @@ export class OfficeHoursService {
   }
 
   async createInteractionFeedback(feedback, member, followUp) {
-    feedback.comments = feedback.comments?.map((comment) => InteractionFailureReasons[comment] || comment) || [];
+    feedback.comments =
+      feedback.comments?.map((comment) =>
+        Object.prototype.hasOwnProperty.call(InteractionFailureReasons, comment)
+          ? InteractionFailureReasons[comment]
+          : comment
+      ) || [];
     return await this.prisma.$transaction(async (tx) => {
       if (
         followUp.type === MemberFollowUpType.Enum.MEETING_INITIATED &&

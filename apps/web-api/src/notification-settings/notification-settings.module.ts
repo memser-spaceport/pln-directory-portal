@@ -9,6 +9,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { AccessControlV2Module } from '../access-control-v2/access-control-v2.module';
 import { SuggestedCandidatesEmailPreferenceModule } from './suggested-candidates-email-preference.module';
 import { ActivationEmailsCoreModule } from '../activation-emails/activation-emails-core.module';
+import { CalendarUpdateEmailPreferenceService } from '../pl-events/calendar-update-email-preference.service';
 
 @Module({
   imports: [
@@ -21,7 +22,8 @@ import { ActivationEmailsCoreModule } from '../activation-emails/activation-emai
     forwardRef(() => NotificationsModule),
   ],
   controllers: [NotificationSettingsController, NotificationSettingsServiceController],
-  providers: [NotificationSettingsService],
+  // The calendar update email preference is Prisma-only: provided here, so this module does not import PLEventsModule.
+  providers: [NotificationSettingsService, CalendarUpdateEmailPreferenceService],
   exports: [NotificationSettingsService],
 })
 export class NotificationSettingsModule {}

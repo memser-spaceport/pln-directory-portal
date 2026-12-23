@@ -4,6 +4,7 @@ import {
   completenessScore,
   eligibleAspirantWhere,
   matchesRoleKeywords,
+  candidateHaystack,
   roleKeywords,
   sortPoolItems,
   yearsOfWork,
@@ -70,6 +71,15 @@ describe('candidate-pool.logic', () => {
       true
     );
     expect(matchesRoleKeywords('product design', roleKeywords('Senior Smart Contract Engineer'))).toBe(false);
+  });
+
+  it('searches what the page searches: name, title, company, place, skills and the search text, in lower case', () => {
+    const item = { name: 'Lena H', title: 'CTO', company: 'N26', location: 'Berlin, Germany', country: 'Germany' };
+    expect(candidateHaystack({ ...item, skills: ['Go', 'gRPC'], searchText: 'Libp2p' })).toBe(
+      'lena h cto n26 berlin, germany germany go grpc libp2p'
+    );
+    const empty = { name: 'Lena', title: null, company: null, location: null, country: null };
+    expect(candidateHaystack({ ...empty, skills: [], searchText: '' })).toBe('lena');
   });
 
   it('keeps job aspirants who are not marked not-looking', () => {
