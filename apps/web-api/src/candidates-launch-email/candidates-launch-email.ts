@@ -66,13 +66,22 @@ const COPY = {
   pictureAlt: 'The Candidates page: a list of people with their role, location and CV',
 };
 
-/** Why the reader gets it. The linked "Job Board" and a full stop follow. */
-const REASONS: Record<CandidatesLaunchEmailVariant, string> = {
-  'one-team': 'You are getting this email since your team shows open roles on the ',
-  'several-teams': 'You are getting this email since one of your teams shows open roles on the ',
-  'no-open-roles': 'You are getting this email because you are on a team in the PL Portfolio. See the ',
+/** Why the reader gets it. The linked "Job Board" and a full stop follow; `end` and they never wrap apart in the HTML. */
+const REASONS: Record<CandidatesLaunchEmailVariant, { start: string; end: string }> = {
+  'one-team': { start: 'You are getting this email since your team shows open roles', end: 'on the' },
+  'several-teams': {
+    start: 'You are getting this email since one of your teams shows open roles',
+    end: 'on the',
+  },
+  'no-open-roles': {
+    start: 'You are getting this email because you are on a team in the PL Portfolio.',
+    end: 'See the',
+  },
 };
 const JOB_BOARD = 'Job Board';
+
+/** Text as HTML that cannot wrap. */
+const unbroken = (text: string) => escapeHtml(text).replace(/ /g, '&nbsp;');
 
 /** The two drawings of the picture (frontend `public/images/email/`, 3x PNGs with the rounded corners in the file). */
 const PICTURES = {
@@ -130,8 +139,7 @@ export function candidatesLaunchEmail(member: {
       button(url, COPY.button, { fullOnPhone: true, padding: '9px 19px', tracking: -0.2 }),
       spacer(24),
       rawText(
-        // In one piece: at this size the line is a little wider than the column, and it would break inside the link.
-        `${escapeHtml(why)}<span style="white-space: nowrap;">${link(jobBoardUrl, JOB_BOARD, SMALL_TEXT)}.</span>`,
+        `${escapeHtml(why.start)} ${unbroken(why.end)}&nbsp;${link(jobBoardUrl, unbroken(JOB_BOARD), SMALL_TEXT)}.`,
         font({ ...SMALL_TEXT, color: COLORS.meta })
       ),
     ].join('\n'),
@@ -141,6 +149,14 @@ export function candidatesLaunchEmail(member: {
     subject: COPY.subject,
     preheader: COPY.preheader,
     html,
-    text: [greeting, '', body, '', `${COPY.button}: ${url}`, '', `${why}${JOB_BOARD} (${jobBoardUrl}).`].join('\n'),
+    text: [
+      greeting,
+      '',
+      body,
+      '',
+      `${COPY.button}: ${url}`,
+      '',
+      `${why.start} ${why.end} ${JOB_BOARD} (${jobBoardUrl}).`,
+    ].join('\n'),
   };
 }

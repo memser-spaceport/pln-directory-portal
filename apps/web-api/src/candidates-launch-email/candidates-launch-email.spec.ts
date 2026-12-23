@@ -24,6 +24,8 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
     process.env = { ...env };
   });
 
+  /** The text with its non-breaking spaces as plain ones. */
+  const plain = (text: string) => text.replace(/\u00a0/g, ' ');
   const byTag = (html: string, tag: string) =>
     DomUtils.getElementsByTagName(tag, parseDocument(html, { decodeEntities: true }));
 
@@ -31,7 +33,11 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
     const email = candidatesLaunchEmail({ name: 'Jordan Lee', teams: [NO_ROLES], pool: [] });
     expect(email.subject).toBe('Find candidates for your roles');
     expect(email.preheader).toBe('Job seekers from outside the PL network, open to hearing from network teams.');
-    expect(byTag(email.html, 'p').map((p) => DomUtils.textContent(p))).toEqual(['Hi Jordan,', BODY_NO_ROLES, NONE]);
+    expect(byTag(email.html, 'p').map((p) => plain(DomUtils.textContent(p)))).toEqual([
+      'Hi Jordan,',
+      BODY_NO_ROLES,
+      NONE,
+    ]);
     expect(email.text).toBe(
       `Hi Jordan,\n\n${BODY_NO_ROLES}\n\nBrowse candidates: ${LINK}\n\n${NONE.replace(
         'Job Board',
@@ -96,12 +102,14 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
         expect.any(String),
       ]);
       const links = DomUtils.getElementsByTagName('a', paragraphs[2]);
-      expect(links.map((a) => [DomUtils.textContent(a), a.attribs.href])).toEqual([['Job Board', JOBS]]);
+      expect(links.map((a) => [plain(DomUtils.textContent(a)), a.attribs.href])).toEqual([['Job Board', JOBS]]);
       // As drawn: 13px #455468, the link in the brand blue.
       expect(paragraphs[2].attribs.style).toMatch(/font-size: 13px;.* color: #455468;/);
       expect(links[0].attribs.style).toMatch(/font-size: 13px;.* color: #1b4dff;/);
-      expect(html).toMatch(/<span style="white-space: nowrap;"><a [^>]+>Job Board<\/a>\.<\/span>/);
-      const line = DomUtils.textContent(paragraphs[2]);
+      // The end stays in one piece when the line wraps; the link is only on "Job Board".
+      expect(html).toMatch(/ (on&nbsp;the|See&nbsp;the)&nbsp;<a [^>]+>Job&nbsp;Board<\/a>\.<\/p>/);
+      expect(text).not.toMatch(/\u00a0|&nbsp;/);
+      const line = plain(DomUtils.textContent(paragraphs[2]));
       expect(text.split('\n').pop()).toBe(line.replace('Job Board', `Job Board (${JOBS})`));
       return line;
     }

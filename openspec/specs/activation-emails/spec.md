@@ -938,7 +938,7 @@ Under the button the email SHALL say why the reader gets it (LAB-3738, LAB-3725)
 - they have more than one such team and at least one has an open role (`several-teams`): "You are getting this email since one of your teams shows open roles on the Job Board.";
 - none has an open role (`no-open-roles`): "You are getting this email because you are on a team in the PL Portfolio. See the Job Board."
 
-"Job Board" SHALL link to `/jobs`, with no UTM values. The line SHALL name no team and no role. No sentence SHALL say the reader leads a team: founders and recruiters get the email too. The plain text SHALL have the same line, with the URL in parentheses after "Job Board".
+"Job Board" SHALL link to `/jobs`, with no UTM values. The line SHALL name no team and no role. No sentence SHALL say the reader leads a team: founders and recruiters get the email too. The plain text SHALL have the same line, with the URL in parentheses after "Job Board". When the line wraps in the HTML, "on the Job Board." and "See the Job Board." SHALL stay in one piece (non-breaking spaces); the plain text SHALL have plain spaces.
 
 #### Scenario: Two teams, one with an open role
 
