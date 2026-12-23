@@ -369,7 +369,8 @@ notices about it (the default, `PLEventCalendar.ownerNotified`); an owner has no
 ### Calendar notifications
 
 `EVENT_CALENDAR_IN_APP_ENABLED` and `EVENT_CALENDAR_EMAIL_ENABLED` are off unless `true` (any letter case), and email is
-off while in-app is off. The pages read them from `GET /v1/irl/calendar-notifications`, so their texts match what is sent.
+off while in-app is off. The pages read them from `GET /v1/irl/calendar-notifications`, so their texts match what is sent:
+its `email` is true only when the emails really go (`EVENT_CALENDAR_EMAIL_DRY_RUN` is `false`).
 
 For notifications the API itself decides which events a calendar holds: `calendarFacets` and `matchesCalendar` in
 `libs/contracts/src/pl-event-calendar-match.ts`, over an events list item, with the calendar page's rules. A
@@ -408,5 +409,50 @@ An advisory lock lets one instance scan. The first scan, and one more than 30 mi
 (`CALENDAR_SCAN_MAX_GAP_MS`), only fills the snapshot, so an outage or the switch gives no backlog. **Never
 put a calendar's name, uid or owner in a notice:** a private calendar's name is its owner's only.
 
-`pl-event-calendar-scan.spec.ts` runs in memory. To run it on Postgres too, migrate an empty local database whose name ends
-in `_test` and set `EVENT_CALENDAR_TEST_DATABASE_URL` to it: its tables are emptied before each test.
+`pl-event-calendar-scan.spec.ts` and `pl-event-calendar-email.spec.ts` run in memory. To run them on Postgres too, migrate
+an empty local database whose name ends in `_test` and set `EVENT_CALENDAR_TEST_DATABASE_URL` to it: its tables are
+emptied before each test.
+
+### Calendar emails
+
+The emails of Figma 13642:1002 (LAB-3751 stage 2), in `pl-event-calendar-email.service.ts`, the templates in
+`pl-event-calendar-email.ts`. While the email is on, the scan also writes a `PLEventCalendarEmailItem` per member and
+change with the recipients of step 3. Each item has two lanes: right away and weekly.
+
+- **Right away** (`runInstant`, every minute, `EVENT_CALENDAR_INSTANT_EMAIL_CRON`): S1 for a new event, S2 for a new date,
+  time or place or a removal, one email per event, when the event (S2: its old or new start) starts before the member's
+  next weekly send (`nextWeeklySend`, Monday 08:00 their time), or for any event of an "As it happens" calendar. After 3
+  in the member's day the rest are held, and the next hourly run sends them as one combined email (`combined:<hour>`).
+- **Weekly** (`runHourly`, `EVENT_CALENDAR_EMAIL_CRON`, default 5 past every hour): S3 from Monday 08:00 to the end of
+  that Monday in the member's zone, once per ISO week (`weekly:<week>`), with everything since the last one from weekly
+  calendars, the right-away ones included.
+- **What it tells**: what the member last knew in that lane next to the event now. Added then removed, or changed back,
+  is nothing; an event that is over is dropped; one in review waits. Recipients and calendar names are asked again at
+  send time, as of the change. A calendar is named only to someone who can open it: its owner, or a calendar that is not
+  private. Dates and times are in the event's zone.
+- **Member zone** (`memberEmailZone`): only WHEN it goes. From the profile location: the country's zones, the one whose
+  offset is closest to longitude / 15 (the bigger one on a tie); no location: `America/New_York`.
+- **Frequency** (`PLEventCalendarEmailSetting`, no row = weekly): weekly, as it happens or off, per calendar; the highest
+  of an event's calendars wins. Unfollowing a calendar deletes its row, so subscribing again starts weekly. The footer
+  "Unsubscribe" is `NotificationSetting.calendarUpdateEmailsEnabled`.
+- **Once**: each email is claimed (`PLEventCalendarEmail`, unique member + `sendKey`) and its items closed in one
+  transaction under an advisory lock; SES is called after the commit with no SDK retries. A row left `CLAIMED` counts as
+  sent. An error SES surely did not take is tried 3 times; then the row is `FAILED`, its items open again and its key is
+  freed (`<key>#failed:<uid>`) for up to 3 runs.
+- **Switch-on**: by default only subscriptions from the first real run on count (`emailSendingStartedAt`, one place:
+  `calendarEmailSubscribedFrom`). The first real run closes every older item; right-away items older than 2 days go only
+  in the weekly email.
+- **Off and dry run**: off unless `EVENT_CALENDAR_EMAIL_ENABLED` is `true` (and in-app on); a dry run unless
+  `EVENT_CALENDAR_EMAIL_DRY_RUN` is `false`, which logs counts and member uids and writes nothing. `IS_EMAIL_ENABLED`
+  gates SES as for activation emails. The 7-day activation gap does not apply.
+- **Images**: the covers (`email-event-cover-<set>-<n>-wide@2x.jpg`, `-square@3x.jpg`) and icons are in the frontend's
+  `public/images/email/`, so they ship with a frontend release before the backend sends. An event banner is used only
+  when it is https PNG or JPEG.
+
+| Route                                                             | Who                 | What                                                                                                                                                                                                                     |
+| ----------------------------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /v1/notification/settings/:memberUid/calendar-update-emails` | the member themself | `{ memberUid, calendarUpdateEmailsEnabled, calendars: [{ kind, value, name, own, frequency }] }`: the calendars they can open, in "Your calendars" order (own ones only while their notices are on). 403 for anyone else |
+| `PUT /v1/notification/settings/:memberUid/calendar-update-emails` | the member themself | Any of `{ calendarUpdateEmailsEnabled }`, `{ all: WEEKLY \| INSTANT \| OFF }`, `{ calendars: [{ kind, value, frequency }] }`; answers the GET body. A calendar not listed: 400                                           |
+| `POST /v1/calendar-update-emails/read`                            | signed token        | `{ email, scope: calendar \| all, calendarName, calendarUpdateEmailsEnabled, frequency }`. Changes nothing                                                                                                               |
+| `POST /v1/calendar-update-emails/stop`                            | signed token        | Same body. A calendar token sets it off and keeps the old frequency; an all token turns the emails off. Token also in the query for List-Unsubscribe one-click                                                           |
+| `POST /v1/calendar-update-emails/resume`                          | signed token        | Same body. A calendar token restores the kept frequency (weekly if none), never the member-wide switch                                                                                                                   |

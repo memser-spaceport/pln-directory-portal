@@ -17,7 +17,7 @@ export type MemberPlace = { country: string | null; latitude: number | null; lon
 
 /**
  * The member's zone, guessed from their profile location: the zones of their country, then the one whose UTC offset
- * now is closest to the longitude's (longitude / 15 hours), so San Francisco is America/Los_Angeles and Boston is
+ * now is closest to the longitude's (longitude / 15 hours), the larger one on a tie, so San Francisco is America/Los_Angeles and Boston is
  * America/New_York. No country or no zone for it: `CALENDAR_EMAIL_FALLBACK_ZONE`. No new dependency: moment-timezone
  * lists a country's zones, `countryCodeOf` reads the country name.
  */
@@ -27,11 +27,13 @@ export function memberEmailZone(place: MemberPlace, at: Date): string {
   if (!zones.length) return CALENDAR_EMAIL_FALLBACK_ZONE;
   if (zones.length === 1 || place?.longitude === null || place?.longitude === undefined) return zones[0];
   const wanted = (place.longitude / 15) * 60;
+  // The closest offset; on a tie (Detroit and New York) the zone more people live in.
+  const people = (zone: string) => moment.tz.zone(zone)?.population ?? 0;
   let best = zones[0];
   let bestGap = Infinity;
   for (const zone of zones) {
     const gap = Math.abs(moment.tz(at, zone).utcOffset() - wanted);
-    if (gap < bestGap) {
+    if (gap < bestGap || (gap === bestGap && people(zone) > people(best))) {
       best = zone;
       bestGap = gap;
     }

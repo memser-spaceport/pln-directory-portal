@@ -16,136 +16,75 @@ jest.mock('../access-control-v2/services/access-control-v2.service', () => ({
 import { BadRequestException, ForbiddenException, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import {
   issueActivationEmailStopToken,
-  issueCalendarUpdateEmailStopToken,
+  issueCalendarEmailStopToken,
   verifyActivationEmailStopToken,
+  verifyCalendarEmailStopToken,
 } from '../activation-emails/activation-email-token.util';
 import { ActivationEmailPreferenceService } from '../activation-emails/activation-email-preference.service';
 import { ActivationEmailsPublicController } from '../activation-emails/activation-emails-public.controller';
 import { NotificationSettingsController } from '../notification-settings/notification-settings.controller';
 import { CalendarUpdateEmailPreferenceService } from './calendar-update-email-preference.service';
 import { CalendarUpdateEmailsPublicController } from './calendar-update-emails-public.controller';
+import { InMemoryPrisma } from './fixtures/in-memory-prisma';
 
-/** The member's whole NotificationSetting row, so a test sees that the calendar switch touches nothing else. */
-type Row = { memberUid: string; calendarUpdateEmailsEnabled: boolean; activationEmailsEnabled: boolean };
+const OLD = new Date('2027-01-01T00:00:00.000Z');
+const at = (day: number) => new Date(Date.UTC(2027, 0, day));
 
-function setup(rows: Row[] = []) {
-  const settings = new Map(rows.map((row) => [row.memberUid, { ...row }]));
-  const members = new Map([
-    ['m1', { uid: 'm1', email: 'ada@example.com' }],
-    ['m2', { uid: 'm2', email: null }],
-    ['admin-1', { uid: 'admin-1', email: 'admin@example.com' }],
-  ]);
-  const prisma = {
-    member: { findUnique: jest.fn(async ({ where }) => members.get(where.uid) ?? null) },
-    notificationSetting: {
-      findUnique: jest.fn(async ({ where }) => settings.get(where.memberUid) ?? null),
-      upsert: jest.fn(async ({ where, update, create }) => {
-        const existing = settings.get(where.memberUid);
-        const next = existing
-          ? { ...existing, ...update }
-          : { activationEmailsEnabled: true, calendarUpdateEmailsEnabled: true, ...create };
-        settings.set(where.memberUid, next);
-        return next;
-      }),
-    },
-  };
-  const preference = new CalendarUpdateEmailPreferenceService(prisma as never);
+/**
+ * m1 (Ada) owns two calendars with notices on (one PRIVATE) and one with them off; follows Bea's shared calendar, the
+ * city Lisbon, Bea's calendar made private again, Neurotech (FA4) and a team. Bea (m3) owns both of hers.
+ */
+function setup(extra: { notificationSetting?: any[]; pLEventCalendarEmailSetting?: any[] } = {}) {
+  const store = new InMemoryPrisma({
+    member: [
+      { uid: 'm1', name: 'Ada', email: 'ada@example.com' },
+      { uid: 'm3', name: 'Bea', email: 'bea@example.com' },
+      { uid: 'admin-1', name: 'Admin', email: 'admin@example.com' },
+    ],
+    pLEventCalendar: [
+      { uid: 'own-old', ownerUid: 'm1', name: 'Ada’s private', visibility: 'PRIVATE', ownerNotified: true, createdAt: at(1) },
+      { uid: 'own-new', ownerUid: 'm1', name: 'Ada’s new', visibility: 'LINK', ownerNotified: true, createdAt: at(5) },
+      { uid: 'own-quiet', ownerUid: 'm1', name: 'Ada’s quiet', visibility: 'PRIVATE', ownerNotified: false, createdAt: at(6) },
+      { uid: 'bea-shared', ownerUid: 'm3', name: 'Bea’s shared', visibility: 'MEMBERS', ownerNotified: true, createdAt: OLD },
+      { uid: 'bea-hidden', ownerUid: 'm3', name: 'Bea’s hidden', visibility: 'PRIVATE', ownerNotified: true, createdAt: OLD },
+    ],
+    follow: [
+      { memberUid: 'm1', entityType: 'EVENT_CALENDAR', entityUid: 'bea-shared', createdAt: at(1) },
+      { memberUid: 'm1', entityType: 'CITY', entityUid: 'Lisbon', createdAt: at(2) },
+      { memberUid: 'm1', entityType: 'EVENT_CALENDAR', entityUid: 'bea-hidden', createdAt: at(3) },
+      { memberUid: 'm1', entityType: 'FOCUS_AREA', entityUid: 'FA4', createdAt: at(4) },
+      { memberUid: 'm1', entityType: 'TEAM', entityUid: 'team-1', createdAt: at(4) },
+    ],
+    notificationSetting: extra.notificationSetting ?? [],
+    pLEventCalendarEmailSetting: extra.pLEventCalendarEmailSetting ?? [],
+  });
+  const prisma = store.client() as any;
+  const preference = new CalendarUpdateEmailPreferenceService(prisma);
   const controller = new CalendarUpdateEmailsPublicController(preference);
-  return { controller, preference, prisma, settings };
+  const frequencies = () =>
+    store
+      .all('pLEventCalendarEmailSetting')
+      .map((row) => `${row.memberUid} ${row.calendarKind} ${row.calendarValue} ${row.frequency} ${row.frequencyBeforeStop}`);
+  return { store, prisma, preference, controller, frequencies };
 }
 
-describe('POST v1/calendar-update-emails/stop and /resume (LAB-3751)', () => {
-  const env = { ...process.env };
-  beforeEach(() => {
-    process.env.ACTIVATION_EMAIL_TOKEN_SECRET = 'activation-secret';
-  });
-  afterEach(() => {
-    process.env = { ...env };
-  });
+const ALL_CALENDARS = [
+  { kind: 'EVENT_CALENDAR', value: 'own-new', name: 'Ada’s new', own: true, frequency: 'WEEKLY' },
+  { kind: 'EVENT_CALENDAR', value: 'own-old', name: 'Ada’s private', own: true, frequency: 'WEEKLY' },
+  { kind: 'FOCUS_AREA', value: 'FA4', name: 'Neurotech', own: false, frequency: 'WEEKLY' },
+  { kind: 'CITY', value: 'Lisbon', name: 'Lisbon', own: false, frequency: 'WEEKLY' },
+  { kind: 'EVENT_CALENDAR', value: 'bea-shared', name: 'Bea’s shared', own: false, frequency: 'WEEKLY' },
+];
 
-  it('one click stops them: the calendar email off, the email returned, the activation emails untouched', async () => {
-    const { controller, settings } = setup([
-      { memberUid: 'm1', calendarUpdateEmailsEnabled: true, activationEmailsEnabled: true },
-    ]);
-    const token = issueCalendarUpdateEmailStopToken('m1', 'ada@example.com');
-    await expect(controller.stop({ token }, undefined)).resolves.toEqual({
-      email: 'ada@example.com',
-      calendarUpdateEmailsEnabled: false,
-    });
-    expect(settings.get('m1')).toEqual({ memberUid: 'm1', calendarUpdateEmailsEnabled: false, activationEmailsEnabled: true });
-  });
-
-  it('stops a member without a setting row, and resume turns it back on; repeats succeed', async () => {
-    const { controller, settings } = setup();
-    const token = issueCalendarUpdateEmailStopToken('m1', 'ada@example.com');
-    await controller.stop({ token }, undefined);
-    await controller.stop({ token }, undefined);
-    expect(settings.get('m1')?.calendarUpdateEmailsEnabled).toBe(false);
-    await expect(controller.resume({ token }, undefined)).resolves.toEqual({
-      email: 'ada@example.com',
-      calendarUpdateEmailsEnabled: true,
-    });
-  });
-
-  it('takes the token from the query for a mail client’s one-click POST (form body)', async () => {
-    const { controller, settings } = setup();
-    const token = issueCalendarUpdateEmailStopToken('m1', 'ada@example.com');
-    await controller.stop({ 'List-Unsubscribe': 'One-Click' }, token);
-    expect(settings.get('m1')?.calendarUpdateEmailsEnabled).toBe(false);
-  });
-
-  it('shows the email only when it is the address the email went to', async () => {
-    const { controller } = setup();
-    const old = issueCalendarUpdateEmailStopToken('m1', 'old@example.com');
-    await expect(controller.stop({ token: old }, undefined)).resolves.toEqual({
-      email: null,
-      calendarUpdateEmailsEnabled: false,
-    });
-  });
-
-  it('400 without a token, 401 for a bad one, 404 for an unknown member', async () => {
-    const { controller } = setup();
-    await expect(controller.stop({}, undefined)).rejects.toBeInstanceOf(BadRequestException);
-    await expect(controller.stop({ token: '  ' }, undefined)).rejects.toBeInstanceOf(BadRequestException);
-    await expect(controller.stop({ token: 'v1.abc.def' }, undefined)).rejects.toBeInstanceOf(UnauthorizedException);
-    const unknown = issueCalendarUpdateEmailStopToken('nobody', 'x@example.com');
-    await expect(controller.stop({ token: unknown }, undefined)).rejects.toBeInstanceOf(NotFoundException);
-  });
-
-  it('refuses an activation email token, and the activation routes refuse a calendar one: nothing changes', async () => {
-    const { controller, settings, prisma } = setup();
-    const activation = issueActivationEmailStopToken('m1', 'ada@example.com');
-    await expect(controller.stop({ token: activation }, undefined)).rejects.toBeInstanceOf(UnauthorizedException);
-    expect(prisma.notificationSetting.upsert).not.toHaveBeenCalled();
-
-    const calendar = issueCalendarUpdateEmailStopToken('m1', 'ada@example.com');
-    expect(() => verifyActivationEmailStopToken(calendar)).toThrow('Wrong token purpose');
-    const activationController = new ActivationEmailsPublicController(
-      new ActivationEmailPreferenceService(prisma as never),
-      { trackEvent: jest.fn() } as never
-    );
-    await expect(activationController.stop({ token: calendar }, undefined)).rejects.toBeInstanceOf(UnauthorizedException);
-    expect(settings.size).toBe(0);
-  });
-
-  it('an activation token is the same as before the change (same purpose, fields and order)', () => {
-    const token = issueActivationEmailStopToken('m1', 'ada@example.com', 1_700_000_000_000);
-    const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString('utf-8'));
-    expect(Object.keys(payload)).toEqual(['purpose', 'memberUid', 'emailHash', 'iat']);
-    expect(payload.purpose).toBe('activation-emails-stop');
-  });
-});
-
-/** `GET`/`PUT v1/notification/settings/:memberUid/calendar-update-emails`: the member themself only, as activation. */
-describe('NotificationSettingsController calendar-update-emails routes (LAB-3751)', () => {
+describe('calendar email settings: GET and PUT v1/notification/settings/:memberUid/calendar-update-emails (LAB-3751)', () => {
   const MEMBERS: Record<string, { uid: string; isDirectoryAdmin: boolean }> = {
     'ada@example.com': { uid: 'm1', isDirectoryAdmin: false },
     'bea@example.com': { uid: 'm3', isDirectoryAdmin: false },
     'admin@example.com': { uid: 'admin-1', isDirectoryAdmin: true },
   };
 
-  function settingsController(rows: Row[] = []) {
-    const { prisma, settings } = setup(rows);
+  function settingsController(extra: Parameters<typeof setup>[0] = {}) {
+    const context = setup(extra);
     const controller = new NotificationSettingsController(
       {} as never,
       {
@@ -155,63 +94,293 @@ describe('NotificationSettingsController calendar-update-emails routes (LAB-3751
       {} as never,
       {} as never,
       {} as never,
-      new ActivationEmailPreferenceService(prisma as never),
+      new ActivationEmailPreferenceService(context.prisma),
       { trackEvent: jest.fn() } as never,
-      new CalendarUpdateEmailPreferenceService(prisma as never)
+      context.preference
     );
-    const request = (email: string) => ({ userEmail: email } as never);
-    return { controller, prisma, settings, request };
+    const request = (email = 'ada@example.com') => ({ userEmail: email } as never);
+    return { ...context, settings: controller, request };
   }
 
-  it('reads the member’s own preference, on without a row, and never creates one', async () => {
-    const { controller, request, prisma } = settingsController();
-    await expect(controller.getCalendarUpdateEmailsSettings('m1', request('ada@example.com'))).resolves.toEqual({
+  it('lists the calendars the member can open, in "Your calendars" order, weekly by default; writes nothing', async () => {
+    const { settings, request, store } = settingsController();
+    await expect(settings.getCalendarUpdateEmailsSettings('m1', request())).resolves.toEqual({
       memberUid: 'm1',
       calendarUpdateEmailsEnabled: true,
+      calendars: ALL_CALENDARS,
     });
-    expect(prisma.notificationSetting.upsert).not.toHaveBeenCalled();
+    // Not listed: the own calendar with notices off, the follow of a calendar made private, the team follow.
+    expect(store.all('notificationSetting')).toEqual([]);
+    expect(store.all('pLEventCalendarEmailSetting')).toEqual([]);
   });
 
-  it('turns it off and on for themself; the activation emails stay as they were', async () => {
-    const { controller, request, settings } = settingsController([
-      { memberUid: 'm1', calendarUpdateEmailsEnabled: true, activationEmailsEnabled: false },
+  it('one calendar: only that one changes', async () => {
+    const { settings, request, frequencies } = settingsController();
+    const answer = await settings.updateCalendarUpdateEmailsSettings(
+      'm1',
+      { calendars: [{ kind: 'CITY', value: 'Lisbon', frequency: 'INSTANT' }] },
+      request()
+    );
+    expect(answer.calendars.map((c) => `${c.value} ${c.frequency}`)).toEqual([
+      'own-new WEEKLY',
+      'own-old WEEKLY',
+      'FA4 WEEKLY',
+      'Lisbon INSTANT',
+      'bea-shared WEEKLY',
     ]);
+    expect(frequencies()).toEqual(['m1 CITY Lisbon INSTANT null']);
+  });
+
+  it('all: every listed calendar; all OFF leaves the switch, all WEEKLY turns it back on', async () => {
+    const { settings, request, store } = settingsController({
+      notificationSetting: [{ memberUid: 'm1', calendarUpdateEmailsEnabled: false, activationEmailsEnabled: false }],
+    });
+    const off = await settings.updateCalendarUpdateEmailsSettings('m1', { all: 'OFF' }, request());
+    expect(off.calendars.every((c) => c.frequency === 'OFF')).toBe(true);
+    expect(off.calendarUpdateEmailsEnabled).toBe(false);
+    expect(store.all('pLEventCalendarEmailSetting')).toHaveLength(5);
+    const on = await settings.updateCalendarUpdateEmailsSettings('m1', { all: 'WEEKLY' }, request());
+    expect(on.calendarUpdateEmailsEnabled).toBe(true);
+    expect(on.calendars.every((c) => c.frequency === 'WEEKLY')).toBe(true);
+    // The activation emails' switch on the same row is not touched.
+    expect(store.all('notificationSetting')[0].activationEmailsEnabled).toBe(false);
+  });
+
+  it('the member-wide switch alone keeps every frequency', async () => {
+    const { settings, request, frequencies } = settingsController();
+    const answer = await settings.updateCalendarUpdateEmailsSettings('m1', { calendarUpdateEmailsEnabled: false }, request());
+    expect(answer.calendarUpdateEmailsEnabled).toBe(false);
+    expect(frequencies()).toEqual([]);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a calendar made private again', { kind: 'EVENT_CALENDAR', value: 'bea-hidden', frequency: 'INSTANT' }],
+    ['an own calendar with notices off', { kind: 'EVENT_CALENDAR', value: 'own-quiet', frequency: 'INSTANT' }],
+    ['a city not followed', { kind: 'CITY', value: 'Berlin', frequency: 'INSTANT' }],
+  ])('400 for %s, and nothing is written', async (_what, calendar) => {
+    const { settings, request, store } = settingsController();
     await expect(
-      controller.updateCalendarUpdateEmailsSettings(
+      settings.updateCalendarUpdateEmailsSettings(
         'm1',
-        { calendarUpdateEmailsEnabled: false },
-        request('ada@example.com')
+        { calendarUpdateEmailsEnabled: false, calendars: [{ kind: 'CITY', value: 'Lisbon', frequency: 'OFF' }, calendar] },
+        request()
       )
-    ).resolves.toEqual({ memberUid: 'm1', calendarUpdateEmailsEnabled: false });
-    expect(settings.get('m1')).toEqual({ memberUid: 'm1', calendarUpdateEmailsEnabled: false, activationEmailsEnabled: false });
-    await controller.updateCalendarUpdateEmailsSettings('m1', { calendarUpdateEmailsEnabled: true }, request('ada@example.com'));
-    expect(settings.get('m1')?.calendarUpdateEmailsEnabled).toBe(true);
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(store.all('pLEventCalendarEmailSetting')).toEqual([]);
+    expect(store.all('notificationSetting')).toEqual([]);
+  });
+
+  it.each<[string, unknown]>([
+    ['no body', undefined],
+    ['an empty body', {}],
+    ['a string switch', { calendarUpdateEmailsEnabled: 'false' }],
+    ['the activation key', { activationEmailsEnabled: false }],
+    ['an unknown frequency', { all: 'DAILY' }],
+    ['a calendar without frequency', { calendars: [{ kind: 'CITY', value: 'Lisbon' }] }],
+    ['an empty calendar list alone', { calendars: [] }],
+  ])('400 for %s, with a text message', async (_what, body) => {
+    const { settings, request, store } = settingsController();
+    const call = settings.updateCalendarUpdateEmailsSettings('m1', body, request());
+    await expect(call).rejects.toBeInstanceOf(BadRequestException);
+    await expect(call).rejects.toThrow(/calendarUpdateEmailsEnabled/);
+    expect(store.all('notificationSetting')).toEqual([]);
   });
 
   it.each([
     ['another member', 'bea@example.com'],
     ['a directory admin who is not the member', 'admin@example.com'],
-  ])('403 for %s, reading or writing, and nothing is written', async (_who, email) => {
-    const { controller, request, prisma } = settingsController();
-    await expect(controller.getCalendarUpdateEmailsSettings('m1', request(email))).rejects.toBeInstanceOf(
+  ])('403 for %s, reading or writing, and nothing is read or written', async (_who, email) => {
+    const { settings, request, store, prisma } = settingsController();
+    const read = jest.spyOn(prisma.notificationSetting, 'findUnique');
+    await expect(settings.getCalendarUpdateEmailsSettings('m1', request(email))).rejects.toBeInstanceOf(
       ForbiddenException
     );
-    await expect(
-      controller.updateCalendarUpdateEmailsSettings('m1', { calendarUpdateEmailsEnabled: false }, request(email))
-    ).rejects.toBeInstanceOf(ForbiddenException);
-    expect(prisma.notificationSetting.upsert).not.toHaveBeenCalled();
-    expect(prisma.notificationSetting.findUnique).not.toHaveBeenCalled();
+    await expect(settings.updateCalendarUpdateEmailsSettings('m1', { all: 'OFF' }, request(email))).rejects.toBeInstanceOf(
+      ForbiddenException
+    );
+    expect(read).not.toHaveBeenCalled();
+    expect(store.all('pLEventCalendarEmailSetting')).toEqual([]);
+  });
+});
+
+describe('POST v1/calendar-update-emails/read, /stop and /resume (LAB-3751)', () => {
+  const env = { ...process.env };
+  beforeEach(() => {
+    process.env.ACTIVATION_EMAIL_TOKEN_SECRET = 'activation-secret';
+  });
+  afterEach(() => {
+    process.env = { ...env };
   });
 
-  it.each<[string, unknown]>([
-    ['no body', undefined],
-    ['a string', { calendarUpdateEmailsEnabled: 'false' }],
-    ['the activation key', { activationEmailsEnabled: false }],
-  ])('400 for %s, with a text message', async (_what, body) => {
-    const { controller, request, prisma } = settingsController();
-    const call = controller.updateCalendarUpdateEmailsSettings('m1', body, request('ada@example.com'));
-    await expect(call).rejects.toBeInstanceOf(BadRequestException);
-    await expect(call).rejects.toThrow('calendarUpdateEmailsEnabled must be a boolean');
-    expect(prisma.notificationSetting.upsert).not.toHaveBeenCalled();
+  const calendarToken = (kind: 'FOCUS_AREA' | 'CITY' | 'EVENT_CALENDAR', value: string, email = 'ada@example.com') =>
+    issueCalendarEmailStopToken('m1', email, { kind, value });
+  const allToken = (email = 'ada@example.com') => issueCalendarEmailStopToken('m1', email, 'all');
+
+  it('read changes nothing (a mail scanner may follow the link)', async () => {
+    const { controller, store } = setup();
+    await expect(controller.read({ token: calendarToken('FOCUS_AREA', 'FA4') })).resolves.toEqual({
+      email: 'ada@example.com',
+      scope: 'calendar',
+      calendarName: 'Neurotech',
+      calendarUpdateEmailsEnabled: true,
+      frequency: 'WEEKLY',
+    });
+    await expect(controller.read({ token: allToken() })).resolves.toEqual({
+      email: 'ada@example.com',
+      scope: 'all',
+      calendarName: null,
+      calendarUpdateEmailsEnabled: true,
+      frequency: null,
+    });
+    expect(store.all('notificationSetting')).toEqual([]);
+    expect(store.all('pLEventCalendarEmailSetting')).toEqual([]);
+  });
+
+  it('a calendar stop turns only that calendar off and keeps what it was; resume puts it back', async () => {
+    const { controller, frequencies } = setup({
+      pLEventCalendarEmailSetting: [
+        { memberUid: 'm1', calendarKind: 'CITY', calendarValue: 'Lisbon', frequency: 'INSTANT', frequencyBeforeStop: null },
+      ],
+    });
+    const token = calendarToken('CITY', 'Lisbon');
+    await expect(controller.stop({ token }, undefined)).resolves.toMatchObject({
+      scope: 'calendar',
+      calendarName: 'Lisbon',
+      calendarUpdateEmailsEnabled: true,
+      frequency: 'OFF',
+    });
+    expect(frequencies()).toEqual(['m1 CITY Lisbon OFF INSTANT']);
+    // A second click keeps the stored frequency: the resume still gives "As it happens" back.
+    await controller.stop({ token }, undefined);
+    expect(frequencies()).toEqual(['m1 CITY Lisbon OFF INSTANT']);
+    await expect(controller.resume({ token })).resolves.toMatchObject({ frequency: 'INSTANT' });
+    expect(frequencies()).toEqual(['m1 CITY Lisbon INSTANT null']);
+    await expect(controller.resume({ token })).resolves.toMatchObject({ frequency: 'INSTANT' });
+  });
+
+  it('a calendar resume never turns the member-wide switch back on', async () => {
+    const { controller, store } = setup({
+      notificationSetting: [{ memberUid: 'm1', calendarUpdateEmailsEnabled: false, activationEmailsEnabled: true }],
+      pLEventCalendarEmailSetting: [
+        { memberUid: 'm1', calendarKind: 'CITY', calendarValue: 'Lisbon', frequency: 'OFF', frequencyBeforeStop: 'INSTANT' },
+      ],
+    });
+    await expect(controller.resume({ token: calendarToken('CITY', 'Lisbon') })).resolves.toMatchObject({
+      calendarUpdateEmailsEnabled: false,
+      frequency: 'INSTANT',
+    });
+    await controller.stop({ token: calendarToken('CITY', 'Lisbon') }, undefined);
+    expect(store.all('notificationSetting')[0].calendarUpdateEmailsEnabled).toBe(false);
+  });
+
+  it('resume of a calendar turned off in settings (nothing kept) gives weekly', async () => {
+    const { controller } = setup({
+      pLEventCalendarEmailSetting: [
+        { memberUid: 'm1', calendarKind: 'FOCUS_AREA', calendarValue: 'FA4', frequency: 'OFF', frequencyBeforeStop: null },
+      ],
+    });
+    await expect(controller.resume({ token: calendarToken('FOCUS_AREA', 'FA4') })).resolves.toMatchObject({
+      frequency: 'WEEKLY',
+    });
+  });
+
+  it('the owner’s own calendar: the stop turns its emails off, the notices switch is not touched', async () => {
+    const { controller, store, frequencies } = setup();
+    await expect(controller.stop({ token: calendarToken('EVENT_CALENDAR', 'own-old') }, undefined)).resolves.toMatchObject({
+      calendarName: 'Ada’s private',
+      frequency: 'OFF',
+    });
+    expect(frequencies()).toEqual(['m1 EVENT_CALENDAR own-old OFF WEEKLY']);
+    expect(store.all('pLEventCalendar').find((row) => row.uid === 'own-old')?.ownerNotified).toBe(true);
+  });
+
+  it.each([
+    ['unfollowed', 'CITY', 'Berlin'],
+    ['made private again', 'EVENT_CALENDAR', 'bea-hidden'],
+    ['own, notices off', 'EVENT_CALENDAR', 'own-quiet'],
+  ] as const)('a calendar the member no longer has (%s): 200, no name, no frequency, nothing written', async (_w, kind, value) => {
+    const { controller, store } = setup();
+    for (const call of [
+      () => controller.read({ token: calendarToken(kind, value) }),
+      () => controller.stop({ token: calendarToken(kind, value) }, undefined),
+      () => controller.resume({ token: calendarToken(kind, value) }),
+    ]) {
+      await expect(call()).resolves.toEqual({
+        email: 'ada@example.com',
+        scope: 'calendar',
+        calendarName: null,
+        calendarUpdateEmailsEnabled: true,
+        frequency: null,
+      });
+    }
+    expect(store.all('pLEventCalendarEmailSetting')).toEqual([]);
+  });
+
+  it('the footer stop turns every calendar email off and keeps each frequency; resume turns them back on', async () => {
+    const { controller, store, frequencies } = setup({
+      pLEventCalendarEmailSetting: [
+        { memberUid: 'm1', calendarKind: 'CITY', calendarValue: 'Lisbon', frequency: 'INSTANT', frequencyBeforeStop: null },
+      ],
+    });
+    await expect(controller.stop({ token: allToken() }, undefined)).resolves.toEqual({
+      email: 'ada@example.com',
+      scope: 'all',
+      calendarName: null,
+      calendarUpdateEmailsEnabled: false,
+      frequency: null,
+    });
+    expect(store.all('notificationSetting')[0]).toMatchObject({ memberUid: 'm1', calendarUpdateEmailsEnabled: false });
+    expect(frequencies()).toEqual(['m1 CITY Lisbon INSTANT null']);
+    await expect(controller.resume({ token: allToken() })).resolves.toMatchObject({ calendarUpdateEmailsEnabled: true });
+  });
+
+  it('takes the token from the query for a mail client’s one-click POST (form body)', async () => {
+    const { controller, store } = setup();
+    await controller.stop({ 'List-Unsubscribe': 'One-Click' }, allToken());
+    expect(store.all('notificationSetting')[0].calendarUpdateEmailsEnabled).toBe(false);
+  });
+
+  it('shows the email only when it is the address the email went to', async () => {
+    const { controller } = setup();
+    await expect(controller.read({ token: allToken('old@example.com') })).resolves.toMatchObject({ email: null });
+  });
+
+  it('400 without a token, 401 for a bad one or a bad scope, 404 for an unknown member', async () => {
+    const { controller } = setup();
+    await expect(controller.stop({}, undefined)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.read({ token: '  ' })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.resume({ token: 'v1.abc.def' })).rejects.toBeInstanceOf(UnauthorizedException);
+    const badScope = issueCalendarEmailStopToken('m1', 'ada@example.com', { kind: 'TEAM' as never, value: 't' });
+    expect(() => verifyCalendarEmailStopToken(badScope)).toThrow('Malformed token');
+    await expect(controller.read({ token: badScope })).rejects.toBeInstanceOf(UnauthorizedException);
+    const unknown = issueCalendarEmailStopToken('nobody', 'x@example.com', 'all');
+    await expect(controller.read({ token: unknown })).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('refuses an activation token, and the activation routes refuse a calendar one: nothing changes', async () => {
+    const { controller, prisma, store } = setup();
+    const activation = issueActivationEmailStopToken('m1', 'ada@example.com');
+    await expect(controller.stop({ token: activation }, undefined)).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(controller.read({ token: activation })).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(() => verifyActivationEmailStopToken(allToken())).toThrow('Wrong token purpose');
+    const activationController = new ActivationEmailsPublicController(new ActivationEmailPreferenceService(prisma), {
+      trackEvent: jest.fn(),
+    } as never);
+    await expect(activationController.stop({ token: allToken() }, undefined)).rejects.toBeInstanceOf(
+      UnauthorizedException
+    );
+    expect(store.all('notificationSetting')).toEqual([]);
+  });
+
+  it('tokens: the calendar scope is in the payload; an activation token is the same as before', () => {
+    const decode = (token: string) => JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString('utf-8'));
+    expect(decode(calendarToken('CITY', 'Lisbon'))).toMatchObject({
+      purpose: 'calendar-emails-stop',
+      memberUid: 'm1',
+      scope: { kind: 'CITY', value: 'Lisbon' },
+    });
+    const activation = decode(issueActivationEmailStopToken('m1', 'ada@example.com', 1_700_000_000_000));
+    expect(Object.keys(activation)).toEqual(['purpose', 'memberUid', 'emailHash', 'iat']);
+    expect(activation.purpose).toBe('activation-emails-stop');
   });
 });

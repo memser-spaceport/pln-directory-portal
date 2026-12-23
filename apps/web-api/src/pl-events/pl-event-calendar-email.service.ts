@@ -94,7 +94,7 @@ type Item = {
   eventUid: string;
   changeUid: string;
   createdAt: Date;
-  change: { kind: PLEventCalendarChangeKind; before: unknown; detectedAt: Date };
+  change: { kind: PLEventCalendarChangeKind; before: unknown; changedAt: Date; detectedAt: Date };
 };
 
 type Member = { uid: string; email: string; name: string | null; zone: string };
@@ -529,7 +529,7 @@ export class PLEventCalendarEmailService {
         eventUid: true,
         changeUid: true,
         createdAt: true,
-        change: { select: { kind: true, before: true, detectedAt: true } },
+        change: { select: { kind: true, before: true, changedAt: true, detectedAt: true } },
       },
       orderBy: [{ createdAt: 'asc' }, { uid: 'asc' }],
     });
@@ -581,10 +581,11 @@ export class PLEventCalendarEmailService {
     const told = groups.filter((group) => group.entry);
     const matches = await calendarChangeMatches(
       db,
-      told.map(({ entry, eventUid }) => ({
+      // As of the member's latest change: a subscription made after it, before the send, does not bring it.
+      told.map(({ entry, eventUid, items }) => ({
         before: entry!.before,
         after: entry!.after,
-        changedAt: now,
+        changedAt: new Date(Math.max(...items.map((item) => item.change.changedAt.getTime()))),
         ownMemberUids: current.get(eventUid)?.ownMemberUids ?? [],
       })),
       { subscribedFrom: calendarEmailSubscribedFrom(startedAt, now) }
@@ -649,12 +650,10 @@ export class PLEventCalendarEmailService {
     return new Map(rows.map((row) => [row.uid, memberEmailZone(row.location as MemberPlace, now)]));
   }
 
-  /**
-   * Host name and banner of each event. pl-event-visibility: also for a removed event, whose host the member already
-   * saw; nothing else of it is read.
-   */
+  /** Host name and banner of each event, for a removed one too. */
   private async extras(db: Db, eventUids: string[]): Promise<Map<string, EventExtras>> {
     if (!eventUids.length) return new Map();
+    // pl-event-visibility: also a removed event, whose host the member already saw; nothing else of it is read.
     const rows = await db.pLEvent.findMany({
       where: { uid: { in: eventUids } },
       select: { uid: true, hostName: true, banner: { select: { url: true } } },

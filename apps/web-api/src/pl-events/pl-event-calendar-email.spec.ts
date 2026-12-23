@@ -1,25 +1,33 @@
 // The services' own imports reach heavy graphs; the scan only calls `create`.
 jest.mock('../push-notifications/push-notifications.service', () => ({ PushNotificationsService: class {} }));
 
-import { verifyCalendarUpdateEmailStopToken } from '../activation-emails/activation-email-token.util';
-import { calendarUpdateEmail, CALENDAR_EMAIL_MAX_EVENTS, CalendarEmailEntry } from './pl-event-calendar-email';
-import { PLEventCalendarEmailService } from './pl-event-calendar-email.service';
+import { verifyCalendarEmailStopToken } from '../activation-emails/activation-email-token.util';
+import { beforeNextWeekly, finalEntry, instantRule, PLEventCalendarEmailService } from './pl-event-calendar-email.service';
+import { FAILED_KEY_MARK, PLEventCalendarEmailSender } from './pl-event-calendar-email-sender';
+import { memberEmailZone, nextWeeklySend, weeklyWindow } from './pl-event-calendar-email-timing';
 import * as switches from './pl-event-calendar-notifications.constants';
 import { PLEventCalendarScanService } from './pl-event-calendar-scan.service';
 import { PLEventCalendarsService } from './pl-event-calendars.service';
+import { CalendarUpdateEmailPreferenceService } from './calendar-update-email-preference.service';
 import { memoryDatabase, postgresDatabase, ScanDatabase, testDatabaseUrl } from './fixtures/calendar-scan-harness';
 
 /**
- * LAB-3751 stage 2: the daily calendar update email. The scenarios run in memory, and on a real Postgres too with
- * `EVENT_CALENDAR_TEST_DATABASE_URL` (docs/EVENTS.md): the advisory lock and the unique day claim are the database's.
+ * LAB-3751 stage 2: the calendar emails. Right away (S1 new, S2 changed or removed), the combined email past the
+ * day's cap, and the weekly email (S3). The scenarios run in memory, and on a real Postgres too with
+ * `EVENT_CALENDAR_TEST_DATABASE_URL` (docs/EVENTS.md): the advisory lock and the unique claims are the database's.
+ *
+ * T0 is Wednesday 2027-03-03 10:00 in New York, the zone of a member without a location. Their next weekly send is
+ * Monday 2027-03-08 08:00 New York = 13:00 UTC. SOON starts before it, the default event (April 10) after it.
  */
 
-const T0 = new Date('2027-03-01T10:00:00.000Z');
+const T0 = new Date('2027-03-03T15:00:00.000Z');
 const at = (minutes: number) => new Date(T0.getTime() + minutes * 60_000);
 const LONG_AGO = new Date('2027-01-01T00:00:00.000Z');
-const DAY = 24 * 60;
-/** 14:00 UTC, the daily run, `days` after T0's day. */
-const runAt = (days = 0) => at(days * DAY + 4 * 60);
+const utc = (iso: string) => new Date(iso);
+/** Friday 2027-03-05, 18:00 in Lisbon: before the member's next weekly send. */
+const SOON = { startDate: utc('2027-03-05T18:00:00Z'), endDate: utc('2027-03-05T21:00:00Z') };
+const MONDAY_8AM = utc('2027-03-08T13:00:00Z');
+const MONDAY_RUN = utc('2027-03-08T13:05:00Z');
 
 const ENV: Record<string, string> = {
   EVENT_CALENDAR_IN_APP_ENABLED: 'true',
@@ -36,7 +44,7 @@ if (url) BACKENDS.push(['on Postgres', () => postgresDatabase(url)]);
 
 type Mail = { to: string[]; subject: string; html: string; text: string; headers: Record<string, string>; maxRetries?: number };
 
-describe.each(BACKENDS)('calendar update email %s', (_name, open) => {
+describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
   let database: ScanDatabase;
   let mails: Mail[];
   let ses: { isEmailServiceEnabled: jest.Mock; sendHtmlEmail: jest.Mock };
@@ -72,14 +80,14 @@ describe.each(BACKENDS)('calendar update email %s', (_name, open) => {
     await member('bob');
     await scan(0);
     // The first real run: from here on subscriptions bring emails.
-    await emails.run(at(1));
-    await follow('bob', 'CITY', 'lisbon', at(2));
+    await emails.runInstant(at(1));
+    await follow('bob', 'CITY', 'Lisbon', at(2));
   });
 
   function newEmails() {
-    const service = new PLEventCalendarEmailService(db(), ses as any);
-    (service as any).pause = jest.fn(async () => undefined);
-    return service;
+    const sender = new PLEventCalendarEmailSender(db(), ses as any);
+    (sender as any).pause = jest.fn(async () => undefined);
+    return new PLEventCalendarEmailService(db(), sender);
   }
 
   const gathering = (uid: string, location: string, timezone: string | null = null) =>
@@ -93,6 +101,9 @@ describe.each(BACKENDS)('calendar update email %s', (_name, open) => {
 
   const follow = (memberUid: string, entityType: string, entityUid: string, createdAt = LONG_AGO) =>
     db().follow.create({ data: { memberUid, entityType, entityUid, createdAt } });
+
+  const frequency = (memberUid: string, calendarKind: string, calendarValue: string, value: string) =>
+    db().pLEventCalendarEmailSetting.create({ data: { memberUid, calendarKind, calendarValue, frequency: value } });
 
   const calendar = (uid: string, ownerUid: string, data: Record<string, unknown> = {}) =>
     db().pLEventCalendar.create({
@@ -116,15 +127,15 @@ describe.each(BACKENDS)('calendar update email %s', (_name, open) => {
         uid,
         name: `Event ${uid}`,
         slugURL: uid,
-        startDate: new Date('2027-04-10T09:00:00.000Z'),
-        endDate: new Date('2027-04-10T17:00:00.000Z'),
+        startDate: utc('2027-04-10T09:00:00.000Z'),
+        endDate: utc('2027-04-10T17:00:00.000Z'),
         isAllDay: false,
         isFeatured: false,
         format: 'IN_PERSON',
         locationUid: 'lisbon',
         tags: ['FA4', 'AI'],
         createdAt: LONG_AGO,
-        updatedAt: LONG_AGO,
+        updatedAt: at(3),
         ...data,
       },
     });
@@ -133,258 +144,356 @@ describe.each(BACKENDS)('calendar update email %s', (_name, open) => {
     db().pLEvent.update({ where: { uid }, data: { ...data, updatedAt: at(minutes) } });
 
   const scan = (minutes: number) => scanner.scan(at(minutes));
-  /** Scans often enough between two moments that the next one is no gap. */
-  async function keepScanning(from: number, to: number) {
-    for (let minutes = from + 30; minutes < to; minutes += 30) await scan(minutes);
-  }
-
   /** An event the scan knows, learned before bob subscribed: no item for it. */
   async function known(uid: string, data: Record<string, unknown> = {}) {
-    await event(uid, data);
-    await scan(3);
+    await event(uid, { updatedAt: LONG_AGO, ...data });
+    await scan(1.5);
   }
 
-  /** "title | text" per card, from the text part. */
-  const cards = (mail: Mail) => {
-    const lines = mail.text.split('\n');
-    return lines.flatMap((line, index) =>
-      /^(View event|View calendars): /.test(line) ? [`${lines[index - 2]} | ${lines[index - 1]}`] : []
-    );
-  };
-  const items = () => db().pLEventCalendarEmailItem.findMany({ orderBy: { createdAt: 'asc' } });
-  const rows = () => db().pLEventCalendarEmail.findMany();
+  const items = () => db().pLEventCalendarEmailItem.findMany({ orderBy: [{ createdAt: 'asc' }, { eventUid: 'asc' }] });
+  const rows = () => db().pLEventCalendarEmail.findMany({ orderBy: { createdAt: 'asc' } });
+  const subjects = () => mails.map((mail) => mail.subject);
+  const linkAfter = (mail: Mail, label: string) => mail.text.match(new RegExp(`${label}: (\\S+)`))![1];
+  const tokenOf = (link: string) => decodeURIComponent(new URL(link).searchParams.get('token')!);
 
-  describe('what an email says', () => {
-    it('a new event reaches a subscriber at the next run, once, with the stop link and headers', async () => {
-      await event('fresh', { updatedAt: at(3) });
+  describe('right away: S1 and S2', () => {
+    it('a new event before the next weekly send: S1 once, with both stop links and the headers', async () => {
+      await event('soon', SOON);
       await scan(6);
-      expect(await items()).toEqual([expect.objectContaining({ memberUid: 'bob', eventUid: 'fresh', closedAt: null })]);
-
-      expect(await emails.run(runAt())).toMatchObject({ outcome: 'ran', members: ['bob'], sent: 1 });
-      expect(mails).toHaveLength(1);
+      expect(await emails.runInstant(at(7))).toMatchObject({ outcome: 'ran', emails: ['instant bob 1'], sent: 1 });
       const [mail] = mails;
       expect(mail.to).toEqual(['bob@example.com']);
-      expect(mail.subject).toBe('New event: Event fresh');
-      expect(cards(mail)).toEqual(['New event: Event fresh | Apr 10 in Lisbon.']);
-      expect(mail.text).toContain('View event: https://app.test/events/all?event=fresh&utm_source=calendar_update_email');
+      expect(mail.subject).toBe('New in Lisbon: Event soon, this Friday');
+      expect(mail.text).toContain('New event in Lisbon\nThis one’s soon, so we didn’t wait for Monday’s email.');
+      expect(mail.text).toContain('View event: https://app.test/events/all?event=soon&utm_source=calendar_email');
       expect(mail.maxRetries).toBe(0);
       expect(mail.headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
       const header = mail.headers['List-Unsubscribe'].match(
         /^<https:\/\/api\.test\/v1\/calendar-update-emails\/stop\?token=([^>]+)>$/
       );
-      expect(verifyCalendarUpdateEmailStopToken(decodeURIComponent(header![1])).memberUid).toBe('bob');
-      expect(mail.text).toContain('https://app.test/settings/email/calendar-updates/stop?token=');
-      expect(mail.text).toContain('You received this email because you subscribed to or created an event calendar.');
+      expect(verifyCalendarEmailStopToken(decodeURIComponent(header![1]))).toMatchObject({
+        memberUid: 'bob',
+        scope: 'all',
+      });
+      const calendarStop = linkAfter(mail, 'Unsubscribe from Lisbon');
+      expect(calendarStop.startsWith('https://app.test/settings/email/calendar-updates/stop?token=')).toBe(true);
+      expect(verifyCalendarEmailStopToken(tokenOf(calendarStop)).scope).toEqual({ kind: 'CITY', value: 'Lisbon' });
+      expect(verifyCalendarEmailStopToken(tokenOf(linkAfter(mail, '\nUnsubscribe'))).scope).toBe('all');
 
       const [row] = await rows();
-      expect(row).toMatchObject({ memberUid: 'bob', day: '2027-03-01', status: 'SENT', events: 1, sesMessageId: 'msg-1' });
-      expect(await items()).toEqual([expect.objectContaining({ emailUid: row.uid, closedAt: runAt() })]);
-
-      expect(await emails.run(at(4 * 60 + 5))).toMatchObject({ members: [], sent: 0 });
-      expect(await emails.run(runAt(1))).toMatchObject({ members: [], sent: 0 });
+      expect(row).toMatchObject({ memberUid: 'bob', sendKey: expect.stringMatching(/^instant:soon:/), status: 'SENT' });
+      expect(await items()).toEqual([
+        expect.objectContaining({ instantEmailUid: row.uid, instantClosedAt: at(7), weeklyClosedAt: null }),
+      ]);
+      expect(await emails.runInstant(at(8))).toMatchObject({ emails: [] });
       expect(mails).toHaveLength(1);
     });
 
-    it('a member in three matching calendars hears of the event once', async () => {
-      await follow('bob', 'FOCUS_AREA', 'FA4', at(2));
-      await calendar('mine', 'bob', { ownerNotifiedAt: at(2) });
-      await member('ann');
-      await calendar('shared', 'ann', { visibility: 'MEMBERS', ownerNotified: false });
-      await follow('bob', 'EVENT_CALENDAR', 'shared', at(2));
-      await event('fresh', { updatedAt: at(3) });
+    it('a new event after the next weekly send waits: no S1, it comes in the weekly email', async () => {
+      await event('later');
       await scan(6);
-      expect((await items()).map((item: any) => item.memberUid)).toEqual(['bob']);
-      await emails.run(runAt());
-      expect(mails.map(cards)).toEqual([['New event: Event fresh | Apr 10 in Lisbon.']]);
+      expect(await emails.runInstant(at(7))).toMatchObject({ emails: [] });
+      expect(mails).toEqual([]);
+      expect(await items()).toEqual([expect.objectContaining({ instantClosedAt: at(7), weeklyClosedAt: null })]);
     });
 
-    it('two date changes are one line: what bob knew against the event now', async () => {
-      await known('e');
-      await edit('e', 4, { startDate: new Date('2027-04-12T09:00:00Z'), endDate: new Date('2027-04-12T17:00:00Z') });
+    it('the border is the weekly SEND, not Monday 00:00: Monday 07:00 added on Sunday goes right away', () => {
+      const sunday = utc('2027-03-07T20:00:00Z');
+      const zone = 'America/New_York';
+      const border = nextWeeklySend(zone, sunday);
+      expect(border).toEqual(MONDAY_8AM);
+      const entry = (startDate: string) =>
+        finalEntry('x', null, { state: { ...stateOf('x'), startDate }, endsAt: utc('2027-12-01') } as any, sunday)!;
+      expect(beforeNextWeekly(entry('2027-03-08T12:00:00.000Z'), border)).toBe(true);
+      expect(beforeNextWeekly(entry('2027-03-08T14:00:00.000Z'), border)).toBe(false);
+      const group = (startDate: string) => ({ memberUid: 'm', entry: entry(startDate), keys: [CITY_KEY] });
+      expect(instantRule(group('2027-03-08T12:00:00.000Z'), { zone }, new Map(), sunday)).toBe('soon');
+      expect(instantRule(group('2027-03-08T14:00:00.000Z'), { zone }, new Map(), sunday)).toBeNull();
+      // At 08:00 on Monday the border moves a week on: that run is the weekly email's.
+      expect(nextWeeklySend(zone, MONDAY_8AM)).toEqual(utc('2027-03-15T12:00:00Z'));
+    });
+
+    it('S2: a new date that moves an event before the border, or away from it, goes right away', async () => {
+      await known('in');
+      await known('out', SOON);
+      await known('stays');
+      await edit('in', 4, SOON);
+      await edit('out', 4, { startDate: utc('2027-04-20T09:00:00Z'), endDate: utc('2027-04-20T17:00:00Z') });
+      await edit('stays', 4, { startDate: utc('2027-04-21T09:00:00Z'), endDate: utc('2027-04-21T17:00:00Z') });
       await scan(7);
-      await edit('e', 8, { startDate: new Date('2027-04-14T09:00:00Z'), endDate: new Date('2027-04-14T17:00:00Z') });
-      await scan(11);
-      expect(await items()).toHaveLength(2);
-      await emails.run(runAt());
-      expect(mails.map(cards)).toEqual([['Event e has a new date | Now Apr 14 in Lisbon.']]);
-      expect((await items()).every((item: any) => item.emailUid && item.closedAt)).toBe(true);
+      await emails.runInstant(at(8));
+      expect(subjects().sort()).toEqual(['New date: Event in is now Mar 5', 'New date: Event out is now Apr 20']);
+      const out = mails.find((mail) => mail.subject.includes('Event out'))!;
+      expect(out.text).toContain('It was planned for this Friday, so we didn’t wait for Monday’s email.');
+      expect(out.text).toContain('Was: Friday, March 5');
     });
 
-    it('a new event changed later is still "new", with what it is now', async () => {
-      await event('fresh', { updatedAt: at(3) });
+    it('S2 removed: "was removed from Events", never "cancelled", and links the calendars', async () => {
+      await known('r', SOON);
+      await edit('r', 4, { isDeleted: true });
+      await scan(7);
+      await emails.runInstant(at(8));
+      expect(subjects()).toEqual(['Event r was removed from Events']);
+      expect(mails[0].text).toContain('See your calendars: https://app.test/events/calendars?utm_source=calendar_email');
+      expect(JSON.stringify(mails)).not.toMatch(/cancel/i);
+    });
+
+    it('"As it happens": every new event right away, without the "didn’t wait" line', async () => {
+      await frequency('bob', 'CITY', 'Lisbon', 'INSTANT');
+      await event('later');
       await scan(6);
-      await edit('fresh', 7, { locationUid: 'berlin' });
-      await scan(10);
-      await emails.run(runAt());
-      expect(mails.map(cards)).toEqual([['New event: Event fresh | Apr 10 in Berlin.']]);
+      await emails.runInstant(at(7));
+      expect(subjects()).toEqual(['New in Lisbon: Event later, Apr 10']);
+      expect(mails[0].text).not.toContain('didn’t wait');
     });
 
-    it('added then removed, and changed back, are nothing: no email, the items close', async () => {
-      await event('gone', { updatedAt: at(3) });
-      await known('back');
+    it('OFF: nothing right away and nothing on Monday', async () => {
+      await frequency('bob', 'CITY', 'Lisbon', 'OFF');
+      await event('soon', SOON);
+      await event('later');
+      await scan(6);
+      await emails.runInstant(at(7));
+      await emails.runHourly(MONDAY_RUN);
+      expect(mails).toEqual([]);
+      expect((await items()).every((item: any) => item.instantClosedAt && item.weeklyClosedAt)).toBe(true);
+    });
+
+    it('one event in three calendars is one email; the highest frequency wins; Monday names the weekly ones', async () => {
+      await follow('bob', 'FOCUS_AREA', 'FA4', at(2));
+      await frequency('bob', 'FOCUS_AREA', 'FA4', 'INSTANT');
+      await calendar('mine', 'bob', { ownerNotifiedAt: at(2) });
+      await event('later');
+      await scan(6);
+      expect(await items()).toHaveLength(1);
+      await emails.runInstant(at(7));
+      expect(subjects()).toEqual(['New in Neurotech: Event later, Apr 10']);
+      expect(mails[0].text).not.toContain('didn’t wait');
+      await emails.runHourly(MONDAY_RUN);
+      expect(subjects()[1]).toBe('This week in your calendars: 1 new event');
+      expect(mails[1].text).toContain('Calendar mine, Lisbon\nView event');
+      expect(mails[1].text).not.toMatch(/Neurotech/);
+    });
+
+    it('the owner of a private calendar sees its name ("You created"); a follower of one made private gets nothing', async () => {
+      await member('ann');
+      await calendar('anns', 'ann', { visibility: 'MEMBERS', city: ['Berlin'], ownerNotifiedAt: at(2), name: 'Ann’s Berlin' });
+      await member('cat');
+      await follow('cat', 'EVENT_CALENDAR', 'anns', at(2));
+      await event('b', { ...SOON, locationUid: 'berlin' });
+      await scan(6);
+      expect((await items()).map((item: any) => item.memberUid).sort()).toEqual(['ann', 'cat']);
+      await db().pLEventCalendar.update({ where: { uid: 'anns' }, data: { visibility: 'PRIVATE' } });
+      await emails.runInstant(at(7));
+      expect(mails.map((mail) => mail.to[0])).toEqual(['ann@example.com']);
+      expect(mails[0].subject).toBe('New in Ann’s Berlin: Event b, this Friday');
+      expect(mails[0].text).toContain('You created the Ann’s Berlin calendar, so we email you');
+    });
+
+    it('the owner: notices off, or their calendar set to OFF, means no email', async () => {
+      await member('ann');
+      await member('olga');
+      await calendar('quiet', 'ann', { city: ['Berlin'], ownerNotified: false, ownerNotifiedAt: at(2) });
+      await calendar('off', 'olga', { city: ['Berlin'], ownerNotifiedAt: at(2) });
+      await frequency('olga', 'EVENT_CALENDAR', 'off', 'OFF');
+      await event('b', { ...SOON, locationUid: 'berlin' });
+      await scan(6);
+      await emails.runInstant(at(7));
+      expect(mails).toEqual([]);
+    });
+
+    it('added then removed, changed back, or over by the run: nothing in either lane', async () => {
+      await event('gone', SOON);
+      await known('back', SOON);
+      await event('over', { startDate: at(20), endDate: at(30) });
       await scan(6);
       await edit('gone', 7, { isDeleted: true });
-      await edit('back', 7, { startDate: new Date('2027-04-12T09:00:00Z'), endDate: new Date('2027-04-12T17:00:00Z') });
+      await edit('back', 7, { startDate: utc('2027-03-06T18:00:00Z'), endDate: utc('2027-03-06T21:00:00Z') });
       await scan(10);
-      await edit('back', 11, { startDate: new Date('2027-04-10T09:00:00Z'), endDate: new Date('2027-04-10T17:00:00Z') });
+      await edit('back', 11, SOON);
       await scan(14);
-      expect(await items()).toHaveLength(4);
-      expect(await emails.run(runAt())).toMatchObject({ members: [], sent: 0 });
+      await emails.runInstant(at(40));
+      await emails.runHourly(MONDAY_RUN);
       expect(mails).toEqual([]);
       expect(await rows()).toEqual([]);
-      expect((await items()).map((item: any) => [item.emailUid, item.closedAt])).toEqual(
-        Array(4).fill([null, runAt()])
-      );
+      expect((await items()).every((item: any) => item.instantClosedAt && item.weeklyClosedAt)).toBe(true);
     });
 
-    it('a removed event says "was removed from Events" and links the calendars, not the event', async () => {
-      await known('r');
-      await edit('r', 4, { isDeleted: true });
-      await scan(7);
-      await emails.run(runAt());
-      expect(mails.map(cards)).toEqual([['Event r was removed from Events | It was listed for Apr 10 in Lisbon.']]);
-      expect(mails[0].text).toContain('View calendars: https://app.test/events/calendars?utm_source=');
-      expect(mails[0].text).not.toContain('event=r');
+    it('a subscription made after the change does not bring it', async () => {
+      await member('late');
+      await event('soon', SOON);
+      await scan(6);
+      await follow('late', 'CITY', 'Lisbon', at(6.5));
+      await emails.runInstant(at(7));
+      expect(mails.map((mail) => mail.to[0])).toEqual(['bob@example.com']);
+    });
+  });
+
+  describe('the cap and the combined email', () => {
+    const soonOn = (day: number) => ({
+      startDate: utc(`2027-03-0${day}T18:00:00Z`),
+      endDate: utc(`2027-03-0${day}T21:00:00Z`),
     });
 
-    it('a removal is nothing once a copy of the event is on the page; the copy is told as new', async () => {
-      await known('r');
-      await edit('r', 4, { isDeleted: true });
-      await scan(7);
-      await event('copy', { name: 'Event r', updatedAt: at(8) });
+    it('3 right-away emails a day; the rest go together at the next hourly run, once; nothing is dropped', async () => {
+      for (const [index, day] of [4, 5, 6, 7, 4].entries()) await event(`e${index}`, soonOn(day));
+      await scan(6);
+      expect(await emails.runInstant(at(7))).toMatchObject({ sent: 3, held: 2 });
+      expect((await items()).filter((item: any) => item.instantHeldAt)).toHaveLength(2);
+      expect(await emails.runInstant(at(8))).toMatchObject({ sent: 0, held: 0 });
+
+      // Another one later that day: the day's cap is used, it is held too.
+      await event('e5', { ...soonOn(5), updatedAt: at(30) });
+      await scan(33);
+      expect(await emails.runInstant(at(34))).toMatchObject({ sent: 0, held: 1 });
+
+      expect(await emails.runHourly(utc('2027-03-03T16:05:00Z'))).toMatchObject({ emails: ['combined bob 3'], sent: 1 });
+      const combined = mails[3];
+      expect(combined.subject).toBe('More from your calendars: 3 new events');
+      expect(combined.text).toContain('More from your calendars\n3 new events that couldn’t wait for Monday.');
+      expect((await rows()).map((row: any) => row.sendKey)).toContain('combined:2027-03-03T16');
+      expect(await emails.runHourly(utc('2027-03-03T16:35:00Z'))).toMatchObject({ emails: [] });
+      expect(await emails.runHourly(utc('2027-03-03T17:05:00Z'))).toMatchObject({ emails: [] });
+      expect(mails).toHaveLength(4);
+      // Every item went out in one email or the other.
+      expect((await items()).every((item: any) => item.instantEmailUid)).toBe(true);
+    });
+
+    it('a held item with nothing left to tell is closed, and alone it sends nothing', async () => {
+      for (const [index, day] of [4, 5, 6, 7].entries()) await event(`e${index}`, soonOn(day));
+      await scan(6);
+      await emails.runInstant(at(7));
+      const held = (await items()).find((item: any) => item.instantHeldAt);
+      await edit(held.eventUid, 8, { isDeleted: true });
       await scan(11);
-      await emails.run(runAt());
-      expect(mails.map(cards)).toEqual([['New event: Event r | Apr 10 in Lisbon.']]);
+      expect(await emails.runHourly(utc('2027-03-03T16:05:00Z'))).toMatchObject({ emails: [] });
+      expect((await items()).find((item: any) => item.uid === held.uid)).toMatchObject({
+        instantClosedAt: utc('2027-03-03T16:05:00Z'),
+        instantEmailUid: null,
+      });
     });
 
-    it('an event that is over by the run is dropped, new or removed', async () => {
-      await event('today', { startDate: at(30), endDate: at(60), updatedAt: at(3) });
-      await known('ending', { startDate: at(40), endDate: at(90) });
+    it('the next local day has room again', async () => {
+      for (const [index, day] of [4, 5, 6].entries()) await event(`e${index}`, soonOn(day));
       await scan(6);
-      await edit('ending', 7, { isDeleted: true });
-      await scan(10);
-      expect(await items()).toHaveLength(2);
-      expect(await emails.run(runAt())).toMatchObject({ members: [] });
-      expect(mails).toEqual([]);
-      expect((await items()).every((item: any) => item.closedAt)).toBe(true);
+      await emails.runInstant(at(7));
+      expect(mails).toHaveLength(3);
+      // Thursday 06:00 in New York: a new day for bob.
+      const thursday = (utc('2027-03-04T11:00:00Z').getTime() - T0.getTime()) / 60_000;
+      for (let minutes = 36; minutes < thursday; minutes += 30) await scan(minutes);
+      await event('e3', { ...soonOn(6), updatedAt: at(thursday - 10) });
+      await scan(thursday);
+      expect(await emails.runInstant(at(thursday + 1))).toMatchObject({ sent: 1, held: 0 });
+    });
+  });
+
+  describe('weekly: S3', () => {
+    it('from Monday 08:00 their time, once per week; right-away items appear once more', async () => {
+      await known('moved', SOON);
+      await event('later');
+      await edit('moved', 4, { startDate: utc('2027-04-01T09:00:00Z'), endDate: utc('2027-04-01T17:00:00Z') });
+      await scan(7);
+      await emails.runInstant(at(8));
+      expect(subjects()).toEqual(['New date: Event moved is now Apr 1']);
+      expect(await emails.runHourly(utc('2027-03-08T12:05:00Z'))).toMatchObject({ emails: [] });
+      expect(await emails.runHourly(MONDAY_RUN)).toMatchObject({ emails: ['weekly bob 2'] });
+      const weekly = mails[1];
+      expect(weekly.subject).toBe('This week in your calendars: 1 new event, 1 update');
+      expect(weekly.text).toContain('1 new event and 1 update since last Monday.');
+      expect(weekly.text.indexOf('Event later')).toBeLessThan(weekly.text.indexOf('Event moved'));
+      expect(weekly.text).toContain('Thu, Apr 1 (was Fri, Mar 5)');
+      expect(weekly.text).toContain('Change frequency: https://app.test/settings/email');
+      expect((await rows()).map((row: any) => row.sendKey)).toContain('weekly:2027-W10');
+      expect(await emails.runHourly(utc('2027-03-08T14:05:00Z'))).toMatchObject({ emails: [] });
+      expect(await emails.runHourly(utc('2027-03-09T13:05:00Z'))).toMatchObject({ emails: [] });
+      expect(mails).toHaveLength(2);
     });
 
-    it('an event back in review waits; approved again, it goes the next day', async () => {
-      await event('fresh', { updatedAt: at(3) });
+    it('an outage at 08:00: the run at 23:30 their Monday still sends; after midnight it waits a week', async () => {
+      await event('later');
       await scan(6);
-      await edit('fresh', 7, { status: 'PENDING' });
-      await emails.run(runAt());
-      expect(mails).toEqual([]);
-      expect(await items()).toEqual([expect.objectContaining({ closedAt: null })]);
-      await edit('fresh', 5 * 60, { status: 'APPROVED' });
-      await emails.run(runAt(1));
-      expect(mails.map(cards)).toEqual([['New event: Event fresh | Apr 10 in Lisbon.']]);
+      expect(await emails.runHourly(utc('2027-03-09T04:30:00Z'))).toMatchObject({ emails: ['weekly bob 1'] });
+
+      await event('next', { updatedAt: at(20) });
+      await scan(23);
+      expect(await emails.runHourly(utc('2027-03-09T05:30:00Z'))).toMatchObject({ emails: [] });
+      expect(await items()).toEqual(
+        expect.arrayContaining([expect.objectContaining({ eventUid: 'next', weeklyClosedAt: null })])
+      );
+      // Daylight saving started on March 14: 08:00 in New York is 12:00 UTC.
+      expect(await emails.runHourly(utc('2027-03-15T12:05:00Z'))).toMatchObject({ emails: ['weekly bob 1'] });
     });
 
-    it('soonest event first; more than 10 events show 10 and "and N more"', async () => {
-      for (let day = 14; day >= 1; day -= 1) {
-        const date = `2027-04-${String(day).padStart(2, '0')}`;
-        await event(`e${day}`, {
-          startDate: new Date(`${date}T09:00:00Z`),
-          endDate: new Date(`${date}T17:00:00Z`),
-          updatedAt: at(3),
-        });
-      }
-      await scan(6);
-      expect(await emails.run(runAt())).toMatchObject({ sent: 1 });
-      const [mail] = mails;
-      expect(mail.subject).toBe('14 updates to events in your calendars');
-      expect(cards(mail)).toHaveLength(CALENDAR_EMAIL_MAX_EVENTS);
-      expect(cards(mail)[0]).toBe('New event: Event e1 | Apr 1 in Lisbon.');
-      expect(cards(mail)[9]).toBe('New event: Event e10 | Apr 10 in Lisbon.');
-      expect(mail.text).toContain('and 4 more: https://app.test/events/calendars?');
-      expect((await rows())[0].events).toBe(14);
+    it('nothing since last Monday: no email', async () => {
+      expect(await emails.runHourly(MONDAY_RUN)).toMatchObject({ emails: [] });
+      expect(await rows()).toEqual([]);
     });
 
-    it('names no calendar: not in the subject, the html, the text or the headers', async () => {
-      await calendar('secret-uid', 'bob', { name: 'Secret Plans', ownerNotifiedAt: at(2) });
-      await follow('bob', 'CITY', 'berlin', at(2));
-      await event('fresh', { updatedAt: at(3) });
+    it('a member in Berlin gets it at 08:00 Berlin time', async () => {
+      await db().location.create({
+        data: { uid: 'loc-berlin', placeId: 'p-berlin', country: 'Germany', continent: 'Europe', latitude: 52.5, longitude: 13.4 },
+      });
+      await member('ute', { locationUid: 'loc-berlin' });
+      await follow('ute', 'CITY', 'Lisbon', at(2));
+      await event('later');
       await scan(6);
-      await emails.run(runAt());
-      expect(mails).toHaveLength(1);
-      const all = JSON.stringify(mails);
-      expect(all).not.toMatch(/Secret Plans|secret-uid|Calendar /);
+      expect(await emails.runHourly(utc('2027-03-08T06:55:00Z'))).toMatchObject({ emails: [] });
+      expect(await emails.runHourly(utc('2027-03-08T07:05:00Z'))).toMatchObject({ emails: ['weekly ute 1'] });
     });
   });
 
   describe('who gets it', () => {
     it('only subscriptions from the first real run on (Q2): an older follower gets nothing', async () => {
       await member('ann');
-      await follow('ann', 'CITY', 'lisbon', LONG_AGO);
-      await event('fresh', { updatedAt: at(3) });
+      await follow('ann', 'CITY', 'Lisbon', LONG_AGO);
+      await event('soon', SOON);
       await scan(6);
-      await emails.run(runAt());
+      await emails.runInstant(at(7));
       expect(mails.map((mail) => mail.to[0])).toEqual(['bob@example.com']);
     });
 
     it('the one place that decides it can let every subscription count', async () => {
       jest.spyOn(switches, 'calendarEmailSubscribedFrom').mockReturnValue(undefined);
       await member('ann');
-      await follow('ann', 'CITY', 'lisbon', LONG_AGO);
-      await event('fresh', { updatedAt: at(3) });
+      await follow('ann', 'CITY', 'Lisbon', LONG_AGO);
+      await event('soon', SOON);
       await scan(6);
-      await emails.run(runAt());
+      await emails.runInstant(at(7));
       expect(mails.map((mail) => mail.to[0]).sort()).toEqual(['ann@example.com', 'bob@example.com']);
     });
 
-    it('nobody counts before the first real run: a dry run on a new database sets no start', async () => {
-      await db().pLEventCalendarEmailState.deleteMany({});
-      process.env.EVENT_CALENDAR_EMAIL_DRY_RUN = 'true';
-      await event('fresh', { updatedAt: at(3) });
-      await scan(6);
-      expect(await emails.run(runAt())).toMatchObject({ outcome: 'dry-run', members: [] });
-      expect(await db().pLEventCalendarEmailState.findMany()).toEqual([]);
-    });
-
-    it('an owner: a calendar turned on after the first run counts, an older one does not', async () => {
-      await member('olga');
-      await member('oleg');
-      await calendar('old', 'olga', { city: ['Berlin'] });
-      await calendar('new', 'oleg', { city: ['Berlin'], ownerNotifiedAt: at(2) });
-      await event('fresh', { locationUid: 'berlin', updatedAt: at(3) });
-      await scan(6);
-      await emails.run(runAt());
-      expect(mails.map((mail) => mail.to[0])).toEqual(['oleg@example.com']);
-    });
-
-    it('turning the owner notices back on stores when, once', async () => {
-      await member('olga');
-      await calendar('c', 'olga');
+    it('unsubscribing drops the calendar’s frequency: subscribing again starts at weekly (followers and owners)', async () => {
       const calendars = new PLEventCalendarsService(db());
-      await calendars.unfollow('olga', { type: 'EVENT_CALENDAR', value: 'c' } as any);
-      expect((await db().pLEventCalendar.findUnique({ where: { uid: 'c' } })).ownerNotifiedAt).toBeNull();
-      await calendars.follow('olga', { type: 'EVENT_CALENDAR', value: 'c' } as any);
-      const first = (await db().pLEventCalendar.findUnique({ where: { uid: 'c' } })).ownerNotifiedAt;
-      expect(first).toBeInstanceOf(Date);
-      await calendars.follow('olga', { type: 'EVENT_CALENDAR', value: 'c' } as any);
-      expect((await db().pLEventCalendar.findUnique({ where: { uid: 'c' } })).ownerNotifiedAt).toEqual(first);
+      const preference = new CalendarUpdateEmailPreferenceService(db());
+      await calendar('mine', 'bob', { ownerNotifiedAt: at(2) });
+      await member('ann');
+      await calendar('gone', 'ann', { visibility: 'MEMBERS' });
+      await follow('bob', 'EVENT_CALENDAR', 'gone', at(2));
+      await frequency('bob', 'CITY', 'Lisbon', 'OFF');
+      await frequency('bob', 'EVENT_CALENDAR', 'mine', 'INSTANT');
+      await frequency('bob', 'EVENT_CALENDAR', 'gone', 'INSTANT');
+      await frequency('bob', 'FOCUS_AREA', 'FA4', 'OFF');
+
+      await calendars.unfollow('bob', { type: 'CITY', value: 'LISBON' } as any);
+      await calendars.unfollow('bob', { type: 'EVENT_CALENDAR', value: 'mine' } as any);
+      await calendars.remove('gone', 'ann');
+      const left = await db().pLEventCalendarEmailSetting.findMany();
+      // Only the focus area, which bob never followed and so never unfollowed, keeps its row.
+      expect(left.map((row: any) => `${row.calendarKind} ${row.calendarValue}`)).toEqual(['FOCUS_AREA FA4']);
+
+      await calendars.follow('bob', { type: 'CITY', value: 'Lisbon' } as any);
+      await calendars.follow('bob', { type: 'EVENT_CALENDAR', value: 'mine' } as any);
+      const listed = await preference.calendars('bob');
+      expect(listed.map((row) => `${row.value} ${row.frequency}`)).toEqual(['mine WEEKLY', 'Lisbon WEEKLY']);
     });
 
-    it('unsubscribed between the scan and the run: nothing, the item closes', async () => {
-      await event('fresh', { updatedAt: at(3) });
-      await scan(6);
-      await db().follow.deleteMany({ where: { memberUid: 'bob' } });
-      await emails.run(runAt());
-      expect(mails).toEqual([]);
-      expect(await items()).toEqual([expect.objectContaining({ closedAt: runAt(), emailUid: null })]);
-    });
-
-    it('preference off: no email, the items close, and turning it on sends no backlog', async () => {
+    it('preference off: nothing, and the right-away items close', async () => {
       await db().notificationSetting.create({ data: { memberUid: 'bob', calendarUpdateEmailsEnabled: false } });
-      await event('fresh', { updatedAt: at(3) });
+      await event('soon', SOON);
       await scan(6);
-      await emails.run(runAt());
+      await emails.runInstant(at(7));
+      await emails.runHourly(MONDAY_RUN);
       expect(mails).toEqual([]);
-      expect(await items()).toEqual([expect.objectContaining({ closedAt: runAt() })]);
-      await db().notificationSetting.updateMany({ where: { memberUid: 'bob' }, data: { calendarUpdateEmailsEnabled: true } });
-      await emails.run(runAt(1));
-      expect(mails).toEqual([]);
+      expect(await items()).toEqual([expect.objectContaining({ instantClosedAt: at(7), instantEmailUid: null })]);
     });
 
     it.each<[string, Record<string, unknown>]>([
@@ -393,10 +502,10 @@ describe.each(BACKENDS)('calendar update email %s', (_name, open) => {
       ['a service account', { isServiceAccount: true }],
     ])('%s: nothing', async (_what, data) => {
       await member('cat', data);
-      await follow('cat', 'CITY', 'lisbon', at(2));
-      await event('fresh', { updatedAt: at(3) });
+      await follow('cat', 'CITY', 'Lisbon', at(2));
+      await event('soon', SOON);
       await scan(6);
-      await emails.run(runAt());
+      await emails.runInstant(at(7));
       expect(mails.map((mail) => mail.to[0])).toEqual(['bob@example.com']);
     });
 
@@ -404,160 +513,163 @@ describe.each(BACKENDS)('calendar update email %s', (_name, open) => {
       await db().activationEmailSend.create({
         data: { uid: 'act-1', memberUid: 'bob', kind: 'member-viewers', sentAt: at(-60) },
       });
-      await event('fresh', { updatedAt: at(3) });
+      await event('soon', SOON);
       await scan(6);
-      await emails.run(runAt());
+      await emails.runInstant(at(7));
       expect(mails).toHaveLength(1);
       expect(await db().activationEmailSend.findMany()).toHaveLength(1);
     });
   });
 
-  describe('once a day, at most once', () => {
-    it('a later change waits for the next day when today’s email went', async () => {
-      await event('first', { updatedAt: at(3) });
-      await scan(6);
-      await emails.run(runAt());
-      await keepScanning(6, 4 * 60 + 20);
-      await event('second', { updatedAt: at(4 * 60 + 10) });
-      await scan(4 * 60 + 20);
-      await emails.run(at(4 * 60 + 30));
-      expect(mails).toHaveLength(1);
-      await emails.run(runAt(1));
-      expect(mails.map(cards)).toEqual([
-        ['New event: Event first | Apr 10 in Lisbon.'],
-        ['New event: Event second | Apr 10 in Lisbon.'],
-      ]);
-    });
-
+  describe('at most once', () => {
     it('two runs at once send one email', async () => {
-      await event('fresh', { updatedAt: at(3) });
+      await event('soon', SOON);
       await scan(6);
       const second = newEmails();
-      const results = await Promise.all([emails.run(runAt()), second.run(runAt())]);
+      const results = await Promise.all([emails.runInstant(at(7)), second.runInstant(at(7))]);
       expect(mails).toHaveLength(1);
       expect(results.reduce((sum, result) => sum + result.sent, 0)).toBe(1);
       expect(await rows()).toHaveLength(1);
     });
 
-    it('a dry run writes nothing a real run needs; the real run the same day sends once', async () => {
-      await event('fresh', { updatedAt: at(3) });
+    it('a dry run writes nothing a real run needs; the real run then sends once', async () => {
+      await event('soon', SOON);
       await scan(6);
       const state = await db().pLEventCalendarEmailState.findUnique({ where: { id: 1 } });
+      await event('later');
+      await scan(9);
+      const before = await items();
       process.env.EVENT_CALENDAR_EMAIL_DRY_RUN = 'True';
-      expect(await emails.run(runAt())).toMatchObject({ outcome: 'dry-run', members: ['bob'], sent: 0 });
+      expect(await emails.runInstant(at(10))).toMatchObject({ outcome: 'dry-run', emails: ['instant bob 1'], sent: 0 });
+      expect(await emails.runHourly(MONDAY_RUN)).toMatchObject({ outcome: 'dry-run', emails: ['weekly bob 1'] });
       expect(ses.sendHtmlEmail).not.toHaveBeenCalled();
       expect(await rows()).toEqual([]);
-      expect(await items()).toEqual([expect.objectContaining({ closedAt: null, emailUid: null })]);
+      expect(await items()).toEqual(before);
       expect(await db().pLEventCalendarEmailState.findUnique({ where: { id: 1 } })).toEqual(state);
 
       process.env.EVENT_CALENDAR_EMAIL_DRY_RUN = 'false';
-      expect(await emails.run(at(4 * 60 + 1))).toMatchObject({ outcome: 'ran', sent: 1 });
-      expect(await emails.run(at(4 * 60 + 2))).toMatchObject({ sent: 0 });
+      expect(await emails.runInstant(at(11))).toMatchObject({ outcome: 'ran', sent: 1 });
+      expect(await emails.runInstant(at(12))).toMatchObject({ sent: 0 });
       expect(mails).toHaveLength(1);
     });
 
+    it('switch-on: what the scan wrote before the first real run is no backlog, in either lane', async () => {
+      jest.spyOn(switches, 'calendarEmailSubscribedFrom').mockReturnValue(undefined);
+      await db().pLEventCalendarEmailState.deleteMany({});
+      process.env.EVENT_CALENDAR_EMAIL_DRY_RUN = 'true';
+      await event('soon', SOON);
+      await event('later');
+      await scan(6);
+      expect(await items()).toHaveLength(2);
+      expect(await emails.runInstant(at(7))).toMatchObject({ outcome: 'dry-run' });
+      expect(await db().pLEventCalendarEmailState.findMany()).toEqual([]);
+
+      process.env.EVENT_CALENDAR_EMAIL_DRY_RUN = 'false';
+      expect(await emails.runInstant(at(8))).toMatchObject({ outcome: 'ran', emails: [] });
+      expect(await emails.runHourly(MONDAY_RUN)).toMatchObject({ emails: [] });
+      expect(mails).toEqual([]);
+      const state = await db().pLEventCalendarEmailState.findUnique({ where: { id: 1 } });
+      expect(state.emailSendingStartedAt).toEqual(at(8));
+    });
+
     it('a crash after the claim: the CLAIMED row counts as sent, its items are never sent again', async () => {
-      await event('fresh', { updatedAt: at(3) });
+      await event('soon', SOON);
       await scan(6);
       const crashing = newEmails();
       (crashing as any).deliver = jest.fn(async () => {
         throw new Error('pod stopped');
       });
-      await expect(crashing.run(runAt())).rejects.toThrow('pod stopped');
+      await expect(crashing.runInstant(at(7))).rejects.toThrow('pod stopped');
       const [row] = await rows();
       expect(row.status).toBe('CLAIMED');
-      expect(await items()).toEqual([expect.objectContaining({ emailUid: row.uid, closedAt: runAt() })]);
-
-      await emails.run(at(4 * 60 + 5));
-      await emails.run(runAt(1));
+      expect(await items()).toEqual([expect.objectContaining({ instantEmailUid: row.uid, instantClosedAt: at(7) })]);
+      await emails.runInstant(at(8));
+      await emails.runInstant(at(60));
       expect(mails).toEqual([]);
     });
 
     it('SES may have it (a 5xx): no retry, kept as CLAIMED, never sent again', async () => {
-      await event('fresh', { updatedAt: at(3) });
+      await event('soon', SOON);
       await scan(6);
       ses.sendHtmlEmail.mockRejectedValueOnce(Object.assign(new Error('Service Unavailable'), { statusCode: 503 }));
-      expect(await emails.run(runAt())).toMatchObject({ unconfirmed: 1, sent: 0 });
-      expect(ses.sendHtmlEmail).toHaveBeenCalledTimes(1);
+      expect(await emails.runInstant(at(7))).toMatchObject({ unconfirmed: 1, sent: 0 });
       expect((await rows())[0]).toMatchObject({ status: 'CLAIMED', error: 'Service Unavailable' });
-      await emails.run(runAt(1));
+      await emails.runInstant(at(8));
       expect(ses.sendHtmlEmail).toHaveBeenCalledTimes(1);
     });
 
-    it('SES refused it before taking it: tried again, sent once', async () => {
-      await event('fresh', { updatedAt: at(3) });
+    it('SES refused it before taking it: tried again in the run, sent once', async () => {
+      await event('soon', SOON);
       await scan(6);
       const throttled = Object.assign(new Error('Rate exceeded'), { statusCode: 400, code: 'Throttling' });
       ses.sendHtmlEmail.mockRejectedValueOnce(throttled).mockRejectedValueOnce(throttled);
-      expect(await emails.run(runAt())).toMatchObject({ sent: 1, failed: 0 });
+      expect(await emails.runInstant(at(7))).toMatchObject({ sent: 1, failed: 0 });
       expect(ses.sendHtmlEmail).toHaveBeenCalledTimes(3);
-      expect(mails).toHaveLength(1);
       expect((await rows())[0]).toMatchObject({ status: 'SENT', sesMessageId: 'msg-1' });
     });
 
-    it('refused on every try: FAILED, and the event goes with the next day’s email', async () => {
-      await event('fresh', { updatedAt: at(3) });
+    it('a failed run frees the key and the next run sends it', async () => {
+      await event('soon', SOON);
+      await scan(6);
+      const refused = Object.assign(new Error('Rate exceeded'), { statusCode: 400 });
+      ses.sendHtmlEmail.mockRejectedValueOnce(refused).mockRejectedValueOnce(refused).mockRejectedValueOnce(refused);
+      expect(await emails.runInstant(at(7))).toMatchObject({ failed: 1 });
+      expect((await rows())[0]).toMatchObject({ status: 'FAILED', sendKey: expect.stringContaining(FAILED_KEY_MARK) });
+      expect(await items()).toEqual([expect.objectContaining({ instantClosedAt: null, instantEmailUid: null })]);
+      expect(await emails.runInstant(at(8))).toMatchObject({ sent: 1 });
+      expect(subjects()).toEqual(['New in Lisbon: Event soon, this Friday']);
+    });
+
+    it('refused in 3 runs: it stops trying right away, and the weekly email still carries the event', async () => {
+      // Monday 07:00 in New York: right away now, and still on when the weekly email goes at 08:00.
+      await event('soon', { startDate: utc('2027-03-08T12:00:00Z'), endDate: utc('2027-03-08T20:00:00Z') });
       await scan(6);
       ses.sendHtmlEmail.mockRejectedValue(Object.assign(new Error('Rate exceeded'), { statusCode: 400 }));
-      expect(await emails.run(runAt())).toMatchObject({ failed: 1, sent: 0 });
-      expect(ses.sendHtmlEmail).toHaveBeenCalledTimes(3);
-      expect((await rows())[0]).toMatchObject({ status: 'FAILED', error: 'Rate exceeded' });
-      expect(await items()).toEqual([expect.objectContaining({ closedAt: null, emailUid: null })]);
-
+      for (const minutes of [7, 8, 9]) expect(await emails.runInstant(at(minutes))).toMatchObject({ failed: 1 });
+      expect(await emails.runInstant(at(10))).toMatchObject({ emails: [] });
+      expect(ses.sendHtmlEmail).toHaveBeenCalledTimes(9);
       ses.sendHtmlEmail.mockImplementation(async (mail: Mail) => {
         mails.push(mail);
         return { MessageId: 'later' };
       });
-      await emails.run(runAt(1));
-      expect(mails.map(cards)).toEqual([['New event: Event fresh | Apr 10 in Lisbon.']]);
+      await emails.runHourly(MONDAY_RUN);
+      expect(subjects()).toEqual(['This week in your calendars: 1 new event']);
     });
 
     it('IS_EMAIL_ENABLED off: a preview file, no SES call, and it counts as sent', async () => {
       ses.isEmailServiceEnabled.mockReturnValue(false);
-      await event('fresh', { updatedAt: at(3) });
+      await event('soon', SOON);
       await scan(6);
-      expect(await emails.run(runAt())).toMatchObject({ previews: 1, sent: 0 });
+      expect(await emails.runInstant(at(7))).toMatchObject({ previews: 1, sent: 0 });
       expect(ses.sendHtmlEmail).not.toHaveBeenCalled();
       expect((await rows())[0].status).toBe('PREVIEW');
-      await emails.run(runAt(1));
+      await emails.runInstant(at(8));
       expect(ses.sendHtmlEmail).not.toHaveBeenCalled();
     });
 
-    it('no backlog: changes older than two days, or found while the email was off, are not sent', async () => {
-      await event('old', { updatedAt: at(3) });
+    it('right-away items older than two days are not sent right away (a long outage)', async () => {
+      await event('soon', { startDate: utc('2027-03-07T18:00:00Z'), endDate: utc('2027-03-07T21:00:00Z') });
       await scan(6);
-      process.env.EVENT_CALENDAR_EMAIL_ENABLED = 'false';
-      expect(await emails.run(runAt())).toMatchObject({ outcome: 'off' });
-      await keepScanning(6, 60);
-      await event('unseen', { updatedAt: at(50) });
-      await scan(60);
-      expect(await items()).toHaveLength(1);
-
-      process.env.EVENT_CALENDAR_EMAIL_ENABLED = 'true';
-      await emails.run(runAt(3));
-      expect(mails).toEqual([]);
-      expect(await items()).toEqual([expect.objectContaining({ closedAt: runAt(3), emailUid: null })]);
+      expect(await emails.runInstant(at(3 * 24 * 60))).toMatchObject({ emails: [] });
+      expect(await items()).toEqual([
+        expect.objectContaining({ instantClosedAt: at(3 * 24 * 60), weeklyClosedAt: null }),
+      ]);
     });
 
-    it('switched off, the run touches no table', async () => {
+    it('switched off, a run touches no table', async () => {
       process.env.EVENT_CALENDAR_EMAIL_ENABLED = 'false';
       const spy = jest.spyOn(db(), '$transaction');
-      expect(await emails.run(runAt())).toMatchObject({ outcome: 'off' });
+      expect(await emails.runInstant(at(7))).toMatchObject({ outcome: 'off' });
+      expect(await emails.runHourly(at(7))).toMatchObject({ outcome: 'off' });
       expect(spy).not.toHaveBeenCalled();
     });
   });
 });
 
-describe('calendar update email template', () => {
-  const savedEnv = { ...process.env };
-  beforeEach(() => {
-    process.env.WEB_UI_BASE_URL = 'https://ui.example';
-  });
-  afterAll(() => {
-    process.env = { ...savedEnv };
-  });
+const CITY_KEY = { kind: 'CITY' as const, value: 'Lisbon', own: false };
 
-  const state = (name: string) => ({
+function stateOf(name: string) {
+  return {
     name,
     startDate: '2027-04-10T09:00:00.000Z',
     endDate: '2027-04-10T17:00:00.000Z',
@@ -567,41 +679,30 @@ describe('calendar update email template', () => {
     online: false,
     address: null,
     facets: { focus: [], city: ['Lisbon'], host: [], topic: [] },
-  });
-  const entry = (uid: string, name = `Event ${uid}`): CalendarEmailEntry => ({
-    eventUid: uid,
-    kind: 'NEW',
-    fields: [],
-    before: null,
-    after: state(name),
+  };
+}
+
+describe('calendar email timing', () => {
+  const now = utc('2027-03-03T15:00:00Z');
+
+  it.each<[string, any, string]>([
+    ['San Francisco', { country: 'United States', latitude: 37.8, longitude: -122.4 }, 'America/Los_Angeles'],
+    ['Boston', { country: 'USA', latitude: 42.4, longitude: -71.1 }, 'America/New_York'],
+    ['Berlin', { country: 'Germany', latitude: 52.5, longitude: 13.4 }, 'Europe/Berlin'],
+    ['a country with one zone and no point', { country: 'Japan', latitude: null, longitude: null }, 'Asia/Tokyo'],
+    ['no location', null, 'America/New_York'],
+    ['a country nobody knows', { country: 'Atlantis', latitude: 0, longitude: 0 }, 'America/New_York'],
+  ])('the zone of a member in %s', (_where, place, zone) => {
+    expect(memberEmailZone(place, now)).toBe(zone);
   });
 
-  it('escapes event names and builds every link on WEB_UI_BASE_URL', () => {
-    const email = calendarUpdateEmail({
-      memberName: 'Ada <b>Lovelace</b>',
-      entries: [entry('a', 'Demo <script>x</script> & Co')],
-      stopUrl: 'https://ui.example/settings/email/calendar-updates/stop?token=t',
-    });
-    expect(email.html).not.toContain('<script>x');
-    expect(email.html).toContain('Demo &lt;script&gt;x&lt;/script&gt; &amp; Co');
-    const hrefs = [...email.html.matchAll(/href="([^"]+)"/g)].map((match) => match[1]);
-    expect(hrefs.filter((href) => !href.startsWith('https://ui.example/'))).toEqual([
-      expect.stringMatching(/^https:\/\/fonts\.googleapis\.com\//),
-    ]);
-    expect(email.html).toContain('You received this email because you subscribed to or created an event calendar.');
-  });
-
-  it('exactly 10 events: no "and N more"', () => {
-    const email = calendarUpdateEmail({
-      memberName: null,
-      entries: Array.from({ length: 10 }, (_v, index) => entry(`e${index}`)),
-      stopUrl: 'https://ui.example/stop',
-    });
-    expect(email.text).not.toContain('more:');
-    expect(email.text.startsWith('Hi there,')).toBe(true);
-  });
-
-  it('refuses to render an email with no event', () => {
-    expect(() => calendarUpdateEmail({ memberName: null, entries: [], stopUrl: 'x' })).toThrow();
+  it('the weekly window and its key', () => {
+    const zone = 'America/New_York';
+    expect(weeklyWindow(zone, utc('2027-03-08T12:59:00Z'))).toEqual({ open: false, key: 'weekly:2027-W10' });
+    expect(weeklyWindow(zone, utc('2027-03-08T13:00:00Z'))).toEqual({ open: true, key: 'weekly:2027-W10' });
+    expect(weeklyWindow(zone, utc('2027-03-09T04:59:00Z'))).toEqual({ open: true, key: 'weekly:2027-W10' });
+    expect(weeklyWindow(zone, utc('2027-03-09T05:00:00Z'))).toEqual({ open: false, key: 'weekly:2027-W10' });
+    // Days at the start of a year can belong to the last ISO week of the year before.
+    expect(weeklyWindow('UTC', utc('2027-01-01T09:00:00Z')).key).toBe('weekly:2026-W53');
   });
 });

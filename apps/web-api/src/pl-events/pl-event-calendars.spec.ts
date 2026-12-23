@@ -55,9 +55,11 @@ function setup() {
     });
     return [];
   };
-  // `UPDATE "PLEventCalendar" SET "ownerNotified" = $1 WHERE "uid" = $2 AND "ownerUid" = $3`; the real one runs in
-  // `pl-event-calendar-scan.spec.ts` on Postgres.
-  client.$executeRaw = async (_strings: TemplateStringsArray, notified: boolean, uid: string, ownerUid: string) => {
+  // `setOwnerNotified` (notified, the time, notified, uid, owner); the real one runs in `pl-event-calendar-scan.spec.ts`
+  // and `pl-event-calendar-email.spec.ts` on Postgres.
+  client.$executeRaw = async (_strings: TemplateStringsArray, ...values: unknown[]) => {
+    const notified = values[0] as boolean;
+    const [uid, ownerUid] = values.slice(-2) as [string, string];
     const rows = db.all('pLEventCalendar').filter((row) => row.uid === uid && row.ownerUid === ownerUid);
     rows.forEach((row) => (row.ownerNotified = notified));
     return rows.length;

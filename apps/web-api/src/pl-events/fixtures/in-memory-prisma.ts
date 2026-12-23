@@ -169,6 +169,13 @@ const MODEL_DEFAULTS: Record<string, Row> = {
   pLEventAssociation: { fromHostName: false },
   pLEventCalendar: { ownerNotified: true },
   pLEventCalendarEmailSetting: { frequency: 'WEEKLY', frequencyBeforeStop: null },
+  pLEventCalendarEmailItem: {
+    instantEmailUid: null,
+    instantHeldAt: null,
+    instantClosedAt: null,
+    weeklyEmailUid: null,
+    weeklyClosedAt: null,
+  },
 };
 
 /** The compound unique keys `createMany({ skipDuplicates: true })` checks. */
@@ -552,6 +559,7 @@ export class InMemoryPrisma {
   private delegates() {
     return {
       member: this.delegate('member'),
+      location: this.delegate('location'),
       team: this.delegate('team'),
       image: this.delegate('image'),
       pLEventLocation: this.delegate('pLEventLocation'),

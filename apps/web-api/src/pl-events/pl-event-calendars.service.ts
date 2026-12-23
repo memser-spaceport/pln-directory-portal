@@ -203,6 +203,9 @@ export class PLEventCalendarsService {
     await this.findOwned(uid, memberUid);
     await this.prisma.$transaction(async (tx) => {
       await tx.follow.deleteMany({ where: { entityType: FollowEntityType.EVENT_CALENDAR, entityUid: uid } });
+      await tx.pLEventCalendarEmailSetting.deleteMany({
+        where: { calendarKind: FollowEntityType.EVENT_CALENDAR, calendarValue: uid },
+      });
       await tx.pLEventCalendar.deleteMany({ where: { uid, ownerUid: memberUid } });
     });
     return { uid, deleted: true };
@@ -277,7 +280,11 @@ export class PLEventCalendarsService {
       WHERE "uid" = ${uid} AND "ownerUid" = ${ownerUid}`;
   }
 
-  /** Idempotent, and it never answers 404: any uid gets the same answer, so it confirms nothing. */
+  /**
+   * Idempotent, and it never answers 404: any uid gets the same answer, so it confirms nothing. The calendar's email
+   * frequency goes with the follow (LAB-3751): subscribing again starts at weekly, as the pages promise; the same for
+   * the owner's own calendar.
+   */
   async unfollow(memberUid: string, target: PLEventCalendarFollowBody): Promise<ResponsePLEventCalendarFollow> {
     if (target.type === 'EVENT_CALENDAR') await this.setOwnerNotified(target.value, memberUid, false);
     const entityType = FollowEntityType[target.type];
@@ -287,7 +294,12 @@ export class PLEventCalendarsService {
         ? (await this.cityFollows(this.prisma, memberUid)).filter((stored) => stored.toLowerCase() === key)
         : [target.value];
     if (values.length) {
-      await this.prisma.follow.deleteMany({ where: { memberUid, entityType, entityUid: { in: values } } });
+      await this.prisma.$transaction(async (tx) => {
+        await tx.follow.deleteMany({ where: { memberUid, entityType, entityUid: { in: values } } });
+        await tx.pLEventCalendarEmailSetting.deleteMany({
+          where: { memberUid, calendarKind: entityType, calendarValue: { in: values } },
+        });
+      });
     }
     return { following: false, type: target.type, value: values[0] ?? target.value };
   }

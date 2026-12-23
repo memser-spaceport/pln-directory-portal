@@ -26,6 +26,8 @@ const TABLES = [
   'PLEventLocation',
   'MemberApproval',
   'Member',
+  'Location',
+  'ActivationEmailSend',
 ];
 
 export function testDatabaseUrl(value = process.env.EVENT_CALENDAR_TEST_DATABASE_URL): string | null {
