@@ -424,7 +424,7 @@ function apiBase(): string {
  * throws, whatever was thrown: aws-sdk v2 gives `message: null` and a numeric `code` for a 4xx or 5xx with an empty or
  * HTML body, and this runs in the catch before the claim is released or kept (LAB-3728).
  */
-function errorText(error: unknown): string {
+export function errorText(error: unknown): string {
   try {
     const { message, code } = (error ?? {}) as { message?: unknown; code?: unknown };
     return redactEmails(String(message || code || error));
@@ -470,7 +470,7 @@ const CONNECT_SYSCALLS = ['connect', 'getaddrinfo'];
 /** What aws-sdk v2 calls an error of the request itself. */
 const REQUEST_ERROR_CODES = ['TimeoutError', 'NetworkingError', 'UnknownEndpoint', 'ECONNRESET'];
 
-function maybeSent(error: unknown): boolean {
+export function maybeSent(error: unknown): boolean {
   try {
     return readMaybeSent(error);
   } catch {

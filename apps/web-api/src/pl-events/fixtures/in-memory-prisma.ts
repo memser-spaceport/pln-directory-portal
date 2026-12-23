@@ -37,6 +37,8 @@
  *
  * LAB-3755: a JSON column filter with `path` (`{ path: ['showEmail'], equals: true }`); a missing key matches nothing.
  *
+ * LAB-3751: the calendar notice tables; an `updatedAt` that is given wins over the time of the write, as in Prisma.
+ *
  * LAB-3730: `team.teamFocusAreas` and `team.industryTags`, given inline on the team row, take `some` and a nested `where`.
  */
 
@@ -70,6 +72,15 @@ export type InMemoryTables = {
   pLEventGuestOptOut?: Row[];
   pLEventCalendar?: Row[];
   follow?: Row[];
+  pLEventCalendarSnapshot?: Row[];
+  pLEventCalendarChange?: Row[];
+  pLEventCalendarNotice?: Row[];
+  pLEventCalendarScanState?: Row[];
+  pLEventCalendarEmailItem?: Row[];
+  pLEventCalendarEmail?: Row[];
+  pLEventCalendarEmailState?: Row[];
+  pLEventCalendarEmailSetting?: Row[];
+  notificationSetting?: Row[];
   memberExperience?: Row[];
   memberCvImport?: Row[];
   memberAiSummary?: Row[];
@@ -108,6 +119,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     image: { model: 'image', local: 'imageUid', foreign: 'uid' },
     location: { model: 'location', local: 'locationUid', foreign: 'uid' },
     memberApproval: { model: 'memberApproval', local: 'uid', foreign: 'memberUid' },
+    notificationSetting: { model: 'notificationSetting', local: 'uid', foreign: 'memberUid' },
     // From their tables, or given inline on the member row (`[{ permission: { code } }]`,
     // `[{ policy: { policyPermissions: [...] } }]`); an inline value wins.
     policyAssignmentsV2: { model: 'policyAssignment', local: 'uid', foreign: 'memberUid', many: true },
@@ -130,11 +142,15 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   demoDay: { participants: { model: 'demoDayParticipant', local: 'uid', foreign: 'demoDayUid', many: true } },
   pLEventCalendar: { owner: { model: 'member', local: 'ownerUid', foreign: 'uid' } },
   follow: { member: { model: 'member', local: 'memberUid', foreign: 'uid' } },
+  pLEventCalendarEmailItem: { change: { model: 'pLEventCalendarChange', local: 'changeUid', foreign: 'uid' } },
 };
 
 /** Compound unique keys a `where` may name, with their fields. */
 const COMPOUND_KEYS: Record<string, Record<string, string[]>> = {
   follow: { memberUid_entityType_entityUid: ['memberUid', 'entityType', 'entityUid'] },
+  pLEventCalendarEmailSetting: {
+    memberUid_calendarKind_calendarValue: ['memberUid', 'calendarKind', 'calendarValue'],
+  },
 };
 
 const OPERATORS = [
@@ -161,6 +177,15 @@ const MODEL_DEFAULTS: Record<string, Row> = {
   member: { isServiceAccount: false },
   pLEvent: EVENT_DEFAULTS,
   pLEventAssociation: { fromHostName: false },
+  pLEventCalendar: { ownerNotified: true },
+  pLEventCalendarEmailSetting: { frequency: 'WEEKLY', frequencyBeforeStop: null },
+  pLEventCalendarEmailItem: {
+    instantEmailUid: null,
+    instantHeldAt: null,
+    instantClosedAt: null,
+    weeklyEmailUid: null,
+    weeklyClosedAt: null,
+  },
   memberAiSummary: { attempts: 0, providerFailures: 0 },
 };
 
@@ -168,6 +193,11 @@ const MODEL_DEFAULTS: Record<string, Row> = {
 const UNIQUE_KEYS: Record<string, string[]> = {
   pLEventGuestOptOut: ['eventUid', 'memberUid'],
   follow: ['memberUid', 'entityType', 'entityUid'],
+  pLEventCalendarSnapshot: ['eventUid'],
+  pLEventCalendarNotice: ['memberUid', 'dedupeKey'],
+  pLEventCalendarEmailItem: ['memberUid', 'changeUid'],
+  pLEventCalendarEmail: ['memberUid', 'sendKey'],
+  pLEventCalendarEmailSetting: ['memberUid', 'calendarKind', 'calendarValue'],
   memberAiSummary: ['memberUid'],
   memberAiSummaryCall: ['memberUid', 'slot'],
 };
@@ -432,7 +462,7 @@ export class InMemoryPrisma {
   update(model: string, args: Row): Row {
     const row = this.table(model).find((item) => this.matches(model, item, args.where));
     if (!row) throw new Error(`InMemoryPrisma: no ${model} to update for ${JSON.stringify(args.where)}`);
-    Object.assign(row, defined(args.data), { updatedAt: new Date() });
+    Object.assign(row, { updatedAt: new Date() }, defined(args.data));
     return this.project(model, row, args.select) as Row;
   }
 
@@ -462,7 +492,7 @@ export class InMemoryPrisma {
 
   updateMany(model: string, args: Row): { count: number } {
     const rows = this.table(model).filter((row) => this.matches(model, row, args.where));
-    rows.forEach((row) => Object.assign(row, defined(args.data), { updatedAt: new Date() }));
+    rows.forEach((row) => Object.assign(row, { updatedAt: new Date() }, defined(args.data)));
     return { count: rows.length };
   }
 
@@ -542,6 +572,7 @@ export class InMemoryPrisma {
   private delegates() {
     return {
       member: this.delegate('member'),
+      location: this.delegate('location'),
       team: this.delegate('team'),
       image: this.delegate('image'),
       pLEventLocation: this.delegate('pLEventLocation'),
@@ -558,6 +589,16 @@ export class InMemoryPrisma {
       dealSubmission: this.delegate('dealSubmission'),
       pLEventCalendar: this.delegate('pLEventCalendar'),
       follow: this.delegate('follow'),
+      memberApproval: this.delegate('memberApproval'),
+      pLEventCalendarSnapshot: this.delegate('pLEventCalendarSnapshot'),
+      pLEventCalendarChange: this.delegate('pLEventCalendarChange'),
+      pLEventCalendarNotice: this.delegate('pLEventCalendarNotice'),
+      pLEventCalendarScanState: this.delegate('pLEventCalendarScanState'),
+      pLEventCalendarEmailItem: this.delegate('pLEventCalendarEmailItem'),
+      pLEventCalendarEmail: this.delegate('pLEventCalendarEmail'),
+      pLEventCalendarEmailState: this.delegate('pLEventCalendarEmailState'),
+      pLEventCalendarEmailSetting: this.delegate('pLEventCalendarEmailSetting'),
+      notificationSetting: this.delegate('notificationSetting'),
       memberCvImport: this.delegate('memberCvImport'),
       memberAiSummary: this.delegate('memberAiSummary'),
       memberAiSummaryCall: this.delegate('memberAiSummaryCall'),

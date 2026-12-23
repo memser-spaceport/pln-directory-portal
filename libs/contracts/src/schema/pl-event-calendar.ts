@@ -4,8 +4,9 @@ import { z } from 'zod';
  * Event calendars (LAB-3664): a member's custom calendar is a named set of All Events filters, and a member follows
  * focus areas, cities and other members' shared calendars.
  *
- * The backend stores and guards the filters only. All Events filters in the browser over one cached list, so the
- * frontend runs that same filter over a calendar's filters for its upcoming count and next event date.
+ * The backend stores and guards the filters. All Events filters in the browser over one cached list, so the frontend
+ * runs that same filter over a calendar's filters for its upcoming count and next event date. For notifications the
+ * backend evaluates them by the same rules (`pl-event-calendar-match.ts`, LAB-3751).
  *
  * A leaf module on purpose: it imports only `zod`. `@Api` does not validate bodies or queries in this app, so the
  * controller parses them with these schemas (400 before any write).
@@ -168,7 +169,10 @@ export const ResponsePLEventCalendarSchema = z.object({
   owner: z.object({ uid: z.string(), name: z.string(), image: z.string().nullable() }).nullable(),
   /** The signed-in viewer owns it. */
   isOwner: z.boolean(),
-  /** The signed-in viewer follows it. Always false signed out and for the owner. */
+  /**
+   * The signed-in viewer is subscribed: they follow it, or they own it and have not turned its notices off (LAB-3751).
+   * True for the owner of a new calendar. False signed out. Whether the owner is subscribed is told to the owner only.
+   */
   isFollowed: z.boolean(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -212,6 +216,13 @@ export const ResponsePLEventFacetsSchema = z.object({
   hosts: z.array(PLEventFacetSchema),
 });
 export type ResponsePLEventFacets = z.infer<typeof ResponsePLEventFacetsSchema>;
+
+/**
+ * `GET /v1/irl/calendar-notifications` (LAB-3751): which calendar notifications are on, so a page never promises one
+ * that is not sent. `email` is never true alone.
+ */
+export const ResponsePLEventCalendarNotificationsSchema = z.object({ inApp: z.boolean(), email: z.boolean() });
+export type ResponsePLEventCalendarNotifications = z.infer<typeof ResponsePLEventCalendarNotificationsSchema>;
 
 export const ResponseDeletePLEventCalendarSchema = z.object({ uid: z.string(), deleted: z.literal(true) });
 export type ResponseDeletePLEventCalendar = z.infer<typeof ResponseDeletePLEventCalendarSchema>;

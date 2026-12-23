@@ -12,12 +12,27 @@ import { createHash, createHmac, timingSafeEqual } from 'crypto';
  * old mailbox (an ex-employer's, after the member changed email) does not reveal the new address.
  */
 export const ACTIVATION_EMAILS_STOP_PURPOSE = 'activation-emails-stop';
+/**
+ * The calendar emails' stop links (LAB-3751): the same format and secret, its own purpose, so a token of one kind is
+ * refused by the other's routes. Its `scope` says what it stops: every calendar email, or one calendar's.
+ */
+export const CALENDAR_EMAILS_STOP_PURPOSE = 'calendar-emails-stop';
+export type EmailStopPurpose = typeof ACTIVATION_EMAILS_STOP_PURPOSE | typeof CALENDAR_EMAILS_STOP_PURPOSE;
+
+/** `all`, or one calendar: a followed focus area, city or shared calendar, or the member's own (`EVENT_CALENDAR`). */
+export type CalendarEmailStopScope = 'all' | { kind: 'FOCUS_AREA' | 'CITY' | 'EVENT_CALENDAR'; value: string };
+
+export type CalendarEmailTokenPayload = ActivationEmailTokenPayload<typeof CALENDAR_EMAILS_STOP_PURPOSE> & {
+  scope: CalendarEmailStopScope;
+};
+
+const CALENDAR_KINDS = ['FOCUS_AREA', 'CITY', 'EVENT_CALENDAR'];
 
 /** 365 days: a stop link in an old email must still work. */
 export const ACTIVATION_EMAIL_TOKEN_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
 
-export interface ActivationEmailTokenPayload {
-  purpose: typeof ACTIVATION_EMAILS_STOP_PURPOSE;
+export interface ActivationEmailTokenPayload<P extends EmailStopPurpose = typeof ACTIVATION_EMAILS_STOP_PURPOSE> {
+  purpose: P;
   memberUid: string;
   /** `activationEmailHash` of the recipient address; absent in a token issued without one. */
   emailHash?: string;
@@ -70,12 +85,32 @@ export const issueActivationEmailStopToken = (
   memberUid: string,
   recipientEmail: string | null,
   now = Date.now()
+): string => issueEmailStopToken(ACTIVATION_EMAILS_STOP_PURPOSE, memberUid, recipientEmail, now);
+
+/** A stop token of the calendar emails (LAB-3751), for every calendar email or for one calendar's. */
+export const issueCalendarEmailStopToken = (
+  memberUid: string,
+  recipientEmail: string | null,
+  scope: CalendarEmailStopScope,
+  now = Date.now()
+): string =>
+  issueEmailStopToken(CALENDAR_EMAILS_STOP_PURPOSE, memberUid, recipientEmail, now, {
+    scope: scope === 'all' ? 'all' : { kind: scope.kind, value: scope.value },
+  });
+
+const issueEmailStopToken = (
+  purpose: EmailStopPurpose,
+  memberUid: string,
+  recipientEmail: string | null,
+  now: number,
+  extra: { scope?: CalendarEmailStopScope } = {}
 ): string => {
-  const payload: ActivationEmailTokenPayload = {
-    purpose: ACTIVATION_EMAILS_STOP_PURPOSE,
+  const payload: ActivationEmailTokenPayload<EmailStopPurpose> & { scope?: CalendarEmailStopScope } = {
+    purpose,
     memberUid,
     ...(recipientEmail ? { emailHash: activationEmailHash(recipientEmail) } : {}),
     iat: Math.floor(now / 1000),
+    ...extra,
   };
   const body = base64UrlEncode(JSON.stringify(payload));
   return `${VERSION}.${body}.${sign(`${VERSION}.${body}`)}`;
@@ -85,7 +120,35 @@ export const issueActivationEmailStopToken = (
 export const verifyActivationEmailStopToken = (
   token: string,
   maxAgeSeconds = ACTIVATION_EMAIL_TOKEN_MAX_AGE_SECONDS
-): ActivationEmailTokenPayload => {
+): ActivationEmailTokenPayload => verifyEmailStopToken(token, ACTIVATION_EMAILS_STOP_PURPOSE, maxAgeSeconds);
+
+/** A calendar emails' token (LAB-3751); an activation token is refused as the wrong purpose, a bad scope as malformed. */
+export const verifyCalendarEmailStopToken = (
+  token: string,
+  maxAgeSeconds = ACTIVATION_EMAIL_TOKEN_MAX_AGE_SECONDS
+): CalendarEmailTokenPayload => {
+  const payload = verifyEmailStopToken(
+    token,
+    CALENDAR_EMAILS_STOP_PURPOSE,
+    maxAgeSeconds
+  ) as Partial<CalendarEmailTokenPayload>;
+  const scope = payload.scope;
+  const valid =
+    scope === 'all' ||
+    (!!scope &&
+      typeof scope === 'object' &&
+      CALENDAR_KINDS.includes(scope.kind) &&
+      typeof scope.value === 'string' &&
+      scope.value.length > 0);
+  if (!valid) throw new Error('Malformed token');
+  return payload as CalendarEmailTokenPayload;
+};
+
+const verifyEmailStopToken = <P extends EmailStopPurpose>(
+  token: string,
+  purpose: P,
+  maxAgeSeconds: number
+): ActivationEmailTokenPayload<P> => {
   const parts = token.split('.');
   if (parts.length !== 3) throw new Error('Malformed token');
   const [version, body, providedSig] = parts;
@@ -99,13 +162,13 @@ export const verifyActivationEmailStopToken = (
     throw new Error('Invalid token signature');
   }
 
-  let decoded: Partial<ActivationEmailTokenPayload>;
+  let decoded: Partial<ActivationEmailTokenPayload<EmailStopPurpose>>;
   try {
     decoded = JSON.parse(base64UrlDecode(body).toString('utf-8'));
   } catch {
     throw new Error('Malformed token');
   }
-  if (decoded?.purpose !== ACTIVATION_EMAILS_STOP_PURPOSE) throw new Error('Wrong token purpose');
+  if (decoded?.purpose !== purpose) throw new Error('Wrong token purpose');
   if (typeof decoded.memberUid !== 'string' || !decoded.memberUid || typeof decoded.iat !== 'number') {
     throw new Error('Malformed token');
   }
@@ -114,5 +177,5 @@ export const verifyActivationEmailStopToken = (
   const ageSeconds = Math.floor(Date.now() / 1000) - decoded.iat;
   if (ageSeconds > maxAgeSeconds) throw new Error('Token expired');
 
-  return decoded as ActivationEmailTokenPayload;
+  return decoded as ActivationEmailTokenPayload<P>;
 };

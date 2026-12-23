@@ -344,22 +344,127 @@ provider's error type and code, never the agenda text (LAB-3443).
 ## Calendars
 
 A member saves a named set of All Events filters as a calendar and follows focus areas, cities and other members'
-shared calendars (LAB-3664). The API stores and guards the filters (`focus` FA1..FA4, `city`, `host`, `topic`); it
-does not count a calendar's events. The frontend runs the All Events filter over a calendar's filters, so its count and
+shared calendars (LAB-3664). The API stores and guards the filters (`focus` FA1..FA4, `city`, `host`, `topic`); no route
+returns a calendar's events or their count. The frontend runs the All Events filter over a calendar's filters, so its count and
 next date match All Events. Contract: `libs/contracts/src/lib/contract-pl-event-calendars.ts`. Rules:
 `openspec/specs/event-calendars/spec.md`. No route is cached.
 
-| Route                                          | Who              | What                                                                                                                                                                                                       |
-| ---------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/irl/events/facets`                    | user token       | `{ cities, hosts }`, each `[{ name, count }]`: every city and host name on visible events, past ones included, highest count first (LAB-3712). Does not depend on the submit flag                          |
-| `GET /v1/irl/calendars/mine`                   | signed-in member | `{ created, followed: { focusAreas, cities, calendars } }`. A followed calendar that is private again, or deleted, is left out                                                                             |
-| `POST /v1/irl/calendars`                       | signed-in member | 201 with the calendar. At most 50 per member. `uid`: 16 random bytes in base64url (22 URL-safe characters)                                                                                                 |
-| `GET /v1/irl/calendars/:uid`                   | by visibility    | `PRIVATE`: owner only (404 to others). `MEMBERS`: any signed-in member (401 signed out). `LINK`: anyone. Errors never carry the name                                                                       |
-| `PATCH /v1/irl/calendars/:uid`                 | owner            | Any of `name`, `description` (`null` clears), `filters` (replaces all four lists), `visibility`. 404 to anyone else                                                                                        |
-| `DELETE /v1/irl/calendars/:uid`                | owner            | Deletes the calendar and every follow of it in one transaction. 404 to anyone else                                                                                                                         |
-| `POST /v1/irl/calendar-follows`                | signed-in member | Body `{ type: FOCUS_AREA \| CITY \| EVENT_CALENDAR, value }`, 201 `{ following, type, value }`. Own, private or unknown calendar: 404. At most 100 cities. Two parallel follows of one key both answer 201 |
-| `DELETE /v1/irl/calendar-follows?type=&value=` | signed-in member | 200 `{ following: false, type, value }`, also when nothing was followed                                                                                                                                    |
+| Route                                          | Who              | What                                                                                                                                                                                                                                           |
+| ---------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/irl/events/facets`                    | user token       | `{ cities, hosts }`, each `[{ name, count }]`: every city and host name on visible events, past ones included, highest count first (LAB-3712). Does not depend on the submit flag                                                              |
+| `GET /v1/irl/calendar-notifications`           | anyone           | `{ inApp, email }`: which calendar notifications are on (LAB-3751). `Cache-Control: no-store`                                                                                                                                                  |
+| `GET /v1/irl/calendars/mine`                   | signed-in member | `{ created, followed: { focusAreas, cities, calendars } }`. A followed calendar that is private again, or deleted, is left out                                                                                                                 |
+| `POST /v1/irl/calendars`                       | signed-in member | 201 with the calendar. At most 50 per member. `uid`: 16 random bytes in base64url (22 URL-safe characters)                                                                                                                                     |
+| `GET /v1/irl/calendars/:uid`                   | by visibility    | `PRIVATE`: owner only (404 to others). `MEMBERS`: any signed-in member (401 signed out). `LINK`: anyone. Errors never carry the name                                                                                                           |
+| `PATCH /v1/irl/calendars/:uid`                 | owner            | Any of `name`, `description` (`null` clears), `filters` (replaces all four lists), `visibility`. 404 to anyone else                                                                                                                            |
+| `DELETE /v1/irl/calendars/:uid`                | owner            | Deletes the calendar and every follow of it in one transaction. 404 to anyone else                                                                                                                                                             |
+| `POST /v1/irl/calendar-follows`                | signed-in member | Body `{ type: FOCUS_AREA \| CITY \| EVENT_CALENDAR, value }`, 201 `{ following, type, value }`. Your own calendar: subscribes you again. Private or unknown calendar: 404. At most 100 cities. Two parallel follows of one key both answer 201 |
+| `DELETE /v1/irl/calendar-follows?type=&value=` | signed-in member | 200 `{ following: false, type, value }`, also when nothing was followed. Your own calendar: no more notices about it                                                                                                                           |
 
 A calendar is `{ uid, name, description, filters, visibility, owner, isOwner, isFollowed, createdAt, updatedAt }`.
 `owner` is `{ uid, name, image }`, or null when the directory does not show the owner. A city is one follow whatever its
-case; the first spelling is kept.
+case; the first spelling is kept. `isFollowed` is true for a member who follows the calendar and for an owner who gets
+notices about it (the default, `PLEventCalendar.ownerNotified`); an owner has no `Follow` row for it.
+
+### Calendar notifications
+
+`EVENT_CALENDAR_IN_APP_ENABLED` and `EVENT_CALENDAR_EMAIL_ENABLED` are off unless `true` (any letter case), and email is
+off while in-app is off. The pages read them from `GET /v1/irl/calendar-notifications`, so their texts match what is sent:
+its `email` is true only when the emails really go (`EVENT_CALENDAR_EMAIL_DRY_RUN` is `false`).
+
+For notifications the API itself decides which events a calendar holds: `calendarFacets` and `matchesCalendar` in
+`libs/contracts/src/pl-event-calendar-match.ts`, over an events list item, with the calendar page's rules. A
+`FOCUS_AREA` or `CITY` follow becomes filters through `followToFilters`. Do not use the query of `GET /v1/irl/events` for this: it
+reads the main host only and compares tags with their case. The frontend has its own matcher, so both repos keep the same
+`pl-event-calendar-match.cases.json` and run it: change a rule and the file in both.
+
+While in-app is on, `PLEventCalendarScanJob` scans every minute (LAB-3751):
+
+1. **Find.** One SQL statement lists the events whose `updatedAt`, or whose gathering's name or time zone, differs from
+   `PLEventCalendarSnapshot`, and the snapshots whose event is deleted or rejected. Only those events are read. There is
+   no hook in the write paths, so a new one needs nothing, but it must set `updatedAt` (Prisma does; raw SQL must).
+2. **Decide** (`pl-event-calendar-changes.ts`). NEW, UPDATED (date, time or place) or REMOVED (deleted, or
+   rejected after it was approved), once the last edit is 2 minutes old. An event's end, and an edit of tags, hosts, name
+   or text, say nothing. Events have no cancelled state, so a notice says "was removed from Events", never "cancelled". A
+   removal says nothing while a copy is shown: a visible event that is not over, with the same name (case and outer spaces
+   aside) and the same start day, each in its own event's time zone.
+3. **Claim** (`pl-event-calendar-recipients.ts`). Followers and subscribed owners of matching calendars, one
+   `PLEventCalendarNotice` per member and change, 5 per member and UTC day, then one summary. Changes stay in
+   `PLEventCalendarChange` for 90 days.
+4. **Send** (`pl-event-calendar-notice.ts`), after the commit. `sentAt` is set first, so a failed notice is lost, never
+   doubled. Claims a stopped pod left are sent for 30 minutes, after the member and the event are checked again; one that
+   is not true any more, or older, gets `skippedAt` and does not count toward the 5 or the summary of the day. While the
+   event is in review or a draft again its claim waits.
+
+Only who subscribed before the change was made is told (`changedAt`: the event's last edit, or its gathering's when the
+gathering was renamed; the scan's time for a row gone from the database). A row keeps only its last edit, so an unrelated
+edit between the change and the scan moves that time forward. Two things have no stored time at all and count as they are
+at the scan: an owner who turns their notices back on, and an owner who edits a calendar's filters.
+
+The hosts of an event are left out by its `HOST` / `CO_HOST` links and `isHost` guests. An event pulled from the events
+service has no host links until the backfill or an edit makes them, so until then its hosts are told about it like anyone
+else. The pull does not run while `EVENTS_LOCAL_SUBMIT_ENABLED` is on.
+
+An advisory lock lets one instance scan. The first scan, and one more than 30 minutes after the last
+(`CALENDAR_SCAN_MAX_GAP_MS`), only fills the snapshot, so an outage or the switch gives no backlog. **Never
+put a calendar's name, uid or owner in a notice:** a private calendar's name is its owner's only.
+
+`pl-event-calendar-scan.spec.ts` and `pl-event-calendar-email.spec.ts` run in memory. To run them on Postgres too, migrate
+an empty local database whose name ends in `_test` and set `EVENT_CALENDAR_TEST_DATABASE_URL` to it: its tables are
+emptied before each test, so run them with `--maxWorkers=1`: two suites at once empty each other's tables.
+
+### Calendar emails
+
+The emails of Figma 13642:1002 (LAB-3751 stage 2), in `pl-event-calendar-email.service.ts`, the templates in
+`pl-event-calendar-email.ts`. While the email is on, the scan also writes a `PLEventCalendarEmailItem` per member and
+change with the recipients of step 3. Each item has two lanes: right away and weekly.
+
+- **Right away** (`runInstant`, every minute, `EVENT_CALENDAR_INSTANT_EMAIL_CRON`): S1 for a new event, S2 for a new date,
+  time or place or a removal, one email per event, when the event (S2: its old or new start) starts before the member's
+  next weekly send (`nextWeeklySend`, Monday 08:00 their time), or for any event of an "As it happens" calendar. After 3
+  in the member's day the rest are held, and the next hourly run sends them as one combined email (`combined:<hour>`),
+  naming only calendars not set to off. A held item does not expire by age.
+- **Weekly** (`runHourly`, `EVENT_CALENDAR_EMAIL_CRON`, default 5 past every hour): S3 from Monday 08:00 to the end of
+  that Monday in the member's zone, once per ISO week (`weekly:<week>`), with everything since the last one from weekly
+  calendars, the right-away ones included, written before that Monday 08:00 (later ones wait for next Monday). It also
+  tells the events of "As it happens" calendars that no right-away email told or holds. The weekly and combined emails
+  list 10 events, then "And N more" to `/events/calendars`; the subject counts all.
+- **What it tells**: what the member last knew in that lane next to the event now. Added then removed, or changed back,
+  is nothing; an event that is over is dropped; one in review waits. An event that was new to the member and that no
+  email told yet is told as new (S1) with what it is now. Recipients are matched once per distinct change, not per
+  member and event. Recipients and calendar names are asked again at
+  send time, as of the change. A calendar is named only to someone who can open it: its owner, or a calendar that is not
+  private. Dates and times are in the event's zone.
+- **Member zone** (`memberEmailZone`): only WHEN it goes. From the profile location and moment-timezone's zone points:
+  the point nearest to the member (any country) gives the clock (offsets in January and July), and the member's country
+  zone with that clock is used (the more populous one first; else the country's nearest point). No country:
+  `America/New_York`. 63 of 66 test cities right; Kansas City, San Antonio and Calgary are an hour off.
+- **Frequency** (`PLEventCalendarEmailSetting`, no row = weekly): weekly, as it happens or off, per calendar; the highest
+  of an event's calendars wins. Unfollowing a calendar deletes its row, so subscribing again starts weekly. The footer
+  "Unsubscribe" is `NotificationSetting.calendarUpdateEmailsEnabled`.
+- **Once**: the plan is made under an advisory lock; then each email is claimed (`PLEventCalendarEmail`, unique member +
+  `sendKey`) with its items closed in its own small transaction right before it is sent, and SES is called after that
+  commit with no SDK retries. An error on one email is logged and the run goes on; before SES was called the email is
+  released (row deleted, items open). A row left `CLAIMED` counts as sent. An error SES surely did not take is tried 3 times; then the row is `FAILED`, its items open again and its key is
+  freed (`<key>#failed:<uid>`) for up to 3 runs.
+- **Switch-on**: by default only subscriptions from the first real run on count (`emailSendingStartedAt`, one place:
+  `calendarEmailSubscribedFrom`). The first real run closes every older item; right-away items older than 2 days go only
+  in the weekly email. A real run more than 3 days after the last real run (`lastRunAt`; a dry run does not count)
+  closes every open item but those of the last 10 minutes, so time off or in a dry run gives no backlog.
+- **Off and dry run**: off unless `EVENT_CALENDAR_EMAIL_ENABLED` is `true` (and in-app on); a dry run unless
+  `EVENT_CALENDAR_EMAIL_DRY_RUN` is `false`, which logs counts and member uids and writes nothing. Before the first
+  real run the default rule lets no subscription in, so the scan's dry run also logs "if every subscription counted, N
+  members would get items for M changes" (counts only), to decide that rule on real numbers. These lines are written
+  with `logger.log('info', text)`: web-api's winston logger drops a bare `logger.log(text)`. `IS_EMAIL_ENABLED`
+  gates SES as for activation emails. The 7-day activation gap does not apply.
+- **Images**: the covers (`email-event-cover-<set>-<n>-wide@2x.jpg`, `-square@3x.jpg`) and icons are in the frontend's
+  `public/images/email/`, so they ship with a frontend release before the backend sends. An event banner is used only
+  when it is https PNG or JPEG.
+
+| Route                                                             | Who                 | What                                                                                                                                                                                                                              |
+| ----------------------------------------------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/notification/settings/:memberUid/calendar-update-emails` | the member themself | `{ memberUid, calendarUpdateEmailsEnabled, calendars: [{ kind, value, name, own, frequency }] }`: the calendars they can open, in "Your calendars" order (own ones only while their notices are on). 403 for anyone else          |
+| `PUT /v1/notification/settings/:memberUid/calendar-update-emails` | the member themself | Any of `{ calendarUpdateEmailsEnabled }`, `{ all: WEEKLY \| INSTANT \| OFF }`, `{ calendars: [{ kind, value, frequency }] }`; answers the GET body. A calendar not listed: 400                                                    |
+| `POST /v1/calendar-update-emails/read`                            | signed token        | `{ email, scope: calendar \| all, calendarName, calendarUpdateEmailsEnabled, frequency }`. Changes nothing                                                                                                                        |
+| `POST /v1/calendar-update-emails/stop`                            | signed token        | Same body. A calendar token sets it off and keeps the old frequency (also for a calendar made private that is still followed, unnamed); an all token turns the emails off. Token also in the query for List-Unsubscribe one-click |
+| `POST /v1/calendar-update-emails/resume`                          | signed token        | Same body. A calendar token restores the kept frequency (weekly if none), never the member-wide switch                                                                                                                            |

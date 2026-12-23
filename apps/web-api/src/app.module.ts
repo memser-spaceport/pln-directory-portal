@@ -326,7 +326,8 @@ export class AppModule {
         { path: 'register', method: RequestMethod.POST },
         { path: 'mcp', method: RequestMethod.ALL },
         // A mail client's List-Unsubscribe one-click POST is form-encoded (RFC 8058, LAB-3506).
-        { path: 'v1/activation-emails/stop', method: RequestMethod.POST }
+        { path: 'v1/activation-emails/stop', method: RequestMethod.POST },
+        { path: 'v1/calendar-update-emails/stop', method: RequestMethod.POST }
       )
       .forRoutes(
         { path: '*', method: RequestMethod.POST },
