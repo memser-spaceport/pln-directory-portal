@@ -461,6 +461,24 @@ change with the recipients of step 3. Each item has two lanes: right away and we
   `public/images/email/`, so they ship with a frontend release before the backend sends. An event banner is used only
   when it is https PNG or JPEG.
 
+#### Preview for QA (feature envs only)
+
+`POST /v1/service/calendar-emails/preview` (`Authorization: Basic <INTERNAL_SERVICE_SECRET>`) answers the emails some
+members would get, rendered, and sends nothing. It is a 404, as an unknown route, unless
+`EVENT_CALENDAR_EMAIL_PREVIEW_ENABLED` is exactly `true`. **Never set it on prod**: the HTML holds the names of private
+calendars (to their owners) and live signed stop links.
+
+- Body: `{ memberUids: 1 to 20, at? }`. `at` is an ISO time with an offset (`2027-01-11T13:05:00Z`): the plan is made as of
+  then, so the member's next Monday 08:05 shows their weekly email on any day. Anything else is a 400.
+- Answer: `{ emails: [{ memberUid, kind: instant | combined | weekly, sendKey, subject, preheader, html, text }], held: [{ memberUid, eventUid }] }`. `held`: events past the 3 a day. A member with nothing to get is not in it.
+- The plans and the rendering are the real run's. It only reads, in a `READ ONLY` transaction: no lock, claim, closed or
+  held item, state or SES call. The email switches do not matter to it, but the scan writes items only while the email is
+  on or in a dry run. Each job is planned on the items as they are now, and the 3-day gap rule is not applied.
+- The rules of a real run hold: only subscriptions made after the first real run count, so before it the answer is empty.
+  An email a real run claimed is not shown again, also when `IS_EMAIL_ENABLED` was off. To look at emails on an env: one
+  real run (`EVENT_CALENDAR_EMAIL_DRY_RUN=false`, `IS_EMAIL_ENABLED=false`), then back to a dry run, then subscribe and add
+  events: the items stay open. A dry run holds nothing, so there the combined email never shows; `held` does.
+
 | Route                                                             | Who                 | What                                                                                                                                                                                                                              |
 | ----------------------------------------------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /v1/notification/settings/:memberUid/calendar-update-emails` | the member themself | `{ memberUid, calendarUpdateEmailsEnabled, calendars: [{ kind, value, name, own, frequency }] }`: the calendars they can open, in "Your calendars" order (own ones only while their notices are on). 403 for anyone else          |

@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PLEventCalendarChangeKind, PLEventStatus, Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { chunk } from 'lodash';
+import type { CalendarEmailPreviewResponse } from 'libs/contracts/src/schema/calendar-email-preview';
 import type { CalendarEmailFrequency } from 'libs/contracts/src/schema/calendar-update-emails';
 import * as tokens from '../activation-emails/activation-email-token.util';
 import {
@@ -136,6 +137,10 @@ type Planned = {
   events: number;
 };
 
+/** Which members a plan is for: every member (`{}`, a run), or the ones a preview asks for. */
+type MemberScope = { memberUid?: { in: string[] } };
+const EVERYONE: MemberScope = {};
+
 type Plan = { emails: Planned[]; close: { lane: Lane; uids: string[] }[]; hold: string[] };
 
 const EMPTY_RESULT = (): CalendarEmailRunResult => ({
@@ -192,12 +197,70 @@ export class PLEventCalendarEmailService {
     return this.run(now, async (db, startedAt) => {
       const combined = await this.planCombined(db, now, startedAt);
       const weekly = await this.planWeekly(db, now, startedAt);
+      if (combined.close[0].uids.length) {
+        this.logger.log(
+          'info',
+          `Calendar emails: ${combined.close[0].uids.length} held items had nothing left to tell`
+        );
+      }
       return {
         emails: [...combined.emails, ...weekly.emails],
         close: [...combined.close, ...weekly.close],
         hold: [],
       };
     });
+  }
+
+  /**
+   * What the right-away and the hourly job would each send these members at `now`, rendered (LAB-3751, the preview
+   * route on feature envs). The plans and the rendering of a real run, but it only reads: no lock, claim, closed or held
+   * item, state or SES call, and the transaction is READ ONLY, so the database refuses a write a plan might gain later.
+   *
+   * Whatever the email switches say. Each job is planned on the items as they are now, as in a dry run: neither sees
+   * what the other would send. The two clean-ups of `start` (the first real run, a long gap) are not applied: `now` can
+   * be days ahead, and the runs in between would have kept `lastRunAt` fresh.
+   */
+  async preview(memberUids: string[], now: Date = new Date()): Promise<CalendarEmailPreviewResponse> {
+    this.assertTokenSecret();
+    const scope: MemberScope = { memberUid: { in: memberUids } };
+    const { planned, held } = await this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        const state = await tx.pLEventCalendarEmailState.findUnique({ where: { id: 1 } });
+        const startedAt = state?.emailSendingStartedAt ?? null;
+        const instant = await this.planInstant(tx, now, startedAt, scope);
+        const combined = await this.planCombined(tx, now, startedAt, scope);
+        const weekly = await this.planWeekly(tx, now, startedAt, scope);
+        return {
+          planned: await this.unclaimed(tx, [...instant.emails, ...combined.emails, ...weekly.emails]),
+          held: instant.hold.length
+            ? await tx.pLEventCalendarEmailItem.findMany({
+                where: { uid: { in: instant.hold } },
+                distinct: ['memberUid', 'eventUid'],
+                select: { memberUid: true, eventUid: true },
+              })
+            : [],
+        };
+      },
+      { maxWait: 10_000, timeout: 60_000 }
+    );
+    // The links are live, so their tokens are issued now and not at the asked time: they expire as in any email.
+    const issuedAt = new Date();
+    const emails = planned.map((email) => {
+      const { subject, preheader, html, text } = this.render(email, issuedAt).content;
+      return { memberUid: email.member.uid, kind: email.kind, sendKey: email.sendKey, subject, preheader, html, text };
+    });
+    this.logger.log(
+      'info',
+      `Calendar email preview for a service caller: ${memberUids.length} member uids, ${emails.length} emails`
+    );
+    return { emails, held };
+  }
+
+  private assertTokenSecret(): void {
+    if (!hasActivationEmailTokenSecret()) {
+      throw new Error('ACTIVATION_EMAIL_TOKEN_SECRET is not set; calendar emails aborted');
+    }
   }
 
   private async run(
@@ -207,9 +270,7 @@ export class PLEventCalendarEmailService {
     const result = EMPTY_RESULT();
     const mode = calendarEmailMode();
     if (mode === 'off') return result;
-    if (!hasActivationEmailTokenSecret()) {
-      throw new Error('ACTIVATION_EMAIL_TOKEN_SECRET is not set; calendar emails aborted');
-    }
+    this.assertTokenSecret();
 
     if (mode === 'dry-run') {
       const state = await this.prisma.pLEventCalendarEmailState.findUnique({ where: { id: 1 } });
@@ -400,8 +461,9 @@ export class PLEventCalendarEmailService {
   // -------------------------------------------------------------------------------------------------------------
   // Right away
 
-  private async planInstant(db: Db, now: Date, startedAt: Date | null): Promise<Plan> {
+  private async planInstant(db: Db, now: Date, startedAt: Date | null, scope: MemberScope = EVERYONE): Promise<Plan> {
     const groups = await this.groups(db, now, startedAt, {
+      ...scope,
       instantClosedAt: null,
       instantHeldAt: null,
       createdAt: { gte: new Date(now.getTime() - CALENDAR_EMAIL_ITEM_MAX_AGE_MS) },
@@ -485,8 +547,9 @@ export class PLEventCalendarEmailService {
   }
 
   /** Held items: one combined email per member at the hourly run, in the weekly layout. */
-  private async planCombined(db: Db, now: Date, startedAt: Date | null): Promise<Plan> {
+  private async planCombined(db: Db, now: Date, startedAt: Date | null, scope: MemberScope = EVERYONE): Promise<Plan> {
     const groups = await this.groups(db, now, startedAt, {
+      ...scope,
       instantClosedAt: null,
       instantHeldAt: { not: null },
     });
@@ -505,9 +568,6 @@ export class PLEventCalendarEmailService {
       }
       // A calendar set to off since the hold is not named.
       byMember.set(group.memberUid, [...(byMember.get(group.memberUid) ?? []), { ...group, keys: onKeys }]);
-    }
-    if (plan.close[0].uids.length) {
-      this.logger.log('info', `Calendar emails: ${plan.close[0].uids.length} held items had nothing left to tell`);
     }
     for (const [memberUid, list] of byMember) {
       const member = members.get(memberUid)!;
@@ -539,10 +599,10 @@ export class PLEventCalendarEmailService {
   // -------------------------------------------------------------------------------------------------------------
   // Weekly
 
-  private async planWeekly(db: Db, now: Date, startedAt: Date | null): Promise<Plan> {
+  private async planWeekly(db: Db, now: Date, startedAt: Date | null, scope: MemberScope = EVERYONE): Promise<Plan> {
     const plan: Plan = { emails: [], close: [{ lane: 'weekly', uids: [] }], hold: [] };
     const waiting = await db.pLEventCalendarEmailItem.findMany({
-      where: { weeklyClosedAt: null },
+      where: { ...scope, weeklyClosedAt: null },
       distinct: ['memberUid'],
       select: { memberUid: true },
     });
@@ -850,6 +910,20 @@ export class PLEventCalendarEmailService {
     return new Map(rows.map((row) => [row.uid, row.name]));
   }
 
+  /** One planned email with its own signed links: the one rendering, for the real send and the preview. */
+  private render(planned: Planned, issuedAt: Date): { token: string; content: CalendarEmailContent } {
+    const token = (scope: CalendarEmailStopScope) =>
+      tokens.issueCalendarEmailStopToken(planned.member.uid, planned.member.email, scope, issuedAt.getTime());
+    const all = token('all');
+    return {
+      token: all,
+      content: planned.content({
+        stopAll: stopUrl(all),
+        stopCalendar: (key) => stopUrl(token({ kind: key.kind, value: key.value })),
+      }),
+    };
+  }
+
   /**
    * Renders one claimed email with its own links and hands it to the sender. `progress.sesCalled` turns true when the
    * sender is called: an error before it means SES never saw the email.
@@ -859,18 +933,12 @@ export class PLEventCalendarEmailService {
     now: Date,
     progress: { sesCalled: boolean }
   ): Promise<CalendarEmailSendStatus> {
-    const token = (scope: CalendarEmailStopScope) =>
-      tokens.issueCalendarEmailStopToken(planned.member.uid, planned.member.email, scope, now.getTime());
-    const all = token('all');
-    const content = planned.content({
-      stopAll: stopUrl(all),
-      stopCalendar: (key) => stopUrl(token({ kind: key.kind, value: key.value })),
-    });
+    const { token, content } = this.render(planned, now);
     const lane = planned.lane;
     progress.sesCalled = true;
     return this.sender.send(
       planned.rowUid,
-      { memberUid: planned.member.uid, to: planned.member.email, token: all, ...content },
+      { memberUid: planned.member.uid, to: planned.member.email, token, ...content },
       (tx, rowUid) =>
         tx.pLEventCalendarEmailItem
           .updateMany({
