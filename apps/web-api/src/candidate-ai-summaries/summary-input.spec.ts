@@ -174,6 +174,28 @@ describe('buildSummaryInput: handles', () => {
   );
 });
 
+describe('buildSummaryInput: handles without a length limit', () => {
+  const HANDLES = ['linkedin', 'github', 'twitter', 'telegram', 'discord', 'bluesky'];
+  const withHandles = (handles: string[]) =>
+    member({
+      ...Object.fromEntries(handles.map((handle, index) => [`${HANDLES[index]}Handler`, handle])),
+      cvImport: cvImport(MemberCvImportStatus.SUCCEEDED, { payload: CV_PAYLOAD }),
+    });
+  const random = (seed: number, length: number) =>
+    Array.from({ length }, (_, index) => ((index * 7919 + seed * 104_729) % 36).toString(36)).join('');
+
+  // The first took 8.4 seconds on the first read, the second threw. No other test uses these handles, so the time is cold.
+  it.each([
+    ['six of 7,000 characters', HANDLES.map((_, index) => random(index, 7000))],
+    ['one of 14,000 characters', [random(9, 14_000)]],
+  ])('reads an ordinary CV fast and as without them: %s', (_, handles) => {
+    const started = Date.now();
+    const input = inputOf(withHandles(handles));
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(input.inputHash).toBe(inputOf(withHandles([])).inputHash);
+  });
+});
+
 describe('buildSummaryInput: the cap', () => {
   it.each([
     ['long descriptions', 8, 5_000, 0],
