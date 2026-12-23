@@ -27,17 +27,20 @@ describe('member experiences — requester must be the member or a directory adm
     const prisma = {
       memberExperience: {
         findUnique: jest.fn().mockResolvedValue({ uid: 'e1', memberUid: 'm1' }),
-        create: jest.fn().mockResolvedValue({}),
-        update: jest.fn().mockResolvedValue({}),
-        delete: jest.fn().mockResolvedValue({}),
+        create: jest.fn().mockResolvedValue({ memberUid: 'm1' }),
+        update: jest.fn().mockResolvedValue({ memberUid: 'm1' }),
+        delete: jest.fn().mockResolvedValue({ memberUid: 'm1' }),
       },
-      $transaction: jest.fn((fn) => fn({ memberExperience: { update: jest.fn().mockResolvedValue({}) } })),
+      $transaction: jest.fn((fn) =>
+        fn({ memberExperience: { update: jest.fn().mockResolvedValue({ memberUid: 'm1' }) } })
+      ),
     };
     const service: any = Object.create(MemberExperiencesService.prototype);
     Object.assign(service, {
       prisma,
       logger: { error: jest.fn() },
       cacheService: { reset: jest.fn() },
+      eventEmitter: { emit: jest.fn() },
       membersService: { findMemberByEmail: jest.fn().mockResolvedValue(requester) },
     });
     // `any`: the same calls must also compile against the pre-fix signatures.
@@ -59,6 +62,7 @@ describe('member experiences — requester must be the member or a directory adm
     expect(prisma.memberExperience.create).not.toHaveBeenCalled();
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(prisma.memberExperience.delete).not.toHaveBeenCalled();
+    expect(service.eventEmitter.emit).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -72,6 +76,18 @@ describe('member experiences — requester must be the member or a directory adm
     expect(prisma.memberExperience.create).toHaveBeenCalledTimes(1);
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(prisma.memberExperience.delete).toHaveBeenCalledTimes(1);
+    // Each save asks for a new AI summary of that member (LAB-3740).
+    const changed = ['candidate-summary.source-changed', { memberUid: 'm1' }];
+    expect(service.eventEmitter.emit.mock.calls).toEqual([changed, changed, changed]);
+  });
+
+  it('saves when the listener of the AI summaries throws (LAB-3740)', async () => {
+    const { service, prisma } = setup(owner);
+    service.eventEmitter.emit.mockImplementation(() => {
+      throw new Error('listener broke');
+    });
+    await expect(service.update('e1', { title: 'x' } as any, '')).resolves.toEqual({ memberUid: 'm1' });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the MCP update path working for a session without an email (ownership proven by own())', async () => {

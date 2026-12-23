@@ -60,6 +60,8 @@ describe('MemberCvImportsService', () => {
   const experienceCreate = jest.fn();
   const jobApplicationFindFirst = jest.fn();
   const transaction = jest.fn();
+  const summaryDeleteMany = jest.fn();
+  const emit = jest.fn();
 
   const prisma = {
     member: { findUnique: memberFindUnique, update: memberUpdate },
@@ -74,6 +76,7 @@ describe('MemberCvImportsService', () => {
     location: { upsert: locationUpsert },
     memberExperience: { create: experienceCreate },
     jobApplication: { findFirst: jobApplicationFindFirst },
+    memberAiSummary: { deleteMany: summaryDeleteMany },
     $transaction: transaction,
   } as unknown as PrismaService;
 
@@ -85,7 +88,8 @@ describe('MemberCvImportsService', () => {
   } as unknown as AwsService;
 
   const aiProvider = {
-    getResponsesModel: jest.fn().mockReturnValue('mock-model'),
+    getResponsesModel: jest.fn().mockReturnValue({ doGenerate: jest.fn() }),
+    getModelName: jest.fn().mockReturnValue('mock-model'),
   } as unknown as AiProviderService;
 
   const membersService = {
@@ -123,7 +127,8 @@ describe('MemberCvImportsService', () => {
       membersService,
       locationTransferService,
       cacheService,
-      { canViewAspirantCv } as never
+      { canViewAspirantCv } as never,
+      { emit } as never
     );
   });
 
@@ -585,6 +590,70 @@ describe('MemberCvImportsService', () => {
       const result = await service.getLatest('member-1', 'owner@example.com');
 
       expect(result.file).toBeUndefined();
+    });
+  });
+
+  describe('the AI summary of the candidate (LAB-3740)', () => {
+    const CHANGED = ['candidate-summary.source-changed', { memberUid: 'member-1', immediate: true }];
+    const stored = { uid: 'import-0', s3Bucket: 'test-uploads', s3Key: 'cvs/import-0.pdf' };
+    /** Writes made through the transaction's own client. */
+    let inTransaction: string[];
+
+    beforeEach(() => {
+      inTransaction = [];
+      const note = (name: string, write: jest.Mock) => async (args: unknown) => {
+        inTransaction.push(name);
+        return write(args);
+      };
+      // Not the same object as `prisma`: a write through `this.prisma` would be outside of the transaction.
+      const tx = {
+        memberCvImport: {
+          create: note('cv create', cvCreate),
+          update: note('cv update', cvUpdate),
+          delete: note('cv delete', cvDelete),
+        },
+        memberAiSummary: { deleteMany: note('summary delete', summaryDeleteMany) },
+      };
+      transaction.mockImplementation(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx));
+      extractPdfTextMock.mockResolvedValue('');
+    });
+
+    it.each([
+      ['a first CV', null, 'cv create'],
+      ['a new CV in place of another', stored, 'cv update'],
+    ])('is deleted with the write of %s, whatever the flag says', async (_label, existing, write) => {
+      cvFindUnique.mockResolvedValue(existing);
+      await service.upload('member-1', PDF_FILE as never, 'owner@example.com');
+      expect(inTransaction).toEqual([write, 'summary delete']);
+      expect(summaryDeleteMany).toHaveBeenCalledWith({ where: { memberUid: 'member-1' } });
+    });
+
+    it('is deleted with the CV, and the bio is looked at next', async () => {
+      cvFindUnique.mockResolvedValue(stored);
+      await service.remove('member-1', 'owner@example.com');
+      expect(inTransaction).toEqual(['cv delete', 'summary delete']);
+      expect(emit.mock.calls).toEqual([CHANGED]);
+    });
+
+    it('starts after a parse, also a failed one', async () => {
+      await service.runParse('member-1', 'import-1', PDF_BUFFER);
+      expect(cvUpdateMany.mock.calls[0][0].data.status).toBe(MemberCvImportStatus.FAILED);
+      expect(emit.mock.calls).toEqual([CHANGED]);
+    });
+
+    it('removes the CV when the listener throws', async () => {
+      cvFindUnique.mockResolvedValue(stored);
+      emit.mockImplementationOnce(() => {
+        throw new Error('listener broke');
+      });
+      await service.remove('member-1', 'owner@example.com');
+      expect(awsService.deleteObjectFromS3).toHaveBeenCalledWith('test-uploads', 'cvs/import-0.pdf');
+    });
+
+    it('does not start after the parse of a CV that was replaced meanwhile', async () => {
+      cvUpdateMany.mockResolvedValue({ count: 0 });
+      await service.runParse('member-1', 'import-1', PDF_BUFFER);
+      expect(emit).not.toHaveBeenCalled();
     });
   });
 

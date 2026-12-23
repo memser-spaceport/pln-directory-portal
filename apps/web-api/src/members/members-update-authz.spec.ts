@@ -34,15 +34,37 @@ describe('MemberController — member update authorization', () => {
       updateMemberInvestorSetting: jest.fn().mockResolvedValue({ uid: 'member-1' }),
     };
     const logger = { info: jest.fn(), error: jest.fn() };
+    const emit = jest.fn();
     const controller = new MemberController(
       membersService as any,
       {} as any,
       logger as any,
       {} as any,
-      { memberEdited: jest.fn() } as any
+      { memberEdited: jest.fn() } as any,
+      { emit } as any
     );
-    return { controller, membersService, logger };
+    return { controller, membersService, logger, emit };
   }
+
+  it('asks for a new AI summary after a saved profile edit only (LAB-3740)', async () => {
+    const saved = setup(MEMBER);
+    await saved.controller.updateMemberByUid('member-1', { bio: 'x' }, req);
+    expect(saved.emit.mock.calls).toEqual([['candidate-summary.source-changed', { memberUid: 'member-1' }]]);
+
+    // A listener that breaks must not fail the save.
+    const broken = setup(MEMBER);
+    broken.emit.mockImplementation(() => {
+      throw new Error('listener broke');
+    });
+    await expect(broken.controller.updateMemberByUid('member-1', { bio: 'x' }, req)).resolves.toEqual({
+      uid: 'member-1',
+    });
+
+    const failed = setup(MEMBER);
+    failed.membersService.updateMemberByUid.mockRejectedValue(new Error('db down'));
+    await expect(failed.controller.updateMemberByUid('member-1', { bio: 'x' }, req)).rejects.toThrow('db down');
+    expect(failed.emit).not.toHaveBeenCalled();
+  });
 
   function auditLine(action: string, targetUid: string) {
     return `Member update audit - action=${action} requestor=${req.userEmail} target=${targetUid}`;

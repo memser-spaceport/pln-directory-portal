@@ -6,7 +6,9 @@ import {
   forwardRef,
   Inject
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma, MemberExperience } from '@prisma/client';
+import { candidateSummarySourceChanged } from '../candidate-ai-summaries/candidate-ai-summaries.events';
 import { PrismaService } from '../shared/prisma.service';
 import { LogService } from '../shared/log.service';
 import {
@@ -27,7 +29,8 @@ export class MemberExperiencesService {
     @Inject(forwardRef(() => ParticipantsRequestService))
     private participantsRequestService: ParticipantsRequestService,
     private cacheService: CacheService,
-    private membersService: MembersService
+    private membersService: MembersService,
+    private eventEmitter: EventEmitter2
   ) { }
 
   /**
@@ -69,6 +72,7 @@ export class MemberExperiencesService {
         }
       });
       await this.cacheService.reset({ service: 'members' });
+      candidateSummarySourceChanged(this.eventEmitter, { memberUid: experience.memberUid });
       return experience;
     } catch (error) {
       this.logger.error('Error creating member experience', error);
@@ -140,6 +144,7 @@ export class MemberExperiencesService {
         return updatedExperience;
       });
       await this.cacheService.reset({ service: 'members' });
+      candidateSummarySourceChanged(this.eventEmitter, { memberUid: experience.memberUid });
       return experience;
     } catch (error) {
       this.handleErrors(error, uid);
@@ -158,6 +163,7 @@ export class MemberExperiencesService {
         where: { uid }
       });
       await this.cacheService.reset({ service: 'members' });
+      candidateSummarySourceChanged(this.eventEmitter, { memberUid: experience.memberUid });
       return experience;
     } catch (error) {
       this.handleErrors(error, uid);
