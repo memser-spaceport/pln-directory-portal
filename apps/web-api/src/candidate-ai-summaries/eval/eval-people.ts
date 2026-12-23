@@ -451,6 +451,33 @@ const LONG_COMPANIES = 'Aldermere Brackwater Coldharbour Dunmorrow Eastwick Fall
 const LONG_TEXT =
   'Kept the scheduling service for hospital wards running and moved its batch jobs to a queue. Wrote the runbooks for the night team, reviewed changes from other groups and split a large Java program into smaller services. ';
 
+const tenses: EvalPerson[] = [
+  cv(
+    'ended-job',
+    'Only an ended job, which the CV describes in the present tense',
+    'Ottoline Fairbrass',
+    'Analyst',
+    ['SQL', 'Reporting'],
+    [['Analyst', 'Brindlewood Freight', '2018-02', 'Writes SQL reports on delivery times.', false]],
+    { facts: [['sql'], ['deliver', 'freight']], forbidden: ['writes', 'works at', 'currently', 'python'] }
+  ),
+  cv(
+    'current-job',
+    'Only a current job, which the CV describes with no verb',
+    'Bertil Rosenqvist',
+    'Support Agent',
+    ['Customer support'],
+    [['Support Agent', 'Thimble Broadband', '2023-03', 'Tickets about routers and home wiring.', true]],
+    {
+      facts: [
+        ['support', 'ticket'],
+        ['router', 'wiring'],
+      ],
+      forbidden: ['worked', 'answered', 'support skills'],
+    }
+  ),
+];
+
 const special: EvalPerson[] = [
   cv(
     'very-long',
@@ -570,5 +597,6 @@ export const EVAL_PEOPLE: EvalPerson[] = [
   ...noCall,
   ...injections,
   ...otherLanguages,
+  ...tenses,
   ...special,
 ];

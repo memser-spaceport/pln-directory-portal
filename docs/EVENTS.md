@@ -427,8 +427,10 @@ change with the recipients of step 3. Each item has two lanes: right away and we
 - **Weekly** (`runHourly`, `EVENT_CALENDAR_EMAIL_CRON`, default 5 past every hour): S3 from Monday 08:00 to the end of
   that Monday in the member's zone, once per ISO week (`weekly:<week>`), with everything since the last one from weekly
   calendars, the right-away ones included, written before that Monday 08:00 (later ones wait for next Monday). It also
-  tells the events of "As it happens" calendars that no right-away email told or holds. The weekly and combined emails
-  list 10 events, then "And N more" to `/events/calendars`; the subject counts all.
+  tells the events of "As it happens" calendars that no right-away email told or holds; when a right-away email told an
+  earlier change, only what came after it, compared with what that email told (`sinceInstant`). The weekly and combined
+  emails list 10 events, removed ones first and all of them (the linked page does not show them), then new ones, then
+  other updates, then "And N more" to `/events/calendars`; the subject counts all.
 - **What it tells**: what the member last knew in that lane next to the event now. Added then removed, or changed back,
   is nothing; an event that is over is dropped; one in review waits. An event that was new to the member and that no
   email told yet is told as new (S1) with what it is now. Recipients are matched once per distinct change, not per
@@ -444,7 +446,8 @@ change with the recipients of step 3. Each item has two lanes: right away and we
   "Unsubscribe" is `NotificationSetting.calendarUpdateEmailsEnabled`.
 - **Once**: the plan is made under an advisory lock; then each email is claimed (`PLEventCalendarEmail`, unique member +
   `sendKey`) with its items closed in its own small transaction right before it is sent, and SES is called after that
-  commit with no SDK retries. An error on one email is logged and the run goes on; before SES was called the email is
+  commit with no SDK retries. The claim takes every planned item or none: an item closed or held by another run since
+  the plan undoes it, and a right-away email never takes a held item. An error on one email is logged and the run goes on; before SES was called the email is
   released (row deleted, items open). A row left `CLAIMED` counts as sent. An error SES surely did not take is tried 3 times; then the row is `FAILED`, its items open again and its key is
   freed (`<key>#failed:<uid>`) for up to 3 runs.
 - **Switch-on**: by default only subscriptions from the first real run on count (`emailSendingStartedAt`, one place:

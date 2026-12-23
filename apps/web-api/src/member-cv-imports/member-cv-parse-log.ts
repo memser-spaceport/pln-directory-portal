@@ -63,3 +63,20 @@ export function errorCode(error: unknown): string | undefined {
 function codeWord(value: unknown): string | undefined {
   return typeof value === 'string' && /^[A-Z][A-Z0-9_]{1,49}$/.test(value) ? value : undefined;
 }
+
+const LOST_CONNECTION_CODES = ['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'UND_ERR_SOCKET'];
+
+/** Timeout, too many requests, or a failed server or proxy (such as 529 of Anthropic), but not 501: not implemented. */
+function isPassingHttpStatus(status: number): boolean {
+  return status === 408 || status === 429 || (status >= 500 && status !== 501);
+}
+
+/**
+ * An overloaded API or a lost connection, not a rejected request. The SDK marks a connection that is lost inside a 200
+ * answer as final, so that one is known by its code.
+ */
+export function isPassingApiError(error: unknown): boolean {
+  const { isRetryable, statusCode } = (error ?? {}) as { isRetryable?: boolean; statusCode?: number };
+  if (statusCode && statusCode >= 400) return isRetryable === true && isPassingHttpStatus(statusCode);
+  return isRetryable === true || LOST_CONNECTION_CODES.includes(errorCode(error) ?? '');
+}
