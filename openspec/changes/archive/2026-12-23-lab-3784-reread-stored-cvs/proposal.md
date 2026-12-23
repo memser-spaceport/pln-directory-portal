@@ -10,6 +10,6 @@ Before LAB-3782 a good CV could end as `NOTHING_FOUND` or `FAILED`: a missing li
 
 ## Impact
 
-- Specs: `member-cv-import` (CV-10 to CV-14 new)
+- Specs: `member-cv-import` (CV-10 to CV-15 new)
 - Code: `apps/web-api/src/member-cv-imports`, one additive migration
 - The web app shows a review only right after an upload, so a member sees nothing new after a re-read
