@@ -27,7 +27,15 @@ export const summaryMemberSelect = Prisma.validator<Prisma.MemberSelect>()({
   discordHandler: true,
   blueskyHandler: true,
   experiences: {
-    select: { title: true, company: true, description: true, startDate: true, endDate: true, isCurrent: true },
+    select: {
+      title: true,
+      company: true,
+      description: true,
+      startDate: true,
+      endDate: true,
+      isCurrent: true,
+      isModifiedByUser: true,
+    },
   },
   cvImport: { select: { status: true, payload: true, uploadedAt: true, updatedAt: true } },
 });
@@ -48,6 +56,7 @@ export type SummaryMember = {
     description: string | null;
     startDate: Date;
     endDate: Date | null;
+    isModifiedByUser: boolean;
     isCurrent: boolean;
   }>;
   cvImport: {
@@ -110,6 +119,7 @@ type RawExperience = {
   isCurrent: boolean;
   start: string;
   end: string;
+  isMonthUnsure?: boolean;
 };
 
 /**
@@ -139,6 +149,7 @@ export function buildSummaryInput(member: SummaryMember, now: Date): SummaryInpu
       isCurrent: entry.isCurrent,
       start: entry.startDate.toISOString(),
       end: entry.endDate?.toISOString() ?? '',
+      isMonthUnsure: !entry.isModifiedByUser && [entry.startDate, entry.endDate].some(isFirstOfJanuary),
     })),
   });
 }
@@ -177,12 +188,14 @@ function ready(member: SummaryMember, source: MemberAiSummarySource, raw: RawSou
   const bio = prose(raw.bio);
   const jobs = labelled.map((entry) => ({ ...entry, description: prose(entry.description) }));
   const ownSkills = skillsOfOneJob(skills, jobs);
-  const experiences = jobs.map(({ title, company, description, isCurrent, start, end }, index): SummaryExperience => {
-    // Without an employer there is nothing that an answer could tie the time to.
-    const time = company ? jobTime(start, end, isCurrent) : '';
-    const own = time ? ownSkills[index] : [];
-    return { title, company, ...(time && { time }), ...(own.length && { skills: own }), description, isCurrent };
-  });
+  const experiences = jobs.map(
+    ({ title, company, description, isCurrent, start, end, isMonthUnsure }, index): SummaryExperience => {
+      // Without an employer there is nothing that an answer could tie the time to.
+      const time = company && !isMonthUnsure ? jobTime(start, end, isCurrent) : '';
+      const own = time ? ownSkills[index] : [];
+      return { title, company, ...(time && { time }), ...(own.length && { skills: own }), description, isCurrent };
+    }
+  );
   // A bio of nothing but a link or the name is no source.
   if (source === MemberAiSummarySource.PROFILE && !/\p{L}{2}/u.test(bio.split(NAME_PLACEHOLDER).join(' '))) {
     return { input: null, reason: 'NO_SOURCE' };
@@ -210,7 +223,7 @@ export function sentText(data: SummaryData): string {
 /** Current jobs first, then by start date. The other fields settle a tie, as the database returns rows in any order. */
 function newestFirst(entries: RawExperience[]): RawExperience[] {
   const key = (entry: RawExperience) =>
-    `${entry.title}\u0000${entry.company}\u0000${entry.description}\u0000${entry.end}`;
+    `${entry.title}\u0000${entry.company}\u0000${entry.description}\u0000${entry.end}\u0000${!!entry.isMonthUnsure}`;
   const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   return [...entries].sort(
     (a, b) => Number(b.isCurrent) - Number(a.isCurrent) || compare(b.start, a.start) || compare(key(a), key(b))
@@ -247,6 +260,9 @@ function fitToCap<T extends SummaryData>(data: T, max: number): T {
   }
   return fitted as T;
 }
+
+/** The LinkedIn import stores a date with only a year ("2019") as 1 January, on a row that the member has not edited. */
+const isFirstOfJanuary = (date: Date | null) => !!date && date.getUTCMonth() === 0 && date.getUTCDate() === 1;
 
 /** The stored parse of the CV. It is JSON, so nothing about its shape is taken for granted. */
 function readCvPayload(payload: Prisma.JsonValue): RawSource | null {

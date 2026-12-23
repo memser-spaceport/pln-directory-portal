@@ -106,7 +106,7 @@ The prompt SHALL ask for the present tense for a job with `isCurrent: true`, the
 - names a current employer, and no ended one, with a past-tense verb of the person (`CURRENT_JOB_IN_PAST`). Work that is done once ("founded", "launched") is allowed, and so is finished work when the candidate describes that job in the past tense themselves, but "worked at" is not;
 - has filler such as "using support skills" (`SKILL_FILLER`), unless the words are a skill, title or employer of the data ("Claude Skills").
 
-An employer with an ended and a current job SHALL be skipped. The brief SHALL NOT be checked for these. The checks read verbs of a fixed list that are tied to the employer ("at X", "for X", "X's"), so they miss a point that names no employer.
+An employer with an ended and a current job SHALL be skipped. The brief SHALL NOT be checked for these. It SHALL be rejected with `ENDED_ROLE_IN_BRIEF` when it has the title of an ended job that is not marked as such ("former", "worked as"), unless a present title, the role of the CV or the bio has it too. The checks read verbs of a fixed list that are tied to the employer ("at X", "for X", "X's"), so they miss a point that names no employer.
 
 #### Scenario: An ended job that goes on
 
@@ -132,11 +132,11 @@ The code SHALL work out the time of each job from its dates and send it as text;
 
 - An ended job has its length in years and months ("3 years", "1 year 4 months"), with the first and the last month counted, as the profile page does. One that starts and ends in the same month has none.
 - A current job has the year of its start ("since 2021").
-- A job with a missing date that this needs, a date with only a year, or no employer has none. Nothing is guessed.
+- A job with a missing date that this needs, a date with only a year, or no employer has none. Nothing is guessed. The LinkedIn import stores a year as 1 January, so a job of the profile with such a date has none until the member edits or confirms it.
 - The times of jobs are never added up, also when the jobs overlap.
 - A skill has the time of a job only when the title or description of that one job names it, and no other job does.
 
-An answer SHALL be rejected with `TIME_NOT_IN_DATA` when it has a length of time or a "since" with a year that is not exactly the time of the employer it stands with or, in a sentence with no employer, of the skill it stands with. "Five years" and "60 months" equal "5 years". A rounded or vague time ("over 5 years", "nearly 5 years", "a decade", "several years"), a total ("10 years of experience") and any time in the summary of a member without jobs SHALL be rejected, also when the CV or bio says it. The check covers the brief and the points.
+An answer SHALL be rejected with `TIME_NOT_IN_DATA` when any word for a length of time ("year", "month", "decade") or a "since" with a year in it is not part of a time that the code made for that member, copied as it is. So "five years", "60 months", "over 5 years", "a decade", "10 years of experience", "once a year" and any time in the summary of a member without jobs are rejected, also when the CV or bio says them. The time SHALL be that of the employer it stands with or, in a sentence with no employer, of the skill. The employer may be written in other letters, without its legal form, city or a text in brackets ("QUAYSIDE HOSTING S.L., Berlin" is "Quayside Hosting"). A year, month or time inside an employer, title or skill of the data does not count. The check covers the brief and the points.
 
 #### Scenario: The length of an ended job
 
@@ -161,6 +161,30 @@ An answer SHALL be rejected with `TIME_NOT_IN_DATA` when it has a length of time
 - **GIVEN** a member with a current job and a `READY` summary
 - **WHEN** a month passes with no edit
 - **THEN** the hash is the same and no call is made
+
+### Requirement: CAS-24. No ratings, and the candidate's own verb
+
+The prompt SHALL ask for the main skills, forbid words that rate the person or a skill, and ask for the verb of the CV ("maintained", not "built"). An answer SHALL be rejected with `RATING_NOT_IN_SOURCE` when it has such a word ("strong", "excellent", "extensive", "deep", "expert", "proven", "highly skilled", "solid" and the like) that is not in the role, skills, titles, descriptions or bio as sent. An employer with the word ("Strong Compute") does not allow it. "Skilled in" and "experienced" are allowed.
+
+A text that names an employer SHALL be rejected with `VERB_NOT_IN_JOB` when it has "built", "led", "designed", "created", "founded" or "architected" in any form, and no job at that employer has the verb or its noun ("builder", "designer") in its title or description. A job described in another language is skipped.
+
+#### Scenario: Another claim than the CV
+
+- **GIVEN** a job whose text is "Keeps the Airflow pipelines"
+- **WHEN** the model answers with "Builds Airflow pipelines at Saltmarsh Analytics"
+- **THEN** the answer is rejected with `VERB_NOT_IN_JOB`
+
+#### Scenario: A rating of the model
+
+- **GIVEN** a CV that lists Go and rates nothing
+- **WHEN** the model answers with "Backend engineer with strong skills in Go"
+- **THEN** the answer is rejected with `RATING_NOT_IN_SOURCE`
+
+#### Scenario: A word of the candidate
+
+- **GIVEN** a CV with "Strong typing for payments"
+- **WHEN** the model answers with "Worked on strong typing"
+- **THEN** the word is not a reason to reject it
 
 ### Requirement: CAS-9. Storage
 
@@ -312,7 +336,7 @@ An employer, title or skill that is nothing but a part of the member's name SHAL
 
 ### Requirement: CAS-18. What the redaction accepts
 
-The redaction is best effort. These SHALL be known limits: a nickname or another spelling of the name; a name with its letters spaced out; a one-word name that is an ordinary word inside a longer employer or title ("Sky" in "Sky Studio"); a handle that is neither on the profile nor written with "@" or a colon; a handle of the profile as a plain word in an employer, title or skill; a host name in an employer, title or skill; what comes after the first 500 characters or 12 words of a name, which keeps the check fast for any name. So that no candidate can block the process, the input SHALL read at most 200 jobs and 200 skills, 500 characters of a role, title or employer, 200 of a skill, 10,000 of a bio or description and 30,000 of the bio and all descriptions together (the bio first, then the newest job), counted in the stored text with its HTML and cut at a space, so a longer text with no space is dropped; and a name word of more than 4 parts with hyphens is matched only as it is written. A handle of the profile over 100 characters, or a stored link over 500, is ignored. Of a stored link, the handle is the first part of the path after the host and after "in", "profile" and the like, without a query or a hash.
+The redaction is best effort. These SHALL be known limits: a nickname or another spelling of the name; a name with its letters spaced out; a one-word name that is an ordinary word inside a longer employer or title ("Sky" in "Sky Studio"); a handle that is neither on the profile nor written with "@" or a colon; a handle of the profile as a plain word in an employer, title or skill; a host name in an employer, title or skill; what comes after the first 500 characters or 12 words of a name, which keeps the check fast for any name. So that no candidate can block the process, the input SHALL read at most 200 jobs and 200 skills, 500 characters of a role, title or employer, 200 of a skill, 10,000 of a bio or description and 30,000 of the bio and all descriptions together (the bio first, then the newest job), counted in the stored text with its HTML and cut at a space, so a longer text with no space is dropped; and a name word of more than 4 parts with hyphens is matched only as it is written. A handle of the profile over 100 characters, or a stored link over 500, is ignored. Of a stored link, the handle is the first part of the path after the host and after "in", "comm", "sponsors" and the like, without a query or a hash. A word of the site ("github", "channels", "status") is never a handle there.
 
 #### Scenario: A handle in a sentence
 

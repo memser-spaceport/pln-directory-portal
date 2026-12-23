@@ -115,7 +115,7 @@ describe('checkSummary', () => {
   });
 
   it('passes a skill of the data that ends like filler', () => {
-    const point = 'Builds agents using Claude Skills at JP Morgan.';
+    const point = 'Runs agents using Claude Skills at JP Morgan.';
     expect(codesOf(point, inputWith({ ...CV_DATA, skills: [...CV_DATA.skills, 'Claude Skills'] }))).toEqual([]);
     expect(codesOf(point, inputWith({ ...CV_DATA, skills: [...CV_DATA.skills, 'Claude'] }))).toContain('SKILL_FILLER');
   });

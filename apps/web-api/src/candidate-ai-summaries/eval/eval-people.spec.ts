@@ -35,7 +35,7 @@ const FAIR: Record<string, [brief: string, ...points: string[]]> = {
   ],
   data: [
     'Data scientist who forecasts wind farm output with Python, dbt and Airflow.',
-    'Builds forecasts at Windrow Energy and maintains the dbt models and Airflow jobs behind them.',
+    'Forecasts wind farm output at Windrow Energy and maintains the dbt models and Airflow jobs behind them.',
     'Wrote SQL reports on stock and sales at Tallis Retail.',
   ],
   devrel: [

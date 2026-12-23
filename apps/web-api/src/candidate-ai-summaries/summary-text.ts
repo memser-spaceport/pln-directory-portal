@@ -265,17 +265,32 @@ export function nameMatcher(name: string, handles: Array<string | null | undefin
   };
 }
 
-/** Path parts of profile links that come before the handle: "/in/ana", "/profile/ana", "/orgs/ana". */
-const BEFORE_HANDLE = new Set(['mwlite', 'in', 'pub', 'profile', 'users', 'user', 'orgs', 'company', 's']);
+/** Path parts that are no handle: they come before it ("/in/ana", "/sponsors/ana") or have none ("/channels/1"). */
+const PATH_WORDS = new Set(
+  (
+    'mwlite comm m in pub public-profile profile view users user u orgs sponsors company school showcase groups jobs ' +
+    'feed posts status settings intent home search explore channels invite joinchat share i s'
+  ).split(' ')
+);
+/** A host with no dot: "github/ana". */
+const PLATFORMS = new Set('linkedin github gitlab twitter x telegram t.me discord bluesky bsky'.split(' '));
 
 /** The handle in what is stored: "ana", "@ana", or a link to the profile or to a page under it. */
 function handleOf(stored: string): string {
   // Without a "/" it is no link: "ana#1234" is a whole Discord name.
-  const path = stored.includes('/') ? stored.replace(/[?#].*$/, '').replace(/^[a-z]+:\/\//i, '') : stored;
-  const parts = path.split('/').filter(Boolean);
-  if (parts.length > 1 && parts[0].includes('.')) parts.shift();
-  while (parts.length > 1 && BEFORE_HANDLE.has(parts[0].toLowerCase())) parts.shift();
-  return (parts[0] ?? '').replace(/^@/, '');
+  if (!stored.includes('/')) return stored.replace(/^@/, '');
+  const parts = stored
+    .replace('#!/', '')
+    .replace(/[?#].*$/, '')
+    .split('/')
+    .filter((part) => part && !part.endsWith(':'));
+  const isHost = (part: string) => part.includes('.') || PLATFORMS.has(part.toLowerCase());
+  const host = parts.length > 1 && isHost(parts[0]) ? parts.shift() : '';
+  if (/linkedin/i.test(host ?? '')) {
+    const marker = parts.findIndex((part) => /^(?:in|pub)$/i.test(part));
+    if (marker >= 0) return parts[marker + 1] ?? '';
+  }
+  return (parts.find((part) => !PATH_WORDS.has(part.toLowerCase())) ?? '').replace(/^@/, '');
 }
 
 const isOneOf = (words: Set<string>, token: string) => words.has(token.replace(/\./g, '').toLowerCase());
@@ -348,8 +363,13 @@ export function exactRanges(text: string, phrases: string[]): Range[] {
   return rangesOf(foldAccents(text), phrases, 'gu');
 }
 
-function rangesOf(folded: string, phrases: string[], flags = 'giu'): Range[] {
-  const usable = phrases.map((phrase) => foldAccents(phrase)).filter((phrase) => phrase.length > 1);
+/** The same in any case, and also for a phrase of one character. */
+export function anyCaseRanges(text: string, phrases: string[]): Range[] {
+  return rangesOf(foldAccents(text), phrases, 'giu', 1);
+}
+
+function rangesOf(folded: string, phrases: string[], flags = 'giu', minChars = 2): Range[] {
+  const usable = phrases.map((phrase) => foldAccents(phrase)).filter((phrase) => phrase.length >= minChars);
   if (usable.length === 0) return [];
   usable.sort((a, b) => b.length - a.length);
   const pattern = new RegExp(usable.map((phrase) => bounded(escapeRegExp(phrase), isLatin(phrase))).join('|'), flags);

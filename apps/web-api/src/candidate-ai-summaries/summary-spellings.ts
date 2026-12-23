@@ -30,3 +30,18 @@ const LEGAL_FORM = /,? (?:inc|llc|ltd|limited|gmbh|corp|corporation|plc)\.?$/i;
 /** The employer as sent, and with no legal form: "Cal.com, Inc." is written as "Cal.com". */
 export const companySpellings = (company: string) =>
   [...new Set([company, company.replace(LEGAL_FORM, '')])].filter(Boolean);
+
+/** More legal forms than `LEGAL_FORM`, also several of them: "Pvt. Ltd.", "Co., Ltd.". */
+const LEGAL_FORMS =
+  /(?:,? (?:inc|llc|llp|lp|ltd|limited|gmbh|ug|corp|corporation|company|co|plc|ag|kg|se|sa|s\.a|sas|sarl|s\.a\.r\.l|srl|s\.r\.l|sl|s\.l|slu|s\.l\.u|spa|s\.p\.a|bv|b\.v|nv|n\.v|ab|as|a\/s|aps|oy|pty|pvt|pte|private|kk|k\.k)\.?)+$/i;
+
+/** What an answer may call the employer: with no "(YC W19)", ", Berlin", " - Remote", legal form or "The". */
+export function employerNames(company: string): string[] {
+  const plain = (name: string) => name.replace(LEGAL_FORMS, '').trim();
+  const short = company
+    .replace(/\s*\(.*$/, '')
+    .replace(/\s+[-–—|]\s.*$/, '')
+    .trim();
+  const names = [company, plain(company), short, plain(short), plain(plain(short).replace(/,.*$/, ''))];
+  return [...new Set(names.flatMap((name) => [name, name.replace(/^the\s+/i, '')]))].filter(Boolean);
+}

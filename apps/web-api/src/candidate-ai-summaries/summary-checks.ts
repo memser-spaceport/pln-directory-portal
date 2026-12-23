@@ -9,8 +9,9 @@ import {
 } from './candidate-ai-summaries.constants';
 import { knownPhrases, sentText, SummaryInput } from './summary-input';
 import { CvSummaryOutputSchema, ProfileSummaryOutputSchema } from './summary-prompt';
+import { unfoundedRating, upgradedVerb } from './summary-claims';
 import { SAME_THING } from './summary-spellings';
-import { skillFiller, wrongTense } from './summary-tense';
+import { endedRole, skillFiller, wrongTense } from './summary-tense';
 import { exactRanges, foldAccents, hasContacts, mentionsName, Range } from './summary-text';
 import { checkTimes } from './summary-time';
 
@@ -30,8 +31,11 @@ export type SummaryCheckCode =
   | 'METRIC_OR_AWARD'
   | 'GENDERED_PRONOUN'
   | 'SENIORITY_NOT_IN_SOURCE'
+  | 'RATING_NOT_IN_SOURCE'
+  | 'VERB_NOT_IN_JOB'
   | 'NAME_NOT_IN_SOURCE'
   | 'ENDED_JOB_IN_PRESENT'
+  | 'ENDED_ROLE_IN_BRIEF'
   | 'CURRENT_JOB_IN_PAST'
   | 'SKILL_FILLER';
 
@@ -84,8 +88,14 @@ export function checkSummary(raw: unknown, input: SummaryInput): SummaryCheckRes
       const match = word.exec(foldAccents(text));
       if (match && !inSource.test(source.folded)) add('SENIORITY_NOT_IN_SOURCE', match[0]);
     }
+    const rating = unfoundedRating(text, input.data, inName);
+    if (rating) add('RATING_NOT_IN_SOURCE', rating);
+    const verb = upgradedVerb(text, input.data.experiences, inName);
+    if (verb) add('VERB_NOT_IN_JOB', verb);
     for (const name of namesNotInSource(text, source, allowed)) add('NAME_NOT_IN_SOURCE', name);
   }
+  const role = endedRole(output.brief, input.data);
+  if (role) add('ENDED_ROLE_IN_BRIEF', role);
   // Not the brief: it rarely names an employer, and a lost summary costs more than a weak phrase in it.
   for (const point of output.points) {
     const tense = wrongTense(point, input.data.experiences);

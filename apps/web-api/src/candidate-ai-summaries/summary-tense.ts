@@ -1,6 +1,6 @@
-import { SummaryExperience } from './summary-input';
+import { SummaryData, SummaryExperience } from './summary-input';
 import { companySpellings } from './summary-spellings';
-import { exactRanges, foldAccents } from './summary-text';
+import { anyCaseRanges, exactRanges, foldAccents } from './summary-text';
 
 export type TenseViolation = { code: 'ENDED_JOB_IN_PRESENT' | 'CURRENT_JOB_IN_PAST'; match: string };
 
@@ -117,4 +117,35 @@ export function skillFiller(text: string, knownNames: string[]): string | null {
     if (!inNames.some(([from, to]) => from < end && end <= to)) return match[0];
   }
   return null;
+}
+
+/** Only a title that names a person: "Design" as a title is also a skill. */
+const ROLE_NOUN = /(?:er|or|ist|yst|ant|ian|ect|ead|ern|(?<!m)ent|(?<=\bm)an)$/i;
+const LEVEL = /^(?:senior|junior|lead|staff|principal|sr\.?|jr\.?) /i;
+/** "Former analyst", "who worked as an analyst": up to the next comma. */
+const SAID_ENDED = /\b(?:former|formerly|previous|previously|past|earlier|once|ex|was|were|worked|been)\b[^,;]*$/i;
+
+/**
+ * The title of an ended job in the brief as if the person still had it: "Engineering manager and software engineer"
+ * (LAB-3786). The role of the CV, a present title and the words of a bio are never taken for one.
+ */
+export function endedRole(brief: string, data: SummaryData): string | null {
+  const present = [
+    'bio' in data ? data.bio : data.role,
+    ...data.experiences.filter((job) => job.isCurrent).map((job) => job.title),
+  ].join('\n');
+  const titles = data.experiences
+    .filter((job) => !job.isCurrent)
+    .map((job) => job.title.split(/,| - | – |\(|\/|\bat\b/)[0].trim())
+    .flatMap((title) => [title, title.replace(LEVEL, '')])
+    .filter((title) => ROLE_NOUN.test(foldAccents(title)) && anyCaseRanges(present, [title]).length === 0);
+  const inEmployer = names(
+    brief,
+    data.experiences.map((job) => job.company)
+  );
+  const found = anyCaseRanges(brief, titles).find(
+    ([start, end]) =>
+      !SAID_ENDED.test(brief.slice(0, start)) && !inEmployer.some(([from, to]) => from <= start && end <= to)
+  );
+  return found ? brief.slice(...found) : null;
 }

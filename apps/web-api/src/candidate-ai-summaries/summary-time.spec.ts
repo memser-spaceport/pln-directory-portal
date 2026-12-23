@@ -116,6 +116,7 @@ describe('the time in the input', () => {
       startDate: new Date(`${start}-01T00:00:00.000Z`),
       endDate: end ? new Date(`${end}-01T00:00:00.000Z`) : null,
       isCurrent,
+      isModifiedByUser: true,
     })),
   });
   const inputOf = (member: SummaryMember, now = NOW) => buildSummaryInput(member, now).input as SummaryInput;
@@ -142,6 +143,35 @@ describe('the time in the input', () => {
       ['C', '2018-01', null],
     ];
     expect(timesOf(fromProfile(jobs))).toEqual({ A: 'since 2021', B: '3 years' });
+  });
+
+  it('gives no time where the LinkedIn import may have guessed January from a year', () => {
+    const jobs: Row[] = [
+      ['A', '2019-01', '2021-06'],
+      ['B', '2018-03', '2021-01'],
+      ['C', '2021-01', null, true],
+      ['D', '2018-03', '2021-06'],
+    ];
+    const imported = fromProfile(jobs);
+    imported.experiences.forEach((row) => (row.isModifiedByUser = false));
+    expect(timesOf(imported)).toEqual({ D: '3 years 4 months' });
+    // A CV import gives a month, and so does the form in which the member edits the job.
+    expect(timesOf(fromProfile(jobs))).toEqual({
+      A: '2 years 6 months',
+      B: '2 years 11 months',
+      C: 'since 2021',
+      D: '3 years 4 months',
+    });
+  });
+
+  it('does not depend on the row order of two jobs of which only one may have a guessed month', () => {
+    const member = fromProfile([
+      ['A', '2019-01', '2021-06'],
+      ['A', '2019-01', '2021-06'],
+    ]);
+    member.experiences[0].isModifiedByUser = false;
+    const turned = { ...member, experiences: [...member.experiences].reverse() };
+    expect(inputOf(turned).inputHash).toBe(inputOf(member).inputHash);
   });
 
   it('gives no time to a job without an employer', () => {
@@ -236,15 +266,18 @@ describe('a time in an answer', () => {
   it.each([
     'Backend engineer, 5 years at Quayside Hosting, Go and Kafka.',
     'Backend engineer at Quayside Hosting for 5 years, with Go.',
-    'Backend engineer, five years at Quayside Hosting.',
-    'Spent 60 months at Quayside Hosting as an engineer.',
     'Backend engineer (5 years at Quayside Hosting).',
     'Engineer at Quayside Hosting (5 years) and Two Rivers (2 years).',
     'Engineer at Two Rivers for 8 months on maps.',
     'Engineer at Cal.com for 1 year 4 months on calendars.',
-    'Engineer at Cal.com, Inc. for one year and four months.',
+    'Engineer at Cal.com, Inc. for 1 year 4 months.',
+    'Engineer at Quayside Hosting, 5 years.',
+    'At Quayside Hosting, wrote Go services for 5 years.',
+    'Spent 5 years writing Go services at Quayside Hosting.',
+    'Used Go for 5 years at Quayside Hosting.',
+    'Backend engineer, 5\u00a0years at Quayside Hosting.',
     'Spent 5 years at Quayside Hosting and 2 years at Two Rivers.',
-    'Built hosting at Quayside Hosting for 5 years and maps at Two Rivers for 2 years.',
+    'Ran hosting at Quayside Hosting for 5 years and maps at Two Rivers for 2 years.',
     'Spent 5 years at Quayside Hosting and at Two Rivers for 2 years.',
     'Spent 5 years each at Quayside Hosting and Brightcart.',
     'Engineer at Quayside Hosting and Brightcart for 5 years.',
@@ -252,7 +285,8 @@ describe('a time in an answer', () => {
     'Since 2021, runs payments and budgets at Larkfield Payments.',
     'At Larkfield Payments since 2021, runs payments on Kafka.',
     'Spent 5 years at Quayside Hosting, and has been at Larkfield Payments since 2021.',
-    'Wrote 5 years of Go at Quayside Hosting.',
+    'Has 5 years of Go at Quayside Hosting.',
+    'Has 5 years of Go and Terraform at Quayside Hosting.',
     'Backend engineer with 5 years of Go.',
     'Backend engineer with 5 years of experience in Go and Terraform.',
     'Backend engineer who uses Kafka since 2021.',
@@ -282,6 +316,44 @@ describe('a time in an answer', () => {
     'Ran a 5-year project at Quayside Hosting.',
     'Engineer at Cal.com for 1 year on calendars.',
     'Left Quayside Hosting 5 years ago.',
+    // Only the phrase of the data, copied.
+    'Backend engineer, five years at Quayside Hosting.',
+    'Backend engineer, sixty months at Quayside Hosting.',
+    'Backend engineer, 60 months at Quayside Hosting.',
+    'Backend engineer, 5yrs at Quayside Hosting.',
+    'Backend engineer, three whole years at Quayside Hosting.',
+    'Backend engineer, three-plus years at Quayside Hosting.',
+    'Backend engineer, seventy months at Quayside Hosting.',
+    'Backend engineer, a hundred months at Quayside Hosting.',
+    'Engineer at Cal.com for one year and four months.',
+    'Built the web shop at Brightcart for over a year.',
+    'Built the web shop at Brightcart for more than a year.',
+    'Built the web shop at Brightcart for nearly a year.',
+    'Built the web shop at Brightcart for a year and a half.',
+    'Built the web shop at Brightcart for years.',
+    'Backend engineer, upwards of 5 years at Quayside Hosting.',
+    'Backend engineer, circa 5 years at Quayside Hosting.',
+    'Backend engineer, c. 5 years at Quayside Hosting.',
+    'Backend engineer, >= 5 years at Quayside Hosting.',
+    'Backend engineer, close on 5 years at Quayside Hosting.',
+    'Backend engineer, not quite 5 years at Quayside Hosting.',
+    'Backend engineer for almost all of 5 years at Quayside Hosting.',
+    'Backend engineer, exceeding 5 years at Quayside Hosting.',
+    'Backend engineer, easily 5 years at Quayside Hosting.',
+    'Backend engineer at Quayside Hosting, 5 years so far.',
+    'Backend engineer at Quayside Hosting, 5 years total.',
+    'Backend engineer at Quayside Hosting, 5 years in total.',
+    'Backend engineer at Quayside Hosting for 5 years and counting.',
+    'Runs payments at Larkfield Payments roughly since 2021.',
+    'Runs payments at Larkfield Payments since early 2021.',
+    'Prepares the budget once a year.',
+    // Of another topic in the same sentence.
+    'Works in Go, with 5 years in the payments industry overall.',
+    'Works at Quayside Hosting, with 5 years in the payments industry.',
+    'Used Kafka for 5 years at Quayside Hosting.',
+    'Has 5 years of backend Kafka at Quayside Hosting.',
+    'Used Kafka for 5 years with Go at Quayside Hosting.',
+    'Has 5 years of Go and Kafka at Quayside Hosting.',
     // Of another employer.
     'Engineer at Two Rivers for 5 years.',
     'Engineer at Quayside Hosting and Two Rivers for 5 years.',
@@ -304,8 +376,8 @@ describe('a time in an answer', () => {
     'Backend engineer with 5 years of Python.',
     'Backend engineer with 5 years of Kafka.',
     'Backend engineer with 5 years of Go and Kafka.',
-    'Wrote 5 years of Kafka at Quayside Hosting.',
-    'Wrote 5 years of Go at Brightcart.',
+    'Has 5 years of Kafka at Quayside Hosting.',
+    'Has 5 years of Go at Brightcart.',
     'Backend engineer for 5 years, uses Go.',
   ])('is rejected: %s', (text) => {
     for (const codes of codesOf(text)) expect(codes).toContain('TIME_NOT_IN_DATA');
@@ -313,9 +385,63 @@ describe('a time in an answer', () => {
 
   it('is rejected for a bio without jobs, also when the bio says it', () => {
     const input = inputWith([], 'I have 5 years of Go and work at Quayside Hosting since 2021.');
-    for (const text of ['Backend engineer with 5 years of Go.', 'Works at Quayside Hosting since 2021.']) {
+    for (const text of [
+      'Backend engineer with 5 years of Go.',
+      'Works at Quayside Hosting since 2021.',
+      'Engineer who spent over a year on web hosting.',
+      'Engineer who writes budgets for years.',
+    ]) {
       expect(codesOf(text, input)[0]).toContain('TIME_NOT_IN_DATA');
     }
+  });
+
+  it.each([
+    'QUAYSIDE HOSTING',
+    'quayside hosting',
+    'Quayside Hosting S.L.',
+    'Quayside Hosting, S.A.',
+    'Quayside Hosting AG',
+    'Quayside Hosting B.V.',
+    'Quayside Hosting Pvt. Ltd.',
+    'Quayside Hosting Pty Ltd',
+    'Quayside Hosting Co., Ltd.',
+    'Quayside Hosting, Berlin',
+    'Quayside Hosting GmbH, Berlin',
+    'Quayside Hosting (YC W19)',
+    'Quayside Hosting Inc. (YC W19)',
+    'Quayside Hosting - Remote',
+    'The Quayside Hosting',
+  ])('is allowed when the CV spells the employer as %s', (company) => {
+    const input = inputWith([job(company, '5 years')]);
+    expect(codesOf('Worked for 5 years at Quayside Hosting on web hosting.', input)).toEqual([[], []]);
+    expect(codesOf(`Worked for 5 years at ${company} on web hosting.`, input)).toEqual([[], []]);
+    expect(codesOf('Worked for 4 years at Quayside Hosting on web hosting.', input)[1]).toContain('TIME_NOT_IN_DATA');
+  });
+
+  it.each(['X', 'A', 'HP', 'Next', 'Notion'])('is allowed for the employer %s, as a whole word only', (company) => {
+    const input = inputWith([job(company, '5 years', undefined, 'Hosting for Xerox, HPE, Nextdoor and Notional.')]);
+    expect(codesOf(`Worked for 5 years at ${company} on web hosting.`, input)).toEqual([[], []]);
+    expect(codesOf(`A backend engineer, 5 years at ${company}.`, input)).toEqual([[], []]);
+    for (const other of ['Xerox', 'HPE', 'Nextdoor', 'Notional']) {
+      expect(codesOf(`Worked for 5 years at ${other} on web hosting.`, input)[1]).toContain('TIME_NOT_IN_DATA');
+    }
+  });
+
+  it('does not take the article "A" for the employer', () => {
+    const input = inputWith([job('A', '5 years')]);
+    expect(codesOf('A backend engineer for 5 years, uses Rust.', input)[1]).toContain('TIME_NOT_IN_DATA');
+  });
+
+  it('does not take a small word for an employer in capitals', () => {
+    const input = inputWith([job('NOTION', '5 years'), job('GO', '2 years')]);
+    expect(codesOf('Has a notion of hosting for 5 years.', input)[1]).toContain('TIME_NOT_IN_DATA');
+    expect(codesOf('Lets teams go live for 2 years.', input)[1]).toContain('TIME_NOT_IN_DATA');
+  });
+
+  it('is allowed for another name of the skill', () => {
+    const input = { ...inputWith([job('Brightcart', '5 years', ['PostgreSQL'], 'Ran PostgreSQL.')]) };
+    input.data = { role: 'Engineer', skills: ['PostgreSQL'], experiences: input.data.experiences };
+    expect(codesOf('Backend engineer with 5 years of Postgres.', input)).toEqual([[], []]);
   });
 
   it('is allowed for a job of the profile', () => {
@@ -339,7 +465,7 @@ describe('a time in an answer', () => {
     expect(codesOf('Spent 5 years at Quayside Hosting on ISO 27001.')[0]).toContain('NAME_NOT_IN_SOURCE');
   });
 
-  it.each(['Experienced backend engineer.', 'Long-time backend engineer.', 'Prepares the budget once a year.'])(
+  it.each(['Experienced backend engineer.', 'Long-time backend engineer.', 'Prepares monthly budgets.'])(
     'words without a number stay allowed: %s',
     (text) => {
       expect(codesOf(text)).toEqual([[], []]);
@@ -363,6 +489,6 @@ describe('the prompt', () => {
 
   it('asks for the time in the brief of a CV', () => {
     const { system } = buildSummaryPrompt(inputWith(JOBS));
-    expect(system).toContain('"Backend engineer, 5 years at Quayside Hosting, Go and Kafka"');
+    expect(system).toContain('"Backend engineer at Quayside Hosting since 2021, Go and Kafka"');
   });
 });

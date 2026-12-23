@@ -65,6 +65,7 @@ const profileJobs = (jobs: Job[]): SummaryMember['experiences'] =>
     description: description ?? null,
     startDate: new Date(`${startDate}-01T00:00:00.000Z`),
     endDate: endDate ? new Date(`${endDate}-01T00:00:00.000Z`) : null,
+    isModifiedByUser: true,
     isCurrent: isCurrent ?? false,
   }));
 
