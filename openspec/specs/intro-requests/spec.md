@@ -79,6 +79,17 @@ The system SHALL post one HTML message to the chat in `TELEGRAM_ASKS_CHAT_ID` wi
 - **THEN** the group receives one message with the requester, the team, the profile link, the type, the target link, and the text
 - **AND** the stored row has the Telegram message id
 
+### Requirement: The message fits the Telegram limit
+
+The system SHALL send each request as one message of at most 4096 characters, counted on the HTML (LAB-3737). The system SHALL NOT split it. A long text is cut and ends with `… (shortened)`. Names and the team are cut only when they leave fewer than 1000 characters for the text. The line labels, the type and both link URLs stay. A cut SHALL NOT break an HTML entity or a surrogate pair.
+
+#### Scenario: A long text is shortened
+
+- **GIVEN** a request text that is too long after the HTML escape
+- **WHEN** the system posts the request
+- **THEN** the group receives one message of at most 4096 characters with the requester link, the team, the type and the target link
+- **AND** the text ends with `… (shortened)`
+
 ### Requirement: A failed post is retried and is not sent twice
 
 When the Telegram post fails, the system SHALL keep the request, return `{ uid }` to the member, and retry later. A retry SHALL post a request that has no message id. A request that already has a message id SHALL NOT be posted again. Two retries at the same time SHALL post the request once.

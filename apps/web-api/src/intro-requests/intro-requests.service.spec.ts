@@ -9,6 +9,7 @@ import { MembersService } from '../members/members.service';
 import { PrismaService } from '../shared/prisma.service';
 import { IntroRequestsService } from './intro-requests.service';
 import { IntroRequestTelegram } from './intro-request-telegram';
+import { INTRO_REQUEST_TELEGRAM_MAX_LENGTH } from './intro-request-message';
 
 type StoredRequest = {
   uid: string;
@@ -347,6 +348,19 @@ describe('IntroRequestsService', () => {
 
     await service.retryPending();
     expect(calls).toBe(1);
+  });
+
+  it('LAB-3737: posts a long text as one shortened message with the requester, team and target links', async () => {
+    await service.create('ada@example.com', { type: 'MEMBER', targetId: 'm-grace', text: '<&>'.repeat(1333) });
+
+    expect(send).toHaveBeenCalledTimes(1);
+    const text = send.mock.calls[0][0] as string;
+    expect(text.length).toBeLessThanOrEqual(INTRO_REQUEST_TELEGRAM_MAX_LENGTH);
+    expect(text).toContain('Requester: <a href="https://directory.example/members/m-ada">Ada Lovelace</a>');
+    expect(text).toContain('Team: Filecoin, Protocol Labs');
+    expect(text).toContain('Target: <a href="https://directory.example/members/m-grace">Grace Hopper</a>');
+    expect(text.endsWith('… (shortened)')).toBe(true);
+    expect(rows[0].telegramMessageId).toBe('42');
   });
 
   it('does not log the bot token when the post fails', async () => {
