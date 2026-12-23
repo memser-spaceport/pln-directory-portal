@@ -496,7 +496,7 @@ export class PLEventCalendarEmailService {
     const { members, frequencies, extras, names } = await this.context(db, groups, now);
 
     const plan: Plan = { emails: [], close: [{ lane: 'instant', uids: [] }], hold: [] };
-    const due = new Map<string, { group: Group; asItHappens: boolean }[]>();
+    const due = new Map<string, { group: Group }[]>();
     for (const group of groups) {
       const member = members.get(group.memberUid);
       const rule = member && group.entry ? instantRule(group, member, frequencies, now) : null;
@@ -505,7 +505,7 @@ export class PLEventCalendarEmailService {
         continue;
       }
       const list = due.get(member.uid) ?? [];
-      list.push({ group, asItHappens: rule === 'as-it-happens' });
+      list.push({ group });
       due.set(member.uid, list);
     }
     if (!due.size) return plan;
@@ -519,7 +519,7 @@ export class PLEventCalendarEmailService {
       const member = members.get(memberUid)!;
       const room = Math.max(0, CALENDAR_INSTANT_EMAILS_PER_DAY - (sentToday.get(memberUid) ?? 0));
       list.sort((a, b) => soonest(a.group.entry!, b.group.entry!));
-      list.forEach(({ group, asItHappens }, index) => {
+      list.forEach(({ group }, index) => {
         if (index >= room) {
           plan.hold.push(...group.items.map((item) => item.uid));
           return;
@@ -540,8 +540,8 @@ export class PLEventCalendarEmailService {
               stopCalendar: event.stopKey ? links.stopCalendar(event.stopKey) : links.stopAll,
             };
             return entry.kind === PLEventCalendarChangeKind.NEW
-              ? newEventEmail({ event: event.email, asItHappens, now, links: emailLinks })
-              : updatedEventEmail({ event: toUpdate(event.email, entry), asItHappens, now, links: emailLinks });
+              ? newEventEmail({ event: event.email, now, links: emailLinks })
+              : updatedEventEmail({ event: toUpdate(event.email, entry), now, links: emailLinks });
           },
         });
       });
@@ -610,7 +610,7 @@ export class PLEventCalendarEmailService {
         content: (links) =>
           combinedEmail({
             ...splitEvents(events),
-            calendars: uniqueCalendars(events.flatMap(({ event }) => event.email.calendars)),
+            calendars: events.flatMap(({ event }) => event.email.calendars),
             calendarsUrl: calendarsUrl(),
             changeFrequencyUrl: changeFrequencyUrl(),
             links: { stopAll: links.stopAll },
@@ -692,7 +692,7 @@ export class PLEventCalendarEmailService {
         content: (links) =>
           weeklyEmail({
             ...splitEvents(events),
-            calendars: uniqueCalendars(events.flatMap(({ event }) => event.email.calendars)),
+            calendars: events.flatMap(({ event }) => event.email.calendars),
             calendarsUrl: calendarsUrl(),
             changeFrequencyUrl: changeFrequencyUrl(),
             links: { stopAll: links.stopAll },
@@ -1097,7 +1097,12 @@ function toEmailEvent(
       FREQUENCY_RANK[frequencyOf(freqs, b)] - FREQUENCY_RANK[frequencyOf(freqs, a)] ||
       (a.own === b.own ? 0 : a.own ? -1 : 1)
   );
-  const calendars: CalendarEmailCalendar[] = ranked.map((key) => ({ name: calendarKeyName(key, names), own: key.own }));
+  // Every calendar, also the ones the reader may not see named: they count in "and N other calendars" (LAB-3752).
+  const calendars: CalendarEmailCalendar[] = ranked.map((key) => ({
+    name: calendarKeyName(key, names),
+    own: key.own,
+    id: calendarKeyId(key),
+  }));
   const extra = extras.get(group.eventUid) ?? { hostedBy: null, banner: null };
   return {
     email: { uid: group.eventUid, state, hostedBy: extra.hostedBy, banner: extra.banner, calendars },
@@ -1146,16 +1151,6 @@ function splitEvents(events: { group: Group; event: { email: CalendarEmailEvent 
       .filter(({ group }) => group.entry!.kind !== PLEventCalendarChangeKind.NEW)
       .map(({ group, event }) => toUpdate(event.email, group.entry!)),
   };
-}
-
-function uniqueCalendars(calendars: CalendarEmailCalendar[]): CalendarEmailCalendar[] {
-  const seen = new Set<string>();
-  return calendars.filter((calendar) => {
-    const id = calendar.name ?? '';
-    if (!calendar.name || seen.has(id)) return false;
-    seen.add(id);
-    return true;
-  });
 }
 
 const withUtm = (path: string) => `${webUiBase()}${path}${path.includes('?') ? '&' : '?'}${CALENDAR_EMAIL_UTM}`;
