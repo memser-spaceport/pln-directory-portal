@@ -14,11 +14,18 @@ import { PrismaService } from '../shared/prisma.service';
 import { enforceDeletedTeamHidden } from '../teams/team-public-visibility';
 import { introRequestTelegramText, requesterTeamLabel } from './intro-request-message';
 import { PL_INFRA_POLICY_ASSIGNMENT_WHERE, portfolioTeamRoleWhere } from './intro-requester-where';
-import { IntroRequestTelegram, redactAsksBotToken } from './intro-request-telegram';
+import { IntroRequestTelegram, IntroRequestTelegramError, redactAsksBotToken } from './intro-request-telegram';
 
 const NOT_ELIGIBLE = 'Only members of portfolio teams and PL Infra can send an intro request';
 const CLAIM_STALE_MS = 10 * 60 * 1000;
 const RETRY_BATCH = 20;
+const MINUTE_MS = 60 * 1000;
+/** LAB-3737: attempts per request, the first post included. A 429 does not count. */
+export const INTRO_REQUEST_MAX_ATTEMPTS = 5;
+/** LAB-3737: the wait after failed attempts 1 to 4. */
+export const INTRO_REQUEST_RETRY_DELAYS_MS = [1, 5, 30, 120].map((minutes) => minutes * MINUTE_MS);
+
+type Outcome = { failed: boolean; retryAt?: Date; counts: boolean };
 
 /**
  * LAB-3457: a check that the C3 route (`POST /v1/intro-requests`) runs before it sends. `send` is the plain C3 send. The
@@ -89,6 +96,7 @@ export class IntroRequestsService {
     return { uid: row.uid };
   }
 
+  /** The oldest due requests first. Failed, waiting and claimed requests are not due, so they never block newer ones. */
   async retryPending(): Promise<void> {
     const pending = await this.prisma.introRequest.findMany({
       where: this.unsentWhere(new Date()),
@@ -106,36 +114,83 @@ export class IntroRequestsService {
     }
   }
 
+  /**
+   * One attempt. The claim counts the attempt, so a cut-off attempt still counts. Right before the send, the claim is
+   * renewed only if this worker still holds it, so a slow read never sends after another worker took the claim. Later
+   * writes need that claim, or an empty message id. This is not exactly-once: if the process stops after Telegram
+   * accepts the message but before the id is stored, a later attempt posts it again.
+   */
   private async deliver(uid: string): Promise<void> {
-    const now = new Date();
+    const claimedAt = new Date();
     const claimed = await this.prisma.introRequest.updateMany({
-      where: { uid, ...this.unsentWhere(now) },
-      data: { telegramClaimedAt: now },
+      where: { uid, ...this.unsentWhere(claimedAt) },
+      data: { telegramClaimedAt: claimedAt, telegramAttempts: { increment: 1 } },
     });
     if (claimed.count !== 1) {
       return;
     }
 
-    let text: string;
+    let message: { text: string; attempt: number };
     try {
-      text = await this.messageFor(uid);
+      message = await this.messageFor(uid);
     } catch (error) {
-      await this.releaseClaim(uid);
+      await this.endAttempt(uid, claimedAt, { failed: false, retryAt: this.later(MINUTE_MS), counts: false });
       throw error;
     }
+    if (message.attempt > INTRO_REQUEST_MAX_ATTEMPTS) {
+      await this.endAttempt(uid, claimedAt, { failed: true, counts: false });
+      throw new Error('a restart cut off the last Telegram attempt; no retry');
+    }
+
+    const sendAt = new Date(Math.max(Date.now(), claimedAt.getTime() + 1));
+    const renewed = await this.prisma.introRequest.updateMany({
+      where: { uid, telegramClaimedAt: claimedAt, telegramMessageId: null },
+      data: { telegramClaimedAt: sendAt },
+    });
+    if (renewed.count !== 1) return; // Another worker took the claim.
 
     let messageId: string;
     try {
-      messageId = await this.telegram.send(text);
+      messageId = await this.telegram.send(message.text);
     } catch (error) {
-      await this.releaseClaim(uid);
-      throw error;
+      const outcome = this.outcomeFor(error, message.attempt);
+      await this.endAttempt(uid, sendAt, outcome);
+      throw outcome.failed ? new Error(`${this.errorText(error)}; no retry after attempt ${message.attempt}`) : error;
     }
 
-    await this.prisma.introRequest.update({
-      where: { uid },
-      data: { telegramMessageId: messageId, telegramClaimedAt: null },
+    await this.prisma.introRequest.updateMany({
+      where: { uid, telegramMessageId: null },
+      data: { telegramMessageId: messageId, telegramClaimedAt: null, telegramRetryAt: null },
     });
+  }
+
+  /** LAB-3737: 400 fails now. 429 waits `retry_after`. No config: no call, no count. Others back off, 5 at most. */
+  private outcomeFor(error: unknown, attempt: number): Outcome {
+    const failure = error instanceof IntroRequestTelegramError ? error.failure : undefined;
+    if (failure?.status === 400) return { failed: true, counts: true };
+    if (failure?.status === 429) {
+      return { failed: false, retryAt: this.later((failure.retryAfterSeconds ?? 60) * 1000), counts: false };
+    }
+    if (failure?.notConfigured) return { failed: false, retryAt: this.later(MINUTE_MS), counts: false };
+    if (attempt >= INTRO_REQUEST_MAX_ATTEMPTS) return { failed: true, counts: true };
+    const delay = INTRO_REQUEST_RETRY_DELAYS_MS[Math.min(attempt, INTRO_REQUEST_RETRY_DELAYS_MS.length) - 1];
+    return { failed: false, retryAt: this.later(delay), counts: true };
+  }
+
+  private async endAttempt(uid: string, claimedAt: Date, outcome: Outcome): Promise<void> {
+    await this.prisma.introRequest.updateMany({
+      where: { uid, telegramClaimedAt: claimedAt },
+      data: {
+        telegramClaimedAt: null,
+        telegramRetryAt: outcome.failed ? null : outcome.retryAt,
+        ...(outcome.failed ? { telegramFailedAt: new Date() } : {}),
+        ...(outcome.counts ? {} : { telegramAttempts: { decrement: 1 } }),
+      },
+    });
+  }
+
+  private later(ms: number): Date {
+    return new Date(Date.now() + ms);
   }
 
   /**
@@ -217,7 +272,7 @@ export class IntroRequestsService {
     return !!member?.isDirectoryAdmin;
   }
 
-  private async messageFor(uid: string): Promise<string> {
+  private async messageFor(uid: string): Promise<{ text: string; attempt: number }> {
     const row = await this.prisma.introRequest.findUnique({ where: { uid } });
     if (!row) {
       throw new Error(`Intro request ${uid} was not found`);
@@ -228,7 +283,7 @@ export class IntroRequestsService {
       select: this.requesterSelect(new Date()),
     })) as RequesterRow | null;
     const targetName = (await this.lookupTargetName(row.type, row.targetUid)) ?? row.targetUid;
-    return introRequestTelegramText({
+    const text = introRequestTelegramText({
       requesterName: requester?.name ?? row.requesterUid,
       requesterUid: row.requesterUid,
       teamLabel: requesterTeamLabel(
@@ -240,6 +295,7 @@ export class IntroRequestsService {
       targetUid: row.targetUid,
       text: row.text,
     });
+    return { text, attempt: row.telegramAttempts };
   }
 
   private async lookupTargetName(type: IntroRequestType, targetId: string): Promise<string | null> {
@@ -272,18 +328,16 @@ export class IntroRequestsService {
     };
   }
 
+  /** Not sent, not failed, its wait is over, and no fresh claim. */
   private unsentWhere(now: Date): Prisma.IntroRequestWhereInput {
     return {
       telegramMessageId: null,
-      OR: [{ telegramClaimedAt: null }, { telegramClaimedAt: { lt: new Date(now.getTime() - CLAIM_STALE_MS) } }],
+      telegramFailedAt: null,
+      AND: [
+        { OR: [{ telegramRetryAt: null }, { telegramRetryAt: { lte: now } }] },
+        { OR: [{ telegramClaimedAt: null }, { telegramClaimedAt: { lt: new Date(now.getTime() - CLAIM_STALE_MS) } }] },
+      ],
     };
-  }
-
-  private async releaseClaim(uid: string): Promise<void> {
-    await this.prisma.introRequest.update({
-      where: { uid },
-      data: { telegramClaimedAt: null },
-    });
   }
 
   private errorText(error: unknown): string {

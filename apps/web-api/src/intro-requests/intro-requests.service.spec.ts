@@ -8,7 +8,7 @@ import { ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { MembersService } from '../members/members.service';
 import { PrismaService } from '../shared/prisma.service';
 import { IntroRequestsService } from './intro-requests.service';
-import { IntroRequestTelegram } from './intro-request-telegram';
+import { IntroRequestTelegram, IntroRequestTelegramError } from './intro-request-telegram';
 import { INTRO_REQUEST_TELEGRAM_MAX_LENGTH } from './intro-request-message';
 
 type StoredRequest = {
@@ -19,6 +19,9 @@ type StoredRequest = {
   text: string;
   telegramMessageId: string | null;
   telegramClaimedAt: Date | null;
+  telegramAttempts: number;
+  telegramRetryAt: Date | null;
+  telegramFailedAt: Date | null;
   createdAt: Date;
 };
 
@@ -27,6 +30,14 @@ type Person = {
   name: string;
   teamMemberRoles: { mainTeam: boolean; team: { name: string } }[];
   policyAssignmentsV2: { uid: string }[];
+};
+
+const UNSENT = {
+  telegramMessageId: null,
+  telegramClaimedAt: null,
+  telegramAttempts: 0,
+  telegramRetryAt: null,
+  telegramFailedAt: null,
 };
 
 describe('IntroRequestsService', () => {
@@ -66,17 +77,16 @@ describe('IntroRequestsService', () => {
           type: data.type,
           targetUid: data.targetUid,
           text: data.text,
-          telegramMessageId: null,
-          telegramClaimedAt: null,
+          ...UNSENT,
           createdAt: new Date(),
         };
         rows.push(row);
         return { ...row };
       }),
       updateMany: jest.fn(async ({ where, data }) => {
-        const matched = rows.filter((row) => matchesUnsent(row, where));
+        const matched = rows.filter((row) => matchesWhere(row, where));
         for (const row of matched) {
-          Object.assign(row, data);
+          applyData(row, data);
         }
         return { count: matched.length };
       }),
@@ -85,7 +95,7 @@ describe('IntroRequestsService', () => {
         if (!row) {
           throw new Error(`Intro request ${where.uid} was not found`);
         }
-        Object.assign(row, data);
+        applyData(row, data);
         return { ...row };
       }),
       findUnique: jest.fn(async ({ where }: { where: { uid: string } }) => {
@@ -94,7 +104,7 @@ describe('IntroRequestsService', () => {
       }),
       findMany: jest.fn(async ({ where, take }: { where: Record<string, unknown>; take: number }) => {
         return rows
-          .filter((row) => matchesUnsent(row, where))
+          .filter((row) => matchesWhere(row, where))
           .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
           .slice(0, take)
           .map((row) => ({ uid: row.uid }));
@@ -283,6 +293,7 @@ describe('IntroRequestsService', () => {
       expect(rows[0].telegramMessageId).toBeNull();
 
       teams.set('t-acme', { uid: 't-acme', name: 'Acme', status: 'INACTIVE' });
+      makeDue();
       await service.retryPending();
 
       expect(send).toHaveBeenCalledTimes(2);
@@ -302,6 +313,7 @@ describe('IntroRequestsService', () => {
     expect(rows[0].telegramClaimedAt).toBeNull();
     expect(send).toHaveBeenCalledTimes(1);
 
+    makeDue();
     await service.retryPending();
 
     expect(send).toHaveBeenCalledTimes(2);
@@ -328,8 +340,7 @@ describe('IntroRequestsService', () => {
       type: 'MEMBER',
       targetUid: 'm-grace',
       text: 'Please introduce us',
-      telegramMessageId: null,
-      telegramClaimedAt: null,
+      ...UNSENT,
       createdAt: new Date(),
     });
 
@@ -373,31 +384,190 @@ describe('IntroRequestsService', () => {
     expect(JSON.stringify(errorLog.mock.calls)).toContain('[redacted]');
   });
 
+  describe('LAB-3737 capped retries', () => {
+    const MIN = 60 * 1000;
+    const old = Date.now() - 24 * 60 * MIN;
+    const base = { requesterUid: 'm-ada', type: 'MEMBER' as const, targetUid: 'm-grace', text: 'Hi', ...UNSENT };
+    const seed = (uid: string, createdAt: Date, extra: Partial<StoredRequest> = {}) =>
+      rows.push({ ...base, uid, createdAt, ...extra });
+    const fail = (status?: number, retryAfterSeconds?: number, notConfigured?: boolean) =>
+      send.mockRejectedValue(new IntroRequestTelegramError('failed', { status, retryAfterSeconds, notConfigured }));
+    const createOne = () => service.create('ada@example.com', { type: 'MEMBER', targetId: 'm-grace', text: 'Hello' });
+    const retryDue = async () => {
+      makeDue();
+      await service.retryPending();
+    };
+
+    it('ends a request as failed on a 400 and does not retry it', async () => {
+      fail(400);
+      await createOne();
+      await retryDue();
+
+      expect(rows[0]).toMatchObject({ telegramAttempts: 1, telegramClaimedAt: null, telegramRetryAt: null });
+      expect(rows[0].telegramFailedAt).toBeInstanceOf(Date);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(errorLog.mock.calls)).toContain('no retry after attempt 1');
+    });
+
+    it('waits 1, 5, 30 minutes and 2 hours, then fails after attempt 5', async () => {
+      fail(502);
+      await createOne();
+      const waits: number[] = [];
+      for (let attempt = 1; attempt <= 4; attempt += 1) {
+        expect(rows[0]).toMatchObject({ telegramAttempts: attempt, telegramFailedAt: null });
+        waits.push(Math.round(((rows[0].telegramRetryAt as Date).getTime() - Date.now()) / MIN));
+        await service.retryPending(); // not due yet
+        expect(send).toHaveBeenCalledTimes(attempt);
+        await retryDue();
+      }
+      await retryDue();
+
+      expect(waits).toEqual([1, 5, 30, 120]);
+      expect(send).toHaveBeenCalledTimes(5);
+      expect(rows[0].telegramAttempts).toBe(5);
+      expect(rows[0].telegramFailedAt).toBeInstanceOf(Date);
+    });
+
+    it('waits retry_after on a 429 and does not count it', async () => {
+      fail(429, 7);
+      await createOne();
+      const wait = (rows[0].telegramRetryAt as Date).getTime() - Date.now();
+      for (let i = 0; i < 6; i += 1) await retryDue();
+
+      expect(wait).toBeGreaterThan(5000);
+      expect(wait).toBeLessThanOrEqual(7000);
+      expect(send).toHaveBeenCalledTimes(7);
+      expect(rows[0]).toMatchObject({ telegramAttempts: 0, telegramFailedAt: null });
+      send.mockResolvedValue('88');
+      await retryDue();
+      expect(rows[0]).toMatchObject({ telegramMessageId: '88', telegramRetryAt: null });
+    });
+
+    it('does not count an attempt when the asks bot is not configured', async () => {
+      fail(undefined, undefined, true);
+      await createOne();
+
+      expect(rows[0]).toMatchObject({ telegramAttempts: 0, telegramFailedAt: null });
+      expect(rows[0].telegramRetryAt).toBeInstanceOf(Date);
+    });
+
+    it('takes the oldest due rows first; failed, waiting or claimed rows do not block newer ones', async () => {
+      for (let i = 0; i < 25; i += 1) {
+        seed(`failed-${i}`, new Date(old + i), { telegramFailedAt: new Date(old), telegramAttempts: 1 });
+        seed(`waiting-${i}`, new Date(old + i), { telegramRetryAt: new Date(Date.now() + 60 * MIN) });
+        seed(`claimed-${i}`, new Date(old + i), { telegramClaimedAt: new Date(), telegramAttempts: 1 });
+      }
+      seed('due-newer', new Date());
+      seed('due-older', new Date(old - 1));
+      await service.retryPending();
+
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(rows.filter((row) => row.telegramMessageId).map((row) => row.uid)).toEqual(['due-newer', 'due-older']);
+      const order = prisma.introRequest.findUnique.mock.calls.map(([args]) => args.where.uid);
+      expect(order.indexOf('due-older')).toBeLessThan(order.indexOf('due-newer'));
+    });
+
+    it('lets a newer request through after a full batch of old requests fails', async () => {
+      for (let i = 0; i < 20; i += 1) seed(`old-${i}`, new Date(old + i));
+      seed('newer', new Date());
+      fail(502);
+      await service.retryPending();
+      expect(send).toHaveBeenCalledTimes(20);
+
+      send.mockReset().mockResolvedValue('99');
+      await service.retryPending();
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(rows.find((row) => row.uid === 'newer')?.telegramMessageId).toBe('99');
+    });
+
+    it('reads the attempt count from the row, so a restart keeps it', async () => {
+      seed('req-restart', new Date(), { telegramAttempts: 4 });
+      fail(502);
+      await service.retryPending();
+
+      expect(rows[0].telegramAttempts).toBe(5);
+      expect(rows[0].telegramFailedAt).toBeInstanceOf(Date);
+    });
+
+    it('fails a cut-off last attempt and retries a cut-off earlier attempt', async () => {
+      const stale = new Date(Date.now() - 11 * MIN);
+      seed('last-cut', new Date(old), { telegramAttempts: 5, telegramClaimedAt: stale });
+      seed('second-cut', new Date(old + 1), { telegramAttempts: 2, telegramClaimedAt: stale });
+      await service.retryPending();
+
+      expect(rows[0]).toMatchObject({ telegramClaimedAt: null, telegramMessageId: null, telegramAttempts: 5 });
+      expect(rows[0].telegramFailedAt).toBeInstanceOf(Date);
+      expect(rows[1]).toMatchObject({ telegramMessageId: '42', telegramAttempts: 3 });
+      expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not send when another worker took the claim during a slow read', async () => {
+      seed('req-slow', new Date());
+      const takeover = new Date(Date.now() + 5);
+      prisma.introRequest.findUnique.mockImplementationOnce(async () => {
+        rows[0].telegramClaimedAt = takeover;
+        return { ...rows[0] };
+      });
+      await service.retryPending();
+
+      expect(send).not.toHaveBeenCalled();
+      expect(rows[0]).toMatchObject({ telegramClaimedAt: takeover, telegramAttempts: 1, telegramRetryAt: null });
+    });
+
+    it('does not change the row after another worker takes over the claim during the send', async () => {
+      seed('req-fence', new Date());
+      const takeover = new Date(Date.now() + 5);
+      send.mockImplementation(async () => {
+        rows[0].telegramClaimedAt = takeover;
+        throw new IntroRequestTelegramError('failed', { status: 502 });
+      });
+      await service.retryPending();
+
+      expect(rows[0]).toMatchObject({ telegramClaimedAt: takeover, telegramAttempts: 1, telegramRetryAt: null });
+    });
+  });
+
+  function makeDue() {
+    for (const row of rows) {
+      if (row.telegramRetryAt) row.telegramRetryAt = new Date(Date.now() - 1);
+    }
+  }
+
   function addPerson(email: string, person: Person) {
     people.set(person.uid, person);
     emailToUid.set(email, person.uid);
   }
 });
 
-function matchesUnsent(
-  row: StoredRequest,
-  where: { uid?: string; telegramMessageId?: null; OR?: { telegramClaimedAt: null | { lt: Date } }[] }
-): boolean {
-  if (where.uid != null && row.uid !== where.uid) {
-    return false;
-  }
-  if (where.telegramMessageId === null && row.telegramMessageId != null) {
-    return false;
-  }
-  if (!where.OR) {
-    return true;
-  }
-  return where.OR.some((clause) => {
-    if (clause.telegramClaimedAt === null) {
-      return row.telegramClaimedAt == null;
-    }
-    return row.telegramClaimedAt != null && row.telegramClaimedAt < clause.telegramClaimedAt.lt;
+type Where = Record<string, unknown>;
+
+/** A small Prisma `where` for the fake: AND, OR, equality, null, and lt / lte / gte. */
+function matchesWhere(row: StoredRequest, where: Where): boolean {
+  return Object.entries(where).every(([key, condition]) => {
+    if (key === 'AND') return (condition as Where[]).every((clause) => matchesWhere(row, clause));
+    if (key === 'OR') return (condition as Where[]).some((clause) => matchesWhere(row, clause));
+    const value = (row as unknown as Record<string, unknown>)[key];
+    if (condition === null) return value == null;
+    if (condition instanceof Date) return value instanceof Date && value.getTime() === condition.getTime();
+    if (typeof condition !== 'object') return value === condition;
+    const { lt, lte, gte } = condition as Record<string, number | Date | undefined>;
+    const n = Number(value);
+    return (
+      value != null &&
+      (lt === undefined || n < Number(lt)) &&
+      (lte === undefined || n <= Number(lte)) &&
+      (gte === undefined || n >= Number(gte))
+    );
   });
+}
+
+function applyData(row: StoredRequest, data: Record<string, unknown>): void {
+  const target = row as unknown as Record<string, unknown>;
+  for (const [key, value] of Object.entries(data)) {
+    const op = value as { increment?: number; decrement?: number } | null;
+    const isOp = !!op && typeof op === 'object' && !(op instanceof Date);
+    target[key] = isOp ? Number(target[key]) + (op.increment ?? 0) - (op.decrement ?? 0) : value;
+  }
 }
 
 async function waitFor(predicate: () => boolean): Promise<void> {

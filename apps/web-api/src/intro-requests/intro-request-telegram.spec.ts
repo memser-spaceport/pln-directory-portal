@@ -7,7 +7,7 @@ jest.mock('axios', () => ({
 }));
 
 import axios from 'axios';
-import { IntroRequestTelegram } from './intro-request-telegram';
+import { IntroRequestTelegram, IntroRequestTelegramError } from './intro-request-telegram';
 
 describe('IntroRequestTelegram', () => {
   const token = 'super-secret-token';
@@ -51,5 +51,26 @@ describe('IntroRequestTelegram', () => {
       expect(message).toBe('Telegram send failed (500): bad [redacted]');
       expect(message).not.toContain(token);
     }
+  });
+
+  it.each([
+    [429, { parameters: { retry_after: 7 } }, 7],
+    [400, { description: 'Bad Request: message is too long' }, undefined],
+  ])('keeps the status %s and retry_after of a failed send', async (status, data, retryAfter) => {
+    post.mockRejectedValue({ isAxiosError: true, message: 'failed', response: { status, data } });
+
+    const error = await new IntroRequestTelegram().send('hello').catch((value) => value);
+
+    expect(error).toBeInstanceOf(IntroRequestTelegramError);
+    expect(error.failure).toEqual({ status, retryAfterSeconds: retryAfter });
+  });
+
+  it('marks a missing chat id as not configured and makes no call', async () => {
+    delete process.env.TELEGRAM_ASKS_CHAT_ID;
+
+    const error = await new IntroRequestTelegram().send('hello').catch((value) => value);
+
+    expect(error.failure).toEqual({ notConfigured: true });
+    expect(post).not.toHaveBeenCalled();
   });
 });

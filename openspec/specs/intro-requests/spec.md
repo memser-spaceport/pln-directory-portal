@@ -108,6 +108,27 @@ When the Telegram post fails, the system SHALL keep the request, return `{ uid }
 - **THEN** the request is posted once and the message id is stored
 - **AND** a further retry does not post it again
 
+### Requirement: Retries are capped, kept in the row, and do not block newer requests
+
+The system SHALL make at most 5 attempts per request, the first post included (LAB-3737). The row keeps `telegramAttempts`, `telegramRetryAt` and `telegramFailedAt`, so a restart keeps them. The claim counts the attempt. A 400 SHALL fail the request at once. A 429 SHALL wait `retry_after` and SHALL NOT count. A missing bot config makes no call and SHALL NOT count. Other failures SHALL wait 1, 5, 30 and 120 minutes, and the request SHALL fail after attempt 5. A cut-off last attempt SHALL fail when its claim is stale.
+
+Before the send, the worker SHALL renew its claim only if it still holds it, and SHALL NOT send otherwise. Later writes need that claim, or an empty message id. This is not exactly-once: when the process stops after Telegram accepts a message and before the id is stored, a later attempt posts it again.
+
+The retry SHALL take up to 20 due requests, oldest first. A failed, waiting or freshly claimed request is not due.
+
+#### Scenario: Capped retries
+
+- **GIVEN** Telegram answers 502 to each post
+- **WHEN** the retry runs each time the wait ends
+- **THEN** the waits are 1, 5, 30 and 120 minutes, and the request fails after attempt 5
+- **AND** a 400 fails the request at once, and a 429 does not count
+
+#### Scenario: Stuck old requests
+
+- **GIVEN** many old failed, waiting or claimed requests, and one newer due request
+- **WHEN** the retry runs
+- **THEN** the newer request is posted
+
 ### Requirement: Route gate for saved agent drafts
 
 `POST /v1/intro-requests` SHALL call the route gate that the LabOS agent registers (`IntroRequestsService.useRouteGate`), when one is set and the request has a session, before the plain send (LAB-3457). The gate decides whether the request is refused, sent through the saved-draft claim, or sent as before (see the LabOS agent spec, "The C3 route never sends a saved draft twice"). Other callers of `IntroRequestsService.create` (the agent C5) SHALL NOT pass the gate. Without a gate, the route SHALL send as before.

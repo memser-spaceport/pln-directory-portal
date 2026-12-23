@@ -11,6 +11,16 @@ export function redactAsksBotToken(value: string): string {
   return value.split(token).join(REDACTED);
 }
 
+/** LAB-3737: why a send failed. `notConfigured` means no call was made. */
+export class IntroRequestTelegramError extends Error {
+  constructor(
+    message: string,
+    readonly failure: { status?: number; retryAfterSeconds?: number; notConfigured?: boolean }
+  ) {
+    super(message);
+  }
+}
+
 function failureMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {
     const status = error.response?.status;
@@ -30,7 +40,9 @@ export class IntroRequestTelegram {
     const token = process.env.TELEGRAM_ASKS_BOT_TOKEN;
     const chatId = process.env.TELEGRAM_ASKS_CHAT_ID;
     if (!token || !chatId) {
-      throw new Error('TELEGRAM_ASKS_BOT_TOKEN or TELEGRAM_ASKS_CHAT_ID is not set');
+      throw new IntroRequestTelegramError('TELEGRAM_ASKS_BOT_TOKEN or TELEGRAM_ASKS_CHAT_ID is not set', {
+        notConfigured: true,
+      });
     }
 
     try {
@@ -49,7 +61,10 @@ export class IntroRequestTelegram {
       }
       return String(messageId);
     } catch (error) {
-      throw new Error(failureMessage(error));
+      const response = axios.isAxiosError(error) ? error.response : undefined;
+      const retryAfter = response?.data?.parameters?.retry_after;
+      const retryAfterSeconds = typeof retryAfter === 'number' && retryAfter >= 0 ? retryAfter : undefined;
+      throw new IntroRequestTelegramError(failureMessage(error), { status: response?.status, retryAfterSeconds });
     }
   }
 }
