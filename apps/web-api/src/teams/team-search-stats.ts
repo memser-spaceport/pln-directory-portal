@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, ProjectStatus } from '@prisma/client';
 import { PrismaService } from '../shared/prisma.service';
 import { DAY_IN_MS } from '../constants/time';
 import { directoryListedMemberWhere } from '../members/member-visibility';
@@ -10,7 +10,7 @@ interface Input {
   now: Date;
 }
 
-/** Counts for the teams `where` matches: current listed members, live projects they maintain or help, recent posts. */
+/** Counts for the teams `where` matches: current listed members, active projects they maintain or help, recent posts. */
 export async function teamSearchStats(input: Input) {
   const { prisma, where, now } = input;
   const [teams, members, projects, postsThisMonth] = await Promise.all([
@@ -24,7 +24,11 @@ export async function teamSearchStats(input: Input) {
       },
     }),
     prisma.project.count({
-      where: { isDeleted: false, OR: [{ maintainingTeam: where }, { contributingTeams: { some: where } }] },
+      where: {
+        isDeleted: false,
+        status: ProjectStatus.ACTIVE,
+        OR: [{ maintainingTeam: where }, { contributingTeams: { some: where } }],
+      },
     }),
     prisma.teamNewsItem.count({
       where: {
