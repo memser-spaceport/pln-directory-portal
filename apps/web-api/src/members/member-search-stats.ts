@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, ProjectStatus } from '@prisma/client';
 import { PrismaService } from '../shared/prisma.service';
 import { countedMemberProjectsWhere, countedMemberTeamsWhere } from './collection-count-where';
 
@@ -9,7 +9,7 @@ export async function memberSearchStats(prisma: StatsPrisma, where: Prisma.Membe
     prisma.member.count({ where }),
     prisma.member.aggregate({ where, _sum: { scheduleMeetingCount: true } }),
     prisma.team.count({ where: countedMemberTeamsWhere(where) }),
-    prisma.project.count({ where: { isDeleted: false, ...countedMemberProjectsWhere(where) } }),
+    prisma.project.count({ where: { isDeleted: false, status: ProjectStatus.ACTIVE, ...countedMemberProjectsWhere(where) } }),
   ]);
   return {
     members,
