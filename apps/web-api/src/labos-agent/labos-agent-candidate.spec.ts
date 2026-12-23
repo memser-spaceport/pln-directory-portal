@@ -736,6 +736,10 @@ describe.each([
       '- This holds in every language. When you answer in another language than the data, use a verb of the same strength, never a stronger one: "runs the clusters" must not become a verb that means leads, directs or manages people.',
     ],
     [
+      'the time of a job as it is, with no totals',
+      '- "time" on a job says how long the person had it ("3 years") or since when they have it ("since 2021"). Copy it exactly and name it only for that job; in another language, translate only its words. "skills" on a job lists the skills whose time is the "time" of that job. Never work out, add up, round or reword a time, and never work out a total or an age from it. Name no time that is not in the data; when the member asks about the time of a job without one, say that the data does not have it.',
+    ],
+    [
       'no gender from the name',
       '- he, she, his, her or the same in another language, unless the candidate data says it. The first name and the member\'s message do not count. Use the first name or "they". In a language where verbs or adjectives show gender, choose neutral forms where possible, for example the present tense;',
     ],
