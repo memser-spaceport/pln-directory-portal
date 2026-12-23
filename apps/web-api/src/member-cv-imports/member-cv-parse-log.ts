@@ -27,7 +27,7 @@ export type SafeErrorDetails = {
   httpStatus?: number;
   /** The status word of Google, such as INVALID_ARGUMENT. */
   providerStatus?: string;
-  /** Of the error or its cause, such as ECONNRESET or P2002. */
+  /** Of the error or the nearest of its causes that has one, such as ECONNRESET or P2002. */
   code?: string;
   /** Characters of the answer that could not be used. */
   answerLength?: number;
@@ -38,15 +38,26 @@ export type SafeErrorDetails = {
  * prints the data it was given, which is the CV. The words are kept only when they look like a code.
  */
 export function safeErrorDetails(error: unknown): SafeErrorDetails {
-  const { name, statusCode, code, cause, data, text } = (error ?? {}) as Record<string, unknown>;
+  const { name, statusCode, data, text } = (error ?? {}) as Record<string, unknown>;
   const providerError = (data as { error?: { status?: unknown } } | null | undefined)?.error;
   return {
     error: typeof name === 'string' && /^\w{1,60}$/.test(name) ? name : 'Error',
     httpStatus: typeof statusCode === 'number' ? statusCode : undefined,
     providerStatus: codeWord(providerError?.status),
-    code: codeWord(code) ?? codeWord((cause as { code?: unknown } | null | undefined)?.code),
+    code: errorCode(error),
     answerLength: typeof text === 'string' ? text.length : undefined,
   };
+}
+
+/** A connection that is lost inside an answer has its code two causes deep: API error, "terminated", ECONNRESET. */
+export function errorCode(error: unknown): string | undefined {
+  let current = error as { code?: unknown; cause?: unknown } | null | undefined;
+  for (let depth = 0; current && depth < 4; depth++) {
+    const code = codeWord(current.code);
+    if (code) return code;
+    current = current.cause as typeof current;
+  }
+  return undefined;
 }
 
 function codeWord(value: unknown): string | undefined {

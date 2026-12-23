@@ -30,15 +30,17 @@ import { CandidatePoolService } from '../candidate-pool/candidate-pool.service';
 import {
   CV_IMPORT_MAX_TEXT_CHARS,
   CV_IMPORT_S3_PREFIX,
-  CV_PARSE_MAX_READS,
+  CV_PARSE_API_RETRY_DELAYS_MS,
+  CV_PARSE_CALL_TIMEOUT_MS,
+  CV_PARSE_LAST_CALL_START_MS,
+  CV_PARSE_MAX_CALLS,
   CV_PARSE_READABLE_MIN_LETTERS,
-  CV_PARSE_RETRY_DELAY_MS,
   CV_PREVIEW_URL_TTL_SECONDS,
   MEMBER_CV_PARSE_AI_PROVIDER_ENV,
   YEAR_MONTH_REGEX,
 } from './member-cv-imports.constants';
 import { CV_PARSE_SECOND_READ_PROMPT, CV_PARSE_SYSTEM_PROMPT, CvParseLlmProfileSchema } from './member-cv-parse.schema';
-import { safeErrorDetails, withFinishReason } from './member-cv-parse-log';
+import { errorCode, safeErrorDetails, withFinishReason } from './member-cv-parse-log';
 import { assertPdfFile, extractPdfText } from './member-cv-pdf.util';
 
 type MulterFile = {
@@ -55,12 +57,16 @@ export type MemberCvFile = {
   url?: string;
 };
 
+/** `api-retry` tries the read before it once more, whichever read that was. */
+type CvCallKind = 'first-read' | 'second-read' | 'api-retry';
+
 type CvReadLog = {
   memberUid: string;
   importUid: string;
   textLength: number | null;
-  /** 0 when the model was not asked. */
+  /** The number of the model call in this import; 0 when the model was not asked. */
   attempt: number;
+  kind?: CvCallKind;
   outcome: 'JOBS_FOUND' | 'NO_JOBS' | 'INVALID_ANSWER' | 'MODEL_ERROR' | 'UNREADABLE_PDF' | 'PDF_ERROR';
   start: number;
   model?: string;
@@ -408,6 +414,7 @@ export class MemberCvImportsService {
   }
 
   async runParse(memberUid: string, importUid: string, buffer: Buffer): Promise<void> {
+    const parseStart = Date.now();
     try {
       const text = await this.readPdf(memberUid, importUid, buffer);
       if (!text) {
@@ -419,7 +426,7 @@ export class MemberCvImportsService {
         return;
       }
 
-      const payload = await this.readProfile(memberUid, importUid, text);
+      const payload = await this.readProfile(memberUid, importUid, text, parseStart);
       if (payload.experiences.length === 0) {
         await this.finishIfCurrent(memberUid, importUid, {
           status: MemberCvImportStatus.NOTHING_FOUND,
@@ -457,34 +464,46 @@ export class MemberCvImportsService {
   }
 
   /**
-   * Reads the CV with the model, at most `CV_PARSE_MAX_READS` times (LAB-3782). The second read is made when a readable
-   * CV gave no complete job, when the answer did not match the schema (such as no list of jobs), or after an API error
-   * that may pass. The last read decides: an error there is a failed parse, not a CV without jobs. The limit comes
-   * first: when the first read failed and the second one gives no jobs, there is no third read.
+   * Reads the CV with the model (LAB-3782). It is read a second time when a readable CV gave no complete job, or when
+   * the answer did not match the schema (such as no list of jobs). An API error that may pass does not use up a read:
+   * the same read is tried again after each of `CV_PARSE_API_RETRY_DELAYS_MS`. The last call decides: an error there is
+   * a failed parse, not a CV without jobs. `CV_PARSE_MAX_CALLS` and `CV_PARSE_LAST_CALL_START_MS` come before all this.
    */
-  private async readProfile(memberUid: string, importUid: string, text: string): Promise<ParsedCvProfile> {
+  private async readProfile(
+    memberUid: string,
+    importUid: string,
+    text: string,
+    parseStart: number
+  ): Promise<ParsedCvProfile> {
     const prompt = `Extract the profile from this CV text:\n\n${text.slice(0, CV_IMPORT_MAX_TEXT_CHARS)}`;
     const model = this.aiProvider.getModelName(MEMBER_CV_PARSE_AI_PROVIDER_ENV);
     let system = CV_PARSE_SYSTEM_PROMPT;
+    let kind: CvCallKind = 'first-read';
+    let isSecondRead = false;
+    let apiRetries = 0;
 
     for (let attempt = 1; ; attempt++) {
-      const isLast = attempt >= CV_PARSE_MAX_READS;
       const start = Date.now();
-      const line = { memberUid, importUid, textLength: text.length, model, attempt, start };
+      const line = { memberUid, importUid, textLength: text.length, model, attempt, kind, start };
+      const canCallAgain = (waitMs = 0) =>
+        attempt < CV_PARSE_MAX_CALLS && Date.now() + waitMs - parseStart <= CV_PARSE_LAST_CALL_START_MS;
       let finishReason: string | undefined;
       try {
-        const { object, finishReason: reason } = await generateObject({
-          model: withFinishReason(
-            this.aiProvider.getResponsesModel(MEMBER_CV_PARSE_AI_PROVIDER_ENV, { useSearchGrounding: false }),
-            (ended) => (finishReason = ended)
-          ),
-          schema: CvParseLlmProfileSchema,
-          system,
-          prompt,
-          temperature: 0,
-          // The SDK would make 2 more calls of its own for each read.
-          maxRetries: 0,
-        });
+        const { object, finishReason: reason } = await withTimeLimit((abortSignal) =>
+          generateObject({
+            model: withFinishReason(
+              this.aiProvider.getResponsesModel(MEMBER_CV_PARSE_AI_PROVIDER_ENV, { useSearchGrounding: false }),
+              (ended) => (finishReason = ended)
+            ),
+            schema: CvParseLlmProfileSchema,
+            system,
+            prompt,
+            temperature: 0,
+            // The retries are made here, where they are counted, logged and stopped in time.
+            maxRetries: 0,
+            abortSignal,
+          })
+        );
         const payload = normalizeParsedProfile(object);
         const hasJobs = payload.experiences.length > 0;
         this.logRead({
@@ -495,22 +514,29 @@ export class MemberCvImportsService {
           skills: payload.skills.length,
           finishReason: reason,
         });
-        if (hasJobs || isLast || !isReadable(text)) return payload;
-        system = `${CV_PARSE_SYSTEM_PROMPT}\n\n${CV_PARSE_SECOND_READ_PROMPT}`;
+        if (hasJobs || isSecondRead || !isReadable(text) || !canCallAgain()) return payload;
       } catch (error) {
         const isInvalidAnswer = isInvalidAnswerError(error);
         this.logRead({ ...line, outcome: isInvalidAnswer ? 'INVALID_ANSWER' : 'MODEL_ERROR', finishReason, error });
-        if (isLast || !(isInvalidAnswer || isPassingApiError(error))) throw error;
-        if (isInvalidAnswer) {
-          system = `${CV_PARSE_SYSTEM_PROMPT}\n\n${CV_PARSE_SECOND_READ_PROMPT}`;
-        } else {
-          await new Promise((resolve) => setTimeout(resolve, CV_PARSE_RETRY_DELAY_MS));
+        if (!isInvalidAnswer) {
+          const hasRetry = apiRetries < CV_PARSE_API_RETRY_DELAYS_MS.length;
+          const waitMs = CV_PARSE_API_RETRY_DELAYS_MS[apiRetries];
+          if (!hasRetry || !isPassingApiError(error) || !canCallAgain(waitMs)) throw error;
+          await new Promise((resolve) => setTimeout(resolve, waitMs));
+          apiRetries++;
+          kind = 'api-retry';
+          continue;
         }
+        if (isSecondRead || !canCallAgain()) throw error;
       }
+      isSecondRead = true;
+      kind = 'second-read';
+      apiRetries = 0;
+      system = `${CV_PARSE_SYSTEM_PROMPT}\n\n${CV_PARSE_SECOND_READ_PROMPT}`;
     }
   }
 
-  /** One line per read. Counts, ids and codes only: never text of the CV, of the model or of an error message. */
+  /** One line per model call. Counts, ids and codes only: never text of the CV, of the model or of an error message. */
   private logRead({ start, error, ...read }: CvReadLog): void {
     const line = {
       memberUid: read.memberUid,
@@ -518,6 +544,7 @@ export class MemberCvImportsService {
       textLength: read.textLength,
       model: read.model ?? null,
       attempt: read.attempt,
+      kind: read.kind ?? null,
       outcome: read.outcome,
       jobsFound: read.jobsFound ?? null,
       jobsKept: read.jobsKept ?? null,
@@ -688,8 +715,39 @@ function isInvalidAnswerError(error: unknown): boolean {
   return (error as Error | undefined)?.name === 'AI_NoObjectGeneratedError';
 }
 
+/** Stops the call after `CV_PARSE_CALL_TIMEOUT_MS`. The error is one that may pass, with a code of its own for the log. */
+async function withTimeLimit<T>(call: (abortSignal: AbortSignal) => Promise<T>): Promise<T> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), CV_PARSE_CALL_TIMEOUT_MS);
+  try {
+    return await call(abort.signal);
+  } catch (error) {
+    if (!abort.signal.aborted) throw error;
+    throw Object.assign(new Error('The model did not answer in time'), {
+      name: 'CvModelTimeoutError',
+      code: 'MODEL_TIMEOUT',
+      isRetryable: true,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const LOST_CONNECTION_CODES = ['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'UND_ERR_SOCKET'];
+
+/** Timeout, too many requests, or a failed server or proxy (such as 529 of Anthropic), but not 501: not implemented. */
+function isPassingHttpStatus(status: number): boolean {
+  return status === 408 || status === 429 || (status >= 500 && status !== 501);
+}
+
+/**
+ * An overloaded API or a lost connection, not a rejected request. The SDK marks a connection that is lost inside a 200
+ * answer as final, so that one is known by its code.
+ */
 function isPassingApiError(error: unknown): boolean {
-  return (error as { isRetryable?: boolean } | undefined)?.isRetryable === true;
+  const { isRetryable, statusCode } = (error ?? {}) as { isRetryable?: boolean; statusCode?: number };
+  if (statusCode && statusCode >= 400) return isRetryable === true && isPassingHttpStatus(statusCode);
+  return isRetryable === true || LOST_CONNECTION_CODES.includes(errorCode(error) ?? '');
 }
 
 export function yearMonthToDate(value: string): Date {

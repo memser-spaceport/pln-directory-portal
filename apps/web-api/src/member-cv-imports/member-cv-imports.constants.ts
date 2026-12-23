@@ -16,8 +16,21 @@ export const YEAR_MONTH_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
  */
 export const CV_PARSE_READABLE_MIN_LETTERS = 40;
 
-/** Reads of one CV by the model, the first included. */
-export const CV_PARSE_MAX_READS = 2;
+/** Model calls of one import over all paths: the first read, the second one and the tries after an API error. */
+export const CV_PARSE_MAX_CALLS = 4;
 
-/** The wait before the second read after an API error, as the AI SDK waits before its first retry. */
-export const CV_PARSE_RETRY_DELAY_MS = 2000;
+/** The waits before a read is tried again after an API error that may pass. Their number is the number of retries. */
+export const CV_PARSE_API_RETRY_DELAYS_MS = [2000, 5000];
+
+/**
+ * No model call starts later than this after the start of the parse. The web app stops waiting 60 seconds after the
+ * member picks the file (`PARSE_TIMEOUT_MS` in its `useParseCv.ts`): the other 20 seconds are for the upload before the
+ * parse, the last call and the 2 seconds between two polls.
+ */
+export const CV_PARSE_LAST_CALL_START_MS = 40_000;
+
+/**
+ * A model call that takes longer is stopped, and counts as an API error that may pass. After one call that hangs, a
+ * retry still starts before `CV_PARSE_LAST_CALL_START_MS`.
+ */
+export const CV_PARSE_CALL_TIMEOUT_MS = 30_000;
