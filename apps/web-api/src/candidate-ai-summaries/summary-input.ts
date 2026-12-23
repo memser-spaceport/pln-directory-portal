@@ -81,7 +81,7 @@ type RawExperience = { title: string; company: string; description: string; isCu
  */
 export function buildSummaryInput(member: SummaryMember, now: Date): SummaryInputResult {
   const cv = member.cvImport;
-  const parsed = cv?.status === MemberCvImportStatus.SUCCEEDED ? readCvPayload(cv.payload) : null;
+  const parsed = parsedCv(cv);
   if (parsed) return ready(member, MemberAiSummarySource.CV, parsed);
 
   if (cv?.status === MemberCvImportStatus.PROCESSING) {
@@ -110,14 +110,40 @@ export function buildSummaryInput(member: SummaryMember, now: Date): SummaryInpu
 export function hasCvText(input: SummaryInput): boolean {
   const { source, data } = input;
   if (source !== MemberAiSummarySource.CV || !('skills' in data)) return false;
-  const texts = data.experiences.flatMap((entry) => [entry.title, entry.company, entry.description]);
-  return [...data.skills, ...texts].some((text) => /[\p{L}\p{N}]/u.test(text.split(NAME_PLACEHOLDER).join(' ')));
+  return [...data.skills, ...data.experiences.flatMap((entry) => [entry.title, entry.company, entry.description])].some(
+    hasText
+  );
 }
 
-type RawSource = { role?: string; skills?: string[]; bio?: string; experiences: RawExperience[] };
+/**
+ * `hasCvText` of the member's input, for a list of members. The first skill that is left after the redaction is always in
+ * the input, so with text in it the answer is yes, and the jobs are not redacted: that takes most of the time.
+ */
+export function readsCvText(member: SummaryMember, now: Date): boolean {
+  const parsed = parsedCv(member.cvImport);
+  if (!parsed) return false;
+  if (parsed.skills?.length) {
+    const name = matcherOf(member);
+    for (const raw of parsed.skills) {
+      const skill = skillLabel(raw, name);
+      if (!skill) continue;
+      if (hasText(skill)) return true;
+      break;
+    }
+  }
+  const { input } = buildSummaryInput(member, now);
+  return input !== null && hasCvText(input);
+}
 
-function ready(member: SummaryMember, source: MemberAiSummarySource, raw: RawSource): SummaryInputResult {
-  const name = nameMatcher(member.name, [
+const hasText = (text: string) => /[\p{L}\p{N}]/u.test(text.split(NAME_PLACEHOLDER).join(' '));
+
+const parsedCv = (cv: SummaryMember['cvImport']) =>
+  cv?.status === MemberCvImportStatus.SUCCEEDED ? readCvPayload(cv.payload) : null;
+
+const skillLabel = (skill: string, name: NameMatcher) => cut(redactLabel(skill, name, 'skill'), SKILL_MAX);
+
+function matcherOf(member: SummaryMember): NameMatcher {
+  return nameMatcher(member.name, [
     member.linkedinHandler,
     member.githubHandler,
     member.twitterHandler,
@@ -125,6 +151,12 @@ function ready(member: SummaryMember, source: MemberAiSummarySource, raw: RawSou
     member.discordHandler,
     member.blueskyHandler,
   ]);
+}
+
+type RawSource = { role?: string; skills?: string[]; bio?: string; experiences: RawExperience[] };
+
+function ready(member: SummaryMember, source: MemberAiSummarySource, raw: RawSource): SummaryInputResult {
+  const name = matcherOf(member);
   const label = (value: string | undefined) => cut(redactLabel(value, name), LABEL_MAX);
 
   const labelled = newestFirst(raw.experiences)
@@ -132,7 +164,7 @@ function ready(member: SummaryMember, source: MemberAiSummarySource, raw: RawSou
     .map((entry) => ({ ...entry, title: label(entry.title), company: label(entry.company) }));
   const role = label(raw.role);
   const skills = (raw.skills ?? [])
-    .map((skill) => cut(redactLabel(skill, name, 'skill'), SKILL_MAX))
+    .map((skill) => skillLabel(skill, name))
     .filter(Boolean)
     .slice(0, SKILLS_MAX);
   const keep = [role, ...skills, ...labelled.flatMap((entry) => [entry.title, entry.company])].filter(Boolean);

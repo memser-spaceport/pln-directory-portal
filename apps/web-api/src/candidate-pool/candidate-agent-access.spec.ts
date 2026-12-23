@@ -1,6 +1,7 @@
 jest.mock('../members/members.service', () => ({ MembersService: class MembersService {} }));
 
 import { JobSearchStatus, MemberCvImportStatus } from '@prisma/client';
+import * as summaryInput from '../candidate-ai-summaries/summary-input';
 import { candidateInput } from '../labos-agent/labos-agent-candidate-input';
 import { InMemoryPrisma } from '../pl-events/fixtures/in-memory-prisma';
 import { candidateAgentScope } from './candidate-agent.constants';
@@ -115,7 +116,8 @@ function world(looking: object = {}) {
     {} as never,
     { isEnabled } as never
   );
-  return { pool, reads, isEnabled, teamMemberRole };
+  const edit = (uid: string, data: object) => client.member.update({ where: { uid }, data });
+  return { pool, reads, isEnabled, teamMemberRole, edit };
 }
 
 const env = { ...process.env };
@@ -299,6 +301,42 @@ describe('agentReadsCv on the list', () => {
       expect(item).toMatchObject({ agentReadsCv: reads, hasCv: cvImport !== null });
       const candidate = await pool.candidateForAgent('lead', 'looking');
       expect(candidate && candidateInput(candidate, new Date()).source === 'cv').toBe(reads);
+    });
+  });
+
+  describe('the answer is kept between two lists', () => {
+    const at = (day: number) => new Date(Date.UTC(2026, 0, day));
+    const first = { ...cv('SUCCEEDED', parsed), uploadedAt: at(1), updatedAt: at(1) };
+    const onlyLinks = { skills: ['https://ana.example/cv'], experiences: [] };
+    const listTwice = async (change: object) => {
+      setSwitch('true', 'all');
+      const reads = jest.spyOn(summaryInput, 'readsCvText');
+      const { pool, edit } = world({ cvImport: first });
+      const answer = async () =>
+        (await pool.list('lead')).candidates.find(({ uid }) => uid === 'looking')?.agentReadsCv;
+      const before = await answer();
+      const calls = reads.mock.calls.length;
+      await edit('looking', change);
+      const after = await answer();
+      const more = reads.mock.calls.length - calls;
+      reads.mockRestore();
+      return { before, calls, after, more };
+    };
+
+    it('nothing changed: the CV is not redacted again', async () => {
+      expect(await listTwice({})).toEqual({ before: true, calls: 1, after: true, more: 0 });
+    });
+
+    it.each([
+      ['a new parse', { cvImport: { ...first, payload: onlyLinks, updatedAt: at(2) } }],
+      ['a new upload that is still read', { cvImport: { ...first, status: 'PROCESSING', updatedAt: at(2) } }],
+      ['another name', { name: 'Ana Lopez' }],
+    ])('%s: asked again', async (_change, change) => {
+      expect(await listTwice(change)).toMatchObject({ before: true, more: 1, after: 'name' in change });
+    });
+
+    it('the CV is removed', async () => {
+      expect(await listTwice({ cvImport: null })).toMatchObject({ before: true, after: false });
     });
   });
 });

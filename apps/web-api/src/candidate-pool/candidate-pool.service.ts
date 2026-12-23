@@ -20,12 +20,7 @@ import {
   candidateSummaryScope,
   isInCandidateSummaryScope,
 } from '../candidate-ai-summaries/candidate-ai-summaries.constants';
-import {
-  buildSummaryInput,
-  hasCvText,
-  SummaryMember,
-  summaryMemberSelect,
-} from '../candidate-ai-summaries/summary-input';
+import { readsCvText, SummaryMember, summaryMemberSelect } from '../candidate-ai-summaries/summary-input';
 import {
   letOthersRun,
   shownSummary,
@@ -90,9 +85,16 @@ export type AgentCandidate = SummaryMember & {
 
 type AspirantRowWithSummary = AspirantRow & { aiSummary: ShownSummaryRow | null };
 
+type CvAnswers = Map<string, { madeOf: string; answer: boolean }>;
+
 @Injectable()
 export class CandidatePoolService {
   private readonly logger = new Logger(CandidatePoolService.name);
+  /**
+   * `agentReadsCv` per candidate of the last list, with what it was made of. Redacting takes a pattern for each name: for
+   * 500 candidates over a second, each time the server has been idle (LAB-3783).
+   */
+  private cvAnswers: CvAnswers = new Map();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -190,10 +192,12 @@ export class CandidatePoolService {
   ): Promise<CandidatePoolItem[]> {
     const now = new Date();
     const items: CandidatePoolItem[] = [];
+    const answers: CvAnswers = new Map();
     for (const [index, row] of rows.entries()) {
       await letOthersRun(index);
-      items.push(toItem(row, summaryOf(row, now), this.agentReadsCv(row, now)));
+      items.push(toItem(row, summaryOf(row, now), this.agentReadsCv(row, now, answers)));
     }
+    this.cvAnswers = answers;
     return items;
   }
 
@@ -212,14 +216,17 @@ export class CandidatePoolService {
   }
 
   /**
-   * Whether the agent's input for this candidate has text of the CV. It is the redacted input itself, so the page never
-   * says "read the CV" of an empty one. False for a broken row, which must not close the page.
+   * Whether the agent's input for this candidate has text of the CV after the redaction, so the page never says
+   * "read the CV" of an empty one. False for a broken row, which must not close the page.
    */
-  private agentReadsCv(row: AspirantRow, now: Date): boolean {
+  private agentReadsCv(row: AspirantRow, now: Date, answers: CvAnswers): boolean {
     if (!row.cvImport) return false;
     try {
-      const { input } = buildSummaryInput(row, now);
-      return input !== null && hasCvText(input);
+      const madeOf = cvAnswerKey(row);
+      const known = this.cvAnswers.get(row.uid);
+      const answer = known?.madeOf === madeOf ? known.answer : readsCvText(row, now);
+      answers.set(row.uid, { madeOf, answer });
+      return answer;
     } catch (error) {
       this.logger.error(`CV of ${row.uid} cannot be read: ${(error as Error)?.name ?? 'unknown error'}`);
       return false;
@@ -368,6 +375,21 @@ const aspirantWithSummarySelect = {
   ...aspirantSelect,
   aiSummary: { select: shownSummarySelect },
 };
+
+/** Everything `agentReadsCv` depends on. `updatedAt` changes with each write of the CV and its parse. */
+function cvAnswerKey(row: AspirantRow): string {
+  const { cvImport: cv } = row;
+  return JSON.stringify([
+    cv && [cv.status, cv.updatedAt, cv.uploadedAt],
+    row.name,
+    row.linkedinHandler,
+    row.githubHandler,
+    row.twitterHandler,
+    row.telegramHandler,
+    row.discordHandler,
+    row.blueskyHandler,
+  ]);
+}
 
 function toItem(row: AspirantRow, aiSummary: CandidateAiSummary | null, agentReadsCv: boolean): CandidatePoolItem {
   const skills = dedupeSkillTitles([...row.skills.map((skill) => skill.title), ...row.customSkills]);
