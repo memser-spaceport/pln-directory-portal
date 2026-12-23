@@ -1,6 +1,7 @@
 import { MemberCvImportStatus } from '@prisma/client';
 import { checkSummary } from './summary-checks';
 import { buildSummaryInput, SummaryMember } from './summary-input';
+import { mentionsName, nameMatcher, redactProse } from './summary-text';
 
 const NOW = new Date('2026-12-23T12:00:00.000Z');
 
@@ -70,5 +71,29 @@ describe.each([
     expect(codes({ brief, points: [point] })).toEqual([]);
     expect(codes({ brief: `${written} writes reports in SQL.`, points: [point] })).toContain('MEMBER_NAME');
     expect(codes({ brief, points: [point, `SQL reports on routes by ${written}.`] })).toContain('MEMBER_NAME');
+  });
+});
+
+describe('one half of a surname with a hyphen', () => {
+  it.each(['Marrow', 'Kettering'])('"%s" alone goes from prose and is rejected in an answer', (half) => {
+    const name = nameMatcher('Dr. Ilse Marrow-Kettering');
+    expect(redactProse(`${half} writes reports.`, name, [])).toBe('the candidate writes reports.');
+    expect(mentionsName(`${half} writes reports.`, name, [], 'reports')).toBe(true);
+  });
+});
+
+describe('a very long name', () => {
+  const words = Array.from({ length: 60 }, (_, index) => `Marrow${String.fromCharCode(97 + (index % 26))}`);
+
+  // It blocked the process for 53 seconds. The real time is some milliseconds; the limit leaves room for a busy machine.
+  it.each([
+    ['one surname of 60 parts with hyphens', `Ilse ${words.join('-')}`],
+    ['60 surnames with two parts each', `Ilse ${words.map((word) => `${word}-Kettering`).join(' ')}`],
+    ['nothing but hyphens between the parts', words.join('-')],
+  ])('is handled fast: %s', (_, name) => {
+    const started = Date.now();
+    const input = inputFor(name, name);
+    checkSummary({ brief: `${name} writes reports.`, points: ['Writes SQL reports on routes.'] }, input);
+    expect(Date.now() - started).toBeLessThan(500);
   });
 });

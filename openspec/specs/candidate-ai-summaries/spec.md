@@ -276,7 +276,7 @@ An employer, title or skill that is nothing but a part of the member's name SHAL
 
 ### Requirement: CAS-18. What the redaction accepts
 
-The redaction is best effort. These SHALL be known limits: a nickname or another spelling of the name; a name with its letters spaced out; a one-word name that is an ordinary word inside a longer employer or title ("Sky" in "Sky Studio"); a handle that is neither on the profile nor written with "@" or a colon; a handle of the profile as a plain word in an employer, title or skill; a host name in an employer, title or skill.
+The redaction is best effort. These SHALL be known limits: a nickname or another spelling of the name; a name with its letters spaced out; a one-word name that is an ordinary word inside a longer employer or title ("Sky" in "Sky Studio"); a handle that is neither on the profile nor written with "@" or a colon; a handle of the profile as a plain word in an employer, title or skill; a host name in an employer, title or skill; what comes after the first 500 characters or 12 words of a name, which keeps the check fast for any name.
 
 #### Scenario: A handle in a sentence
 
