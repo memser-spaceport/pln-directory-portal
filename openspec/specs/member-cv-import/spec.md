@@ -133,21 +133,36 @@ When a read ends in an API error that may pass, the system SHALL try the same re
 
 ### Requirement: CV-8. Only errors that may pass are tried again
 
-These errors may pass, and SHALL be tried again: HTTP 429, 500, 502, 503 and 504 when the AI SDK marks them as retryable, no connection, and a connection that is lost inside the answer. Any other error SHALL end the import with no retry, such as another 4xx status or a prompt that was blocked for safety.
+These errors may pass, and SHALL be tried again: HTTP 408, 429, and 500 and up except 501, when the AI SDK marks them as retryable; no connection; a connection that is lost inside the answer; and a call that is stopped after 30 seconds, which is logged with the code `MODEL_TIMEOUT`. Any other error SHALL end the import with no retry, such as 501, another 4xx status or a prompt that was blocked for safety.
 
 #### Scenario: The connection is lost inside the answer
 
 - **WHEN** the API starts an answer with status 200 and the connection is reset before its end
 - **THEN** the same read is tried again
 
+#### Scenario: One call hangs
+
+- **WHEN** the first call gives no answer in 30 seconds, and the next one gives a job
+- **THEN** the import is `SUCCEEDED` after 2 model calls, and the second one started at 32 seconds
+
+#### Scenario: Two calls hang
+
+- **WHEN** the first two calls give no answer in 30 seconds
+- **THEN** the import is `FAILED` after 62 seconds and 2 model calls, and does not stay `PROCESSING`
+
+#### Scenario: The model is overloaded
+
+- **WHEN** the API answers 529 and the AI SDK marks it as retryable
+- **THEN** the same read is tried again
+
 #### Scenario: A rejected request
 
-- **WHEN** the API answers 400 or 401
+- **WHEN** the API answers 400, 401, 403, 409 or 501
 - **THEN** the import is `FAILED` after 1 model call
 
 ### Requirement: CV-9. No model call starts after 40 seconds
 
-No call SHALL start later than 40 seconds after the start of the parse, the wait before the call included. When there is no time left, the import SHALL end at once, without the wait. A call that has started is not stopped. The web app stops waiting 60 seconds after the member picks the file: the other 20 seconds are for the upload, the last call and the poll.
+No call SHALL start later than 40 seconds after the start of the parse, the wait before the call included. When there is no time left, the import SHALL end at once, without the wait. A call that has started may still run its 30 seconds (CV-8), so it can end after the web app stopped waiting; its result is saved. The web app stops waiting 60 seconds after the member picks the file: the other 20 seconds are for the upload, the last call and the poll.
 
 #### Scenario: No time for a retry
 

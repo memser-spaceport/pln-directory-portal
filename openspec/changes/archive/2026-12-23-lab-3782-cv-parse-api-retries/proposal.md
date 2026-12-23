@@ -6,6 +6,7 @@ On dev, 3 of the first 4 imports got a 503 from the model API on their first cal
 
 - An API error that may pass gets up to 3 tries per read, with waits of 2 and 5 seconds. It does not use up the second read.
 - At most 4 model calls per import, and no call starts later than 40 seconds after the start of the parse.
+- A model call is stopped after 30 seconds, and counts as such an error.
 - The log line of a call says which kind it is.
 
 The stored payload and the API do not change.

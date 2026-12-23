@@ -101,12 +101,20 @@ describe('the CV parse (LAB-3782)', () => {
     }
     throw new Error('The parse did not end in 300 seconds');
   };
-  /** An answer or an error that takes this long. */
-  const after = (ms: number, result: unknown) => async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
-    if (result instanceof Error) throw result;
-    return result;
-  };
+  /** An answer or an error that takes this long. Like `fetch`, it ends at once when its signal is aborted. */
+  const after =
+    (ms: number, result: unknown) =>
+    async ({ abortSignal }: { abortSignal?: AbortSignal } = {}) => {
+      await new Promise<void>((resolve, reject) => {
+        const stop = () => reject(named('AbortError', { code: 20 }));
+        if (abortSignal?.aborted) return stop();
+        abortSignal?.addEventListener('abort', stop);
+        if (Number.isFinite(ms)) setTimeout(resolve, ms);
+      });
+      if (result instanceof Error) throw result;
+      return result;
+    };
+  const hang = after(Infinity, null);
   const statuses = () => saved().map(({ status }) => status);
   const kinds = () => lines().map(({ attempt, kind, outcome }) => `${attempt} ${kind} ${outcome}`);
   const saved = () => updateMany.mock.calls.map(([args]) => args.data);
@@ -334,16 +342,27 @@ describe('the CV parse (LAB-3782)', () => {
 
     const lost = (code: string) => Object.assign(new TypeError('terminated'), { cause: { code } });
     it.each([
+      ['408', () => apiError({ isRetryable: true, statusCode: 408 })],
       ['429', () => apiError({ isRetryable: true, statusCode: 429 })],
       ['500', () => apiError({ isRetryable: true, statusCode: 500 })],
       ['502', () => apiError({ isRetryable: true, statusCode: 502 })],
       ['504', () => apiError({ isRetryable: true, statusCode: 504 })],
+      ['524, a timeout of a proxy', () => apiError({ isRetryable: true, statusCode: 524 })],
+      ['529, an overloaded Anthropic', () => apiError({ isRetryable: true, statusCode: 529 })],
       ['no connection', () => apiError({ isRetryable: true, cause: { code: 'ETIMEDOUT' } })],
-      // The SDK marks these two as final: the status was 200, and the answer broke off (seen with a real socket).
+      // The SDK marks these as final: the status was 200, and the answer broke off (seen with a real socket).
       ['a reset inside the answer', () => apiError({ isRetryable: false, statusCode: 200, cause: lost('ECONNRESET') })],
       [
         'a closed connection inside the answer',
         () => apiError({ isRetryable: false, statusCode: 200, cause: lost('UND_ERR_SOCKET') }),
+      ],
+      [
+        'a timeout inside the answer',
+        () => apiError({ isRetryable: false, statusCode: 200, cause: lost('ETIMEDOUT') }),
+      ],
+      [
+        'a broken pipe inside the answer',
+        () => apiError({ isRetryable: false, statusCode: 200, cause: lost('EPIPE') }),
       ],
     ])('are made after %s', async (_name, failure) => {
       generateObjectMock.mockRejectedValueOnce(failure()).mockResolvedValue(FOUND);
@@ -358,6 +377,7 @@ describe('the CV parse (LAB-3782)', () => {
       ['401', () => apiError({ isRetryable: false, statusCode: 401 })],
       ['403', () => apiError({ isRetryable: false, statusCode: 403 })],
       ['409', () => apiError({ isRetryable: true, statusCode: 409 })],
+      ['501', () => apiError({ isRetryable: true, statusCode: 501 })],
       ['503 that the SDK marks as final', () => apiError({ isRetryable: false, statusCode: 503 })],
       [
         'a blocked prompt',
@@ -377,42 +397,92 @@ describe('the CV parse (LAB-3782)', () => {
     const FOUND = answer({ ...EMPTY, experiences: [JOB] });
 
     it.each([
-      ['starts a retry at 40 seconds, the wait included', 38_000, () => unavailable(), [0, 40_000], 'SUCCEEDED'],
-      ['starts no retry at 41 seconds, and does not wait', 39_000, () => unavailable(), [0], 'FAILED'],
-      ['starts a second read at 40 seconds', 40_000, () => answer(EMPTY), [0, 40_000], 'SUCCEEDED'],
-      ['starts no second read at 41 seconds', 41_000, () => answer(EMPTY), [0], 'NOTHING_FOUND'],
+      ['starts a retry at 40 seconds, the wait included', 38_000, () => unavailable(), [40_000], 'SUCCEEDED'],
+      ['starts no retry at 41 seconds, and does not wait', 39_000, () => unavailable(), [], 'FAILED'],
+      ['starts a second read at 40 seconds', 40_000, () => answer(EMPTY), [40_000], 'SUCCEEDED'],
+      ['starts no second read at 41 seconds', 41_000, () => answer(EMPTY), [], 'NOTHING_FOUND'],
       [
         'starts no second read at 41 seconds after an invalid answer',
         41_000,
         () => named('AI_NoObjectGeneratedError'),
-        [0],
+        [],
         'FAILED',
       ],
-    ])('%s', async (_name, ms, first, times, status) => {
-      generateObjectMock.mockImplementationOnce(after(ms, first())).mockResolvedValue(FOUND);
+    ])('%s', async (_name, firstEnds, first, nextCalls, status) => {
+      // The time to read the PDF counts too.
+      extractPdfTextMock.mockImplementation(() => after(15_000, CV_TEXT)());
+      generateObjectMock.mockImplementationOnce(after(firstEnds - 15_000, first())).mockResolvedValue(FOUND);
       await parse();
-      expect(callTimes).toEqual(times);
+      expect(callTimes).toEqual([15_000, ...nextCalls]);
       expect(statuses()).toEqual([status]);
       // When no other call is made, the member gets the result at once.
-      expect(Date.now() - parseStart).toBe(Math.max(ms, times[times.length - 1]));
+      expect(Date.now() - parseStart).toBe(nextCalls[0] ?? firstEnds);
     });
 
     it('counts the wait of 5 seconds too', async () => {
+      extractPdfTextMock.mockImplementation(() => after(10_000, CV_TEXT)());
       generateObjectMock
         .mockRejectedValueOnce(unavailable())
-        .mockImplementationOnce(after(34_000, unavailable()))
+        .mockImplementationOnce(after(24_000, unavailable()))
         .mockResolvedValue(FOUND);
       await parse();
-      expect(callTimes).toEqual([0, 2000]);
+      expect(callTimes).toEqual([10_000, 12_000]);
       expect(statuses()).toEqual(['FAILED']);
     });
+  });
 
-    it('counts the time to read the PDF', async () => {
-      extractPdfTextMock.mockImplementation(after(39_000, CV_TEXT));
+  describe('a call that hangs', () => {
+    const FOUND = answer({ ...EMPTY, experiences: [JOB] });
+
+    it('is stopped after 30 seconds, and the next try finds the job', async () => {
+      generateObjectMock.mockImplementationOnce(hang).mockResolvedValue(FOUND);
+      await parse();
+      expect(callTimes).toEqual([0, 32_000]);
+      expect(statuses()).toEqual(['SUCCEEDED']);
+      expect(kinds()).toEqual(['1 first-read MODEL_ERROR', '2 api-retry JOBS_FOUND']);
+      const [first, second] = prompts();
+      expect(second).toBe(first);
+    });
+
+    it('twice ends as FAILED, with no call after 40 seconds and no row left in PROCESSING', async () => {
+      generateObjectMock.mockImplementation(hang);
+      await parse();
+      expect(callTimes).toEqual([0, 32_000]);
+      expect(Date.now() - parseStart).toBe(62_000);
+      expect(updateMany).toHaveBeenCalledTimes(1);
+      expect(updateMany).toHaveBeenCalledWith({
+        where: { memberUid: 'member-1', uid: 'import-1' },
+        data: expect.objectContaining({ status: 'FAILED', errorCode: 'PARSE_FAILED' }),
+      });
+    });
+
+    it('is logged with its own code and no text', async () => {
+      generateObjectMock.mockImplementation(hang);
+      await parse();
+      expect(lines()[0]).toMatchObject({
+        outcome: 'MODEL_ERROR',
+        error: 'CvModelTimeoutError',
+        code: 'MODEL_TIMEOUT',
+        finishReason: null,
+        ms: 30_000,
+      });
+      expect(error).toHaveBeenCalledWith(
+        'CV parse error for import-1: {"error":"CvModelTimeoutError","code":"MODEL_TIMEOUT"}'
+      );
+      expect(JSON.stringify([...info.mock.calls, ...error.mock.calls])).not.toMatch(/Ada|Gard|Made Up|roses/);
+    });
+
+    it('is not a call of 29 seconds, whose answer is saved', async () => {
+      generateObjectMock.mockImplementation(after(29_000, FOUND));
+      await parse();
+      expect(callTimes).toEqual([0]);
+      expect(statuses()).toEqual(['SUCCEEDED']);
+    });
+
+    it('leaves no timer behind, also after an error', async () => {
       generateObjectMock.mockRejectedValueOnce(unavailable()).mockResolvedValue(FOUND);
       await parse();
-      expect(callTimes).toEqual([39_000]);
-      expect(statuses()).toEqual(['FAILED']);
+      expect(jest.getTimerCount()).toBe(0);
     });
   });
 

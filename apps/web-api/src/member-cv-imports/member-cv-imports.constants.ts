@@ -28,3 +28,9 @@ export const CV_PARSE_API_RETRY_DELAYS_MS = [2000, 5000];
  * parse, the last call and the 2 seconds between two polls.
  */
 export const CV_PARSE_LAST_CALL_START_MS = 40_000;
+
+/**
+ * A model call that takes longer is stopped, and counts as an API error that may pass. After one call that hangs, a
+ * retry still starts before `CV_PARSE_LAST_CALL_START_MS`.
+ */
+export const CV_PARSE_CALL_TIMEOUT_MS = 30_000;

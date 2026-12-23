@@ -31,6 +31,7 @@ import {
   CV_IMPORT_MAX_TEXT_CHARS,
   CV_IMPORT_S3_PREFIX,
   CV_PARSE_API_RETRY_DELAYS_MS,
+  CV_PARSE_CALL_TIMEOUT_MS,
   CV_PARSE_LAST_CALL_START_MS,
   CV_PARSE_MAX_CALLS,
   CV_PARSE_READABLE_MIN_LETTERS,
@@ -488,18 +489,21 @@ export class MemberCvImportsService {
         attempt < CV_PARSE_MAX_CALLS && Date.now() + waitMs - parseStart <= CV_PARSE_LAST_CALL_START_MS;
       let finishReason: string | undefined;
       try {
-        const { object, finishReason: reason } = await generateObject({
-          model: withFinishReason(
-            this.aiProvider.getResponsesModel(MEMBER_CV_PARSE_AI_PROVIDER_ENV, { useSearchGrounding: false }),
-            (ended) => (finishReason = ended)
-          ),
-          schema: CvParseLlmProfileSchema,
-          system,
-          prompt,
-          temperature: 0,
-          // The retries are made here, where they are counted, logged and stopped in time.
-          maxRetries: 0,
-        });
+        const { object, finishReason: reason } = await withTimeLimit((abortSignal) =>
+          generateObject({
+            model: withFinishReason(
+              this.aiProvider.getResponsesModel(MEMBER_CV_PARSE_AI_PROVIDER_ENV, { useSearchGrounding: false }),
+              (ended) => (finishReason = ended)
+            ),
+            schema: CvParseLlmProfileSchema,
+            system,
+            prompt,
+            temperature: 0,
+            // The retries are made here, where they are counted, logged and stopped in time.
+            maxRetries: 0,
+            abortSignal,
+          })
+        );
         const payload = normalizeParsedProfile(object);
         const hasJobs = payload.experiences.length > 0;
         this.logRead({
@@ -711,8 +715,30 @@ function isInvalidAnswerError(error: unknown): boolean {
   return (error as Error | undefined)?.name === 'AI_NoObjectGeneratedError';
 }
 
-const PASSING_HTTP_STATUSES = [429, 500, 502, 503, 504];
+/** Stops the call after `CV_PARSE_CALL_TIMEOUT_MS`. The error is one that may pass, with a code of its own for the log. */
+async function withTimeLimit<T>(call: (abortSignal: AbortSignal) => Promise<T>): Promise<T> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), CV_PARSE_CALL_TIMEOUT_MS);
+  try {
+    return await call(abort.signal);
+  } catch (error) {
+    if (!abort.signal.aborted) throw error;
+    throw Object.assign(new Error('The model did not answer in time'), {
+      name: 'CvModelTimeoutError',
+      code: 'MODEL_TIMEOUT',
+      isRetryable: true,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const LOST_CONNECTION_CODES = ['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'UND_ERR_SOCKET'];
+
+/** Timeout, too many requests, or a failed server or proxy (such as 529 of Anthropic), but not 501: not implemented. */
+function isPassingHttpStatus(status: number): boolean {
+  return status === 408 || status === 429 || (status >= 500 && status !== 501);
+}
 
 /**
  * An overloaded API or a lost connection, not a rejected request. The SDK marks a connection that is lost inside a 200
@@ -720,7 +746,7 @@ const LOST_CONNECTION_CODES = ['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'UND_ERR_SOCK
  */
 function isPassingApiError(error: unknown): boolean {
   const { isRetryable, statusCode } = (error ?? {}) as { isRetryable?: boolean; statusCode?: number };
-  if (statusCode && statusCode >= 400) return isRetryable === true && PASSING_HTTP_STATUSES.includes(statusCode);
+  if (statusCode && statusCode >= 400) return isRetryable === true && isPassingHttpStatus(statusCode);
   return isRetryable === true || LOST_CONNECTION_CODES.includes(errorCode(error) ?? '');
 }
 
