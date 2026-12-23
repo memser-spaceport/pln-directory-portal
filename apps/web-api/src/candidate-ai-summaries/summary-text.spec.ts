@@ -233,3 +233,40 @@ it('takes the longer of two surnames that begin alike', () => {
   const name = nameMatcher('Jose Garcia Garcia-Lopez Ruiz');
   expect(redactLabel('Engineer Jose Garcia-Lopez', name)).toBe('Engineer');
 });
+
+describe('stored handles', () => {
+  it.each([
+    [
+      'six handles of 7,000 characters',
+      (word: string) => Array.from({ length: 6 }, (_, i) => `${word}${i}`.repeat(1400)),
+    ],
+    ['a handle of 14,000 characters', (word: string) => [word.repeat(3500)]],
+    [
+      'six links of 39,000 slashes',
+      (word: string) => Array.from({ length: 6 }, (_, i) => `https://x.example/${'/'.repeat(39_000)}${word}${i}`),
+    ],
+  ])('takes under 200 ms on %s', (_, handlesOf) => {
+    const times = ['Qzxa', 'Qzxb', 'Qzxc'].map((word) => {
+      const text = `Backend Engineer github ${word}0 writes reports. `.repeat(50);
+      const started = process.hrtime.bigint();
+      const matcher = nameMatcher('Zelda Quackenbush', handlesOf(word));
+      redactLabel(text, matcher);
+      mentionsName(redactProse(text, matcher, []), matcher, [], text);
+      return Number(process.hrtime.bigint() - started) / 1e6;
+    });
+    expect(Math.min(...times)).toBeLessThan(200);
+  });
+
+  it.each([
+    ['of 100 characters', 'q'.repeat(100), true],
+    ['of 101 characters', 'q'.repeat(101), false],
+    ['with spaces around it', ' zq-coder77 ', true],
+    ['stored as a link', 'https://www.linkedin.com/in/zq-coder77/', true],
+    ['after one that is too long', 'zq-coder77', true],
+  ])('a stored handle %s', (_, stored, isRead) => {
+    const matcher = nameMatcher('Zelda Quackenbush', ['x'.repeat(9_000), stored]);
+    const handle = stored.trim().replace(/\/$/, '').split('/').pop() as string;
+    expect(redactProse(`Find ${handle} there.`, matcher, []).includes(handle)).toBe(!isRead);
+    expect(redactLabel(`Engineer, github ${handle}`, matcher).includes(handle)).toBe(!isRead);
+  });
+});

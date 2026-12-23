@@ -149,6 +149,10 @@ const MAX_TITLES = 4;
 const MAX_NAME_PAIRS = 60;
 /** The letters of all the forms of a name together. The common forms come first. */
 const MAX_FORMS_CHARS = 1500;
+/** A stored handle has no maximum either. A longer one is no handle and is not read. LinkedIn allows 100. */
+const MAX_HANDLE_CHARS = 100;
+/** The same when it is stored as a link. */
+const MAX_HANDLE_URL_CHARS = 500;
 
 const EXTRA_FOLDS: Record<string, string> = { ø: 'o', Ø: 'O', ł: 'l', Ł: 'L', đ: 'd', Đ: 'D', ı: 'i' };
 
@@ -244,9 +248,11 @@ export function nameMatcher(name: string, handles: Array<string | null | undefin
   }
 
   const handleNames = handles
+    .map((handle) => (handle ?? '').trim())
+    .filter((handle) => handle.length <= MAX_HANDLE_URL_CHARS)
     .map((handle) => foldAccents(toPlainText(handle)).replace(/\/+$/, '').split('/').pop() ?? '')
     .map((handle) => handle.replace(/^@/, ''))
-    .filter((handle) => handle.length >= 4);
+    .filter((handle) => handle.length >= 4 && handle.length <= MAX_HANDLE_CHARS);
 
   const anyHandle = bounded(`(?:${handleNames.map(escapeRegExp).join('|')})`, true);
 
