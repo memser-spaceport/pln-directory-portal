@@ -5,11 +5,13 @@ import { candidatesLaunchEmail } from './candidates-launch-email';
 
 const LINK = 'https://ui.example.com/jobs/candidates?utm_source=job_candidates_announcement_email&utm_medium=email';
 const BODY =
-  'The Job Board has a new Candidates page. It lists job seekers from outside the PL network. Each person created a job profile and is open to hearing from network teams. You can filter by your open roles, read their CVs and reach out with one message.';
+  'Introducing "Candidates" page: job seekers from outside the PL network. Each person created a job profile and is open to hearing from network teams. Filter by your open roles, read their CVs and reach out with a short message.';
 const JOBS = 'https://ui.example.com/jobs';
-const NONE = 'You get this email because you are on a team in the PL Portfolio. See the PL job board.';
-const ACME = { uid: 't-acme', name: 'Acme' };
-const BETA = { uid: 't-beta', name: 'Beta' };
+const ONE = 'You are getting this email since your team shows open roles on the Job Board.';
+const ONE_OF = 'You are getting this email since one of your teams shows open roles on the Job Board.';
+const NONE = 'You are getting this email because you are on a team in the PL Portfolio. See the Job Board.';
+const ACME = { openRoles: ['Rust Engineer'] };
+const NO_ROLES = { openRoles: [] };
 
 describe('candidatesLaunchEmail (LAB-3728)', () => {
   const env = { ...process.env };
@@ -24,26 +26,24 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
     DomUtils.getElementsByTagName(tag, parseDocument(html, { decodeEntities: true }));
 
   it('has the subject, the preheader and the copy', () => {
-    const email = candidatesLaunchEmail({ name: 'Jordan Lee', openRoleTeams: [] });
+    const email = candidatesLaunchEmail({ name: 'Jordan Lee', teams: [NO_ROLES] });
     expect(email.subject).toBe('Find candidates for your roles');
-    expect(email.preheader).toBe(
-      'People outside the network are looking for work. Filter by your open roles, read CVs, reach out.'
-    );
-    expect(byTag(email.html, 'p').map((p) => DomUtils.textContent(p))).toEqual(['Hi Jordan,', NONE, BODY]);
+    expect(email.preheader).toBe('Job seekers from outside the PL network, open to hearing from network teams.');
+    expect(byTag(email.html, 'p').map((p) => DomUtils.textContent(p))).toEqual(['Hi Jordan,', BODY, NONE]);
     expect(email.text).toBe(
-      `Hi Jordan,\n\n${NONE.replace('PL job board', `PL job board (${JOBS})`)}\n\n${BODY}\n\nBrowse candidates: ${LINK}`
+      `Hi Jordan,\n\n${BODY}\n\nBrowse candidates: ${LINK}\n\n${NONE.replace('Job Board', `Job Board (${JOBS})`)}`
     );
   });
 
-  it('links the picture and the button to the Candidates page, and the reason to its own page', () => {
-    const links = byTag(candidatesLaunchEmail({ name: 'Jordan', openRoleTeams: [] }).html, 'a');
+  it('links the picture and the button to the Candidates page, and the line under the button to the Job Board', () => {
+    const links = byTag(candidatesLaunchEmail({ name: 'Jordan', teams: [NO_ROLES] }).html, 'a');
     // The phone picture sits in a conditional comment pair, which the parser reads as plain markup.
-    expect(links.map((a) => a.attribs.href)).toEqual([LINK, LINK, JOBS, LINK]);
-    expect(DomUtils.textContent(links[3])).toBe('Browse candidates');
+    expect(links.map((a) => a.attribs.href)).toEqual([LINK, LINK, LINK, JOBS]);
+    expect(DomUtils.textContent(links[2])).toBe('Browse candidates');
   });
 
   it('shows the desktop picture inline and hides the phone one until the media query', () => {
-    const { html } = candidatesLaunchEmail({ name: 'Jordan', openRoleTeams: [] });
+    const { html } = candidatesLaunchEmail({ name: 'Jordan', teams: [NO_ROLES] });
     const images = byTag(html, 'img').map(({ attribs }) => [attribs.src, attribs.width, attribs.height]);
     expect(images).toEqual([
       ['https://ui.example.com/images/email/email-candidates-preview@3x.png', '520', '196'],
@@ -59,105 +59,101 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
   });
 
   it('greets a member with no name, and escapes a name', () => {
-    expect(candidatesLaunchEmail({ name: null, openRoleTeams: [] }).text).toMatch(/^Hi,\n/);
-    expect(candidatesLaunchEmail({ name: '<b>Al</b>', openRoleTeams: [] }).html).toContain('Hi &lt;b&gt;Al&lt;/b&gt;,');
+    expect(candidatesLaunchEmail({ name: null, teams: [NO_ROLES] }).text).toMatch(/^Hi,\n/);
+    expect(candidatesLaunchEmail({ name: '<b>Al</b>', teams: [NO_ROLES] }).html).toContain('Hi &lt;b&gt;Al&lt;/b&gt;,');
   });
 
-  describe('why the reader gets it (LAB-3738)', () => {
-    /** The sentence between the greeting and the body, in both versions, and its one link in the HTML. */
-    function reason(openRoleTeams: Array<{ uid: string; name: string }>) {
-      const { html, text } = candidatesLaunchEmail({ name: 'Jordan', openRoleTeams });
+  it('goes in the order picture, greeting, paragraph, button, why the reader gets it, all centred', () => {
+    const { html } = candidatesLaunchEmail({ name: 'Jordan', teams: [ACME] });
+    const at = ['email-candidates-preview@3x.png', 'Hi Jordan,', 'Introducing', 'Browse candidates', 'You are getting'];
+    const positions = at.map((part) => html.indexOf(part));
+    expect(positions).not.toContain(-1);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+    expect(byTag(html, 'td')[0].attribs).toMatchObject({ align: 'center' });
+  });
+
+  describe('why the reader gets it (LAB-3738, LAB-3725)', () => {
+    /** The small line under the button, in both versions, and its one link in the HTML. */
+    function reason(teams: Array<{ openRoles: string[] }>) {
+      const { html, text } = candidatesLaunchEmail({ name: 'Jordan', teams });
       const paragraphs = byTag(html, 'p');
-      expect(paragraphs.map((p) => DomUtils.textContent(p))).toEqual(['Hi Jordan,', expect.any(String), BODY]);
-      const links = DomUtils.getElementsByTagName('a', paragraphs[1]);
-      expect(links).toHaveLength(1);
-      const lines = text.split('\n');
-      expect(lines).toEqual(['Hi Jordan,', '', expect.any(String), '', BODY, '', `Browse candidates: ${LINK}`]);
-      return {
-        html: DomUtils.textContent(paragraphs[1]),
-        linked: DomUtils.textContent(links[0]),
-        href: links[0].attribs.href,
-        text: lines[2],
-        raw: html,
-      };
+      expect(paragraphs.map((p) => DomUtils.textContent(p))).toEqual(['Hi Jordan,', BODY, expect.any(String)]);
+      const links = DomUtils.getElementsByTagName('a', paragraphs[2]);
+      expect(links.map((a) => [DomUtils.textContent(a), a.attribs.href])).toEqual([['Job Board', JOBS]]);
+      expect(paragraphs[2].attribs.style).toContain('font-size: 12px');
+      const line = DomUtils.textContent(paragraphs[2]);
+      expect(text.split('\n').pop()).toBe(line.replace('Job Board', `Job Board (${JOBS})`));
+      return line;
     }
 
-    it('names the one team with an open role and links its page', () => {
-      expect(reason([ACME])).toMatchObject({
-        html: 'You get this email because your team, Acme, has open roles on the PL job board.',
-        linked: 'Acme',
-        href: 'https://ui.example.com/teams/t-acme',
-        text: 'You get this email because your team, Acme (https://ui.example.com/teams/t-acme), has open roles on the PL job board.',
-      });
-    });
-
-    it.each([2, 3])('says "your teams" for %d teams and links the job board', (count) => {
-      expect(reason([ACME, BETA, { uid: 't-c', name: 'C' }].slice(0, count))).toMatchObject({
-        html: 'You get this email because your teams have open roles on the PL job board.',
-        linked: 'open roles',
-        href: JOBS,
-        text: `You get this email because your teams have open roles (${JOBS}) on the PL job board.`,
-      });
-    });
-
-    it('says they are on a Portfolio team when no team has an open role, and links the job board', () => {
-      expect(reason([])).toMatchObject({
-        html: NONE,
-        linked: 'PL job board',
-        href: JOBS,
-        text: `You get this email because you are on a team in the PL Portfolio. See the PL job board (${JOBS}).`,
-      });
+    it.each([
+      ['one team with one open role', [ACME], ONE],
+      ['one team with several open roles', [{ openRoles: ['A', 'B'] }], ONE],
+      ['one team with none', [NO_ROLES], NONE],
+      ['two teams, the first with roles', [ACME, NO_ROLES], ONE_OF],
+      ['two teams, the last with roles', [NO_ROLES, ACME], ONE_OF],
+      ['two teams, both with roles', [ACME, ACME], ONE_OF],
+      ['three teams, none with roles', [NO_ROLES, NO_ROLES, NO_ROLES], NONE],
+    ])('%s', (_label, teams, line) => {
+      expect(reason(teams)).toBe(line);
     });
 
     // LAB-3743: founders and recruiters get it too, so no sentence says the reader leads a team.
-    it.each([0, 1, 2])('calls nobody a lead (%d teams with open roles)', (count) => {
-      const { html, text } = candidatesLaunchEmail({ name: 'Jordan', openRoleTeams: [ACME, BETA].slice(0, count) });
+    it.each([[[NO_ROLES]], [[ACME]], [[ACME, ACME]]])('calls nobody a lead (%j)', (teams) => {
+      const { html, text } = candidatesLaunchEmail({ name: 'Jordan', teams });
       expect(html + text).not.toMatch(/\b(lead|leads|manage|run)\b/i);
     });
+  });
 
-    it('has the same text style as the body', () => {
-      const [, why, body] = byTag(candidatesLaunchEmail({ name: 'Jordan', openRoleTeams: [ACME] }).html, 'p');
-      const type = ({ attribs }: typeof why) => attribs.style.slice(attribs.style.indexOf('font-family'));
-      expect(type(why)).toBe(type(body));
+  describe('the role filter in the link (LAB-3725)', () => {
+    /** What the frontend reads: `decodeFilterValues(searchParams.get('role'))`. Null: no role filter. */
+    function roles(teams: Array<{ openRoles: string[] }>) {
+      const { html, text } = candidatesLaunchEmail({ name: 'Jordan', teams });
+      const hrefs = byTag(html, 'a').map((a) => a.attribs.href);
+      const url = hrefs[2];
+      expect(hrefs).toEqual([url, url, url, JOBS]);
+      expect(text).toContain(`Browse candidates: ${url}\n`);
+      expect(url.startsWith(LINK)).toBe(true);
+      const query = new URL(url).searchParams;
+      expect([query.get('utm_source'), query.get('utm_medium')]).toEqual([
+        'job_candidates_announcement_email',
+        'email',
+      ]);
+      const role = query.get('role');
+      return role === null ? null : role.split('|').map((value) => value.trim().replace(/%7C/g, '|'));
+    }
+
+    it('has the open roles of the team', () => {
+      expect(roles([{ openRoles: ['Rust Engineer', 'Head of Growth'] }])).toEqual(['Rust Engineer', 'Head of Growth']);
     });
 
-    it('escapes the team name in the HTML and leaves it as typed in the text', () => {
-      const name = 'A&B <script>x</script> "Labs"';
-      const result = reason([{ uid: 't', name }]);
-      expect(result.linked).toBe(name);
-      expect(result.raw).toContain('>A&amp;B &lt;script&gt;x&lt;/script&gt; &quot;Labs&quot;</a>, has open roles');
-      expect(result.raw).not.toContain('<script');
-      expect(result.text).toContain(`your team, ${name} (https://ui.example.com/teams/t), has`);
+    it('has the open roles of every team, each title once', () => {
+      expect(roles([{ openRoles: ['Designer', 'CTO'] }, NO_ROLES, { openRoles: ['CTO', 'Analyst'] }])).toEqual([
+        'Designer',
+        'CTO',
+        'Analyst',
+      ]);
     });
 
-    it('puts a name with a newline or doubled spaces on one line', () => {
-      const result = reason([{ uid: 't', name: '  Acme\r\n  Labs\t Inc ' }]);
-      expect(result.html).toBe(
-        'You get this email because your team, Acme Labs Inc, has open roles on the PL job board.'
-      );
-      expect(result.text).toContain('your team, Acme Labs Inc (https://');
+    it('has none when no team has an open role', () => {
+      expect(roles([NO_ROLES, NO_ROLES])).toBeNull();
     });
 
-    it('keeps a very long name whole, and lets it wrap', () => {
-      const name = 'x'.repeat(300);
-      const result = reason([{ uid: 't', name }]);
-      expect(result.linked).toBe(name);
-      expect(byTag(result.raw, 'p')[1].attribs.style).toContain('word-break: break-word;');
+    it('keeps titles with special characters whole', () => {
+      const titles = ['R&D Lead, C++ / C#', 'Ops | Finance', "Chef d'équipe 100%", '"QA" <x>'];
+      expect(roles([{ openRoles: titles }])).toEqual(titles);
     });
 
-    it('encodes the team uid in the link', () => {
-      const result = reason([{ uid: 'a/b?c&d "e"', name: 'Acme' }]);
-      expect(result.href).toBe('https://ui.example.com/teams/a%2Fb%3Fc%26d%20%22e%22');
-      expect(result.text).toContain('(https://ui.example.com/teams/a%2Fb%3Fc%26d%20%22e%22)');
+    it('trims titles and leaves out blank ones', () => {
+      expect(roles([{ openRoles: [' CTO ', 'CTO', '  '] }])).toEqual(['CTO']);
+      expect(roles([{ openRoles: [' '] }])).toBeNull();
     });
 
-    it.each(['', ' \n '])('still reads well for a team with a blank name (%j)', (name) => {
-      expect(reason([{ uid: 't-acme', name }])).toMatchObject({
-        html: 'You get this email because your team has open roles on the PL job board.',
-        linked: 'open roles',
-        href: 'https://ui.example.com/teams/t-acme',
-        text: 'You get this email because your team has open roles (https://ui.example.com/teams/t-acme) on the PL job board.',
-      });
+    it('has every role up to 2,000 characters of URL, and past it none rather than a part of them', () => {
+      const room = 2000 - `${LINK}&role=`.length;
+      expect(roles([{ openRoles: ['x'.repeat(room)] }])).toEqual(['x'.repeat(room)]);
+      expect(roles([{ openRoles: ['x'.repeat(room + 1)] }])).toBeNull();
+      expect(roles([{ openRoles: ['CTO', 'x'.repeat(room)] }])).toBeNull();
     });
   });
 });

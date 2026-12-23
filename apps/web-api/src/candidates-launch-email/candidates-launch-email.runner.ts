@@ -22,8 +22,8 @@ import { candidatesLaunchEmail, candidatesLaunchVariant, type CandidatesLaunchTe
 
 type Mode = CandidatesLaunchEmailRunResponse['mode'];
 type Outcome = Pick<CandidatesLaunchEmailRecipient, 'status' | 'reason'>;
-/** `openRoleTeams`: the teams they get the email for that have an open role, each once. */
-type LaunchRecipient = CandidatesLaunchMember & { openRoleTeams: CandidatesLaunchTeam[] };
+/** `launchTeams`: the teams they get the email for, each once, with their open roles. */
+type LaunchRecipient = CandidatesLaunchMember & { launchTeams: CandidatesLaunchTeam[] };
 
 export type CandidatesLaunchEmailRunOptions = {
   /** `false` only when the caller asked to send. */
@@ -61,17 +61,15 @@ export class CandidatesLaunchEmailRunner {
     const requested = options.memberUids ? [...new Set(options.memberUids)] : undefined;
     const listed = (await this.audience.list(now, requested)).map((member) => ({
       member,
-      teams: teamsOnce(member),
+      teamUids: [...new Set(member.teams.map(({ uid }) => uid))],
     }));
     // Read once, for everyone's teams, and before the first email: a failed read then stops the run with nothing sent.
-    // Not again per person: a role that opens or closes during the run only makes the sentence a few minutes old, while a
-    // read per person would add a query to each email and could fail halfway.
-    const openRoleTeamUids = await this.audience.teamsWithOpenRoles([
-      ...new Set(listed.flatMap(({ teams }) => teams.map((team) => team.uid))),
-    ]);
-    const members = listed.map(({ member, teams }) => ({
+    // Not again per person: a role that opens or closes during the run only makes the sentence and the link a few minutes
+    // old, while a read per person would add a query to each email and could fail halfway.
+    const openRoles = await this.audience.openRoleTitles([...new Set(listed.flatMap(({ teamUids }) => teamUids))]);
+    const members = listed.map(({ member, teamUids }) => ({
       ...member,
-      openRoleTeams: teams.filter((team) => openRoleTeamUids.has(team.uid)),
+      launchTeams: teamUids.map((uid) => ({ openRoles: openRoles.get(uid) ?? [] })),
     }));
     // The Job Aspirants come first; the sort keeps the order by name inside each part.
     members.sort((a, b) => Number(b.isJobAspirant) - Number(a.isJobAspirant));
@@ -87,7 +85,7 @@ export class CandidatesLaunchEmailRunner {
         }`
       );
       const { uid, name, teams, isJobAspirant } = member;
-      const variant = isJobAspirant && !getsEmail(outcome) ? null : candidatesLaunchVariant(member.openRoleTeams);
+      const variant = isJobAspirant && !getsEmail(outcome) ? null : candidatesLaunchVariant(member.launchTeams);
       recipients.push({ memberUid: uid, name, teams, variant, ...outcome });
     }
 
@@ -173,7 +171,7 @@ export class CandidatesLaunchEmailRunner {
   }
 
   private input(member: LaunchRecipient): ActivationEmailInput {
-    const email = candidatesLaunchEmail(member);
+    const email = candidatesLaunchEmail({ name: member.name, teams: member.launchTeams });
     return {
       memberUid: member.uid,
       kind: 'candidates-launch',
@@ -185,6 +183,7 @@ export class CandidatesLaunchEmailRunner {
       html: () => email.html,
       text: () => email.text,
       phoneSwap: true,
+      hideFooterReason: true,
     };
   }
 
@@ -193,11 +192,6 @@ export class CandidatesLaunchEmailRunner {
     if (isActivationEmailDryRun(process.env.ACTIVATION_EMAIL_DRY_RUN)) return 'env-dry-run';
     return this.awsService.isEmailServiceEnabled() ? 'send' : 'preview';
   }
-}
-
-/** The teams that qualify them, each once: two roles on one team are one team. */
-function teamsOnce(member: CandidatesLaunchMember): CandidatesLaunchTeam[] {
-  return [...new Map(member.teams.map(({ uid, name }) => [uid, { uid, name }])).values()];
 }
 
 function getsEmail({ status }: Outcome): boolean {

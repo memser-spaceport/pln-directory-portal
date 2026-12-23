@@ -1,0 +1,14 @@
+## 1. Email
+
+- [x] 1.1 The new order, paragraph, preheader and line, in HTML and plain text
+- [x] 1.2 `hideFooterReason`; every other email unchanged
+
+## 2. Link
+
+- [x] 2.1 `openRoleTitles`: one read per run, without board-group roles
+- [x] 2.2 The role filter, with the 2,000 character limit
+
+## 3. Checks and docs
+
+- [x] 3.1 Specs and a mutation check
+- [x] 3.2 `AGENTS.md`, `activation-emails` and `candidate-pool` specs

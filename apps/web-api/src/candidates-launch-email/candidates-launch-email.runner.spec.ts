@@ -33,6 +33,7 @@ const opening = (teamUid: string | null, fields: Record<string, unknown> = {}): 
   publishedAt: ago(3),
   inactiveAt: null,
   boardGroup: null,
+  roleTitle: 'Engineer',
   ...fields,
 });
 
@@ -667,9 +668,10 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
   });
 
   describe('why the reader gets it (LAB-3738)', () => {
-    const ACME = 'your team, Acme (https://ui.example.com/teams/t-acme), has open roles on the PL job board.';
-    const TEAMS_LINE = 'your teams have open roles (https://ui.example.com/jobs) on the PL job board.';
-    const NONE = 'you are on a team in the PL Portfolio. See the PL job board (https://ui.example.com/jobs).';
+    const JOB_BOARD = 'on the Job Board (https://ui.example.com/jobs).';
+    const ONE = `since your team shows open roles ${JOB_BOARD}`;
+    const ONE_OF = `since one of your teams shows open roles ${JOB_BOARD}`;
+    const NONE = 'because you are on a team in the PL Portfolio. See the Job Board (https://ui.example.com/jobs).';
     /** The variant and the sentence of the email that a real run sends to one person. */
     const sentTo = async (roles: Role[], openings: Opening[]) => {
       const { run, aws } = setup([{ uid: 'ann', roles }], { openings });
@@ -679,29 +681,30 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
         variant: response.recipients[0].variant,
         reason: text
           .split('\n')
-          .find((line) => line.startsWith('You get this email because '))
+          .find((line) => line.startsWith('You are getting this email '))
           ?.slice(27),
+        /** The role filter of the button's link; null: none. */
+        roles: new URL(/Browse candidates: (\S+)/.exec(text)?.[1] ?? '').searchParams.get('role'),
         html,
       };
     };
     const BOTH: Role[] = [{ teamLead: true }, { team: 't-beta', teamLead: true }];
 
-    it('names the team of a lead of one team with an open role, once for several roles', async () => {
+    it('says "your team" for one team with an open role, once for several roles', async () => {
       const email = await sentTo([{ teamLead: true }], [opening('t-acme'), opening('t-acme')]);
-      expect(email).toMatchObject({ variant: 'one-team', reason: ACME });
-      expect(email.html).toMatch(/your team, <a href="https:\/\/ui\.example\.com\/teams\/t-acme" [^>]*>Acme<\/a>, has/);
+      expect(email).toMatchObject({ variant: 'one-team', reason: ONE, roles: 'Engineer' });
     });
 
-    it('says "your teams" when two teams they lead have open roles', async () => {
-      const email = await sentTo(BOTH, [opening('t-acme'), opening('t-beta')]);
-      expect(email).toMatchObject({ variant: 'several-teams', reason: TEAMS_LINE });
-    });
+    it.each([[['t-acme', 't-beta']], [['t-acme']], [['t-beta']]])(
+      'says "one of your teams" to a lead of two teams, with open roles on %j',
+      async (teamUids) => {
+        const openings = teamUids.map((teamUid) => opening(teamUid));
+        expect(await sentTo(BOTH, openings)).toMatchObject({ variant: 'several-teams', reason: ONE_OF });
+      }
+    );
 
-    it.each([
-      ['t-acme', ACME],
-      ['t-beta', ACME.replace('Acme', 'Beta').replace('t-acme', 't-beta')],
-    ])('names the one of two led teams that has an open role: %s', async (teamUid, reason) => {
-      expect(await sentTo(BOTH, [opening(teamUid)])).toMatchObject({ variant: 'one-team', reason });
+    it('says the Portfolio line to a lead of two teams with no open role', async () => {
+      expect(await sentTo(BOTH, [])).toMatchObject({ variant: 'no-open-roles', reason: NONE, roles: null });
     });
 
     it('counts two lead roles on one team as one team', async () => {
@@ -709,23 +712,36 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
         { teamLead: true, role: 'CEO' },
         { teamLead: true, role: 'Founder' },
       ];
-      expect(await sentTo(roles, [opening('t-acme')])).toMatchObject({ variant: 'one-team', reason: ACME });
+      expect(await sentTo(roles, [opening('t-acme')])).toMatchObject({ variant: 'one-team', reason: ONE });
     });
 
     it.each(['Founder', 'Recruiter'])('counts the team of a "%s" like a led one', async (role) => {
-      const BETA = ACME.replace('Acme', 'Beta').replace('t-acme', 't-beta');
-      expect(await sentTo([{ role }], [opening('t-acme')])).toMatchObject({ variant: 'one-team', reason: ACME });
+      expect(await sentTo([{ role }], [opening('t-acme')])).toMatchObject({ variant: 'one-team', reason: ONE });
       expect(await sentTo([{ role }], [])).toMatchObject({ variant: 'no-open-roles', reason: NONE });
       const roles = [{ teamLead: true }, { team: 't-beta', role }];
-      expect(await sentTo(roles, [opening('t-beta')])).toMatchObject({ variant: 'one-team', reason: BETA });
-      const both = [opening('t-acme'), opening('t-beta')];
-      expect(await sentTo(roles, both)).toMatchObject({ variant: 'several-teams', reason: TEAMS_LINE });
-      expect(await sentTo([{ role }, { team: 't-beta', role }], both)).toMatchObject({ variant: 'several-teams' });
+      expect(await sentTo(roles, [opening('t-beta')])).toMatchObject({ variant: 'several-teams', reason: ONE_OF });
+    });
+
+    it('filters the link by the open roles of every team that qualifies them, newest first, and of no other', async () => {
+      const openings = [
+        opening('t-acme', { roleTitle: 'Old', publishedAt: ago(9) }),
+        opening('t-beta', { roleTitle: 'New', publishedAt: ago(1) }),
+        opening('t-acme', { roleTitle: 'Middle', publishedAt: ago(5) }),
+        opening('t-acme', { roleTitle: 'Closed', inactiveAt: ago(1) }),
+        opening('t-acme', { roleTitle: 'Group', boardGroup: 'MetaMask' }),
+        opening('t-out', { roleTitle: 'Other' }),
+      ];
+      expect((await sentTo(BOTH, openings)).roles).toBe('Middle|Old|New');
+      expect((await sentTo([{ teamLead: true }], openings)).roles).toBe('Middle|Old');
+      expect((await sentTo([{ teamLead: true }, { team: 't-beta', role: 'Advisor' }], openings)).roles).toBe(
+        'Middle|Old'
+      );
     });
 
     it('does not count a team where they only have another title', async () => {
       const roles = [{ role: 'Founder' }, { team: 't-beta', role: 'Advisor' }];
       expect(await sentTo(roles, [opening('t-beta')])).toMatchObject({ variant: 'no-open-roles', reason: NONE });
+      expect(await sentTo(roles, [opening('t-acme')])).toMatchObject({ variant: 'one-team', reason: ONE });
     });
 
     it.each<[string, Opening]>([
@@ -744,7 +760,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
 
     it("counts a team's own role next to a board-group role", async () => {
       const openings = [opening('t-acme', { boardGroup: 'MetaMask' }), opening('t-acme')];
-      expect(await sentTo([{ teamLead: true }], openings)).toMatchObject({ variant: 'one-team', reason: ACME });
+      expect(await sentTo([{ teamLead: true }], openings)).toMatchObject({ variant: 'one-team', reason: ONE });
     });
 
     it('counts the variants of those who get the email only, in the response and in the log', async () => {
@@ -763,17 +779,17 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       const all = {
         fox: null,
         ann: 'one-team',
-        bob: 'one-team',
+        bob: 'several-teams',
         cy: 'no-open-roles',
         dee: 'one-team',
-        eve: 'one-team',
+        eve: 'several-teams',
         gil: 'one-team',
       };
       const dry = await run({ dryRun: true });
       expect(byUid(dry)).toEqual(all);
       expect(dry).toMatchObject({
         wouldSend: 4,
-        variants: { 'one-team': 3, 'several-teams': 0, 'no-open-roles': 1 },
+        variants: { 'one-team': 2, 'several-teams': 1, 'no-open-roles': 1 },
       });
 
       db.all('jobOpening').push(opening('t-beta'));
@@ -782,7 +798,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
         return { MessageId: 'x' };
       });
       const real = await run(ALL);
-      expect(byUid(real)).toEqual({ ...all, bob: 'several-teams', cy: 'one-team', eve: 'several-teams' });
+      expect(byUid(real)).toEqual({ ...all, cy: 'one-team' });
       expect(real).toMatchObject({
         sent: 3,
         failed: 1,
@@ -817,7 +833,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       'fails before any email when the read of the openings fails (%j)',
       async (options) => {
         const { run, audience, aws, sends } = setup([lead('ann'), lead('bob')]);
-        jest.spyOn(audience, 'teamsWithOpenRoles').mockRejectedValue(new Error('db down'));
+        jest.spyOn(audience, 'openRoleTitles').mockRejectedValue(new Error('db down'));
         await expect(run(options)).rejects.toThrow('db down');
         expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
         expect(sends()).toEqual([]);
@@ -850,6 +866,9 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
     expect(email.html).toContain('Hi Ann,');
     expect(email.html).toContain('>Manage preferences</a>');
     expect(email.html).toContain('>Unsubscribe</a>');
+    // Hidden in the design (LAB-3725).
+    expect(email.html + email.text).not.toContain('You received this email because');
+    expect(email.text).toContain('Cheers,\nThe LabOS Team\n\nManage preferences: ');
     // The phone picture needs the shell's opt-in CSS.
     expect(email.html).toContain('.email-phone-only { display: block !important; max-height: none !important; }');
     expect(email.headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');

@@ -33,16 +33,23 @@ export class CandidatesLaunchAudienceService {
     return Boolean(member);
   }
 
-  /** Which of these teams have an open role of their own (LAB-3738), by the Candidates page's rule. One query. */
-  async teamsWithOpenRoles(teamUids: string[]): Promise<Set<string>> {
-    if (teamUids.length === 0) return new Set();
+  /**
+   * The titles of these teams' own open roles (LAB-3738, LAB-3725), by the Candidates page's rule, newest first as there.
+   * A team with none has no entry. One query.
+   */
+  async openRoleTitles(teamUids: string[]): Promise<Map<string, string[]>> {
+    const titles = new Map<string, string[]>();
+    if (teamUids.length === 0) return titles;
     const openings = await this.prisma.jobOpening.findMany({
       // A board-group role (MetaMask under Consensys) is its own group on the board, not the host team's role.
       where: { ...openRolesWhere(teamUids), boardGroup: null },
-      select: { teamUid: true },
-      distinct: ['teamUid'],
+      select: { teamUid: true, roleTitle: true },
+      orderBy: { publishedAt: 'desc' },
     });
-    return new Set(openings.flatMap(({ teamUid }) => teamUid ?? []));
+    for (const { teamUid, roleTitle } of openings) {
+      if (teamUid) titles.set(teamUid, [...(titles.get(teamUid) ?? []), roleTitle]);
+    }
+    return titles;
   }
 
   /** The dry-run list: the audience and the Job Aspirants it leaves out, or only the given members of it, each once, by name. */
