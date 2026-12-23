@@ -135,8 +135,15 @@ const TITLES = new Set('dr mr mrs ms mx miss prof professor doctor sir rev'.spli
 /** After a name. "Ma", "Ba" and "Ms" are surnames too, so they are not here. */
 const SUFFIXES = new Set('jr sr ii iii iv phd dphil md mba msc bsc esq cpa cfa pmp dr prof'.split(' '));
 
-/** Beyond this many parts a name is not matched in pairs. It keeps the pattern small on a hostile name. */
-const MAX_NAME_UNITS = 12;
+/**
+ * Limits for a name: it has no maximum length in the API, and the work grows with the pairs of its parts (LAB-3783: a
+ * name of 407 characters blocked the process for 53 seconds). Real names are far below all of them.
+ */
+const MAX_NAME_CHARS = 500;
+const MAX_NAME_WORDS = 12;
+const MAX_HYPHEN_PARTS = 4;
+const MAX_TITLES = 4;
+const MAX_NAME_PAIRS = 60;
 
 const EXTRA_FOLDS: Record<string, string> = { ø: 'o', Ø: 'O', ł: 'l', Ł: 'L', đ: 'd', Đ: 'D', ı: 'i' };
 
@@ -168,13 +175,15 @@ export type NameMatcher = {
 };
 
 export function nameMatcher(name: string, handles: Array<string | null | undefined> = []): NameMatcher {
-  const tokens = withoutTitles(
-    foldAccents(toPlainText(name))
+  const { titles, words, suffixes } = splitTitles(
+    foldAccents(toPlainText(name).slice(0, MAX_NAME_CHARS))
       .replace(/\([^)]*\)/g, ' ')
       .split(/[\s,|/]+/)
       .map((token) => token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
       .filter(Boolean)
   );
+  // "Ana-Morgan" as the whole name is a name of two words.
+  const tokens = words.length === 1 && hyphenParts(words[0]).length ? hyphenParts(words[0]) : words;
 
   const orders: string[][] = [];
   if (tokens.length > 1) {
@@ -184,18 +193,27 @@ export function nameMatcher(name: string, handles: Array<string | null | undefin
     orders.push(tokens, [...tokens.slice(1), first], [last, ...tokens.slice(0, -1)]);
     orders.push([first, last], [last, first], ...namePairs(tokens));
   }
+  // "Dr. Miller" and "Miller Jr." name the person also when the word alone could be an ordinary one.
+  for (const token of new Set([words[0], tokens[0], tokens[tokens.length - 1]].filter(Boolean))) {
+    for (const affix of [...titles, ...suffixes]) orders.push([affix, token], [token, affix]);
+  }
+  // With the whole name its titles go too, and in one match: "Dr. Ana" alone would leave the surname of "Dr. Ana K. Morgan".
+  const oneOf = (affixes: string[]) => `(?:${affixes.map(escapeRegExp).join('|')})`;
+  const before = titles.length ? `(?:${oneOf(titles)}[\\s.,_-]{1,3}){0,${MAX_TITLES}}` : '';
+  const after = suffixes.length ? `(?:[\\s.,_-]{1,3}${oneOf(suffixes)}){0,${MAX_TITLES}}` : '';
   const alternatives = orders.flatMap((order) => {
     const latin = isLatin(order.join(''));
     const parts = order.map(escapeRegExp);
     const middle = latin && order.length === 2 ? `(?:[\\s._-]{1,3}\\p{L}\\.?)?` : '';
-    const forms = [bounded(parts.join(`${middle}[\\s.,_-]{1,3}`), latin)];
+    const forms = [bounded(`${before}${parts.join(`${middle}[\\s.,_-]{1,3}`)}${after}`, latin)];
     if (!latin || order.join('').length >= 6) forms.push(bounded(parts.join(''), latin));
     return forms;
   });
 
   const lone: RegExp[] = [];
   const loneWords: RegExp[] = [];
-  for (const token of new Set(tokens)) {
+  // The whole words first, so that "Morgan-Lopez" goes as one.
+  for (const token of new Set([...tokens, ...tokens.flatMap(hyphenParts)])) {
     const lower = token.toLowerCase();
     if (token.length < 2 || NOT_A_LONE_NAME.has(lower)) continue;
     const latin = isLatin(token);
@@ -227,13 +245,23 @@ export function nameMatcher(name: string, handles: Array<string | null | undefin
 
 const isOneOf = (words: Set<string>, token: string) => words.has(token.replace(/\./g, '').toLowerCase());
 
-/** The name without "Dr." before it and "Jr." or "PhD" after it. At least one word stays. */
-function withoutTitles(tokens: string[]): string[] {
+/** "Morgan" and "Lopez" of "Morgan-Lopez". Empty for a word that is not a double name. */
+function hyphenParts(token: string): string[] {
+  const parts = token.split(/[-\u2010-\u2015]/).filter((part) => part.length > 1);
+  return parts.length > 1 ? parts.slice(0, MAX_HYPHEN_PARTS) : [];
+}
+
+/** "Dr." before the name and "Jr." or "PhD" after it are no part of it. At least one word stays. */
+function splitTitles(tokens: string[]): { titles: string[]; words: string[]; suffixes: string[] } {
   let from = 0;
   let to = tokens.length;
   while (to - from > 1 && isOneOf(TITLES, tokens[from])) from += 1;
   while (to - from > 1 && isOneOf(SUFFIXES, tokens[to - 1])) to -= 1;
-  return tokens.slice(from, to);
+  return {
+    titles: tokens.slice(0, from).slice(-MAX_TITLES),
+    words: tokens.slice(from, to).slice(0, MAX_NAME_WORDS),
+    suffixes: tokens.slice(to).slice(0, MAX_TITLES),
+  };
 }
 
 /**
@@ -244,15 +272,16 @@ function withoutTitles(tokens: string[]): string[] {
 function namePairs(tokens: string[]): string[][] {
   const units: string[][][] = [];
   let particles: string[] = [];
-  for (const token of tokens) {
+  for (const [index, token] of tokens.entries()) {
     if (NOT_A_LONE_NAME.has(token.toLowerCase())) {
       particles.push(token);
+      // "An", "Al" and "Van" are first names too: the first word counts by itself as well.
+      if (index === 0) units.push([[token]]);
       continue;
     }
     // An initial alone tells nothing: "J Smith" is made above, "R Smith" of J. R. Smith is not needed.
     if (token.length < 2 && isLatin(token)) continue;
-    const parts = token.split(/[-\u2010-\u2015]/).filter((part) => part.length > 1);
-    const forms = [[token], ...(parts.length > 1 ? parts.map((part) => [part]) : [])];
+    const forms = [[token], ...hyphenParts(token).map((part) => [part])];
     units.push(particles.length ? [[...particles, token], ...forms] : forms);
     particles = [];
   }
@@ -260,12 +289,11 @@ function namePairs(tokens: string[]): string[][] {
   const add = (a: string[][], b: string[][]) => {
     for (const left of a) for (const right of b) pairs.push([...left, ...right], [...right, ...left]);
   };
-  const used = units.slice(0, MAX_NAME_UNITS);
-  for (let index = 1; index < used.length; index += 1) {
-    add(used[0], used[index]);
-    if (index > 1) add(used[index - 1], used[index]);
+  for (let index = 1; index < units.length; index += 1) {
+    add(units[0], units[index]);
+    if (index > 1) add(units[index - 1], units[index]);
   }
-  return pairs.sort((a, b) => b.join('').length - a.join('').length);
+  return pairs.slice(0, MAX_NAME_PAIRS).sort((a, b) => b.join('').length - a.join('').length);
 }
 
 export type Range = [number, number];
