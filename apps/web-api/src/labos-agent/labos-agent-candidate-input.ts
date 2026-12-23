@@ -47,7 +47,7 @@ export function candidateInput(candidate: AgentCandidate, now: Date): CandidateI
   return { source: 'basic', firstName, data, hash: createHash('sha256').update(JSON.stringify(data)).digest('hex') };
 }
 
-const TITLES = /^(?:dr|mr|mrs|ms|mx|miss|prof|professor|doctor|sir|rev)$/i;
+const TITLES = /^(?:dr|mr|mrs|ms|mx|miss|prof|professor|doctor|sir|dame|rev)$/i;
 /** Start of a family name. "Van", "Al" or "Del" with a capital can be a first name. */
 const PARTICLES =
   /^(?:[Dd][Ee]|[Dd][Aa]|[Vv][Oo][Nn]|del|della|dos|das|do|di|du|la|le|van|der|den|ter|ten|el|al|bin|ibn)$/;

@@ -112,4 +112,14 @@ describe('candidateInput', () => {
   ])('takes the first name of %p', (name, firstName) => {
     expect(candidateInput(person({ name }), NOW).firstName).toBe(firstName);
   });
+
+  // The list of the frontend: both show the same first name.
+  it.each(['Dr', 'Doctor', 'Prof', 'Professor', 'Mr', 'Mrs', 'Ms', 'Miss', 'Mx', 'Sir', 'Dame', 'Rev'])(
+    'the title %s is no first name, with or without a dot',
+    (title) => {
+      for (const name of [`${title} Ana Morgan`, `${title}. Ana Morgan`, `${title.toUpperCase()} Ana`]) {
+        expect(candidateInput(person({ name }), NOW).firstName).toBe('Ana');
+      }
+    }
+  );
 });
