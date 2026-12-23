@@ -7,30 +7,42 @@ import { AgentCandidate } from '../candidate-pool/candidate-pool.service';
 /** `basic`: no CV or bio to use, so only the role and the skills of the profile. */
 export type CandidateSource = 'cv' | 'profile' | 'basic';
 
+/** The role and the skills are those of the source: of the CV, or of the profile. `bio` only when it is the source. */
+type CandidateData = Extract<SummaryData, { role: string }> & { bio?: string };
+
 export type CandidateInput = {
   source: CandidateSource;
   /** Empty when the name has no word that can be one. */
   firstName: string;
-  data: SummaryData;
+  data: CandidateData;
   hash: string;
 };
 
 /**
  * What the model gets about a candidate (LAB-3783): the redacted input of the AI summary (LAB-3740), so a rule of what
- * may go out is changed in one place.
+ * may go out is changed in one place. The summary does not use the role and the skills of the profile, so with a bio they
+ * are added here.
  */
 export function candidateInput(candidate: AgentCandidate, now: Date): CandidateInput {
   const firstName = firstNameOf(candidate.name);
+  const labels = () =>
+    profileLabels(candidate, candidate.role, [
+      // The database gives them in any order, and the hash must not depend on it.
+      ...candidate.skills.map((skill) => skill.title).sort(),
+      ...candidate.customSkills,
+    ]);
   const { input } = buildSummaryInput(candidate, now);
   // A CV with nothing left after the redaction is no source: the answer must not say that it read one.
   if (input && (input.source === MemberAiSummarySource.PROFILE || hasCvText(input))) {
-    const source = input.source === MemberAiSummarySource.CV ? 'cv' : 'profile';
-    return { source, firstName, data: input.data, hash: input.inputHash };
+    if ('skills' in input.data) return { source: 'cv', firstName, data: input.data, hash: input.inputHash };
+    const data = { ...labels(), ...input.data };
+    return { source: 'profile', firstName, data, hash: hashOf(data) };
   }
-  const skills = [...candidate.skills.map((skill) => skill.title), ...candidate.customSkills];
-  const data: SummaryData = { ...profileLabels(candidate, candidate.role, skills), experiences: [] };
-  return { source: 'basic', firstName, data, hash: createHash('sha256').update(JSON.stringify(data)).digest('hex') };
+  const data = { ...labels(), experiences: [] };
+  return { source: 'basic', firstName, data, hash: hashOf(data) };
 }
+
+const hashOf = (data: CandidateData) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 
 const TITLES = /^(?:dr|mr|mrs|ms|mx|miss|prof|professor|doctor|sir|dame|rev)$/i;
 /** Start of a family name. "Van", "Al" or "Del" with a capital can be a first name. */
