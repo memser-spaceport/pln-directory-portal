@@ -722,11 +722,34 @@ describe('followUpQuestions', () => {
   });
 });
 
-it.each([
+describe.each([
   ['answer', CANDIDATE_ANSWER_SYSTEM_PROMPT],
   ['follow-up', CANDIDATE_FOLLOW_UPS_SYSTEM_PROMPT],
-])('the %s prompt keeps the verb of the candidate data', (_, prompt) => {
-  expect(prompt.split('\n')).toContain(
-    '- Keep the verb the candidate data uses for their own work. Never upgrade it to built, led or designed.'
+])('the rules of the %s prompt', (_, prompt) => {
+  it.each([
+    [
+      'the verb of the data',
+      '- Keep the verb the candidate data uses for their own work. Never upgrade it to built, led or designed.',
+    ],
+    [
+      'the same strength in another language',
+      '- This holds in every language. When you answer in another language than the data, use a verb of the same strength, never a stronger one: "runs the clusters" must not become a verb that means leads, directs or manages people.',
+    ],
+    [
+      'no gender from the name',
+      '- he, she, his, her or the same in another language, unless the candidate data says it. The first name and the member\'s message do not count. Use the first name or "they". In a language where verbs or adjectives show gender, choose neutral forms where possible, for example the present tense;',
+    ],
+    [
+      'no invented praise',
+      '- adjectives or adverbs about the candidate or their work that are not in the data, such as careful, strong or excellent, also in a message to the candidate;',
+    ],
+  ])('%s', (_name, line) => {
+    expect(prompt.split('\n')).toContain(line);
+  });
+});
+
+it('asks for follow-ups that the member can send to the agent', () => {
+  expect(CANDIDATE_FOLLOW_UPS_SYSTEM_PROMPT).toContain(
+    'Each one is a question from the member to you, for example "What do they do in the current job?". Never ask the member anything, such as "Which skills do you want to know more about?".'
   );
 });
