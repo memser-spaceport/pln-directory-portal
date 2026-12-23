@@ -46,6 +46,11 @@ const WEB_EVENTS_LIST_PAGES = ['/events/all', '/api/events/past'];
 const WEB_APP_TIMEOUT_MS = 2_000;
 /** A dropped tag reaches all regions of the web app's host in about 300 ms; before that a page may show the old copy. */
 const WEB_APP_SPREAD_MS = 1_000;
+/**
+ * A scan that stored claims frees the lock and then waits for the web app, so another pod's scan leaves claims younger
+ * than this to it. More than that wait of 5 seconds, less than the minute to the next scan, which sends what is left.
+ */
+const OTHER_SCAN_CLAIMS_MS = 30_000;
 const SCAN_LOCK_KEY = 'pl-event-calendar-scan';
 const WRITE_CHUNK = 1000;
 
@@ -94,13 +99,19 @@ export class PLEventCalendarScanService {
 
   /**
    * Most writes of events do not go through the web app, so it would show the old date behind a notice about the new
-   * one. Drops its events list, then opens its pages once so that the new list is read. Never throws.
+   * one. Drops its events list, then opens its pages once: the web app answers with the old list and reads the new one in
+   * the background. So the refresh has started before the first notice, and may end just after it. Never throws.
    */
   private async refreshWebEventsList(): Promise<void> {
-    const asked = await this.cache.revalidateTags([WEB_EVENTS_LIST_TAG], WEB_APP_TIMEOUT_MS);
-    if (!asked) return;
-    await new Promise((resolve) => setTimeout(resolve, WEB_APP_SPREAD_MS));
-    await this.cache.warmPages(WEB_EVENTS_LIST_PAGES, WEB_APP_TIMEOUT_MS);
+    try {
+      const asked = await this.cache.revalidateTags([WEB_EVENTS_LIST_TAG], WEB_APP_TIMEOUT_MS);
+      if (!asked) return;
+      await new Promise((resolve) => setTimeout(resolve, WEB_APP_SPREAD_MS));
+      await this.cache.warmPages(WEB_EVENTS_LIST_PAGES, WEB_APP_TIMEOUT_MS);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : error;
+      this.logger.error(`The events list of the web app was not refreshed: ${reason}`);
+    }
   }
 
   private async record(tx: Tx, now: Date): Promise<Omit<CalendarScanResult, 'sent'>> {
@@ -343,12 +354,12 @@ export class PLEventCalendarScanService {
 
   /**
    * Sends the claims not sent yet: this scan's, and those a stopped pod left, unless they are not true any more or
-   * older than `CALENDAR_SCAN_MAX_GAP_MS`. Reads a day back, as a claim that is dropped must not count in today's cap.
+   * older than `CALENDAR_SCAN_MAX_GAP_MS`. Claims of another scan wait until they are `OTHER_SCAN_CLAIMS_MS` old. Reads a day back, as a claim that is dropped must not count in today's cap.
    * `sentAt` is set first and only once, so two pods never send one twice; a notice that fails after that is lost, which
    * is better than a double.
    */
   private async deliver(now: Date): Promise<number> {
-    const waiting = await this.prisma.pLEventCalendarNotice.findMany({
+    const unsent = await this.prisma.pLEventCalendarNotice.findMany({
       where: {
         sentAt: null,
         skippedAt: null,
@@ -357,6 +368,10 @@ export class PLEventCalendarScanService {
       orderBy: [{ createdAt: 'asc' }, { position: 'asc' }],
       select: { uid: true, memberUid: true, changeUid: true, createdAt: true },
     });
+    const settled = now.getTime() - OTHER_SCAN_CLAIMS_MS;
+    const waiting = unsent.filter(
+      ({ createdAt }) => createdAt.getTime() === now.getTime() || createdAt.getTime() <= settled
+    );
     if (!waiting.length) return 0;
     const changeUids = [...new Set(waiting.flatMap((row) => (row.changeUid ? [row.changeUid] : [])))];
     const changes = await this.prisma.pLEventCalendarChange.findMany({ where: { uid: { in: changeUids } } });

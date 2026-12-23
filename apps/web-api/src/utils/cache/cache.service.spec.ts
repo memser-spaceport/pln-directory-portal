@@ -108,3 +108,41 @@ describe('CacheService: revalidateTags and warmPages', () => {
     expect(log.error).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('CacheService.reset', () => {
+  const env = { ...process.env };
+  afterEach(() => {
+    for (const key of ['WEB_UI_BASE_URL', 'REVALIDATE_API_TOKEN']) {
+      if (env[key] === undefined) delete process.env[key];
+      else process.env[key] = env[key];
+    }
+  });
+
+  it("empties the API's cache, then drops the web app's tags of the service; a service without tags drops none", async () => {
+    const order: string[] = [];
+    const server = createServer((request, response) => {
+      let body = '';
+      request.on('data', (part) => (body += part));
+      request.on('end', () => {
+        order.push(`${request.method} ${request.url} ${request.headers.authorization} ${body}`);
+        response.end('{}');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    process.env.WEB_UI_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    process.env.REVALIDATE_API_TOKEN = 'secret-token';
+    const store = { reset: jest.fn(async () => order.push('flush')) };
+    const log = { info: jest.fn(), error: jest.fn() };
+    const service = new CacheService(store as any, log as any);
+    try {
+      await service.reset({ service: 'member-subscription' });
+      expect(order).toEqual(['flush', 'POST /api/revalidate Bearer secret-token {"tags":["featured"]}']);
+      await service.reset({ service: 'unknown' });
+      expect(order.slice(2)).toEqual(['flush']);
+      expect(log.error).not.toHaveBeenCalled();
+    } finally {
+      (server as any).closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});

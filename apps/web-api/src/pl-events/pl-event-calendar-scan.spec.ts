@@ -913,6 +913,16 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       expect(sent).toEqual([]);
     }
 
+    it('claims of another scan are left alone until they are 30 seconds old: that scan may be about to send', async () => {
+      await started();
+      await event('e', { updatedAt: at(1) });
+      await stoppedScan(4);
+      expect(await scan(4 + 29 / 60)).toMatchObject({ sent: 0 });
+      expect(await db().pLEventCalendarNotice.count({ where: { sentAt: null, skippedAt: null } })).toBe(1);
+      expect(await scan(4.5)).toMatchObject({ sent: 1 });
+      expect(told()).toEqual(['ann: New event: Event e']);
+    });
+
     it.each([
       [30, 1],
       [31, 0],
@@ -1166,6 +1176,41 @@ describe.each(BACKENDS)('calendar scan %s', (_name, open) => {
       expect(await scan(60)).toMatchObject({ outcome: 'refilled', changes: 0 });
       expect(cache.revalidateTags).not.toHaveBeenCalled();
       expect(cache.warmPages).not.toHaveBeenCalled();
+    });
+
+    it('is dropped before the notices also when another pod scans meanwhile: it leaves them alone', async () => {
+      await started();
+      await event('fresh', { updatedAt: at(1) });
+      const order: string[] = [];
+      push.create.mockImplementation(async () => order.push('notice'));
+      const otherCache = { revalidateTags: jest.fn(), warmPages: jest.fn() };
+      const otherPod = new PLEventCalendarScanService(db(), push as any, otherCache as any);
+      cache.revalidateTags.mockImplementation(async () => {
+        order.push('drop');
+        // The first scan has committed and freed the lock; its notices still wait for the web app.
+        const other = await otherPod.scan(new Date(at(4).getTime() + 2000));
+        expect(other).toMatchObject({ outcome: 'scanned', changes: 0, sent: 0 });
+        order.push('dropped');
+        return true;
+      });
+      cache.warmPages.mockImplementation(async () => {
+        order.push('warm');
+      });
+      expect(await scan(4)).toMatchObject({ changes: 1, sent: 1 });
+      expect(order).toEqual(['drop', 'dropped', 'warm', 'notice']);
+      expect(otherCache.revalidateTags).not.toHaveBeenCalled();
+      expect(await scan(5)).toMatchObject({ sent: 0 });
+    });
+
+    it.each(['revalidateTags', 'warmPages'] as const)('the notices go out also when %s throws', async (method) => {
+      cache.revalidateTags.mockResolvedValue(true);
+      cache[method].mockRejectedValue(new Error('boom'));
+      const error = jest.spyOn((scanner as any).logger, 'error').mockImplementation(() => undefined);
+      await started();
+      await event('fresh', { updatedAt: at(1) });
+      expect(await scan(4)).toMatchObject({ changes: 1, sent: 1 });
+      expect(told()).toEqual(['ann: New event: Event fresh']);
+      expect(error.mock.calls).toEqual([['The events list of the web app was not refreshed: boom']]);
     });
 
     describe('with the real calls', () => {
