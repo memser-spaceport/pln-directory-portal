@@ -20,18 +20,20 @@ import {
   candidateSummaryScope,
   isInCandidateSummaryScope,
 } from '../candidate-ai-summaries/candidate-ai-summaries.constants';
-import { SummaryMember, summaryMemberSelect } from '../candidate-ai-summaries/summary-input';
+import { readsCvText, SummaryMember, summaryMemberSelect } from '../candidate-ai-summaries/summary-input';
 import {
   letOthersRun,
   shownSummary,
   ShownSummaryRow,
   shownSummarySelect,
 } from '../candidate-ai-summaries/summary-read';
+import { LabosAgentAccessService } from '../labos-agent/labos-agent-access.service';
 import { toWireJobSearchStatus } from '../members/job-search-status';
 import { MembersService } from '../members/members.service';
 import { PrismaService } from '../shared/prisma.service';
 import { AwsService } from '../utils/aws/aws.service';
 import { defaultMemberServicesFrom } from '../utils/email/member-services-from';
+import { candidateAgentScope, isInCandidateAgentScope } from './candidate-agent.constants';
 import { candidatesPageRoleWhere } from './candidates-launch-audience';
 import { CandidatesLaunchAudienceService } from './candidates-launch-audience.service';
 import { renderPoolReachOutEmail } from './candidate-pool-reach-out-email';
@@ -61,36 +63,45 @@ type Viewer = {
 
 type PageRole = { teamLead: boolean; team: { uid: string; name: string } };
 
-type AspirantRow = {
-  uid: string;
-  name: string;
-  bio: string | null;
+type AspirantRow = Omit<SummaryMember, 'cvImport'> & {
   aboutYou: string | null;
   role: string | null;
   currentCompany: string | null;
   createdAt: Date;
   jobSearchStatus: Parameters<typeof toWireJobSearchStatus>[0];
-  linkedinHandler: string | null;
-  githubHandler: string | null;
   customSkills: string[];
   image: { url: string } | null;
   location: { city: string | null; country: string } | null;
   skills: Array<{ title: string }>;
-  experiences: Array<{ title: string; company: string; description: string | null; startDate: Date }>;
-  cvImport: { uploadedAt: Date | null; originalFilename: string; payload: Prisma.JsonValue } | null;
+  cvImport: (NonNullable<SummaryMember['cvImport']> & { originalFilename: string }) | null;
 };
 
-type AspirantRowWithSummary = AspirantRow & SummaryMember & { aiSummary: ShownSummaryRow | null };
+/** A person of the pool, with what the LabOS agent may build its input from (LAB-3783). */
+export type AgentCandidate = SummaryMember & {
+  role: string | null;
+  customSkills: string[];
+  skills: Array<{ title: string }>;
+};
+
+type AspirantRowWithSummary = AspirantRow & { aiSummary: ShownSummaryRow | null };
+
+type CvAnswers = Map<string, { madeOf: string; answer: boolean }>;
 
 @Injectable()
 export class CandidatePoolService {
   private readonly logger = new Logger(CandidatePoolService.name);
+  /**
+   * `agentReadsCv` per candidate of the last list, with what it was made of. Redacting takes a pattern for each name: for
+   * 500 candidates over a second, each time the server has been idle (LAB-3783).
+   */
+  private cvAnswers: CvAnswers = new Map();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly membersService: MembersService,
     private readonly awsService: AwsService,
-    private readonly launchAudience: CandidatesLaunchAudienceService
+    private readonly launchAudience: CandidatesLaunchAudienceService,
+    private readonly agentAccess: LabosAgentAccessService
   ) {}
 
   async access(userEmail: string | undefined): Promise<CandidatePoolAccessResponse> {
@@ -125,8 +136,32 @@ export class CandidatePoolService {
     if (!viewer.isDirectoryAdmin && leadTeams.length === 0) {
       throw new ForbiddenException(POOL_FORBIDDEN);
     }
-    const candidates = sortPoolItems(await this.poolItems());
-    return { candidates, leadTeams };
+    const items = await this.poolItems();
+    // No access read while the switch lets nobody's data out.
+    const hasAgent = candidateAgentScope().length > 0 && (await this.agentAccess.isEnabled(viewer.uid));
+    const candidates = items.map((item) => ({
+      ...item,
+      agentAvailable: hasAgent && isInCandidateAgentScope(item.uid),
+    }));
+    return { candidates: sortPoolItems(candidates), leadTeams };
+  }
+
+  /**
+   * The person the caller may ask the LabOS agent about (LAB-3783), or null for every reason they may not: the switch, a
+   * caller who cannot open the page, a person who is not in the pool. The agent calls it on each message.
+   *
+   * The caller first, then the list of the switch: the other way round, the time of the 404 tells a caller who cannot
+   * open the page which uids are on the list.
+   */
+  async candidateForAgent(userEmail: string | undefined, memberUid: string): Promise<AgentCandidate | null> {
+    const viewer = await this.findViewer(userEmail);
+    if (!viewer) return null;
+    if (!viewer.isDirectoryAdmin && (await this.pageRoles(viewer.uid)).length === 0) return null;
+    if (!isInCandidateAgentScope(memberUid)) return null;
+    return this.prisma.member.findFirst({
+      where: { uid: memberUid, ...eligibleAspirantWhere() },
+      select: { ...summaryMemberSelect, role: true, customSkills: true, skills: { select: { title: true } } },
+    });
   }
 
   /**
@@ -135,25 +170,34 @@ export class CandidatePoolService {
    */
   async searchTexts(): Promise<string[]> {
     const rows = await this.prisma.member.findMany({ where: eligibleAspirantWhere(), select: aspirantSelect });
-    return rows.map((row) => candidateHaystack(toItem(row as AspirantRow, null)));
+    return rows.map((row) => candidateHaystack(toItem(row as AspirantRow, null, false)));
   }
 
   private async poolItems(): Promise<CandidatePoolItem[]> {
     // Nobody is in scope when the flag is off or the member list is empty.
     if (candidateSummaryScope().length === 0) {
       const rows = await this.prisma.member.findMany({ where: eligibleAspirantWhere(), select: aspirantSelect });
-      return rows.map((row) => toItem(row as AspirantRow, null));
+      return this.toItems(rows as unknown as AspirantRow[], () => null);
     }
     const rows = await this.prisma.member.findMany({
       where: eligibleAspirantWhere(),
       select: aspirantWithSummarySelect,
     });
+    return this.toItems(rows as unknown as AspirantRowWithSummary[], (row, now) => this.summaryOf(row, now));
+  }
+
+  private async toItems<Row extends AspirantRow>(
+    rows: Row[],
+    summaryOf: (row: Row, now: Date) => CandidateAiSummary | null
+  ): Promise<CandidatePoolItem[]> {
     const now = new Date();
     const items: CandidatePoolItem[] = [];
-    for (const [index, row] of (rows as unknown as AspirantRowWithSummary[]).entries()) {
+    const answers: CvAnswers = new Map();
+    for (const [index, row] of rows.entries()) {
       await letOthersRun(index);
-      items.push(toItem(row, this.summaryOf(row, now)));
+      items.push(toItem(row, summaryOf(row, now), this.agentReadsCv(row, now, answers)));
     }
+    this.cvAnswers = answers;
     return items;
   }
 
@@ -168,6 +212,24 @@ export class CandidatePoolService {
     } catch (error) {
       this.logger.error(`candidate summary of ${row.uid} cannot be read: ${(error as Error)?.name ?? 'unknown error'}`);
       return null;
+    }
+  }
+
+  /**
+   * Whether the agent's input for this candidate has text of the CV after the redaction, so the page never says
+   * "read the CV" of an empty one. False for a broken row, which must not close the page.
+   */
+  private agentReadsCv(row: AspirantRow, now: Date, answers: CvAnswers): boolean {
+    if (!row.cvImport) return false;
+    try {
+      const madeOf = cvAnswerKey(row);
+      const known = this.cvAnswers.get(row.uid);
+      const answer = known?.madeOf === madeOf ? known.answer : readsCvText(row, now);
+      answers.set(row.uid, { madeOf, answer });
+      return answer;
+    } catch (error) {
+      this.logger.error(`CV of ${row.uid} cannot be read: ${(error as Error)?.name ?? 'unknown error'}`);
+      return false;
     }
   }
 
@@ -294,34 +356,42 @@ export class CandidatePoolService {
   }
 }
 
+/** The row's own fields and everything the input of the summary and the agent is made of (LAB-3740, LAB-3783). */
 const aspirantSelect: Prisma.MemberSelect = {
-  uid: true,
-  name: true,
-  bio: true,
+  ...summaryMemberSelect,
   aboutYou: true,
   role: true,
   currentCompany: true,
   createdAt: true,
   jobSearchStatus: true,
-  linkedinHandler: true,
-  githubHandler: true,
   customSkills: true,
   image: { select: { url: true } },
   location: { select: { city: true, country: true } },
   skills: { select: { title: true } },
-  experiences: { select: { title: true, company: true, description: true, startDate: true } },
-  cvImport: { select: { uploadedAt: true, originalFilename: true, payload: true } },
+  cvImport: { select: { ...summaryMemberSelect.cvImport.select, originalFilename: true } },
 };
 
-/** The row's own fields and everything the summary's hash is made of (LAB-3740). */
 const aspirantWithSummarySelect = {
   ...aspirantSelect,
-  ...summaryMemberSelect,
-  cvImport: { select: { ...summaryMemberSelect.cvImport.select, originalFilename: true } },
   aiSummary: { select: shownSummarySelect },
 };
 
-function toItem(row: AspirantRow, aiSummary: CandidateAiSummary | null): CandidatePoolItem {
+/** Everything `agentReadsCv` depends on. `updatedAt` changes with each write of the CV and its parse. */
+function cvAnswerKey(row: AspirantRow): string {
+  const { cvImport: cv } = row;
+  return JSON.stringify([
+    cv && [cv.status, cv.updatedAt, cv.uploadedAt],
+    row.name,
+    row.linkedinHandler,
+    row.githubHandler,
+    row.twitterHandler,
+    row.telegramHandler,
+    row.discordHandler,
+    row.blueskyHandler,
+  ]);
+}
+
+function toItem(row: AspirantRow, aiSummary: CandidateAiSummary | null, agentReadsCv: boolean): CandidatePoolItem {
   const skills = dedupeSkillTitles([...row.skills.map((skill) => skill.title), ...row.customSkills]);
   const hasCv = Boolean(row.cvImport?.uploadedAt);
   const place = formatPoolLocation(row.location);
@@ -362,6 +432,8 @@ function toItem(row: AspirantRow, aiSummary: CandidateAiSummary | null): Candida
     ]),
     // Not in `searchText`: a search must find what the person wrote.
     aiSummary,
+    agentAvailable: false,
+    agentReadsCv,
   };
 }
 

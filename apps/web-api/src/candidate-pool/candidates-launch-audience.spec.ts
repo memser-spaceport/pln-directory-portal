@@ -331,7 +331,8 @@ describe('the Candidates launch audience (LAB-3728)', () => {
             findMemberByEmail: async () => ({ uid: 'm', email: 'm@x.test', name: 'Maya', isDirectoryAdmin: false }),
           } as never,
           {} as never,
-          new CandidatesLaunchAudienceService(prisma)
+          new CandidatesLaunchAudienceService(prisma),
+          {} as never
         ).announcement('m@x.test');
       };
 
@@ -512,7 +513,8 @@ describe('who opens the Candidates page', () => {
       prisma,
       { findMemberByEmail: byEmail } as never,
       { sendHtmlEmail, isEmailServiceEnabled: () => true } as never,
-      audience
+      audience,
+      {} as never
     );
     return { audience, pool, sendHtmlEmail };
   }

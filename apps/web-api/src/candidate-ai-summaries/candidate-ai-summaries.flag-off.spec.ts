@@ -230,7 +230,7 @@ async function start(tables: { cvs?: Row[]; summaries?: Row[]; members?: Row[] }
       {} as any,
       emitter
     ),
-    pool: new CandidatePoolService(prisma, membersService as any, awsService as any, {} as any),
+    pool: new CandidatePoolService(prisma, membersService as any, awsService as any, {} as any, {} as any),
   };
   const sweepTick = () => app.get(SchedulerRegistry).getCronJob('candidate-ai-summaries-sweep').fireOnTick();
   /** Lets a parse end, then every wait of an edit, then the run it started. */
