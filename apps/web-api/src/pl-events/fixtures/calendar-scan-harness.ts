@@ -9,6 +9,10 @@ import { InMemoryPrisma } from './in-memory-prisma';
 export type ScanDatabase = { prisma: any; reset: () => Promise<void>; close: () => Promise<void> };
 
 const TABLES = [
+  'PLEventCalendarEmailState',
+  'PLEventCalendarEmailItem',
+  'PLEventCalendarEmail',
+  'NotificationSetting',
   'PLEventCalendarScanState',
   'PLEventCalendarNotice',
   'PLEventCalendarChange',
@@ -57,10 +61,15 @@ export function memoryDatabase(): ScanDatabase {
       ];
       return [...new Set(uids)].map((uid) => ({ uid }));
     };
-    // The only raw write: `setOwnerNotified`.
-    client.$executeRaw = async (_strings: TemplateStringsArray, notified: boolean, uid: string, ownerUid: string) => {
+    // The only raw write: `setOwnerNotified` (notified, the time, notified, uid, owner).
+    client.$executeRaw = async (_strings: TemplateStringsArray, ...values: unknown[]) => {
+      const [notified, at] = values as [boolean, string];
+      const [uid, ownerUid] = values.slice(-2) as [string, string];
       const rows = store.all('pLEventCalendar').filter((row) => row.uid === uid && row.ownerUid === ownerUid);
-      rows.forEach((row) => (row.ownerNotified = notified));
+      rows.forEach((row) => {
+        if (notified && !row.ownerNotified) row.ownerNotifiedAt = new Date(at);
+        row.ownerNotified = notified;
+      });
       return rows.length;
     };
     client.pLEvent.delete = async ({ where }: any) => client.pLEvent.deleteMany({ where });

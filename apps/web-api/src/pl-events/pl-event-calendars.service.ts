@@ -262,11 +262,19 @@ export class PLEventCalendarsService {
 
   /**
    * Whether the owner gets notices about their own calendar (LAB-3751). Raw SQL, as Prisma would set `updatedAt`, which
-   * everyone who opens the calendar reads. Does nothing to another member's calendar.
+   * everyone who opens the calendar reads. Does nothing to another member's calendar. Turning it on (from off) stores
+   * when, for the email's cut-off (`calendarEmailSubscribedFrom`); a repeat keeps the first time.
    */
   private async setOwnerNotified(uid: string, ownerUid: string, notified: boolean): Promise<void> {
     await this.prisma.$executeRaw`
-      UPDATE "PLEventCalendar" SET "ownerNotified" = ${notified} WHERE "uid" = ${uid} AND "ownerUid" = ${ownerUid}`;
+      UPDATE "PLEventCalendar"
+      SET "ownerNotifiedAt" = CASE
+          WHEN ${notified}::boolean AND NOT "ownerNotified"
+          THEN (${new Date().toISOString()}::timestamptz AT TIME ZONE 'UTC')
+          ELSE "ownerNotifiedAt"
+        END,
+        "ownerNotified" = ${notified}
+      WHERE "uid" = ${uid} AND "ownerUid" = ${ownerUid}`;
   }
 
   /** Idempotent, and it never answers 404: any uid gets the same answer, so it confirms nothing. */

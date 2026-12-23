@@ -12,7 +12,10 @@ import { normalizeText } from './pl-event-places';
  * which one matched, may be named in its text, link or metadata. Keep calendars out of these functions' arguments.
  */
 
-const CALENDARS_LINK = '/events/calendars';
+export const CALENDARS_LINK = '/events/calendars';
+
+/** The event's drawer on All Events. */
+export const calendarEventLink = (eventUid: string) => `/events/all?event=${encodeURIComponent(eventUid)}`;
 
 export type CalendarNoticeChange = {
   uid: string;
@@ -35,14 +38,14 @@ function daysWithYear(state: CalendarEventState): string {
     : `${first.format('MMM D, YYYY')} – ${last.format('MMM D, YYYY')}`;
 }
 
-function otherYear(change: CalendarNoticeChange): boolean {
+function otherYear(change: Pick<CalendarNoticeChange, 'before' | 'after'>): boolean {
   if (!change.before || !change.after) return false;
   const [was, is] = [shownDays(change.before), shownDays(change.after)];
   return was.first.year() !== is.first.year() || was.last.year() !== is.last.year();
 }
 
 /** The gathering names the city, and an address in Queens or Denver does not: only a new city is worth adding. */
-function otherCity({ before, after }: CalendarNoticeChange): boolean {
+function otherCity({ before, after }: Pick<CalendarNoticeChange, 'before' | 'after'>): boolean {
   return normalizeText(before?.city ?? '') !== normalizeText(after?.city ?? '');
 }
 
@@ -81,7 +84,10 @@ function where(state: CalendarEventState, { withAddress = false, withCity = fals
 /** "date", "date and place". */
 const list = (fields: CalendarChangeField[]) => fields.join(' and ');
 
-function texts(change: CalendarNoticeChange): { title: string; description: string } {
+/** The title and text of one change: the in-app notice and the daily email (LAB-3751) say the same words. */
+export function calendarChangeTexts(
+  change: Pick<CalendarNoticeChange, 'kind' | 'fields' | 'before' | 'after'>
+): { title: string; description: string } {
   const state = shownState(change);
   switch (change.kind) {
     case PLEventCalendarChangeKind.NEW:
@@ -113,8 +119,8 @@ export function calendarChangeNotice(recipientUid: string, change: CalendarNotic
     category: PushNotificationCategory.EVENT,
     recipientUid,
     isPublic: false,
-    ...texts(change),
-    link: removed ? CALENDARS_LINK : `/events/all?event=${change.eventUid}`,
+    ...calendarChangeTexts(change),
+    link: removed ? CALENDARS_LINK : calendarEventLink(change.eventUid),
     linkText: removed ? 'View calendars' : 'View event',
     metadata: { trigger: 'event-calendar', change: change.kind, eventUid: change.eventUid },
   };

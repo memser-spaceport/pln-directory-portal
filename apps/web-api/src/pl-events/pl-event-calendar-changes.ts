@@ -85,7 +85,7 @@ export function zoneOf(timezone: string | null): string {
 }
 
 /** An all-day event is over at the end of its last day in its own zone, as on All Events. */
-function endOf(state: Pick<CalendarEventState, 'endDate' | 'isAllDay' | 'timezone'>): Date {
+export function endOf(state: Pick<CalendarEventState, 'endDate' | 'isAllDay' | 'timezone'>): Date {
   const end = moment.tz(state.endDate, zoneOf(state.timezone));
   return (state.isAllDay ? end.endOf('day') : end).toDate();
 }

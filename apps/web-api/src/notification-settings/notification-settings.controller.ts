@@ -41,6 +41,11 @@ import {
   type ActivationEmailsSettingsResponse,
 } from 'libs/contracts/src/schema/activation-emails';
 import { ActivationEmailPreferenceService } from '../activation-emails/activation-email-preference.service';
+import {
+  UpdateCalendarUpdateEmailsSettingsSchema,
+  type CalendarUpdateEmailsSettingsResponse,
+} from 'libs/contracts/src/schema/calendar-update-emails';
+import { CalendarUpdateEmailPreferenceService } from '../pl-events/calendar-update-email-preference.service';
 import { trackActivationEmailsChanged } from '../activation-emails/activation-emails-analytics';
 import { AnalyticsService } from '../analytics/service/analytics.service';
 
@@ -57,7 +62,8 @@ export class NotificationSettingsController {
     private accessControlV2Service: AccessControlV2Service,
     private suggestedCandidatesEmailPreference: SuggestedCandidatesEmailPreferenceService,
     private activationEmailPreference: ActivationEmailPreferenceService,
-    private analytics: AnalyticsService
+    private analytics: AnalyticsService,
+    private calendarUpdateEmailPreference: CalendarUpdateEmailPreferenceService
   ) {}
 
   @Get(':memberUid')
@@ -336,10 +342,38 @@ export class NotificationSettingsController {
     return { memberUid, activationEmailsEnabled: result.activationEmailsEnabled };
   }
 
-  private async assertSelf(memberUid: string, request: Request): Promise<void> {
+  /** The calendar update email (LAB-3751): as the activation emails, the member themself only, no admin access. */
+  @Get(':memberUid/calendar-update-emails')
+  @NoCache()
+  async getCalendarUpdateEmailsSettings(
+    @Param('memberUid') memberUid: string,
+    @Req() request: Request
+  ): Promise<CalendarUpdateEmailsSettingsResponse> {
+    await this.assertSelf(memberUid, request, 'calendar update email settings');
+    return this.calendarUpdateEmailPreference.get(memberUid);
+  }
+
+  /** Body checked with `safeParse` and an explicit 400. */
+  @Put(':memberUid/calendar-update-emails')
+  @NoCache()
+  async updateCalendarUpdateEmailsSettings(
+    @Param('memberUid') memberUid: string,
+    @Body() body: unknown,
+    @Req() request: Request
+  ): Promise<CalendarUpdateEmailsSettingsResponse> {
+    await this.assertSelf(memberUid, request, 'calendar update email settings');
+    const parsed = UpdateCalendarUpdateEmailsSettingsSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException('calendarUpdateEmailsEnabled must be a boolean');
+    }
+    const result = await this.calendarUpdateEmailPreference.change(memberUid, parsed.data.calendarUpdateEmailsEnabled);
+    return { memberUid, calendarUpdateEmailsEnabled: result.calendarUpdateEmailsEnabled };
+  }
+
+  private async assertSelf(memberUid: string, request: Request, what = 'activation email settings'): Promise<void> {
     const authenticatedUser = await this.memberService.findMemberFromEmail(request['userEmail']);
     if (authenticatedUser.uid !== memberUid) {
-      throw new ForbiddenException(`User isn't authorized to access the activation email settings`);
+      throw new ForbiddenException(`User isn't authorized to access the ${what}`);
     }
   }
 }

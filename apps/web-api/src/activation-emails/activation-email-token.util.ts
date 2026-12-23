@@ -12,12 +12,18 @@ import { createHash, createHmac, timingSafeEqual } from 'crypto';
  * old mailbox (an ex-employer's, after the member changed email) does not reveal the new address.
  */
 export const ACTIVATION_EMAILS_STOP_PURPOSE = 'activation-emails-stop';
+/**
+ * The daily calendar update email's stop link (LAB-3751): the same format and secret, its own purpose, so a token of
+ * one kind is refused by the other's routes.
+ */
+export const CALENDAR_UPDATE_EMAILS_STOP_PURPOSE = 'calendar-update-emails-stop';
+export type EmailStopPurpose = typeof ACTIVATION_EMAILS_STOP_PURPOSE | typeof CALENDAR_UPDATE_EMAILS_STOP_PURPOSE;
 
 /** 365 days: a stop link in an old email must still work. */
 export const ACTIVATION_EMAIL_TOKEN_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
 
-export interface ActivationEmailTokenPayload {
-  purpose: typeof ACTIVATION_EMAILS_STOP_PURPOSE;
+export interface ActivationEmailTokenPayload<P extends EmailStopPurpose = typeof ACTIVATION_EMAILS_STOP_PURPOSE> {
+  purpose: P;
   memberUid: string;
   /** `activationEmailHash` of the recipient address; absent in a token issued without one. */
   emailHash?: string;
@@ -70,9 +76,23 @@ export const issueActivationEmailStopToken = (
   memberUid: string,
   recipientEmail: string | null,
   now = Date.now()
+): string => issueEmailStopToken(ACTIVATION_EMAILS_STOP_PURPOSE, memberUid, recipientEmail, now);
+
+/** The stop token of the calendar update email (LAB-3751). */
+export const issueCalendarUpdateEmailStopToken = (
+  memberUid: string,
+  recipientEmail: string | null,
+  now = Date.now()
+): string => issueEmailStopToken(CALENDAR_UPDATE_EMAILS_STOP_PURPOSE, memberUid, recipientEmail, now);
+
+const issueEmailStopToken = (
+  purpose: EmailStopPurpose,
+  memberUid: string,
+  recipientEmail: string | null,
+  now: number
 ): string => {
-  const payload: ActivationEmailTokenPayload = {
-    purpose: ACTIVATION_EMAILS_STOP_PURPOSE,
+  const payload: ActivationEmailTokenPayload<EmailStopPurpose> = {
+    purpose,
     memberUid,
     ...(recipientEmail ? { emailHash: activationEmailHash(recipientEmail) } : {}),
     iat: Math.floor(now / 1000),
@@ -85,7 +105,20 @@ export const issueActivationEmailStopToken = (
 export const verifyActivationEmailStopToken = (
   token: string,
   maxAgeSeconds = ACTIVATION_EMAIL_TOKEN_MAX_AGE_SECONDS
-): ActivationEmailTokenPayload => {
+): ActivationEmailTokenPayload => verifyEmailStopToken(token, ACTIVATION_EMAILS_STOP_PURPOSE, maxAgeSeconds);
+
+/** The calendar update email's token (LAB-3751); an activation token is refused as the wrong purpose. */
+export const verifyCalendarUpdateEmailStopToken = (
+  token: string,
+  maxAgeSeconds = ACTIVATION_EMAIL_TOKEN_MAX_AGE_SECONDS
+): ActivationEmailTokenPayload<typeof CALENDAR_UPDATE_EMAILS_STOP_PURPOSE> =>
+  verifyEmailStopToken(token, CALENDAR_UPDATE_EMAILS_STOP_PURPOSE, maxAgeSeconds);
+
+const verifyEmailStopToken = <P extends EmailStopPurpose>(
+  token: string,
+  purpose: P,
+  maxAgeSeconds: number
+): ActivationEmailTokenPayload<P> => {
   const parts = token.split('.');
   if (parts.length !== 3) throw new Error('Malformed token');
   const [version, body, providedSig] = parts;
@@ -99,13 +132,13 @@ export const verifyActivationEmailStopToken = (
     throw new Error('Invalid token signature');
   }
 
-  let decoded: Partial<ActivationEmailTokenPayload>;
+  let decoded: Partial<ActivationEmailTokenPayload<EmailStopPurpose>>;
   try {
     decoded = JSON.parse(base64UrlDecode(body).toString('utf-8'));
   } catch {
     throw new Error('Malformed token');
   }
-  if (decoded?.purpose !== ACTIVATION_EMAILS_STOP_PURPOSE) throw new Error('Wrong token purpose');
+  if (decoded?.purpose !== purpose) throw new Error('Wrong token purpose');
   if (typeof decoded.memberUid !== 'string' || !decoded.memberUid || typeof decoded.iat !== 'number') {
     throw new Error('Malformed token');
   }
@@ -114,5 +147,5 @@ export const verifyActivationEmailStopToken = (
   const ageSeconds = Math.floor(Date.now() / 1000) - decoded.iat;
   if (ageSeconds > maxAgeSeconds) throw new Error('Token expired');
 
-  return decoded as ActivationEmailTokenPayload;
+  return decoded as ActivationEmailTokenPayload<P>;
 };

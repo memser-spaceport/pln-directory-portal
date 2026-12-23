@@ -76,6 +76,10 @@ export type InMemoryTables = {
   pLEventCalendarChange?: Row[];
   pLEventCalendarNotice?: Row[];
   pLEventCalendarScanState?: Row[];
+  pLEventCalendarEmailItem?: Row[];
+  pLEventCalendarEmail?: Row[];
+  pLEventCalendarEmailState?: Row[];
+  notificationSetting?: Row[];
 };
 
 const RELATIONS: Record<string, Record<string, Relation>> = {
@@ -110,6 +114,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     image: { model: 'image', local: 'imageUid', foreign: 'uid' },
     location: { model: 'location', local: 'locationUid', foreign: 'uid' },
     memberApproval: { model: 'memberApproval', local: 'uid', foreign: 'memberUid' },
+    notificationSetting: { model: 'notificationSetting', local: 'uid', foreign: 'memberUid' },
     // From their tables, or given inline on the member row (`[{ permission: { code } }]`,
     // `[{ policy: { policyPermissions: [...] } }]`); an inline value wins.
     policyAssignmentsV2: { model: 'policyAssignment', local: 'uid', foreign: 'memberUid', many: true },
@@ -126,6 +131,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   demoDay: { participants: { model: 'demoDayParticipant', local: 'uid', foreign: 'demoDayUid', many: true } },
   pLEventCalendar: { owner: { model: 'member', local: 'ownerUid', foreign: 'uid' } },
   follow: { member: { model: 'member', local: 'memberUid', foreign: 'uid' } },
+  pLEventCalendarEmailItem: { change: { model: 'pLEventCalendarChange', local: 'changeUid', foreign: 'uid' } },
 };
 
 /** Compound unique keys a `where` may name, with their fields. */
@@ -166,6 +172,8 @@ const UNIQUE_KEYS: Record<string, string[]> = {
   follow: ['memberUid', 'entityType', 'entityUid'],
   pLEventCalendarSnapshot: ['eventUid'],
   pLEventCalendarNotice: ['memberUid', 'dedupeKey'],
+  pLEventCalendarEmailItem: ['memberUid', 'changeUid'],
+  pLEventCalendarEmail: ['memberUid', 'day'],
 };
 
 /** Prisma leaves a field alone when its value is `undefined`. */
@@ -559,6 +567,10 @@ export class InMemoryPrisma {
       pLEventCalendarChange: this.delegate('pLEventCalendarChange'),
       pLEventCalendarNotice: this.delegate('pLEventCalendarNotice'),
       pLEventCalendarScanState: this.delegate('pLEventCalendarScanState'),
+      pLEventCalendarEmailItem: this.delegate('pLEventCalendarEmailItem'),
+      pLEventCalendarEmail: this.delegate('pLEventCalendarEmail'),
+      pLEventCalendarEmailState: this.delegate('pLEventCalendarEmailState'),
+      notificationSetting: this.delegate('notificationSetting'),
     };
   }
 }

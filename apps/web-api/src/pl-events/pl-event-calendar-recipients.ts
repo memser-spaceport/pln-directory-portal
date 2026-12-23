@@ -18,8 +18,15 @@ const hasFilters = ({ focus, city, host, topic }: CalendarFilters) =>
  * A calendar matches on the event as it was or as it is, so the followers of the city it left hear of the move.
  * Never in it: the event's own people, members the directory does not show, deleted or Rejected ones, and anyone who
  * subscribed after the change was made (`changedAt`, not when the scan found it).
+ *
+ * `subscribedFrom` (the daily email, `calendarEmailSubscribedFrom`): also leaves out a follow made before it, and an
+ * owner who turned notices on (or made the calendar) before it.
  */
-export async function calendarChangeRecipients(db: Db, changes: RecipientChange[]): Promise<Set<string>[]> {
+export async function calendarChangeRecipients(
+  db: Db,
+  changes: RecipientChange[],
+  { subscribedFrom }: { subscribedFrom?: Date } = {}
+): Promise<Set<string>[]> {
   if (!changes.length) return [];
   const matches = (change: RecipientChange, filters: CalendarFilters) =>
     // Empty filters match every event: a calendar always has one value, so such a row is broken, not "everything".
@@ -32,6 +39,7 @@ export async function calendarChangeRecipients(db: Db, changes: RecipientChange[
         uid: true,
         ownerUid: true,
         ownerNotified: true,
+        ownerNotifiedAt: true,
         createdAt: true,
         visibility: true,
         focus: true,
@@ -55,7 +63,12 @@ export async function calendarChangeRecipients(db: Db, changes: RecipientChange[
     return {
       change,
       owners: matching
-        .filter((calendar) => calendar.ownerNotified && calendar.createdAt <= change.changedAt)
+        .filter(
+          (calendar) =>
+            calendar.ownerNotified &&
+            calendar.createdAt <= change.changedAt &&
+            (!subscribedFrom || (calendar.ownerNotifiedAt ?? calendar.createdAt) >= subscribedFrom)
+        )
         .map((calendar) => calendar.ownerUid),
       followed: [
         ...targets.filter((target) => {
@@ -95,7 +108,9 @@ export async function calendarChangeRecipients(db: Db, changes: RecipientChange[
   const candidates = perChange.map(({ change, owners, followed }) => {
     const following = followed
       .flatMap((target) => followers.get(followKey(target)) ?? [])
-      .filter((follow) => follow.createdAt <= change.changedAt);
+      .filter(
+        (follow) => follow.createdAt <= change.changedAt && (!subscribedFrom || follow.createdAt >= subscribedFrom)
+      );
     const members = new Set([...owners, ...following.map((follow) => follow.memberUid)]);
     change.ownMemberUids.forEach((uid) => members.delete(uid));
     return members;

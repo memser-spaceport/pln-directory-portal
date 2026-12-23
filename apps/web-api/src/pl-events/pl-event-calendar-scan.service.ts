@@ -7,6 +7,7 @@ import { PrismaService } from '../shared/prisma.service';
 import {
   CALENDAR_SCAN_EVENT_SELECT,
   CalendarChange,
+  CalendarEventState,
   CalendarScanEvent,
   CalendarSnapshot,
   copyKey,
@@ -16,6 +17,7 @@ import {
   snapshotOf,
 } from './pl-event-calendar-changes';
 import { calendarChangeNotice, CalendarNoticeChange, calendarSummaryNotice } from './pl-event-calendar-notice';
+import { calendarEmailMode, calendarEmailSubscribedFrom } from './pl-event-calendar-notifications.constants';
 import { calendarChangeRecipients, membersWithCalendars } from './pl-event-calendar-recipients';
 import { VISIBLE_PL_EVENT_WHERE, visiblePLEventSql } from './pl-event-visibility';
 
@@ -122,6 +124,28 @@ export class PLEventCalendarScanService {
   }
 
   /**
+   * The daily email's items (LAB-3751): one per member and change, for the same recipients as the in-app notices, with
+   * no daily cap, and only subscriptions from `calendarEmailSubscribedFrom` on. Written while the email is on or in a
+   * dry run; the email run decides what is still true.
+   */
+  private async writeEmailItems(tx: Tx, stored: { uid: string; change: CalendarChange }[], now: Date): Promise<void> {
+    if (calendarEmailMode() === 'off') return;
+    const state = await tx.pLEventCalendarEmailState.findUnique({ where: { id: 1 } });
+    const subscribedFrom = calendarEmailSubscribedFrom(state?.emailSendingStartedAt ?? null, now);
+    const recipients = await calendarChangeRecipients(
+      tx,
+      stored.map(({ change }) => change),
+      { subscribedFrom }
+    );
+    const items = stored.flatMap(({ uid, change }, position) =>
+      [...recipients[position]].map((memberUid) => ({ memberUid, changeUid: uid, eventUid: change.eventUid, createdAt: now }))
+    );
+    for (const data of chunk(items, WRITE_CHUNK)) {
+      await tx.pLEventCalendarEmailItem.createMany({ data, skipDuplicates: true });
+    }
+  }
+
+  /**
    * The events that may differ from their snapshot. This is what a quiet minute costs: one statement that returns no
    * row, about 1.5 ms for 6,000 events. It only narrows the list, `decideCalendarChange` decides. Raw SQL, as Prisma
    * cannot join a table without a relation or compare two columns.
@@ -164,16 +188,7 @@ export class PLEventCalendarScanService {
       kind === PLEventCalendarChangeKind.REMOVED && before ? [before] : []
     );
     if (!removed.length) return changes;
-    const near = removed.map(({ startDate }) => {
-      const start = new Date(startDate).getTime();
-      return { startDate: { gte: new Date(start - SAME_DAY_MS), lte: new Date(start + SAME_DAY_MS) } };
-    });
-    const events = await db.pLEvent.findMany({
-      where: { ...VISIBLE_PL_EVENT_WHERE, OR: near },
-      select: CALENDAR_SCAN_EVENT_SELECT,
-    });
-    const shown = events.map((event) => snapshotOf(event as CalendarScanEvent)).filter((row) => row.endsAt >= now);
-    const shownKeys = new Set(shown.map(({ state }) => copyKey(state)));
+    const shownKeys = await shownCopyKeys(db, removed, now);
     return changes.filter(
       ({ kind, before }) => kind !== PLEventCalendarChangeKind.REMOVED || !before || !shownKeys.has(copyKey(before))
     );
@@ -232,6 +247,7 @@ export class PLEventCalendarScanService {
         detectedAt: now,
       })),
     });
+    await this.writeEmailItems(tx, stored, now);
 
     const recipients = await calendarChangeRecipients(tx, soonest);
     const members = [...new Set(recipients.flatMap((uids) => [...uids]))];
@@ -407,4 +423,26 @@ export class PLEventCalendarScanService {
     await tx.pLEventCalendarNotice.deleteMany({ where: { createdAt: { lt: before } } });
     await tx.pLEventCalendarChange.deleteMany({ where: { detectedAt: { lt: before } } });
   }
+}
+
+/**
+ * The `copyKey`s of events a page shows, not over, that may be a copy of one of `removed`: a removal that leaves one
+ * says nothing, in a notice or in the email (LAB-3751).
+ */
+export async function shownCopyKeys(
+  db: Pick<Tx, 'pLEvent'>,
+  removed: CalendarEventState[],
+  now: Date
+): Promise<Set<string>> {
+  if (!removed.length) return new Set();
+  const near = removed.map(({ startDate }) => {
+    const start = new Date(startDate).getTime();
+    return { startDate: { gte: new Date(start - SAME_DAY_MS), lte: new Date(start + SAME_DAY_MS) } };
+  });
+  const events = await db.pLEvent.findMany({
+    where: { ...VISIBLE_PL_EVENT_WHERE, OR: near },
+    select: CALENDAR_SCAN_EVENT_SELECT,
+  });
+  const shown = events.map((event) => snapshotOf(event as CalendarScanEvent)).filter((row) => row.endsAt >= now);
+  return new Set(shown.map(({ state }) => copyKey(state)));
 }

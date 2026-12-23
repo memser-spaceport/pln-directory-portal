@@ -216,6 +216,8 @@ model Member {
   following                          Follow[]                          @relation("MemberFollowing")
   eventCalendars                     PLEventCalendar[]                 @relation("MemberEventCalendars")
   eventCalendarNotices               PLEventCalendarNotice[]
+  eventCalendarEmails                PLEventCalendarEmail[]
+  eventCalendarEmailItems            PLEventCalendarEmailItem[]
   inviteCode                         MemberInviteCode?
   preferences                        Json?
   /// One-time UI callout dismissals, as a flat map of key -> true.
@@ -923,6 +925,8 @@ model PLEventCalendar {
   visibility  PLEventCalendarVisibility @default(PRIVATE)
   /// LAB-3751: the owner gets notices about it. Only the owner sees and changes it, by (un)following their calendar.
   ownerNotified Boolean                   @default(true)
+  /// LAB-3751: when the owner last turned notices on; null: on since `createdAt`. Decides the email cut-off for owners.
+  ownerNotifiedAt DateTime?
   createdAt   DateTime                  @default(now())
   updatedAt   DateTime                  @updatedAt
 
@@ -971,6 +975,7 @@ model PLEventCalendarChange {
   changedAt  DateTime
   detectedAt DateTime
   notices    PLEventCalendarNotice[]
+  emailItems PLEventCalendarEmailItem[]
 
   @@index([detectedAt])
 }
@@ -996,6 +1001,66 @@ model PLEventCalendarNotice {
   @@unique([memberUid, dedupeKey])
   @@index([createdAt])
   @@index([changeUid])
+}
+
+/// LAB-3751: one change for one member's daily calendar email, written by the scan with the same recipients as the
+/// in-app notices (only subscriptions from the email cut-off on). Closed when an email told it, or when there was
+/// nothing left to tell. Goes with its change after 90 days.
+model PLEventCalendarEmailItem {
+  uid       String                @id @default(cuid())
+  member    Member                @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
+  memberUid String
+  change    PLEventCalendarChange @relation(fields: [changeUid], references: [uid], onDelete: Cascade)
+  changeUid String
+  eventUid  String
+  createdAt DateTime
+  /// The day email that told it; null for one closed without an email.
+  email     PLEventCalendarEmail? @relation(fields: [emailUid], references: [uid], onDelete: SetNull)
+  emailUid  String?
+  closedAt  DateTime?
+
+  @@unique([memberUid, changeUid])
+  @@index([closedAt, createdAt])
+  @@index([emailUid])
+}
+
+/// LAB-3751: the daily calendar email of one member, claimed (unique member + UTC day) before SES is called, so a
+/// member gets at most one a day. A CLAIMED row that stays (a crash, or SES may have sent it) is never sent again.
+model PLEventCalendarEmail {
+  uid          String                     @id @default(cuid())
+  member       Member                     @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
+  memberUid    String
+  /// UTC date, `YYYY-MM-DD`.
+  day          String
+  status       PLEventCalendarEmailStatus
+  /// Events in the email, the ones past the cap included.
+  events       Int
+  sesMessageId String?
+  /// Why it failed or may not have gone, without email addresses.
+  error        String?
+  createdAt    DateTime
+  sentAt       DateTime?
+  items        PLEventCalendarEmailItem[]
+
+  @@unique([memberUid, day])
+}
+
+enum PLEventCalendarEmailStatus {
+  /// Claimed, SES not answered yet; stays when the pod stopped or SES may have it. Counts as sent.
+  CLAIMED
+  SENT
+  /// SES refused it before taking it; its items go with the next day's email.
+  FAILED
+  /// `IS_EMAIL_ENABLED` off: a local preview file only. Counts as sent.
+  PREVIEW
+}
+
+/// LAB-3751: one row (`id` 1). `emailSendingStartedAt` is set by the first email run with the switch on and dry run
+/// off; by default only subscriptions made from then on bring emails (`calendarEmailSubscribedFrom`).
+model PLEventCalendarEmailState {
+  id                    Int       @id @default(1)
+  emailSendingStartedAt DateTime?
+  lastRunAt             DateTime?
 }
 
 /// LAB-3751: one row (`id` 1), the last calendar scan. No row or an old one: the next scan refills the snapshot and
@@ -1317,6 +1382,8 @@ model NotificationSetting {
   suggestedCandidatesEmailEnabled Boolean @default(true)
   /// Activation emails (LAB-3399 F1, J3, ...); on unless turned off (LAB-3506).
   activationEmailsEnabled         Boolean @default(true)
+  /// The daily email about events in the member's calendars; on unless turned off (LAB-3751).
+  calendarUpdateEmailsEnabled     Boolean @default(true)
 }
 
 model LinkedInProfile {
