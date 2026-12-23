@@ -16,6 +16,7 @@ import {
   CandidatesLaunchAudienceService,
   type CandidatesLaunchMember,
 } from '../candidate-pool/candidates-launch-audience.service';
+import { CandidatePoolService } from '../candidate-pool/candidate-pool.service';
 import { AwsService } from '../utils/aws/aws.service';
 import { redactEmails } from '../utils/mask-email';
 import { candidatesLaunchEmail, candidatesLaunchVariant, type CandidatesLaunchTeam } from './candidates-launch-email';
@@ -48,6 +49,7 @@ export class CandidatesLaunchEmailRunner {
 
   constructor(
     private readonly audience: CandidatesLaunchAudienceService,
+    private readonly candidatePool: CandidatePoolService,
     private readonly activationEmails: ActivationEmailService,
     private readonly awsService: AwsService
   ) {}
@@ -67,6 +69,8 @@ export class CandidatesLaunchEmailRunner {
     // Not again per person: a role that opens or closes during the run only makes the sentence and the link a few minutes
     // old, while a read per person would add a query to each email and could fail halfway.
     const openRoles = await this.audience.openRoleTitles([...new Set(listed.flatMap(({ teamUids }) => teamUids))]);
+    // The same for the candidates: one read for the run, and only when a link may have a role filter.
+    const pool = openRoles.size > 0 ? await this.candidatePool.searchTexts() : [];
     const members = listed.map(({ member, teamUids }) => ({
       ...member,
       launchTeams: teamUids.map((uid) => ({ openRoles: openRoles.get(uid) ?? [] })),
@@ -77,7 +81,7 @@ export class CandidatesLaunchEmailRunner {
 
     const recipients: CandidatesLaunchEmailRecipient[] = [];
     for (const member of members) {
-      const outcome = await this.runOne(member, mode, now);
+      const outcome = await this.runOne(member, pool, mode, now);
       // Logged as it happens: a run that outlives the HTTP request loses its response, not this.
       this.logger.log(
         `candidates-launch (${mode}) member ${member.uid}: ${outcome.status}${
@@ -137,13 +141,13 @@ export class CandidatesLaunchEmailRunner {
   }
 
   /** One member's result; an error is logged and never stops the run. */
-  private async runOne(member: LaunchRecipient, mode: Mode, now: Date): Promise<Outcome> {
+  private async runOne(member: LaunchRecipient, pool: string[], mode: Mode, now: Date): Promise<Outcome> {
     try {
       // For every mode and for `memberUids` too: left out by the rule, or out of the audience since the list was read.
       if (!(await this.audience.includes(member.uid))) {
         return { status: 'skipped', reason: member.isJobAspirant ? 'job-aspirant' : 'left-audience' };
       }
-      const input = this.input(member);
+      const input = this.input(member, pool);
       if (mode === 'dry-run' || mode === 'env-dry-run') {
         const reason = await this.activationEmails.skipReason(input, now);
         return reason ? skipped(reason) : { status: 'would-send', reason: null };
@@ -170,8 +174,8 @@ export class CandidatesLaunchEmailRunner {
     }
   }
 
-  private input(member: LaunchRecipient): ActivationEmailInput {
-    const email = candidatesLaunchEmail({ name: member.name, teams: member.launchTeams });
+  private input(member: LaunchRecipient, pool: string[]): ActivationEmailInput {
+    const email = candidatesLaunchEmail({ name: member.name, teams: member.launchTeams, pool });
     return {
       memberUid: member.uid,
       kind: 'candidates-launch',

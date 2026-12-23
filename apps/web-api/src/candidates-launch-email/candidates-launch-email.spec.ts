@@ -6,6 +6,8 @@ import { candidatesLaunchEmail } from './candidates-launch-email';
 const LINK = 'https://ui.example.com/jobs/candidates?utm_source=job_candidates_announcement_email&utm_medium=email';
 const BODY =
   'Introducing "Candidates" page: job seekers from outside the PL network. Each person created a job profile and is open to hearing from network teams. Filter by your open roles, read their CVs and reach out with a short message.';
+/** For a reader with no open role on any team. */
+const BODY_NO_ROLES = BODY.replace('Filter by your open roles, read', 'Filter by role, read');
 const JOBS = 'https://ui.example.com/jobs';
 const ONE = 'You are getting this email since your team shows open roles on the Job Board.';
 const ONE_OF = 'You are getting this email since one of your teams shows open roles on the Job Board.';
@@ -26,24 +28,27 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
     DomUtils.getElementsByTagName(tag, parseDocument(html, { decodeEntities: true }));
 
   it('has the subject, the preheader and the copy', () => {
-    const email = candidatesLaunchEmail({ name: 'Jordan Lee', teams: [NO_ROLES] });
+    const email = candidatesLaunchEmail({ name: 'Jordan Lee', teams: [NO_ROLES], pool: [] });
     expect(email.subject).toBe('Find candidates for your roles');
     expect(email.preheader).toBe('Job seekers from outside the PL network, open to hearing from network teams.');
-    expect(byTag(email.html, 'p').map((p) => DomUtils.textContent(p))).toEqual(['Hi Jordan,', BODY, NONE]);
+    expect(byTag(email.html, 'p').map((p) => DomUtils.textContent(p))).toEqual(['Hi Jordan,', BODY_NO_ROLES, NONE]);
     expect(email.text).toBe(
-      `Hi Jordan,\n\n${BODY}\n\nBrowse candidates: ${LINK}\n\n${NONE.replace('Job Board', `Job Board (${JOBS})`)}`
+      `Hi Jordan,\n\n${BODY_NO_ROLES}\n\nBrowse candidates: ${LINK}\n\n${NONE.replace(
+        'Job Board',
+        `Job Board (${JOBS})`
+      )}`
     );
   });
 
   it('links the picture and the button to the Candidates page, and the line under the button to the Job Board', () => {
-    const links = byTag(candidatesLaunchEmail({ name: 'Jordan', teams: [NO_ROLES] }).html, 'a');
+    const links = byTag(candidatesLaunchEmail({ name: 'Jordan', teams: [NO_ROLES], pool: [] }).html, 'a');
     // The phone picture sits in a conditional comment pair, which the parser reads as plain markup.
     expect(links.map((a) => a.attribs.href)).toEqual([LINK, LINK, LINK, JOBS]);
     expect(DomUtils.textContent(links[2])).toBe('Browse candidates');
   });
 
   it('shows the desktop picture inline and hides the phone one until the media query', () => {
-    const { html } = candidatesLaunchEmail({ name: 'Jordan', teams: [NO_ROLES] });
+    const { html } = candidatesLaunchEmail({ name: 'Jordan', teams: [NO_ROLES], pool: [] });
     const images = byTag(html, 'img').map(({ attribs }) => [attribs.src, attribs.width, attribs.height]);
     expect(images).toEqual([
       ['https://ui.example.com/images/email/email-candidates-preview@3x.png', '520', '196'],
@@ -59,12 +64,14 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
   });
 
   it('greets a member with no name, and escapes a name', () => {
-    expect(candidatesLaunchEmail({ name: null, teams: [NO_ROLES] }).text).toMatch(/^Hi,\n/);
-    expect(candidatesLaunchEmail({ name: '<b>Al</b>', teams: [NO_ROLES] }).html).toContain('Hi &lt;b&gt;Al&lt;/b&gt;,');
+    expect(candidatesLaunchEmail({ name: null, teams: [NO_ROLES], pool: [] }).text).toMatch(/^Hi,\n/);
+    expect(candidatesLaunchEmail({ name: '<b>Al</b>', teams: [NO_ROLES], pool: [] }).html).toContain(
+      'Hi &lt;b&gt;Al&lt;/b&gt;,'
+    );
   });
 
   it('goes in the order picture, greeting, paragraph, button, why the reader gets it, all centred', () => {
-    const { html } = candidatesLaunchEmail({ name: 'Jordan', teams: [ACME] });
+    const { html } = candidatesLaunchEmail({ name: 'Jordan', teams: [ACME], pool: [] });
     const at = ['email-candidates-preview@3x.png', 'Hi Jordan,', 'Introducing', 'Browse candidates', 'You are getting'];
     const positions = at.map((part) => html.indexOf(part));
     expect(positions).not.toContain(-1);
@@ -72,15 +79,27 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
     expect(byTag(html, 'td')[0].attribs).toMatchObject({ align: 'center' });
   });
 
+  it('leaves 24px between the button and the line under it', () => {
+    const { html } = candidatesLaunchEmail({ name: 'Jordan', teams: [ACME], pool: [] });
+    const between = html.slice(html.indexOf('Browse candidates'), html.indexOf('You are getting'));
+    expect(between.match(/height="\d+"/g)).toEqual(['height="24"']);
+  });
+
   describe('why the reader gets it (LAB-3738, LAB-3725)', () => {
     /** The small line under the button, in both versions, and its one link in the HTML. */
     function reason(teams: Array<{ openRoles: string[] }>) {
-      const { html, text } = candidatesLaunchEmail({ name: 'Jordan', teams });
+      const { html, text } = candidatesLaunchEmail({ name: 'Jordan', teams, pool: [] });
       const paragraphs = byTag(html, 'p');
-      expect(paragraphs.map((p) => DomUtils.textContent(p))).toEqual(['Hi Jordan,', BODY, expect.any(String)]);
+      expect(paragraphs.map((p) => DomUtils.textContent(p))).toEqual([
+        'Hi Jordan,',
+        teams.some(({ openRoles }) => openRoles.length > 0) ? BODY : BODY_NO_ROLES,
+        expect.any(String),
+      ]);
       const links = DomUtils.getElementsByTagName('a', paragraphs[2]);
       expect(links.map((a) => [DomUtils.textContent(a), a.attribs.href])).toEqual([['Job Board', JOBS]]);
-      expect(paragraphs[2].attribs.style).toContain('font-size: 12px');
+      // As drawn: 13px #455468, the link in the brand blue.
+      expect(paragraphs[2].attribs.style).toMatch(/font-size: 13px;.* color: #455468;/);
+      expect(links[0].attribs.style).toMatch(/font-size: 13px;.* color: #1b4dff;/);
       const line = DomUtils.textContent(paragraphs[2]);
       expect(text.split('\n').pop()).toBe(line.replace('Job Board', `Job Board (${JOBS})`));
       return line;
@@ -100,15 +119,17 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
 
     // LAB-3743: founders and recruiters get it too, so no sentence says the reader leads a team.
     it.each([[[NO_ROLES]], [[ACME]], [[ACME, ACME]]])('calls nobody a lead (%j)', (teams) => {
-      const { html, text } = candidatesLaunchEmail({ name: 'Jordan', teams });
+      const { html, text } = candidatesLaunchEmail({ name: 'Jordan', teams, pool: [] });
       expect(html + text).not.toMatch(/\b(lead|leads|manage|run)\b/i);
     });
   });
 
   describe('the role filter in the link (LAB-3725)', () => {
     /** What the frontend reads: `decodeFilterValues(searchParams.get('role'))`. Null: no role filter. */
-    function roles(teams: Array<{ openRoles: string[] }>) {
-      const { html, text } = candidatesLaunchEmail({ name: 'Jordan', teams });
+    function roles(teams: Array<{ openRoles: string[] }>, pool?: string[]) {
+      // Unless a test says who is on the page, one person there fits every role.
+      const fitsAll = teams.flatMap(({ openRoles }) => openRoles).join(' ');
+      const { html, text } = candidatesLaunchEmail({ name: 'Jordan', teams, pool: pool ?? [fitsAll] });
       const hrefs = byTag(html, 'a').map((a) => a.attribs.href);
       const url = hrefs[2];
       expect(hrefs).toEqual([url, url, url, JOBS]);
@@ -147,6 +168,27 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
     it('trims titles and leaves out blank ones', () => {
       expect(roles([{ openRoles: [' CTO ', 'CTO', '  '] }])).toEqual(['CTO']);
       expect(roles([{ openRoles: [' '] }])).toBeNull();
+    });
+
+    it('has them up to 5 open roles over all teams, and none from the 6th', () => {
+      const five = ['Designer', 'Analyst', 'Writer', 'Counsel', 'Recruiter'];
+      expect(roles([{ openRoles: five }])).toEqual(five);
+      expect(roles([{ openRoles: [...five, 'Cook'] }])).toBeNull();
+      expect(roles([{ openRoles: five.slice(0, 2) }, NO_ROLES, { openRoles: five.slice(2) }])).toEqual(five);
+      expect(roles([{ openRoles: five.slice(0, 3) }, { openRoles: [...five.slice(3), 'Cook'] }])).toBeNull();
+      // Open roles, not titles: six openings for one title are six.
+      expect(roles([{ openRoles: Array(6).fill('Designer') }])).toBeNull();
+    });
+
+    it('has none when it would show nobody, and all when one person fits one of them', () => {
+      const teams = [{ openRoles: ['Senior Rust Engineer', 'Designer'] }];
+      expect(roles(teams, [])).toBeNull();
+      expect(roles(teams, ['Ann, senior engineer in Berlin', 'Bob, lawyer'])).toBeNull();
+      expect(roles(teams, ['Bob, lawyer', 'Cy, Product DESIGNER'])).toEqual(['Senior Rust Engineer', 'Designer']);
+    });
+
+    it('has none for a title of general words only, which the page matches to nobody', () => {
+      expect(roles([{ openRoles: ['Lead Engineer'] }])).toBeNull();
     });
 
     it('has every role up to 2,000 characters of URL, and past it none rather than a part of them', () => {

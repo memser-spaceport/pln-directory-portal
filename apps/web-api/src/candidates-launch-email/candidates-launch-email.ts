@@ -1,4 +1,5 @@
 import type { CandidatesLaunchEmailVariant } from 'libs/contracts/src/schema/candidates-launch-email';
+import { matchesRoleKeywords, roleKeywords } from '../candidate-pool/candidate-pool.logic';
 import {
   button,
   COLORS,
@@ -23,7 +24,10 @@ import { webUiBase } from '../job-openings/job-openings-url';
 /** The frontend reads exactly these values (its `job-board` spec, "Candidate pool"), so not `ACTIVATION_EMAIL_UTM`. */
 const CANDIDATES_LAUNCH_UTM = 'utm_source=job_candidates_announcement_email&utm_medium=email';
 
-/** Longer links are cut or refused by some mail apps and proxies. The longest one on production was 1,562 (LAB-3725). */
+/** With more open roles than this the filter shows most of the page behind a wall of chips (LAB-3725). */
+const MAX_FILTER_ROLES = 5;
+
+/** Longer links are cut or refused by some mail apps and proxies. */
 const MAX_URL_LENGTH = 2000;
 
 /** One of the teams that put the member in the audience, with the titles of its open roles. */
@@ -32,14 +36,19 @@ export type CandidatesLaunchTeam = { openRoles: string[] };
 /**
  * The Candidates page, filtered by the open roles of all these teams (LAB-3725). `role` is the page's own filter param: role
  * titles joined with "|", and a "|" inside a title as the text "%7C" (the frontend's `encodeFilterValues`). It shows people
- * who fit any of them. No filter when there is no open role, or when the link would be too long: a part of the roles would
- * hide people who fit the others.
+ * who fit any of them. All the roles or no filter: a part of them would hide people who fit the others. No filter with no
+ * open role, with more than `MAX_FILTER_ROLES`, when nobody in `pool` (`CandidatePoolService.searchTexts`) fits, or when the
+ * link would be too long.
  */
-export function candidatesLaunchUrl(teams: CandidatesLaunchTeam[]): string {
+export function candidatesLaunchUrl(teams: CandidatesLaunchTeam[], pool: string[]): string {
   const url = `${webUiBase()}/jobs/candidates?${CANDIDATES_LAUNCH_UTM}`;
-  const titles = new Set(teams.flatMap(({ openRoles }) => openRoles.map((title) => title.trim())).filter(Boolean));
-  if (titles.size === 0) return url;
-  const role = [...titles].map((title) => title.replace(/\|/g, '%7C')).join('|');
+  const openRoles = teams.flatMap((team) => team.openRoles);
+  if (openRoles.length > MAX_FILTER_ROLES) return url;
+  const titles = [...new Set(openRoles.map((title) => title.trim()).filter(Boolean))];
+  // The page matches a person who has any keyword of any role.
+  const keywords = titles.flatMap(roleKeywords);
+  if (!pool.some((text) => matchesRoleKeywords(text, keywords))) return url;
+  const role = titles.map((title) => title.replace(/\|/g, '%7C')).join('|');
   const filtered = `${url}&role=${encodeURIComponent(role)}`;
   return filtered.length > MAX_URL_LENGTH ? url : filtered;
 }
@@ -47,9 +56,12 @@ export function candidatesLaunchUrl(teams: CandidatesLaunchTeam[]): string {
 const COPY = {
   subject: 'Find candidates for your roles',
   preheader: 'Job seekers from outside the PL network, open to hearing from network teams.',
+  /** The filter sentence follows. */
   body:
     'Introducing "Candidates" page: job seekers from outside the PL network. Each person created a job profile and is open ' +
-    'to hearing from network teams. Filter by your open roles, read their CVs and reach out with a short message.',
+    'to hearing from network teams.',
+  filter: 'Filter by your open roles, read their CVs and reach out with a short message.',
+  filterNoRoles: 'Filter by role, read their CVs and reach out with a short message.',
   button: 'Browse candidates',
   pictureAlt: 'The Candidates page: a list of people with their role, location and CV',
 };
@@ -86,34 +98,40 @@ export function candidatesLaunchVariant(teams: CandidatesLaunchTeam[]): Candidat
   return teams.length === 1 ? 'one-team' : 'several-teams';
 }
 
-const SMALL_TEXT = { size: 12, line: 16 } as const;
+const SMALL_TEXT = { size: 13, line: 16 } as const;
 
 export type CandidatesLaunchEmailContent = { subject: string; preheader: string; html: string; text: string };
 
-/** `teams`: every team that put the member in the audience, each once, with or without open roles. */
+/**
+ * `teams`: every team that put the member in the audience, each once, with or without open roles. `pool`: one text per
+ * candidate on the page (`CandidatePoolService.searchTexts`).
+ */
 export function candidatesLaunchEmail(member: {
   name: string | null;
   teams: CandidatesLaunchTeam[];
+  pool: string[];
 }): CandidatesLaunchEmailContent {
   const name = firstName(member.name);
   const greeting = name ? `Hi ${name},` : 'Hi,';
-  const url = candidatesLaunchUrl(member.teams);
+  const url = candidatesLaunchUrl(member.teams, member.pool);
   const jobBoardUrl = `${webUiBase()}/jobs`;
-  const why = REASONS[candidatesLaunchVariant(member.teams)];
+  const variant = candidatesLaunchVariant(member.teams);
+  const why = REASONS[variant];
+  const body = `${COPY.body} ${variant === 'no-open-roles' ? COPY.filterNoRoles : COPY.filter}`;
   const html = row(
     [
       swapOnPhone(picture('desktop', '520px', url), picture('phone', '100%', url)),
       spacer(24),
       rawText(escapeHtml(greeting), font({ size: 16, line: 24, weight: 500, color: COLORS.text, tracking: -0.3 })),
       spacer(8),
-      rawText(escapeHtml(COPY.body), font({ size: 15, line: 24, color: COLORS.text })),
+      rawText(escapeHtml(body), font({ size: 15, line: 24, color: COLORS.text })),
       spacer(24),
       // 165x40 with the 1px border, as drawn.
       button(url, COPY.button, { fullOnPhone: true, padding: '9px 19px', tracking: -0.2 }),
-      spacer(16),
+      spacer(24),
       rawText(
         `${escapeHtml(why)}${link(jobBoardUrl, JOB_BOARD, SMALL_TEXT)}.`,
-        font({ ...SMALL_TEXT, color: COLORS.muted })
+        font({ ...SMALL_TEXT, color: COLORS.meta })
       ),
     ].join('\n'),
     { padding: '16px 60px 32px 60px', align: 'center', phonePadding: 'wide' }
@@ -122,8 +140,6 @@ export function candidatesLaunchEmail(member: {
     subject: COPY.subject,
     preheader: COPY.preheader,
     html,
-    text: [greeting, '', COPY.body, '', `${COPY.button}: ${url}`, '', `${why}${JOB_BOARD} (${jobBoardUrl}).`].join(
-      '\n'
-    ),
+    text: [greeting, '', body, '', `${COPY.button}: ${url}`, '', `${why}${JOB_BOARD} (${jobBoardUrl}).`].join('\n'),
   };
 }

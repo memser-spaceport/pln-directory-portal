@@ -1,10 +1,12 @@
 jest.mock('fs', () => ({ ...jest.requireActual('fs'), writeFileSync: jest.fn() }));
+jest.mock('../members/members.service', () => ({ MembersService: class MembersService {} }));
 
 import { BadRequestException, Logger } from '@nestjs/common';
 import { HIDDEN_JOB_OPENING_STATUSES } from '../job-openings/job-openings-query.service';
 import { CandidatesLaunchEmailRunResponseSchema } from 'libs/contracts/src/schema/candidates-launch-email';
 import { ActivationEmailService } from '../activation-emails/activation-email.service';
 import { CandidatesLaunchAudienceService } from '../candidate-pool/candidates-launch-audience.service';
+import { CandidatePoolService } from '../candidate-pool/candidate-pool.service';
 import { InMemoryPrisma } from '../pl-events/fixtures/in-memory-prisma';
 import { CandidatesLaunchEmailRunner } from './candidates-launch-email.runner';
 
@@ -33,20 +35,49 @@ const opening = (teamUid: string | null, fields: Record<string, unknown> = {}): 
   publishedAt: ago(3),
   inactiveAt: null,
   boardGroup: null,
-  roleTitle: 'Engineer',
+  roleTitle: 'Designer',
   ...fields,
 });
 
-function setup(people: Person[], opts: { emailEnabled?: boolean; openings?: Opening[] } = {}) {
+/** A person on the Candidates page. They have no email address here, so they are never a recipient. */
+const candidate = (uid: string, fields: Record<string, unknown> = {}) => ({
+  uid,
+  name: uid,
+  email: null,
+  deletedAt: null,
+  bio: null,
+  aboutYou: null,
+  role: null,
+  currentCompany: null,
+  createdAt: ago(5),
+  jobSearchStatus: null,
+  linkedinHandler: null,
+  githubHandler: null,
+  customSkills: [],
+  image: null,
+  location: null,
+  skills: [],
+  experiences: [],
+  cvImport: null,
+  memberApproval: { state: 'APPROVED' },
+  policyAssignmentsV2: [{ uid: 'pa', policy: { code: 'job_aspirant' } }],
+  ...fields,
+});
+
+function setup(
+  people: Person[],
+  opts: { emailEnabled?: boolean; openings?: Opening[]; candidates?: ReturnType<typeof candidate>[] } = {}
+) {
   const db = new InMemoryPrisma({
-    member: people.map(({ roles: _roles, ...person }) => ({
-      name: person.uid,
-      email: `${person.uid}@example.com`,
-      hasInactiveEmail: false,
-      deletedAt: null,
-      memberApproval: { state: 'APPROVED' },
-      ...person,
-    })),
+    member: [
+      ...people.map(({ roles: _roles, ...person }) => ({
+        ...candidate(person.uid, { policyAssignmentsV2: [] }),
+        email: `${person.uid}@example.com`,
+        hasInactiveEmail: false,
+        ...person,
+      })),
+      ...(opts.candidates ?? []),
+    ],
     // A copy: a test may delete a team, and the next one must not see it.
     team: TEAMS.map((team) => ({ ...team })),
     teamMemberRole: people.flatMap(({ uid, roles }) =>
@@ -93,7 +124,8 @@ function setup(people: Person[], opts: { emailEnabled?: boolean; openings?: Open
   const analytics = { trackEvent: jest.fn(async () => undefined) };
   const activationEmails = new ActivationEmailService(prisma as never, aws as never, analytics as never);
   const audience = new CandidatesLaunchAudienceService(prisma as never);
-  const runner = new CandidatesLaunchEmailRunner(audience, activationEmails, aws as never);
+  const pool = new CandidatePoolService(prisma as never, {} as never, aws as never, audience);
+  const runner = new CandidatesLaunchEmailRunner(audience, pool, activationEmails, aws as never);
   const run = async (options: { dryRun: boolean; memberUids?: string[]; allMembers?: boolean }) => {
     const response = await runner.run(options);
     expect(CandidatesLaunchEmailRunResponseSchema.strict().parse(response)).toEqual(response);
@@ -114,6 +146,7 @@ function setup(people: Person[], opts: { emailEnabled?: boolean; openings?: Open
     analytics,
     activationEmails,
     audience,
+    pool,
     run,
     mailed: () => aws.sendHtmlEmail.mock.calls.map(([email]) => email.to.join()),
     sends: () => db.all('activationEmailSend').map(({ memberUid, kind }) => `${memberUid}:${kind}`),
@@ -672,9 +705,10 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
     const ONE = `since your team shows open roles ${JOB_BOARD}`;
     const ONE_OF = `since one of your teams shows open roles ${JOB_BOARD}`;
     const NONE = 'because you are on a team in the PL Portfolio. See the Job Board (https://ui.example.com/jobs).';
+    const FITS_ALL = candidate('lena', { bio: 'Designer. New, old and middle.' });
     /** The variant and the sentence of the email that a real run sends to one person. */
-    const sentTo = async (roles: Role[], openings: Opening[]) => {
-      const { run, aws } = setup([{ uid: 'ann', roles }], { openings });
+    const sentTo = async (roles: Role[], openings: Opening[], candidates = [FITS_ALL]) => {
+      const { run, aws } = setup([{ uid: 'ann', roles }], { openings, candidates });
       const response = await run(ALL);
       const { text, html } = aws.sendHtmlEmail.mock.calls[0][0] as unknown as { text: string; html: string };
       return {
@@ -692,7 +726,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
 
     it('says "your team" for one team with an open role, once for several roles', async () => {
       const email = await sentTo([{ teamLead: true }], [opening('t-acme'), opening('t-acme')]);
-      expect(email).toMatchObject({ variant: 'one-team', reason: ONE, roles: 'Engineer' });
+      expect(email).toMatchObject({ variant: 'one-team', reason: ONE, roles: 'Designer' });
     });
 
     it.each([[['t-acme', 't-beta']], [['t-acme']], [['t-beta']]])(
@@ -736,6 +770,32 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       expect((await sentTo([{ teamLead: true }, { team: 't-beta', role: 'Advisor' }], openings)).roles).toBe(
         'Middle|Old'
       );
+    });
+
+    describe('the role filter shows somebody on the Candidates page', () => {
+      const filter = async (person: Record<string, unknown>) =>
+        (await sentTo([{ teamLead: true }], [opening('t-acme')], [candidate('lena', person)])).roles;
+
+      it.each<[string, Record<string, unknown>]>([
+        ['title', { role: 'Product designer' }],
+        ['bio', { bio: '<p>I am a designer</p>' }],
+        ['skill', { skills: [{ title: 'Designer tools' }] }],
+        ['name', { name: 'Des Designer' }],
+        ['job', { experiences: [{ title: 'Designer', company: 'X', description: null, startDate: ago(900) }] }],
+        ['CV', { cvImport: { uploadedAt: ago(1), originalFilename: 'a.pdf', payload: { role: 'Designer' } } }],
+      ])('filters when a candidate fits by %s', async (_label, person) => {
+        expect(await filter(person)).toBe('Designer');
+      });
+
+      it.each<[string, Record<string, unknown>]>([
+        ['does another job', { role: 'Lawyer' }],
+        ['is not looking', { role: 'Designer', jobSearchStatus: 'NOT_LOOKING' }],
+        ['was rejected', { role: 'Designer', memberApproval: { state: 'REJECTED' } }],
+        ['is deleted', { role: 'Designer', deletedAt: ago(1) }],
+        ['is not a Job Aspirant', { role: 'Designer', policyAssignmentsV2: [] }],
+      ])('is a plain link when the only one who could fit %s', async (_label, person) => {
+        expect(await filter(person)).toBeNull();
+      });
     });
 
     it('does not count a team where they only have another title', async () => {
@@ -821,12 +881,32 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       expect(response.recipients[0]).toMatchObject({ status: 'sent', variant: 'no-open-roles' });
     });
 
-    it('reads the openings once for the whole run', async () => {
-      const { run, db } = setup([lead('ann'), lead('bob', { roles: BOTH }), lead('cy')], {
-        openings: [opening('t-acme')],
+    it('reads the openings and the candidates once for the whole run', async () => {
+      const { run, db, pool } = setup([lead('ann'), lead('bob', { roles: BOTH }), lead('cy')], {
+        openings: [opening('t-acme'), opening('t-beta', { roleTitle: 'Writer' })],
+        candidates: [FITS_ALL],
       });
+      const searchTexts = jest.spyOn(pool, 'searchTexts');
       await run(ALL);
       expect(db.findManyCalls('jobOpening')).toBe(1);
+      expect(searchTexts).toHaveBeenCalledTimes(1);
+      // The audience, and the candidates.
+      expect(db.findManyCalls('member')).toBe(2);
+    });
+
+    it('does not read the candidates when no team has an open role', async () => {
+      const { run, pool } = setup([lead('ann')], { candidates: [FITS_ALL] });
+      const searchTexts = jest.spyOn(pool, 'searchTexts');
+      await run(ALL);
+      expect(searchTexts).not.toHaveBeenCalled();
+    });
+
+    it('fails before any email when the read of the candidates fails', async () => {
+      const { run, pool, aws, sends } = setup([lead('ann')], { openings: [opening('t-acme')] });
+      jest.spyOn(pool, 'searchTexts').mockRejectedValue(new Error('db down'));
+      await expect(run(ALL)).rejects.toThrow('db down');
+      expect(aws.sendHtmlEmail).not.toHaveBeenCalled();
+      expect(sends()).toEqual([]);
     });
 
     it.each([ALL, { dryRun: true }])(

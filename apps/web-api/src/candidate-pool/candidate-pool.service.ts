@@ -38,6 +38,7 @@ import { renderPoolReachOutEmail } from './candidate-pool-reach-out-email';
 import { isCandidatesLaunchModalEnabled } from './candidates-launch-modal.constants';
 import {
   buildSearchText,
+  candidateHaystack,
   completenessScore,
   dedupeSkillTitles,
   eligibleAspirantWhere,
@@ -126,6 +127,15 @@ export class CandidatePoolService {
     }
     const candidates = sortPoolItems(await this.poolItems());
     return { candidates, leadTeams };
+  }
+
+  /**
+   * What the page's role filter looks in, one text per candidate on the page now (LAB-3725): the launch email uses it to
+   * leave out a filter that would show nobody. One query, no summaries.
+   */
+  async searchTexts(): Promise<string[]> {
+    const rows = await this.prisma.member.findMany({ where: eligibleAspirantWhere(), select: aspirantSelect });
+    return rows.map((row) => candidateHaystack(toItem(row as AspirantRow, null)));
   }
 
   private async poolItems(): Promise<CandidatePoolItem[]> {

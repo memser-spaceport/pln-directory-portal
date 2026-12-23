@@ -6,7 +6,8 @@
 ## 2. Link
 
 - [x] 2.1 `openRoleTitles`: one read per run, without board-group roles
-- [x] 2.2 The role filter, with the 2,000 character limit
+- [x] 2.2 The role filter, for at most 5 open roles
+- [x] 2.3 A plain link when nobody on the page fits: one read of the candidates per run
 
 ## 3. Checks and docs
 
