@@ -52,6 +52,7 @@ describe('candidateInput', () => {
 
   it.each([
     ['no CV and no bio', { bio: null }],
+    ['a CV of only links', { cvImport: cv('SUCCEEDED', { skills: ['https://ana.example/cv'], experiences: [] }) }],
     ['a CV that is still being read', { cvImport: cv('PROCESSING') }],
     ['a bio our AI wrote', { bio: 'Ana builds things. Bio is AI generated & may not be accurate.' }],
   ])('has only the redacted role and skills with %s', (_name, fields) => {

@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { MemberAiSummarySource } from '@prisma/client';
-import { buildSummaryInput, SummaryData } from '../candidate-ai-summaries/summary-input';
+import { buildSummaryInput, hasCvText, SummaryData } from '../candidate-ai-summaries/summary-input';
 import { nameMatcher, redactLabel, toPlainText } from '../candidate-ai-summaries/summary-text';
 import { AgentCandidate } from '../candidate-pool/candidate-pool.service';
 
@@ -24,7 +24,8 @@ const BASIC_SKILLS_MAX = 80;
 export function candidateInput(candidate: AgentCandidate, now: Date): CandidateInput {
   const firstName = firstNameOf(candidate.name);
   const { input } = buildSummaryInput(candidate, now);
-  if (input) {
+  // A CV with nothing left after the redaction is no source: the answer must not say that it read one.
+  if (input && (input.source === MemberAiSummarySource.PROFILE || hasCvText(input))) {
     const source = input.source === MemberAiSummarySource.CV ? 'cv' : 'profile';
     return { source, firstName, data: input.data, hash: input.inputHash };
   }

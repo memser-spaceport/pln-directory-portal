@@ -6,7 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { MemberCvImportStatus, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import {
   CANDIDATES_ANNOUNCEMENT_UI_FLAG,
   CandidateAiSummary,
@@ -20,7 +20,12 @@ import {
   candidateSummaryScope,
   isInCandidateSummaryScope,
 } from '../candidate-ai-summaries/candidate-ai-summaries.constants';
-import { isCvTheSource, SummaryMember, summaryMemberSelect } from '../candidate-ai-summaries/summary-input';
+import {
+  buildSummaryInput,
+  hasCvText,
+  SummaryMember,
+  summaryMemberSelect,
+} from '../candidate-ai-summaries/summary-input';
 import {
   letOthersRun,
   shownSummary,
@@ -63,28 +68,17 @@ type Viewer = {
 
 type PageRole = { teamLead: boolean; team: { uid: string; name: string } };
 
-type AspirantRow = {
-  uid: string;
-  name: string;
-  bio: string | null;
+type AspirantRow = Omit<SummaryMember, 'cvImport'> & {
   aboutYou: string | null;
   role: string | null;
   currentCompany: string | null;
   createdAt: Date;
   jobSearchStatus: Parameters<typeof toWireJobSearchStatus>[0];
-  linkedinHandler: string | null;
-  githubHandler: string | null;
   customSkills: string[];
   image: { url: string } | null;
   location: { city: string | null; country: string } | null;
   skills: Array<{ title: string }>;
-  experiences: Array<{ title: string; company: string; description: string | null; startDate: Date }>;
-  cvImport: {
-    status: MemberCvImportStatus;
-    uploadedAt: Date | null;
-    originalFilename: string;
-    payload: Prisma.JsonValue;
-  } | null;
+  cvImport: (NonNullable<SummaryMember['cvImport']> & { originalFilename: string }) | null;
 };
 
 /** A person of the pool, with what the LabOS agent may build its input from (LAB-3783). */
@@ -94,7 +88,7 @@ export type AgentCandidate = SummaryMember & {
   skills: Array<{ title: string }>;
 };
 
-type AspirantRowWithSummary = AspirantRow & SummaryMember & { aiSummary: ShownSummaryRow | null };
+type AspirantRowWithSummary = AspirantRow & { aiSummary: ShownSummaryRow | null };
 
 @Injectable()
 export class CandidatePoolService {
@@ -181,17 +175,24 @@ export class CandidatePoolService {
     // Nobody is in scope when the flag is off or the member list is empty.
     if (candidateSummaryScope().length === 0) {
       const rows = await this.prisma.member.findMany({ where: eligibleAspirantWhere(), select: aspirantSelect });
-      return rows.map((row) => toItem(row as AspirantRow, null, this.agentReadsCv(row as AspirantRow)));
+      return this.toItems(rows as unknown as AspirantRow[], () => null);
     }
     const rows = await this.prisma.member.findMany({
       where: eligibleAspirantWhere(),
       select: aspirantWithSummarySelect,
     });
+    return this.toItems(rows as unknown as AspirantRowWithSummary[], (row, now) => this.summaryOf(row, now));
+  }
+
+  private async toItems<Row extends AspirantRow>(
+    rows: Row[],
+    summaryOf: (row: Row, now: Date) => CandidateAiSummary | null
+  ): Promise<CandidatePoolItem[]> {
     const now = new Date();
     const items: CandidatePoolItem[] = [];
-    for (const [index, row] of (rows as unknown as AspirantRowWithSummary[]).entries()) {
+    for (const [index, row] of rows.entries()) {
       await letOthersRun(index);
-      items.push(toItem(row, this.summaryOf(row, now), this.agentReadsCv(row)));
+      items.push(toItem(row, summaryOf(row, now), this.agentReadsCv(row, now)));
     }
     return items;
   }
@@ -210,10 +211,15 @@ export class CandidatePoolService {
     }
   }
 
-  /** False for a broken row, which must not close the page. */
-  private agentReadsCv(row: AspirantRow): boolean {
+  /**
+   * Whether the agent's input for this candidate has text of the CV. It is the redacted input itself, so the page never
+   * says "read the CV" of an empty one. False for a broken row, which must not close the page.
+   */
+  private agentReadsCv(row: AspirantRow, now: Date): boolean {
+    if (!row.cvImport) return false;
     try {
-      return isCvTheSource(row.cvImport);
+      const { input } = buildSummaryInput(row, now);
+      return input !== null && hasCvText(input);
     } catch (error) {
       this.logger.error(`CV of ${row.uid} cannot be read: ${(error as Error)?.name ?? 'unknown error'}`);
       return false;
@@ -343,30 +349,23 @@ export class CandidatePoolService {
   }
 }
 
+/** The row's own fields and everything the input of the summary and the agent is made of (LAB-3740, LAB-3783). */
 const aspirantSelect: Prisma.MemberSelect = {
-  uid: true,
-  name: true,
-  bio: true,
+  ...summaryMemberSelect,
   aboutYou: true,
   role: true,
   currentCompany: true,
   createdAt: true,
   jobSearchStatus: true,
-  linkedinHandler: true,
-  githubHandler: true,
   customSkills: true,
   image: { select: { url: true } },
   location: { select: { city: true, country: true } },
   skills: { select: { title: true } },
-  experiences: { select: { title: true, company: true, description: true, startDate: true } },
-  cvImport: { select: { status: true, uploadedAt: true, originalFilename: true, payload: true } },
+  cvImport: { select: { ...summaryMemberSelect.cvImport.select, originalFilename: true } },
 };
 
-/** The row's own fields and everything the summary's hash is made of (LAB-3740). */
 const aspirantWithSummarySelect = {
   ...aspirantSelect,
-  ...summaryMemberSelect,
-  cvImport: { select: { ...summaryMemberSelect.cvImport.select, originalFilename: true } },
   aiSummary: { select: shownSummarySelect },
 };
 

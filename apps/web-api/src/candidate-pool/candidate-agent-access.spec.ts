@@ -267,6 +267,16 @@ describe('agentReadsCv on the list', () => {
   const CVS: Array<[string, boolean, ReturnType<typeof cv> | null]> = [
     ['parsed', true, cv('SUCCEEDED', parsed)],
     ['parsed, with nothing in it', false, cv('SUCCEEDED', { role: 'Engineer', skills: [], experiences: [] })],
+    ['parsed, with only links', false, cv('SUCCEEDED', { skills: ['https://ana.example/cv'], experiences: [] })],
+    [
+      'parsed, with empty HTML and the name only',
+      false,
+      cv('SUCCEEDED', {
+        skills: ['Ana Morgan'],
+        experiences: [{ title: '<p></p>', description: '<p>Ana Morgan</p>' }],
+      }),
+    ],
+    ['parsed, with a job of one description', true, cv('SUCCEEDED', { experiences: [{ description: 'Ledgers' }] })],
     // The parse of the CV before it is not the CV of now.
     ['still processing', false, cv('PROCESSING', parsed)],
     ['failed', false, cv('FAILED', parsed)],

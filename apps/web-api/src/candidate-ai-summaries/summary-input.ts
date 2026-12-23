@@ -81,7 +81,7 @@ type RawExperience = { title: string; company: string; description: string; isCu
  */
 export function buildSummaryInput(member: SummaryMember, now: Date): SummaryInputResult {
   const cv = member.cvImport;
-  const parsed = parsedCv(cv);
+  const parsed = cv?.status === MemberCvImportStatus.SUCCEEDED ? readCvPayload(cv.payload) : null;
   if (parsed) return ready(member, MemberAiSummarySource.CV, parsed);
 
   if (cv?.status === MemberCvImportStatus.PROCESSING) {
@@ -103,16 +103,15 @@ export function buildSummaryInput(member: SummaryMember, now: Date): SummaryInpu
   });
 }
 
-type StoredCv = { status: MemberCvImportStatus; payload: Prisma.JsonValue } | null;
-
-/** The CV as a source: its parse succeeded and has a job or a skill. */
-function parsedCv(cv: StoredCv): RawSource | null {
-  return cv?.status === MemberCvImportStatus.SUCCEEDED ? readCvPayload(cv.payload) : null;
-}
-
-/** Whether `buildSummaryInput` takes the CV of the member, without the cost of the input (LAB-3783). */
-export function isCvTheSource(cv: StoredCv): boolean {
-  return parsedCv(cv) !== null;
+/**
+ * Whether the input has text of the CV: a job or a skill is left after the redaction (LAB-3783). A parse of only links or
+ * empty HTML leaves nothing.
+ */
+export function hasCvText(input: SummaryInput): boolean {
+  const { source, data } = input;
+  if (source !== MemberAiSummarySource.CV || !('skills' in data)) return false;
+  const texts = data.experiences.flatMap((entry) => [entry.title, entry.company, entry.description]);
+  return [...data.skills, ...texts].some((text) => /[\p{L}\p{N}]/u.test(text.split(NAME_PLACEHOLDER).join(' ')));
 }
 
 type RawSource = { role?: string; skills?: string[]; bio?: string; experiences: RawExperience[] };
