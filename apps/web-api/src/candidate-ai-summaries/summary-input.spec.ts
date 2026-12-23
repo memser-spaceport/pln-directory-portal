@@ -187,7 +187,7 @@ describe('buildSummaryInput: handles without a length limit', () => {
   // The first took 8.4 seconds on the first read, the second threw. No other test uses these handles, so the time is cold.
   it.each([
     ['six of 7,000 characters', HANDLES.map((_, index) => random(index, 7000))],
-    ['one of 14,000 characters', [random(9, 14_000)]],
+    ['one of 14,000 characters', ['ab-coder'.repeat(1750)]],
   ])('reads an ordinary CV fast and as without them: %s', (_, handles) => {
     const started = Date.now();
     const input = inputOf(withHandles(handles));
