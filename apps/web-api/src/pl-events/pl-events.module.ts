@@ -43,6 +43,7 @@ import { PLEventCalendarScanService } from './pl-event-calendar-scan.service';
 import { PLEventCalendarEmailJob } from './pl-event-calendar-email.job';
 import { PLEventCalendarEmailService } from './pl-event-calendar-email.service';
 import { PLEventCalendarEmailSender } from './pl-event-calendar-email-sender';
+import { PLEventCalendarEmailPreviewController } from './pl-event-calendar-email-preview.controller';
 import { CalendarUpdateEmailPreferenceService } from './calendar-update-email-preference.service';
 import { CalendarUpdateEmailsPublicController } from './calendar-update-emails-public.controller';
 import { PLEventHostLinksBackfillController } from './pl-event-host-links-backfill.controller';
@@ -67,6 +68,7 @@ import { ActivationEmailsCoreModule } from '../activation-emails/activation-emai
     IrlGatheringPushNotificationsController,
     PLEventHostLinksBackfillController,
     CalendarUpdateEmailsPublicController,
+    PLEventCalendarEmailPreviewController,
   ],
   providers: [
     PLEventsService,
