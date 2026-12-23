@@ -192,6 +192,8 @@ export function nameMatcher(name: string, handles: Array<string | null | undefin
     // The longest forms first: a pair must not take a part of the full name and leave the rest.
     orders.push(tokens, [...tokens.slice(1), first], [last, ...tokens.slice(0, -1)]);
     orders.push([first, last], [last, first], ...namePairs(tokens));
+    // Both halves of a double name are a pair too: "Marrow Kettering Consulting".
+    orders.push(...tokens.filter((token) => hyphenParts(token).length).map((token) => [token]));
   }
   // "Dr. Miller" and "Miller Jr." name the person also when the word alone could be an ordinary one.
   for (const token of new Set([words[0], tokens[0], tokens[tokens.length - 1]].filter(Boolean))) {
@@ -203,7 +205,8 @@ export function nameMatcher(name: string, handles: Array<string | null | undefin
   const after = suffixes.length ? `(?:[\\s.,_-]{1,3}${oneOf(suffixes)}){0,${MAX_TITLES}}` : '';
   const alternatives = orders.flatMap((order) => {
     const latin = isLatin(order.join(''));
-    const parts = order.map(escapeRegExp);
+    // A double name may be written with a space or as one word: "Marrow-Kettering", "Marrow Kettering".
+    const parts = order.map((word) => escapeRegExp(word).replace(/[-\u2010-\u2015]/g, '[\\s\\u2010-\\u2015-]?'));
     const middle = latin && order.length === 2 ? `(?:[\\s._-]{1,3}\\p{L}\\.?)?` : '';
     const forms = [bounded(`${before}${parts.join(`${middle}[\\s.,_-]{1,3}`)}${after}`, latin)];
     if (!latin || order.join('').length >= 6) forms.push(bounded(parts.join(''), latin));

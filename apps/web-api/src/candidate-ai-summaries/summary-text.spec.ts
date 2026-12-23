@@ -195,3 +195,31 @@ describe('what is not the name stays', () => {
     expect(label(many(5_000, '-'), 'Engineer Nam0 Nam1')).toBe('Engineer');
   });
 });
+
+describe('a double name with a hyphen in the profile and a space, or nothing, in the CV', () => {
+  it.each([
+    ['Dr. Ilse Marrow-Kettering', 'Engineer Ilse Marrow Kettering', 'Engineer'],
+    ['Ilse Marrow-Kettering', 'Ilse Marrow Kettering Consulting', 'Consulting'],
+    ['Jean-Pierre Dubois', 'Engineer Jean Pierre Dubois', 'Engineer'],
+    ['Jean-Pierre Dubois', 'Dubois Jean Pierre Studio', 'Studio'],
+    ['Jean-Pierre Dubois', 'Engineer Jeanpierre Dubois', 'Engineer'],
+    ['Ilse Marrow-Kettering', 'Marrow Kettering Consulting', 'Consulting'],
+    ['Ilse Marrow-Kettering', 'Marrow Kettering Ilse Consulting', 'Consulting'],
+    ['Anne-Marie Marrow', 'Anne Marie Marrow Consulting', 'Consulting'],
+    ['Ilse Marrow-Kettering', 'Kettering Consulting', 'Kettering Consulting'],
+    ['Ilse Marrow-Kettering', 'Kettering Health', 'Kettering Health'],
+    ['Ana-Maria Morgan', 'JP Morgan', 'JP Morgan'],
+  ])('%s: "%s" is sent as "%s"', (name, text, sent) => {
+    expect(redactLabel(text, nameMatcher(name))).toBe(sent);
+  });
+
+  it('is rejected in an answer', () => {
+    const name = nameMatcher('Dr. Ilse Marrow-Kettering');
+    expect(mentionsName('Reports by Ilse Marrow Kettering.', name, ['Marrow Kettering'], 'reports')).toBe(true);
+  });
+});
+
+it('takes the longer of two surnames that begin alike', () => {
+  const name = nameMatcher('Jose Garcia Garcia-Lopez Ruiz');
+  expect(redactLabel('Engineer Jose Garcia-Lopez', name)).toBe('Engineer');
+});
