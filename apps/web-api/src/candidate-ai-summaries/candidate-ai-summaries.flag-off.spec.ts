@@ -222,7 +222,7 @@ async function start(tables: { cvs?: Row[]; summaries?: Row[]; members?: Row[] }
     cvs: new MemberCvImportsService(
       prisma,
       awsService as any,
-      { getResponsesModel: () => 'cv-parse-model' } as any,
+      { getResponsesModel: () => 'cv-parse-model', getModelName: () => 'model-1' } as any,
       membersService as any,
       {} as any,
       cacheService as any,
