@@ -124,7 +124,7 @@ function setup(
   const analytics = { trackEvent: jest.fn(async () => undefined) };
   const activationEmails = new ActivationEmailService(prisma as never, aws as never, analytics as never);
   const audience = new CandidatesLaunchAudienceService(prisma as never);
-  const pool = new CandidatePoolService(prisma as never, {} as never, aws as never, audience);
+  const pool = new CandidatePoolService(prisma as never, {} as never, aws as never, audience, {} as never);
   const runner = new CandidatesLaunchEmailRunner(audience, pool, activationEmails, aws as never);
   const run = async (options: { dryRun: boolean; memberUids?: string[]; allMembers?: boolean }) => {
     const response = await runner.run(options);

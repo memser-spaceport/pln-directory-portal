@@ -43,6 +43,7 @@ import { TeamNewsQueryService } from '../team-news/team-news-query.service';
 import { TeamsService } from '../teams/teams.service';
 import { LabosAgentAccessService } from './labos-agent-access.service';
 import { answerCounts } from './labos-agent-answer-counts';
+import { LabosAgentCandidateService } from './labos-agent-candidate.service';
 import { LabosAgentChatLimit } from './labos-agent-chat-limit';
 import {
   ADD_THAT_LINE,
@@ -226,7 +227,8 @@ export class LabosAgentService {
     private jobs: JobOpeningsQueryService,
     private threads: LabosAgentThreadStore,
     private chatLimit: LabosAgentChatLimit,
-    private jobSubmissions?: JobOpeningSubmissionsService
+    private jobSubmissions?: JobOpeningSubmissionsService,
+    private candidates?: LabosAgentCandidateService
   ) {}
 
   private readonly logger = new Logger(LabosAgentService.name);
@@ -248,6 +250,9 @@ export class LabosAgentService {
   /** Runs the checks that come before the stream (403, 404, 429), then returns the stream. */
   async chat(email: string, body: LabosAgentChatRequest): Promise<ReadableStream> {
     const memberUid = await this.enabledMember(email);
+    // LAB-3783: a turn about a candidate leaves here. It has no thread, memory, mentions, intro draft or tools.
+    if (body.context?.page === 'candidate')
+      return this.candidateTurn(email, memberUid, body, body.context.memberUid ?? '');
     // LAB-3457: the thread must be new or the member's own (also an old AI search thread), with or without `persist`,
     // so a turn never reads or adds to another member's thread memory. An own thread gets its memory back.
     const thread = await this.threadForTurn(body.threadId, memberUid, email);
@@ -448,6 +453,27 @@ export class LabosAgentService {
         },
       })
     );
+  }
+
+  /** LAB-3783: the access check and the data (404), then the count (429), then the stream. */
+  private async candidateTurn(
+    email: string,
+    viewerUid: string,
+    body: LabosAgentChatRequest,
+    candidateUid: string
+  ): Promise<ReadableStream> {
+    if (!this.candidates) throw new ServiceUnavailableException();
+    const input = await this.candidates.load(email, candidateUid);
+    await this.chatLimit.take(viewerUid);
+    return this.candidates.stream({
+      email,
+      viewerUid,
+      candidateUid,
+      threadId: body.threadId,
+      question: body.message,
+      model: labosAgentModel(),
+      input,
+    });
   }
 
   /**

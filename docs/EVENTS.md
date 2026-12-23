@@ -427,14 +427,26 @@ change with the recipients of step 3. Each item has two lanes: right away and we
 - **Weekly** (`runHourly`, `EVENT_CALENDAR_EMAIL_CRON`, default 5 past every hour): S3 from Monday 08:00 to the end of
   that Monday in the member's zone, once per ISO week (`weekly:<week>`), with everything since the last one from weekly
   calendars, the right-away ones included, written before that Monday 08:00 (later ones wait for next Monday). It also
-  tells the events of "As it happens" calendars that no right-away email told or holds. The weekly and combined emails
-  list 10 events, then "And N more" to `/events/calendars`; the subject counts all.
+  tells the events of "As it happens" calendars that no right-away email told or holds; when a right-away email told an
+  earlier change, only what came after it, compared with what that email told (`sinceInstant`). The weekly and combined
+  emails list 10 events in all, removed ones first (the linked page does not show them; more than 10 also go into "And N
+  more", so Gmail does not clip the email), then new ones, then
+  other updates, then "And N more" to `/events/calendars`; the subject counts all.
 - **What it tells**: what the member last knew in that lane next to the event now. Added then removed, or changed back,
   is nothing; an event that is over is dropped; one in review waits. An event that was new to the member and that no
   email told yet is told as new (S1) with what it is now. Recipients are matched once per distinct change, not per
   member and event. Recipients and calendar names are asked again at
   send time, as of the change. A calendar is named only to someone who can open it: its owner, or a calendar that is not
   private. Dates and times are in the event's zone.
+- **Words** (LAB-3791): S1, S2 and the removed email have the heading only (no line on why they did not wait for
+  Monday). S3's heading is "New events this week" (subject and count subline unchanged), and its reason sentence names
+  only the calendars that brought something into it: up to 3 in full, from 4 on "the A, B and N other calendars";
+  "You're subscribed to", also for owners. S1 and S2 name the one calendar their heading names; the combined email
+  keeps its words. "Change frequency" (to Email preferences,
+  `/settings/email#event-calendars`) and the weekly subject, heading and subline are in `CALENDAR_EMAIL_COPY`. A place
+  is the venue, then the city unless the venue names it as whole words (`fullPlace`); a list row for a new street in the
+  same city shows the whole place, so it never reads "X (was X)". An edit after which the place reads the same
+  (`samePlaceWords`) is no place change for the emails; the scan's rule and the in-app notice are unchanged.
 - **Member zone** (`memberEmailZone`): only WHEN it goes. From the profile location and moment-timezone's zone points:
   the point nearest to the member (any country) gives the clock (offsets in January and July), and the member's country
   zone with that clock is used (the more populous one first; else the country's nearest point). No country:
@@ -444,7 +456,8 @@ change with the recipients of step 3. Each item has two lanes: right away and we
   "Unsubscribe" is `NotificationSetting.calendarUpdateEmailsEnabled`.
 - **Once**: the plan is made under an advisory lock; then each email is claimed (`PLEventCalendarEmail`, unique member +
   `sendKey`) with its items closed in its own small transaction right before it is sent, and SES is called after that
-  commit with no SDK retries. An error on one email is logged and the run goes on; before SES was called the email is
+  commit with no SDK retries. The claim takes every planned item or none: an item closed or held by another run since
+  the plan undoes it, and a right-away email never takes a held item. An error on one email is logged and the run goes on; before SES was called the email is
   released (row deleted, items open). A row left `CLAIMED` counts as sent. An error SES surely did not take is tried 3 times; then the row is `FAILED`, its items open again and its key is
   freed (`<key>#failed:<uid>`) for up to 3 runs.
 - **Switch-on**: by default only subscriptions from the first real run on count (`emailSendingStartedAt`, one place:
@@ -456,7 +469,10 @@ change with the recipients of step 3. Each item has two lanes: right away and we
   real run the default rule lets no subscription in, so the scan's dry run also logs "if every subscription counted, N
   members would get items for M changes" (counts only), to decide that rule on real numbers. These lines are written
   with `logger.log('info', text)`: web-api's winston logger drops a bare `logger.log(text)`. `IS_EMAIL_ENABLED`
-  gates SES as for activation emails. The 7-day activation gap does not apply.
+  gates SES as for activation emails. The 7-day activation gap does not apply. Each process logs its mode once
+  ("Calendar emails: mode off" / "mode dry run (nothing is sent)" / "mode on", "on, IS_EMAIL_ENABLED is not true:
+  previews only, no SES"), and the first real run logs "Calendar emails: first real run, sending starts now, N open
+  items closed" after its commit: the line to look for when the email is switched on.
 - **Images**: the covers (`email-event-cover-<set>-<n>-wide@2x.jpg`, `-square@3x.jpg`) and icons are in the frontend's
   `public/images/email/`, so they ship with a frontend release before the backend sends. An event banner is used only
   when it is https PNG or JPEG.

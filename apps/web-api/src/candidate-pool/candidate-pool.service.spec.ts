@@ -64,6 +64,7 @@ describe('CandidatePoolService', () => {
   const audienceIncludes = jest.fn();
   const sendHtmlEmail = jest.fn();
   const isEmailServiceEnabled = jest.fn();
+  const agentIsEnabled = jest.fn();
 
   const service = new CandidatePoolService(
     {
@@ -73,7 +74,8 @@ describe('CandidatePoolService', () => {
     } as never,
     { findMemberByEmail } as never,
     { sendHtmlEmail, isEmailServiceEnabled } as never,
-    { includes: audienceIncludes } as never
+    { includes: audienceIncludes } as never,
+    { isEnabled: agentIsEnabled } as never
   );
 
   beforeEach(() => {
@@ -308,7 +310,14 @@ describe('CandidatePoolService', () => {
         ['broken', false],
         ['fine', true],
       ]);
-      expect(logged.mock.calls).toEqual([['candidate summary of broken cannot be read: Error']]);
+      expect(items.map((item) => [item.uid, item.agentReadsCv]).sort()).toEqual([
+        ['broken', false],
+        ['fine', true],
+      ]);
+      expect(logged.mock.calls).toEqual([
+        ['candidate summary of broken cannot be read: Error'],
+        ['CV of broken cannot be read: Error'],
+      ]);
     });
   });
 

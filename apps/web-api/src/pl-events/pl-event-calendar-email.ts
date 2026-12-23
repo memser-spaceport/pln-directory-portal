@@ -19,8 +19,9 @@ import { CALENDAR_EMAIL_LIST_CAP } from './pl-event-calendar-notifications.const
 
 /**
  * The calendar emails (LAB-3751, Figma 13642:1002): S1 "New in X" and S2 "X has a new date", sent right away, and S3
- * "This week in your calendars", every Monday morning. The shell, logo and "Manage preferences" / "Unsubscribe" are the
- * activation emails'; the reason the member gets the email is in the body, above the sign-off.
+ * "New events this week" (subject "This week in your calendars"), every Monday morning. The shell, logo and "Manage
+ * preferences" / "Unsubscribe" are the activation emails'; the reason the member gets the email is in the body, above
+ * the sign-off.
  *
  * Dates and times are in the event's own zone, as on the event page and in the in-app notices. "this Wednesday" is
  * counted in that zone too.
@@ -34,8 +35,23 @@ export const CALENDAR_EMAIL_UTM = 'utm_source=calendar_email&utm_medium=email';
 
 const withUtm = (path: string) => `${webUiBase()}${path}${path.includes('?') ? '&' : '?'}${CALENDAR_EMAIL_UTM}`;
 
-/** One calendar as an email names it. `name` null: the reader may not see it named. */
-export type CalendarEmailCalendar = { name: string | null; own: boolean };
+/**
+ * One calendar as an email names it. `name` null: the reader may not see it named. `id` tells two unnamed calendars
+ * apart (the same one on two events is one); it is never shown.
+ */
+export type CalendarEmailCalendar = { name: string | null; own: boolean; id?: string };
+
+/** The weekly email's words that changed in review (LAB-3791, Vova 2026-12-23). Change them here only. */
+export const CALENDAR_EMAIL_COPY = {
+  /** The link to Email preferences (`/settings/email#event-calendars`), in the weekly and combined emails. */
+  changeFrequency: 'Change frequency',
+  /** The weekly email's subject before the counts: kept. */
+  weeklySubject: 'This week in your calendars',
+  /** The weekly email's heading (it was the subject's words). */
+  weeklyHeading: 'New events this week',
+  /** The weekly email's subline, after the counts ("1 new event and 1 update"): kept. */
+  weeklySubline: (counts: string) => `${counts} since last Monday.`,
+} as const;
 
 /** One event as the emails show it: the event now, and what the reader last knew for a change. */
 export type CalendarEmailEvent = {
@@ -190,18 +206,98 @@ const cityOf = (state: CalendarEventState): string | null => (state.online ? nul
 /** "San Francisco", else the venue, else "Online". */
 const placeWord = (state: CalendarEventState): string => cityOf(state) ?? venueOf(state) ?? 'Online';
 
+/** Lower-case words, without accents or punctuation: "Dubai - United Arab Emirates" → dubai, united, arab, emirates. */
+const placeWords = (text: string): string[] =>
+  text
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+
+/**
+ * The city, unless the venue already names it as whole words, with any separator ("1 Market St, San Francisco",
+ * "Dubai - United Arab Emirates"). "Dubaian Tower" does not name Dubai.
+ */
+function cityAfterVenue(state: CalendarEventState): string | null {
+  const city = cityOf(state);
+  const venue = venueOf(state);
+  if (!city || !venue) return city;
+  const words = placeWords(venue);
+  const cityWords = placeWords(city);
+  const named = words.some((_, at) => cityWords.every((word, i) => words[at + i] === word));
+  return named ? null : city;
+}
+/** "1 Market St, San Francisco": the venue, then the city when the venue does not name it; else "Online". */
+const fullPlace = (state: CalendarEventState): string =>
+  [venueOf(state), cityAfterVenue(state)].filter(Boolean).join(', ') || 'Online';
+
+/**
+ * Whether two states read as the same place in an email ("1 Market St" and "1 Market St, San Francisco" in San
+ * Francisco): then the emails tell no place change, though the scan's rule saw one.
+ */
+export const samePlaceWords = (a: CalendarEventState, b: CalendarEventState): boolean =>
+  placeWords(fullPlace(a)).join(' ') === placeWords(fullPlace(b)).join(' ');
+
 // ---------------------------------------------------------------------------------------------------------------
 // Words
 
-/** "Neurotech", "Neurotech and Berlin", "Neurotech, Berlin and AI", "Neurotech, Berlin and 2 other". */
+/** "Neurotech", "Neurotech and Berlin", "Neurotech, Berlin and AI". */
 function calendarList(names: string[]): string {
   if (names.length <= 1) return names[0] ?? '';
-  if (names.length <= 3) return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-  return `${names.slice(0, 2).join(', ')} and ${names.length - 2} other`;
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/**
+ * The combined email's reason, as on develop (LAB-3791 leaves that email out): every named calendar of the email,
+ * "Neurotech, Berlin and 2 other" from 4 on, always "You’re subscribed to".
+ */
+function combinedReason(calendars: CalendarEmailCalendar[]): string {
+  const names = named(calendars);
+  const list =
+    names.length <= 3 ? calendarList(names) : `${names.slice(0, 2).join(', ')} and ${names.length - 2} other`;
+  return `You’re subscribed to ${
+    names.length ? `the ${list} calendar${names.length === 1 ? '' : 's'}` : 'event calendars'
+  }`;
+}
+
+/**
+ * Each calendar once. A named one by its name (two calendars with one name read as one: "the Berlin calendar", not
+ * "the Berlin and Berlin calendars"); an unnamed one by its `id`, and without an id it counts on its own.
+ */
+function distinctCalendars(calendars: CalendarEmailCalendar[]): CalendarEmailCalendar[] {
+  const seen = new Set<string>();
+  return calendars.filter((calendar) => {
+    const id = calendar.name !== null ? `name:${calendar.name}` : calendar.id ? `id:${calendar.id}` : null;
+    if (id === null) return true;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
 }
 
 const named = (calendars: CalendarEmailCalendar[]) =>
   Array.from(new Set(calendars.map((calendar) => calendar.name).filter((name): name is string => !!name)));
+
+/**
+ * The weekly email's reason sentence start: the calendars that brought something into this email (LAB-3791). Up to 3 are named in
+ * full; from 4 on the first 2, then "and N other calendars". A calendar the reader may not see named is never named but
+ * counts in N, so the sentence does not say fewer calendars than there are. "You’re subscribed to", also to an owner
+ * (as on develop and in Figma).
+ */
+function calendarsReason(calendars: CalendarEmailCalendar[]): string {
+  const all = distinctCalendars(calendars);
+  const names = named(all);
+  // Owners too, as on develop and in Figma.
+  const verb = 'You’re subscribed to';
+  const shown = all.length <= 3 ? names : names.slice(0, 2);
+  const others = all.length - shown.length;
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  if (!shown.length) return `${verb} ${all.length === 1 ? 'an event calendar' : plural(all.length, 'event calendar')}`;
+  if (!others) return `${verb} the ${calendarList(shown)} calendar${shown.length === 1 ? '' : 's'}`;
+  if (shown.length === 1) return `${verb} the ${shown[0]} calendar and ${plural(others, 'other')}`;
+  return `${verb} the ${shown.join(', ')} and ${plural(others, 'other calendar')}`;
+}
 
 /** The calendar S1 and S2 name in the heading and the reason line: the first one the reader may see named. */
 function leadCalendar(event: CalendarEmailEvent): CalendarEmailCalendar | null {
@@ -210,7 +306,10 @@ function leadCalendar(event: CalendarEmailEvent): CalendarEmailCalendar | null {
 
 const EMAIL_PROMISE = 'so we email you about new events and updates to existing ones.';
 
-/** S1/S2: "You’re subscribed to the Neurotech calendar, so we …" / "You created the Neurotech calendar, so we …". */
+/**
+ * S1/S2, as on develop: "You’re subscribed to the Neurotech calendar, so we …" / "You created the Neurotech calendar,
+ * so we …", the one calendar the heading names and "Unsubscribe from Neurotech" stops.
+ */
 function instantReason(calendar: CalendarEmailCalendar | null): { sentence: string; unsubscribe: string } {
   if (!calendar?.name) {
     return {
@@ -231,12 +330,11 @@ function instantReason(calendar: CalendarEmailCalendar | null): { sentence: stri
 
 export type NewEventEmailArgs = {
   event: CalendarEmailEvent;
-  /** "As it happens": sent for every new event, without the "didn't wait for Monday" line. */
-  asItHappens: boolean;
   now: Date;
   links: CalendarEmailLinks;
 };
 
+/** S1. Heading only: no line on why it did not wait for Monday (LAB-3752). */
 export function newEventEmail(args: NewEventEmailArgs): CalendarEmailContent {
   const { event, now } = args;
   const { state } = event;
@@ -252,12 +350,10 @@ export function newEventEmail(args: NewEventEmailArgs): CalendarEmailContent {
     event.hostedBy ? `, hosted by ${event.hostedBy}` : '',
     '.',
   ].join('');
-  const sub = args.asItHappens ? null : 'This one’s soon, so we didn’t wait for Monday’s email.';
   return instantEmail({
     subject,
     preheader,
     heading,
-    sub,
     pill: { text: 'New', color: COLORS.link },
     event,
     rows: eventRows(state, null),
@@ -271,7 +367,6 @@ export function newEventEmail(args: NewEventEmailArgs): CalendarEmailContent {
 
 export type UpdatedEventEmailArgs = {
   event: CalendarEmailUpdate;
-  asItHappens: boolean;
   now: Date;
   links: CalendarEmailLinks;
 };
@@ -281,7 +376,6 @@ function updateWords(event: CalendarEmailUpdate, now: Date) {
   const { state, before, change } = event;
   const name = state.name;
   const wasSoon = soonWord(before, now);
-  const isSoon = soonWord(state, now);
   // Nothing stayed the same (date, time and place in one edit): no sentence.
   const sameAs = (parts: string[]) =>
     parts.length === 2
@@ -297,16 +391,12 @@ function updateWords(event: CalendarEmailUpdate, now: Date) {
         preheader: `It was ${wasSoon ? `${wasSoon}, ` : ''}${plainDays(before)}. ${sameAs(
           unchanged(event, ['Time', 'Place'])
         )}`,
-        wasSoon,
-        isSoon,
       };
     case 'TIME':
       return {
         heading: `${name} has a new time`,
         subject: `New time: ${name} is now ${changedTime(state, before)}`,
         preheader: `It was ${changedTime(before, state)}. ${sameAs(unchanged(event, ['Date', 'Place']))}`,
-        wasSoon,
-        isSoon,
       };
     case 'PLACE': {
       const city = cityOf(state);
@@ -314,11 +404,9 @@ function updateWords(event: CalendarEmailUpdate, now: Date) {
       return {
         heading: moved ? `${name} has moved to ${city}` : `${name} has a new place`,
         subject: moved ? `New place: ${name} has moved to ${city}` : `New place: ${name}`,
-        preheader: `It was ${state.online ? '' : 'at '}${
-          [venueOf(before), cityOf(before)].filter(Boolean).join(', ') || 'online'
-        }. ${sameAs(unchanged(event, ['Date', 'Time']))}`,
-        wasSoon,
-        isSoon,
+        preheader: `It was ${before.online ? 'online' : `at ${fullPlace(before)}`}. ${sameAs(
+          unchanged(event, ['Date', 'Time'])
+        )}`,
       };
     }
     case 'REMOVED':
@@ -326,8 +414,6 @@ function updateWords(event: CalendarEmailUpdate, now: Date) {
         heading: `${name} was removed from Events`,
         subject: `${name} was removed from Events`,
         preheader: `It was listed for ${plainDays(before)}${cityOf(before) ? ` in ${cityOf(before)}` : ''}.`,
-        wasSoon,
-        isSoon,
       };
   }
 }
@@ -344,9 +430,8 @@ function changedParts(event: Pick<CalendarEmailUpdate, 'state' | 'before'>): Set
   const parts = new Set<'Date' | 'Time' | 'Place'>();
   if (longDays(state) !== longDays(before)) parts.add('Date');
   if (timeRange(state) !== timeRange(before)) parts.add('Time');
-  if (venueOf(state) !== venueOf(before) || cityOf(state) !== cityOf(before) || state.online !== before.online) {
-    parts.add('Place');
-  }
+  // The same rule as the one that decides whether a place change is told at all (`finalEntry`).
+  if (!samePlaceWords(state, before)) parts.add('Place');
   return parts;
 }
 
@@ -354,16 +439,11 @@ export function updatedEventEmail(args: UpdatedEventEmailArgs): CalendarEmailCon
   const { event, now } = args;
   const words = updateWords(event, now);
   const removed = event.change === 'REMOVED';
-  const soonText = words.wasSoon
-    ? `It was planned for ${words.wasSoon}, so we didn’t wait for Monday’s email.`
-    : words.isSoon
-    ? `It’s now ${words.isSoon}, so we didn’t wait for Monday’s email.`
-    : null;
+  // Heading only: no line on why it did not wait for Monday (LAB-3752).
   return instantEmail({
     subject: words.subject,
     preheader: words.preheader.replace(/\s+$/, ''),
     heading: words.heading,
-    sub: args.asItHappens ? null : soonText,
     pill: removed ? { text: 'Removed', color: COLORS.meta } : { text: 'Updated', color: '#d9480f' },
     event,
     rows: eventRows(event.state, removed ? null : event.before, removed),
@@ -394,15 +474,13 @@ function eventRows(state: CalendarEventState, before: CalendarEventState | null,
     ],
   };
   const venue = venueOf(state);
-  const city = cityOf(state);
+  const city = cityAfterVenue(state);
   const where: InfoRow = {
     icon: changed.has('Place') ? 'pinChanged' : 'pin',
     lines: [
       ...(venue ? [{ text: venue, strong: true, struck: struckAll }] : []),
       ...(city ? [{ text: city, strong: !venue, struck: struckAll }] : []),
-      ...(before && changed.has('Place')
-        ? [{ text: [venueOf(before), cityOf(before)].filter(Boolean).join(', ') || 'Online', struck: true }]
-        : []),
+      ...(before && changed.has('Place') ? [{ text: fullPlace(before), struck: true }] : []),
     ],
   };
   return where.lines.length ? [when, where] : [when];
@@ -412,7 +490,6 @@ function instantEmail(args: {
   subject: string;
   preheader: string;
   heading: string;
-  sub: string | null;
   pill: { text: string; color: string };
   event: CalendarEmailEvent;
   rows: InfoRow[];
@@ -427,7 +504,7 @@ function instantEmail(args: {
   const cover = event.banner ?? calendarEmailCover(event).wide;
 
   const blocks = [
-    headingBlock(args.heading, args.sub),
+    headingBlock(args.heading, null),
     spacer(24),
     eventCard({ ...args, cover, eventUrl }),
     spacer(24),
@@ -445,7 +522,6 @@ function instantEmail(args: {
   });
   const text = [
     args.heading,
-    ...(args.sub ? [args.sub] : []),
     '',
     `${args.pill.text}: ${event.state.name}`,
     ...(event.hostedBy ? [`Hosted by ${event.hostedBy}`] : []),
@@ -596,10 +672,11 @@ const byDate = <T extends { state: CalendarEventState }>(events: T[]) =>
 /** S3, every Monday morning. */
 export function weeklyEmail(args: WeeklyEmailArgs): CalendarEmailContent {
   return listEmail(args, {
-    subject: (counts) => `This week in your calendars: ${counts.join(', ')}`,
-    heading: 'This week in your calendars',
-    sub: (counts) => `${counts.join(' and ')} since last Monday.`,
+    subject: (counts) => `${CALENDAR_EMAIL_COPY.weeklySubject}: ${counts.join(', ')}`,
+    heading: CALENDAR_EMAIL_COPY.weeklyHeading,
+    sub: (counts) => CALENDAR_EMAIL_COPY.weeklySubline(counts.join(' and ')),
     promise: 'so every Monday we email you about new events and updates to existing ones.',
+    reason: calendarsReason,
   });
 }
 
@@ -613,19 +690,32 @@ export function combinedEmail(args: WeeklyEmailArgs): CalendarEmailContent {
     heading: 'More from your calendars',
     sub: (counts) => `${counts.join(' and ')} that couldn’t wait for Monday.`,
     promise: EMAIL_PROMISE,
+    reason: combinedReason,
   });
 }
 
 function listEmail(
   args: WeeklyEmailArgs,
-  copy: { subject: (counts: string[]) => string; heading: string; sub: (counts: string[]) => string; promise: string }
+  copy: {
+    subject: (counts: string[]) => string;
+    heading: string;
+    sub: (counts: string[]) => string;
+    promise: string;
+    reason: (calendars: CalendarEmailCalendar[]) => string;
+  }
 ): CalendarEmailContent {
   const allAdded = byDate(args.added);
   const allUpdated = byDate(args.updated);
   if (!allAdded.length && !allUpdated.length) throw new Error('A calendar list email needs at least one event');
-  // At most CALENDAR_EMAIL_LIST_CAP rows, new events first; the counts still say all (an import week can bring 200).
-  const added = allAdded.slice(0, CALENDAR_EMAIL_LIST_CAP);
-  const updated = allUpdated.slice(0, CALENDAR_EMAIL_LIST_CAP - added.length);
+  // At most CALENDAR_EMAIL_LIST_CAP rows in all: removals first (a removed event is not on the page "And N more"
+  // links, LAB-3751 review r2, C), then new events, then the other updates. Removals over the cap go into "And N more"
+  // too: 60 removed rows made 111 KB, and Gmail clips at about 102 KB, hiding the unsubscribe link. The counts still say
+  // all (an import week can bring 200).
+  const removed = allUpdated.filter((event) => event.change === 'REMOVED').slice(0, CALENDAR_EMAIL_LIST_CAP);
+  const changed = allUpdated.filter((event) => event.change !== 'REMOVED');
+  const room = CALENDAR_EMAIL_LIST_CAP - removed.length;
+  const added = allAdded.slice(0, room);
+  const updated = byDate([...removed, ...changed.slice(0, room - added.length)]);
   const more = allAdded.length + allUpdated.length - added.length - updated.length;
   const counts = [
     ...(allAdded.length ? [plural(allAdded.length, 'new event', 'new events')] : []),
@@ -644,10 +734,7 @@ function listEmail(
       ? `${previewParts[0]}.`
       : `${previewParts.slice(0, -1).join(', ')} and ${previewParts[previewParts.length - 1]}.`;
 
-  const names = named(args.calendars);
-  const reason = `You’re subscribed to ${
-    names.length ? `the ${calendarList(names)} calendar${names.length === 1 ? '' : 's'}` : 'event calendars'
-  }, ${copy.promise}`;
+  const reason = `${copy.reason(args.calendars)}, ${copy.promise}`;
 
   const blocks = [
     headingBlock(heading, sub),
@@ -682,7 +769,7 @@ function listEmail(
     spacer(24),
     `<div style="text-align: center;">${button(args.calendarsUrl, 'See your calendars', { fullOnPhone: true })}</div>`,
     spacer(24),
-    reasonLine(reason, args.changeFrequencyUrl, 'Change frequency'),
+    reasonLine(reason, args.changeFrequencyUrl, CALENDAR_EMAIL_COPY.changeFrequency),
   ];
   const html = emailShell({
     title: subject,
@@ -711,7 +798,7 @@ function listEmail(
     ...(more ? [`${moreText(more)}: ${args.calendarsUrl}`, ''] : []),
     `See your calendars: ${args.calendarsUrl}`,
     '',
-    `${reason} Change frequency: ${args.changeFrequencyUrl}`,
+    `${reason} ${CALENDAR_EMAIL_COPY.changeFrequency}: ${args.changeFrequencyUrl}`,
     ...textFooter({ stopAll: args.links.stopAll, stopCalendar: '' }),
   ].join('\n');
   return { subject, preheader, html, text };
@@ -763,14 +850,19 @@ function weeklyLines(event: CalendarEmailEvent, update: CalendarEmailUpdate | nu
         ],
         [{ text: placeWord(state) }],
       ];
-    case 'PLACE':
+    case 'PLACE': {
+      // The same city: show the whole place, so the new and old values differ (never "San Francisco (was San
+      // Francisco)").
+      const sameCity = placeWord(state) === placeWord(before);
+      const word = sameCity ? fullPlace : placeWord;
       return [
         [{ text: shortDays(state) }],
         [
-          { text: placeWord(state), strong: true },
-          { text: placeWord(before), struck: true },
+          { text: word(state), strong: true },
+          { text: word(before), struck: true },
         ],
       ];
+    }
     case 'REMOVED':
       return [
         [{ text: 'Removed from Events', strong: true }],
