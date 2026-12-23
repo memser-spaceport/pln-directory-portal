@@ -17,7 +17,6 @@ const PEOPLE = EVAL_PEOPLE.flatMap((person) => {
 const model = { doGenerate: jest.fn() };
 const aiProvider = {
   getResponsesModel: jest.fn(() => model as unknown as LanguageModel),
-  getModelName: jest.fn(() => 'configured-model'),
 };
 const inputOf = (id: string): SummaryInput => {
   const found = PEOPLE.find(({ person }) => person.id === id);
@@ -40,15 +39,17 @@ describe('generateCandidateSummary', () => {
     await expect(generateCandidateSummary(aiProvider, inputOf('backend'))).resolves.toEqual({
       ok: true,
       summary: GOOD,
-      model: 'configured-model',
+      model: 'claude-sonnet-5-5',
       inputTokens: 900,
       outputTokens: 60,
     });
   });
 
-  it('calls the CV parse provider once, with no search, tools, retries or temperature, and with a timeout', async () => {
+  it('calls Claude Sonnet 5.5 once, with no search, tools, retries or temperature, and with a timeout', async () => {
     await generateCandidateSummary(aiProvider, inputOf('backend'));
-    expect(aiProvider.getResponsesModel).toHaveBeenCalledWith('MEMBER_CV_PARSE_AI_PROVIDER', {
+    expect(aiProvider.getResponsesModel).toHaveBeenCalledWith(undefined, {
+      providerOverride: 'anthropic',
+      modelOverride: 'claude-sonnet-5-5',
       useSearchGrounding: false,
     });
     expect(generateObjectMock).toHaveBeenCalledTimes(1);
@@ -110,7 +111,7 @@ describe('generateCandidateSummary', () => {
       ok: false,
       errorCode: 'SCORE_OR_FIT',
       rejected: { output: object, violations: [{ code: 'SCORE_OR_FIT', match: 'ideal hire' }] },
-      model: 'configured-model',
+      model: 'claude-sonnet-5-5',
       inputTokens: null,
       outputTokens: 60,
     });
@@ -123,7 +124,7 @@ describe('generateCandidateSummary', () => {
   ])('turns the error %p into a code with no text of it', async (error, errorCode) => {
     generateObjectMock.mockRejectedValue(error);
     const result = await generateCandidateSummary(aiProvider, inputOf('backend'));
-    expect(result).toEqual({ ok: false, errorCode, model: 'configured-model', inputTokens: null, outputTokens: null });
+    expect(result).toEqual({ ok: false, errorCode, model: 'claude-sonnet-5-5', inputTokens: null, outputTokens: null });
   });
 });
 
