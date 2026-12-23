@@ -209,7 +209,8 @@ async function start(tables: { cvs?: Row[]; summaries?: Row[]; members?: Row[] }
       cacheService as any,
       { triggerHuskyRevalidation: jest.fn() } as any,
       { triggerAirtableSync: jest.fn() } as any,
-      emitter
+      emitter,
+      { error: jest.fn() } as any
     ),
     experiences: new MemberExperiencesService(
       prisma,
