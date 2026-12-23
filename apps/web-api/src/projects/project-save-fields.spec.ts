@@ -103,6 +103,7 @@ const EXTRA_KEYS: [string, unknown][] = [
   ['score', 9],
   ['isFeatured', true],
   ['isDeleted', true],
+  ['status', 'INACTIVE'],
   ['createdAt', '2020-01-01T00:00:00.000Z'],
   ['updatedAt', '2020-01-01T00:00:00.000Z'],
   ['unknownField', 'x'],

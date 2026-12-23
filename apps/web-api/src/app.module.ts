@@ -92,6 +92,7 @@ import { MemberInterestProfileModule } from './member-interest-profile/member-in
 import { AnonViewsModule } from './anon-views/anon-views.module';
 import { TeamClosureReviewModule } from './team-closure-review/team-closure-review.module';
 import { TeamActivityScorecardModule } from './team-activity-scorecard/team-activity-scorecard.module';
+import { ProjectActivityModule } from './project-activity/project-activity.module';
 import { JobBoardUnreadableModule } from './job-board-unreadable/job-board-unreadable.module';
 import { InvestorOutreachModule } from './investor-outreach/investor-outreach.module';
 import { PathfinderModule } from './pathfinder/pathfinder.module';
@@ -226,6 +227,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     MemberInterestProfileModule,
     TeamClosureReviewModule,
     TeamActivityScorecardModule,
+    ProjectActivityModule,
     AnonViewsModule,
     JobBoardUnreadableModule,
     InvestorOutreachModule,

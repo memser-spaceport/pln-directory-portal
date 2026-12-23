@@ -1,4 +1,5 @@
 import { TeamsMenu } from './components/TeamsMenu/TeamsMenu';
+import { ProjectsMenu } from './components/ProjectsMenu/ProjectsMenu';
 import { MembersV2Menu } from './components/MembersV2Menu/MembersV2Menu';
 import { DemoDaysMenu } from './components/DemoDaysMenu/DemoDaysMenu';
 import { useAuth } from '../../context/auth-context';
@@ -13,11 +14,12 @@ export function Menu() {
   const { isDirectoryAdmin, canViewDemoDays, hasPermission } = useAuth();
 
   return (
-    <ul className="flex space-x-4 text-sm text-gray-700">
+    <ul className="flex space-x-1 text-sm text-gray-700">
       {isDirectoryAdmin && <MembersV2Menu />}
       {(isDirectoryAdmin ||
         hasPermission('team.membership_source.read') ||
         hasPermission('membership.source.read')) && <TeamsMenu />}
+      {isDirectoryAdmin && <ProjectsMenu />}
       {canViewDemoDays && <DemoDaysMenu />}
       {isDirectoryAdmin && <IrlGatheringMenu />}
       {isDirectoryAdmin && <DealsMenu />}
