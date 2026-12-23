@@ -270,3 +270,51 @@ describe('stored handles', () => {
     expect(redactLabel(`Engineer, github ${handle}`, matcher).includes(handle)).toBe(!isRead);
   });
 });
+
+describe('the handle in a stored link', () => {
+  const HANDLE = 'zq-coder77';
+  const at500 = (link: string) => link + 'a'.repeat(500 - link.length);
+  const NOT_READ = `https://github.com/${HANDLE}?utm_source=`;
+
+  it.each([
+    `https://www.linkedin.com/in/${HANDLE}?utm_source=share&utm_medium=member`,
+    `https://www.linkedin.com/in/${HANDLE}/?trk=https://a.example/b`,
+    `linkedin.com/in/${HANDLE}/details/experience/`,
+    `https://www.linkedin.com/in/${HANDLE}/en`,
+    `https://www.linkedin.com/mwlite/in/${HANDLE}`,
+    `in/${HANDLE}/`,
+    `https://www.linkedin.com/pub/${HANDLE}/1/2b/345`,
+    `https://github.com/${HANDLE}#top`,
+    `github.com/${HANDLE}/repo`,
+    `${HANDLE}/repo`,
+    `https://github.com/orgs/${HANDLE}/people`,
+    `https://github.com/${HANDLE}/users/tree/main`,
+    `https://x.com/${HANDLE}/status/1`,
+    `https://twitter.com/@${HANDLE}?lang=en`,
+    `https://t.me/s/${HANDLE}`,
+    `https://bsky.app/profile/${HANDLE}/post/3k`,
+    `https://discord.com/users/${HANDLE}`,
+    `https://github.com/${HANDLE}//`,
+    `/${HANDLE}/`,
+    at500(NOT_READ),
+  ])('is taken out of a description: %s', (stored) => {
+    const matcher = nameMatcher('Zelda Quackenbush', [stored]);
+    expect(redactProse(`Code is on GitHub as ${HANDLE} and in the wiki.`, matcher, [])).not.toContain(HANDLE);
+  });
+
+  it('is not read from a link over 500 characters', () => {
+    const matcher = nameMatcher('Zelda Quackenbush', [`${at500(NOT_READ)}a`]);
+    expect(redactProse(`Find ${HANDLE} there.`, matcher, [])).toContain(HANDLE);
+  });
+
+  it('does not take a page of the profile for the handle', () => {
+    const links = [`https://github.com/${HANDLE}/ledger`, `https://www.linkedin.com/in/${HANDLE}/details/experience`];
+    const text = 'Builds the ledger, with details of each experience.';
+    expect(redactProse(text, nameMatcher('Zelda Quackenbush', links), [])).toBe(text);
+  });
+
+  it('keeps the number of an old Discord name with its handle', () => {
+    const matcher = nameMatcher('Zelda Quackenbush', ['zqcoder#1234']);
+    expect(redactProse('Discord zqcoder#1234 answers.', matcher, [])).not.toMatch(/zqcoder|1234/);
+  });
+});

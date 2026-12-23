@@ -250,8 +250,7 @@ export function nameMatcher(name: string, handles: Array<string | null | undefin
   const handleNames = handles
     .map((handle) => (handle ?? '').trim())
     .filter((handle) => handle.length <= MAX_HANDLE_URL_CHARS)
-    .map((handle) => foldAccents(toPlainText(handle)).replace(/\/+$/, '').split('/').pop() ?? '')
-    .map((handle) => handle.replace(/^@/, ''))
+    .map((handle) => handleOf(foldAccents(toPlainText(handle))))
     .filter((handle) => handle.length >= 4 && handle.length <= MAX_HANDLE_CHARS);
 
   const anyHandle = bounded(`(?:${handleNames.map(escapeRegExp).join('|')})`, true);
@@ -264,6 +263,19 @@ export function nameMatcher(name: string, handles: Array<string | null | undefin
     handles: handleNames.length ? new RegExp(anyHandle, 'giu') : null,
     platformHandles: handleNames.length ? new RegExp(`(?<=${PLATFORM}[\\s:/(-]{1,3})${anyHandle}`, 'giu') : null,
   };
+}
+
+/** Path parts of profile links that come before the handle: "/in/ana", "/profile/ana", "/orgs/ana". */
+const BEFORE_HANDLE = new Set(['mwlite', 'in', 'pub', 'profile', 'users', 'user', 'orgs', 'company', 's']);
+
+/** The handle in what is stored: "ana", "@ana", or a link to the profile or to a page under it. */
+function handleOf(stored: string): string {
+  // Without a "/" it is no link: "ana#1234" is a whole Discord name.
+  const path = stored.includes('/') ? stored.replace(/[?#].*$/, '').replace(/^[a-z]+:\/\//i, '') : stored;
+  const parts = path.split('/').filter(Boolean);
+  if (parts.length > 1 && parts[0].includes('.')) parts.shift();
+  while (parts.length > 1 && BEFORE_HANDLE.has(parts[0].toLowerCase())) parts.shift();
+  return (parts[0] ?? '').replace(/^@/, '');
 }
 
 const isOneOf = (words: Set<string>, token: string) => words.has(token.replace(/\./g, '').toLowerCase());
