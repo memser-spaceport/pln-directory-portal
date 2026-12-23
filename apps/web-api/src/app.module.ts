@@ -78,6 +78,7 @@ import { ArticleRequestsModule } from './article-requests/article-requests.modul
 import { JobOpeningsModule } from './job-openings/job-openings.module';
 import { JobMatchModule } from './job-match/job-match.module';
 import { TeamHiringModule } from './team-hiring/team-hiring.module';
+import { CandidateAiSummariesModule } from './candidate-ai-summaries/candidate-ai-summaries.module';
 import { CandidatePoolModule } from './candidate-pool/candidate-pool.module';
 import { CandidatesLaunchEmailModule } from './candidates-launch-email/candidates-launch-email.module';
 import { JobAlertsModule } from './job-alerts/job-alerts.module';
@@ -215,6 +216,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     JobMatchModule,
     TeamHiringModule,
     CandidatePoolModule,
+    CandidateAiSummariesModule,
     JobAlertsModule,
     TeamNewsModule,
     NetworkOverviewModule,
