@@ -46,6 +46,19 @@ describe('email layout opt-ins (LAB-3661)', () => {
     expect(emailShell(args)).not.toMatch(/email-(desktop|phone)-only/);
   });
 
+  it('leaves the network line out of the activation footer only for an email that asks, and changes nothing else (LAB-3725)', () => {
+    const args = {
+      title: 'T',
+      preheader: 'P',
+      rawRows: [],
+      stopUrl: 'https://ui.example.com/stop',
+      activationPreferencesUrl: 'https://ui.example.com/prefs',
+    };
+    const line = /<p [^>]+>You received this email because you are a member of the Protocol Labs network\.<\/p>\n {22}/;
+    expect(emailShell(args)).toMatch(line);
+    expect(emailShell({ ...args, hideFooterReason: true })).toBe(emailShell(args).replace(line, ''));
+  });
+
   it('centres a button unless it asks for the left; the left one has no align attribute', () => {
     expect(button('https://x.test/a', 'Go', { fullOnPhone: true })).toMatch(
       /^<table role="presentation" class="email-button-full" align="center" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">/

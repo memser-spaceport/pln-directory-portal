@@ -1,3 +1,5 @@
+jest.mock('../members/members.service', () => ({ MembersService: class MembersService {} }));
+
 import { BadRequestException, INestApplication, Module } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { NestFactory } from '@nestjs/core';
