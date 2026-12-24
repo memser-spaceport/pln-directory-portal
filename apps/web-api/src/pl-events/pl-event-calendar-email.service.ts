@@ -40,7 +40,11 @@ import {
   updatedEventEmail,
   weeklyEmail,
 } from './pl-event-calendar-email';
-import { CalendarEmailSendStatus, PLEventCalendarEmailSender } from './pl-event-calendar-email-sender';
+import {
+  CalendarEmailNotSentError,
+  CalendarEmailSendStatus,
+  PLEventCalendarEmailSender,
+} from './pl-event-calendar-email-sender';
 import {
   hourKey,
   localDayStart,
@@ -89,7 +93,7 @@ export type CalendarEmailRunResult = {
   sent: number;
   /** `IS_EMAIL_ENABLED` off: a local preview file each. */
   previews: number;
-  /** SES refused it before taking it; the items go with the next email. */
+  /** SES refused it before taking it (also when its FAILED write failed); the items go with the next email. */
   failed: number;
   /** SES may have it: kept as CLAIMED, never sent again. */
   unconfirmed: number;
@@ -183,7 +187,8 @@ const EMPTY_RESULT = (): CalendarEmailRunResult => ({
  * right before it is sent (`PLEventCalendarEmailSender.claim`, unique member + send key, with its items closed on it in
  * the same small transaction), so a crash or a deploy loses at most the email being sent. A row left CLAIMED (a crash,
  * or SES may have it) counts as sent: its items are never sent again. Only an error SES surely did not take is
- * retried; after the last try the row is FAILED, its key freed and its items open again. An error on one email does
+ * retried; after the last try the row is FAILED, its key freed and its items open again. When that FAILED write
+ * fails too, the run tries it once more after its other emails (LAB-3790). An error on one email does
  * not stop the others; before SES was called it releases that email.
  *
  * A dry run reads only: no lock, no claim, no closed or held item, no `emailSendingStartedAt`.
@@ -321,6 +326,7 @@ export class PLEventCalendarEmailService {
     const planned = started.emails;
     result.outcome = 'ran';
     let claimed = 0;
+    const refused: { error: CalendarEmailNotSentError; lane: Lane }[] = [];
     for (const email of planned) {
       let rowUid: string | null = null;
       const progress = { sesCalled: false };
@@ -336,11 +342,27 @@ export class PLEventCalendarEmailService {
         else if (status === 'FAILED') result.failed += 1;
         else result.unconfirmed += 1;
       } catch (error) {
+        if (error instanceof CalendarEmailNotSentError) {
+          // SES refused it, but the FAILED row was not written: tried once more after the other emails (LAB-3790).
+          result.failed += 1;
+          this.logger.error(`Calendar email ${describe(email)}: ${errorText(error)}`);
+          refused.push({ error, lane: email.lane });
+          continue;
+        }
         result.errors += 1;
         this.logger.error(
           `Calendar email ${describe(email)} failed ${progress.sesCalled ? 'after' : 'before'} SES: ${errorText(error)}`
         );
         if (rowUid && !progress.sesCalled) await this.release(rowUid, email.lane);
+      }
+    }
+    for (const { error, lane } of refused) {
+      try {
+        // The same FAILED write: it keeps the count of failed runs, and it does nothing to a row already FAILED.
+        await this.sender.recordFailed(error.rowUid, error.sesError, this.reopen(lane));
+      } catch (again) {
+        // The row stays CLAIMED and counts as sent: lost, never doubled.
+        this.logger.error(`Calendar email row ${error.rowUid} kept as claimed: ${errorText(again)}`);
       }
     }
     if (claimed || result.held || result.errors) {
@@ -487,10 +509,16 @@ export class PLEventCalendarEmailService {
     return rowUid;
   }
 
-  /** An email that failed before SES was called: its row goes, so the key is free, and its items open again. */
+  /**
+   * An email that failed before SES was called: its row goes, so the key is free, and its items open again. Only a row
+   * still CLAIMED (LAB-3790).
+   */
   private async release(rowUid: string, lane: Lane): Promise<void> {
     try {
       await this.prisma.$transaction(async (tx) => {
+        const row = await tx.pLEventCalendarEmail.findUnique({ where: { uid: rowUid }, select: { status: true } });
+        if (row?.status !== 'CLAIMED') return;
+        // The items first: the delete sets their email uid to null (onDelete: SetNull).
         await tx.pLEventCalendarEmailItem.updateMany({
           where: lane === 'instant' ? { instantEmailUid: rowUid } : { weeklyEmailUid: rowUid },
           data:
@@ -498,7 +526,7 @@ export class PLEventCalendarEmailService {
               ? { instantEmailUid: null, instantClosedAt: null }
               : { weeklyEmailUid: null, weeklyClosedAt: null },
         });
-        await tx.pLEventCalendarEmail.deleteMany({ where: { uid: rowUid } });
+        await tx.pLEventCalendarEmail.deleteMany({ where: { uid: rowUid, status: 'CLAIMED' } });
       });
     } catch (error) {
       // The row stays CLAIMED and counts as sent: lost, never doubled.
@@ -1075,17 +1103,22 @@ export class PLEventCalendarEmailService {
     return this.sender.send(
       planned.rowUid,
       { memberUid: planned.member.uid, to: planned.member.email, token, ...content },
-      (tx, rowUid) =>
-        tx.pLEventCalendarEmailItem
-          .updateMany({
-            where: lane === 'instant' ? { instantEmailUid: rowUid } : { weeklyEmailUid: rowUid },
-            data:
-              lane === 'instant'
-                ? { instantEmailUid: null, instantClosedAt: null }
-                : { weeklyEmailUid: null, weeklyClosedAt: null },
-          })
-          .then(() => undefined)
+      this.reopen(lane)
     );
+  }
+
+  /** In the FAILED row's transaction: the items of that email open again in its lane. */
+  private reopen(lane: Lane): (tx: Db, rowUid: string) => Promise<void> {
+    return (tx, rowUid) =>
+      tx.pLEventCalendarEmailItem
+        .updateMany({
+          where: lane === 'instant' ? { instantEmailUid: rowUid } : { weeklyEmailUid: rowUid },
+          data:
+            lane === 'instant'
+              ? { instantEmailUid: null, instantClosedAt: null }
+              : { weeklyEmailUid: null, weeklyClosedAt: null },
+        })
+        .then(() => undefined);
   }
 }
 

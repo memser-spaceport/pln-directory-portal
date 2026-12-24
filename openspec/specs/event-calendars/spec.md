@@ -677,7 +677,7 @@ An email SHALL name a calendar only when the reader can open it now: their own, 
 
 ### Requirement: Each calendar email goes at most once
 
-Each email SHALL be claimed (member and send key, unique) right before it is sent, one at a time. An error on one email SHALL not stop the others; before SES was called it frees that email. A row left `CLAIMED`, by a crash or an SES error that may mean it was sent, SHALL count as sent: its items are never sent again. Only an error SES surely did not take SHALL be tried again, 3 times in a run; after that the row is `FAILED`, its items open again and its key is freed for up to 3 runs.
+Each email SHALL be claimed (member and send key, unique) right before it is sent, one at a time. An error on one email SHALL not stop the others; before SES was called it frees that email. A row left `CLAIMED`, by a crash or an SES error that may mean it was sent, SHALL count as sent: its items are never sent again. Only an error SES surely did not take SHALL be tried again, 3 times in a run; after that the row is `FAILED`, its items open again and its key is freed for up to 3 runs. When the `FAILED` write meets a database error, it SHALL be tried again, 3 times; each try SHALL change only a row that is still `CLAIMED`, so a key is never renamed twice. When every try fails, the run SHALL try the same write once more after its other emails, so the count of failed runs stays; after that the row stays `CLAIMED`: lost, never sent twice.
 
 #### Scenario: Two runs at once
 
@@ -689,6 +689,17 @@ Each email SHALL be claimed (member and send key, unique) right before it is sen
 - **GIVEN** four members are due an email
 - **WHEN** a database call fails for the first one
 - **THEN** the other three are sent in the same run
+
+#### Scenario: SES refused it and the FAILED write fails
+
+- **GIVEN** SES refused an email 3 times
+- **WHEN** the database write that marks it `FAILED` fails
+- **THEN** the write is tried again, and the next run sends the email once
+
+#### Scenario: SES may have it
+
+- **WHEN** SES gives an error that may mean it took the email
+- **THEN** the row stays `CLAIMED` and the email is never sent again
 
 ### Requirement: A claim takes all of its email's items
 
