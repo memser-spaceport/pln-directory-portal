@@ -5,25 +5,12 @@ import { utilities as nestWinstonModuleUtilities } from 'nest-winston';
 import WinstonCloudWatch from 'winston-cloudwatch';
 import * as ip from 'ip';
 import { types } from 'util';
+import { attempt, errorFields, isRequestError, plain, requestErrorFields, safeJson } from './shared/request-error-log';
 
 type LogInfo = winston.Logform.TransformableInfo;
 
 /** Where winston keeps the values logged after the message (triple-beam's SPLAT). */
 const SPLAT = Symbol.for('splat');
-
-function attempt<T>(read: () => T): T | undefined {
-  try {
-    return read();
-  } catch {
-    return undefined;
-  }
-}
-
-/** The value if it is a string or a number. Never an object: it can hold headers or a body. */
-function plain(read: () => unknown): string | number | undefined {
-  const value = attempt(read);
-  return typeof value === 'string' || typeof value === 'number' ? value : undefined;
-}
 
 function isError(value: unknown): value is Error {
   return types.isNativeError(value) || !!attempt(() => value instanceof Error);
@@ -41,32 +28,35 @@ function findError(info: LogInfo): Error | undefined {
 }
 
 /**
- * What is logged of an entry JSON.stringify refuses (circular, BigInt, a throwing getter or toJSON).
- * Named fields only, never a circular-safe dump: an axios error carries the Authorization header and
- * the request and response bodies.
+ * What is logged of an entry with a failed request in it, and of one JSON.stringify refuses (circular, BigInt, a
+ * throwing getter or toJSON). Named fields only, never a circular-safe dump: an axios error carries the Authorization
+ * header and the request and response bodies.
  */
-function shortEntry(info: LogInfo) {
-  const error = findError(info) as
-    | (Error & { code?: unknown; status?: unknown; response?: { status?: unknown } })
-    | undefined;
+function shortEntry(info: LogInfo, error: { message?: unknown } | undefined = findError(info)) {
   return {
     level: plain(() => info.level),
     message: plain(() => info.message) ?? plain(() => error?.message) ?? '[log entry could not be serialised]',
     timestamp: plain(() => info.timestamp),
     ms: plain(() => info.ms),
-    error: error && {
-      name: plain(() => error.name),
-      message: plain(() => error.message),
-      code: plain(() => error.code),
-      status: plain(() => error.response?.status) ?? plain(() => error.status),
-    },
+    error: error && (isRequestError(error) ? requestErrorFields(error) : errorFields(error)),
   };
+}
+
+/**
+ * The failed request an entry is about: logged alone, as the message, or after it. In the last case winston has copied
+ * the fields of the error into the entry.
+ */
+function entryRequestError(info: LogInfo) {
+  const [error, message] = [findError(info), attempt(() => info.message)];
+  if (isRequestError(info)) return isRequestError(error) ? error : info;
+  return isRequestError(message) ? message : undefined;
 }
 
 /** The JSON text of a log entry. Never throws: a throw inside a transport stops the whole logger. */
 function logText(info: LogInfo): string {
   try {
-    return JSON.stringify(info);
+    const requestError = entryRequestError(info);
+    return safeJson(requestError ? shortEntry(info, requestError) : info);
   } catch {
     return JSON.stringify(shortEntry(info));
   }

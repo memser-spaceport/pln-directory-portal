@@ -15,6 +15,7 @@ import { PrismaClient } from '@prisma/client';
 import axios from 'axios';
 import { createHash } from 'crypto';
 import * as path from 'path';
+import { forConsole } from '../shared/request-error-log';
 import { AwsService } from '../utils/aws/aws.service';
 
 /** `pl-events-service` (dev) and `pl-events-service-prod`, as an S3 host. */
@@ -152,7 +153,7 @@ async function main() {
 
 if (require.main === module) {
   main().catch((e) => {
-    console.error(e);
+    console.error(forConsole(e));
     process.exit(1);
   });
 }

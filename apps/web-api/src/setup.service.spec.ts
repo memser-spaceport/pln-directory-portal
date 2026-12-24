@@ -218,7 +218,7 @@ describe('SetupService.setupLog with an entry JSON.stringify refuses', () => {
     await delivered();
 
     const message = 'Request failed with status code 401';
-    const error = { name: 'AxiosError', message, code: 'ERR_BAD_REQUEST', status: 401 };
+    const error = { name: 'AxiosError', message, code: 'ERR_BAD_REQUEST', status: 401, stack: expect.any(String) };
     const expected = { level: 'error', message: where === 'inside an object' ? prefix : `${prefix}${message}`, error };
     expect(cloudwatchEntries()).toEqual([expected]);
     expect(consoleEntries()).toEqual([{ ...expected, timestamp: expect.any(String), ms: expect.any(String) }]);

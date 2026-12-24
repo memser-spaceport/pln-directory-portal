@@ -19,6 +19,7 @@ import {
   BadGatewayException,
   BadRequestException,
   ForbiddenException,
+  Logger,
   NotFoundException,
   RequestMethod,
 } from '@nestjs/common';
@@ -105,10 +106,14 @@ describe('AiAppsService.getAgentLogs', () => {
   });
 
   it('maps runner failures to 502 without leaking the raw error', async () => {
+    const logs = (['log', 'warn', 'error'] as const).map((level) => jest.spyOn(Logger.prototype, level));
     mockedAxios.get.mockRejectedValue(
-      Object.assign(new Error('boom'), { isAxiosError: true, response: { status: 500, data: 'x' } })
+      Object.assign(new Error('boom'), { isAxiosError: true, response: { status: 500, data: 'the body' } })
     );
     await expect(buildService().getAgentLogs('creator-1', 'app-1', 'build', {})).rejects.toThrow(BadGatewayException);
+    const logged = JSON.stringify(logs.map((spy) => spy.mock.calls));
+    expect(logged).toContain('Runner build-logs error for demo: status=500 boom');
+    expect(logged).not.toContain('the body');
   });
 });
 
