@@ -7,7 +7,15 @@ import { EventEmitter } from 'events';
 import * as net from 'net';
 import cacheManager from 'cache-manager';
 import Redis from 'ioredis';
-import { REDIS_STILL_DOWN_LOG_MS, redisHost, watchRedisClient, watchedRedisStore } from './redis-error-log';
+import {
+  REDIS_CONNECT_TIMEOUT_MS,
+  REDIS_RETRY_MAX_DELAY_MS,
+  REDIS_STILL_DOWN_LOG_MS,
+  redisHost,
+  redisRetryDelay,
+  watchRedisClient,
+  watchedRedisStore,
+} from './redis-error-log';
 import { cacheModuleOptions } from '../cache-module.options';
 import { resetCacheAfterCreateOrUpdateOrDelete } from '../utils/forest-admin/reset-cache-after-cud';
 import { RedisCacheDbService } from '../husky/db/redis-cache-db.service';
@@ -239,15 +247,16 @@ describe('real clients against a Redis that goes away and comes back', () => {
     await redis.stop();
   });
 
+  // Counts retries, not `error` events: with a retry_strategy, node_redis emits no error for a failed connection.
   async function outage(client: EventEmitter, logger: ReturnType<typeof fakeLogger>) {
-    let errors = 0;
+    let retries = 0;
     let ready = 0;
-    client.on('error', () => (errors += 1));
+    client.on('reconnecting', () => (retries += 1));
     client.on('ready', () => (ready += 1));
     await until(() => ready === 1);
 
     await redis.stop();
-    await until(() => errors >= 3);
+    await until(() => retries >= 3);
     expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(warnLines(logger)[0]).toContain(`at 127.0.0.1:${redis.port} failed, retrying:`);
 
@@ -289,6 +298,58 @@ describe('real clients against a Redis that goes away and comes back', () => {
       expect(await client.get('k')).toBe('v');
     } finally {
       client.disconnect();
+    }
+  });
+});
+
+describe('node_redis clients retry however long Redis is away', () => {
+  type Cache = {
+    get(key: string): Promise<unknown>;
+    set(key: string, value: unknown): Promise<unknown>;
+    store: { getClient(): EventEmitter & { end(flush: boolean): void; options: Record<string, unknown> } };
+  };
+
+  it('waits 250 ms more on each attempt, at most 2.5 s, and never stops', () => {
+    expect([0, 1, 2, 9, 10, 11, 1_000_000].map(redisRetryDelay)).toEqual([250, 250, 500, 2250, 2500, 2500, 2500]);
+  });
+
+  it('keeps connect_timeout within what a Node timer takes', () => {
+    // A larger socket timeout is cut to this value with a TimeoutOverflowWarning, which Jest's sandbox cannot see.
+    expect(REDIS_CONNECT_TIMEOUT_MS).toBe(2 ** 31 - 1);
+  });
+
+  it('comes back after an outage longer than connect_timeout, where the plain store gives up for good', async () => {
+    const redis = new FakeRedis();
+    await redis.start();
+    const options = { url: `redis://127.0.0.1:${redis.port}`, ttl: 60, connect_timeout: 800 };
+    const plain = cacheManager.caching({ ...options, store: redisStoreModule } as never) as unknown as Cache;
+    const watched = cacheManager.caching({
+      ...options,
+      store: watchedRedisStore('cache', fakeLogger()),
+    } as never) as unknown as Cache;
+    const plainErrors: unknown[] = [];
+    plain.store.getClient().on('error', (error) => plainErrors.push(error));
+    try {
+      const clientOptions = watched.store.getClient().options;
+      expect(clientOptions.connect_timeout).toBe(REDIS_CONNECT_TIMEOUT_MS);
+      // Without the strategy, node_redis waits 1.7 times longer on each attempt, up to the connect_timeout.
+      const strategy = clientOptions.retry_strategy as (options: { attempt: number; error?: Error }) => unknown;
+      expect(strategy({ attempt: 200, error: new Error('connect ECONNREFUSED') })).toBe(REDIS_RETRY_MAX_DELAY_MS);
+      await plain.set('k', 'v');
+      await watched.set('k', 'v');
+
+      await redis.stop();
+      await until(() => plainErrors.some((error) => (error as { code?: string }).code === 'CONNECTION_BROKEN'));
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await redis.start();
+
+      await expect(plain.get('k')).rejects.toThrow('The connection is already closed');
+      await until(() => (watched.store.getClient() as unknown as { ready: boolean }).ready);
+      expect(await watched.get('k')).toBe('v');
+    } finally {
+      plain.store.getClient().end(false);
+      watched.store.getClient().end(false);
+      await redis.stop();
     }
   });
 });

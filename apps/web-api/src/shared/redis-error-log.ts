@@ -7,7 +7,8 @@ import { errorFields } from './request-error-log';
  *
  * A client with no `error` listener breaks on a refused or dropped connection: the node_redis 3 client of
  * `cache-manager-redis-store` throws the event as an uncaught error and stops the process, and ioredis prints
- * "[ioredis] Unhandled error event" with a stack on every retry. Both retry by themselves, so the listener only logs.
+ * "[ioredis] Unhandled error event" with a stack on every retry. ioredis retries forever by itself, so for it the
+ * listener only logs. node_redis 3 stops for good after an hour of failed retries; `watchedRedisStore` keeps it going.
  *
  * A client retries every few hundred milliseconds, up to 2 seconds apart, so the log gets one line when the client
  * fails, one more every `REDIS_STILL_DOWN_LOG_MS` while it keeps failing, and one when it is ready again. A line
@@ -17,8 +18,23 @@ import { errorFields } from './request-error-log';
 /** How often a line repeats while a client keeps failing. */
 export const REDIS_STILL_DOWN_LOG_MS = 10 * 60 * 1000;
 
-/** The error of node_redis 3 when it stops retrying for good (after `connect_timeout`, one hour by default). */
+/** The error of node_redis 3 when it stops retrying for good. */
 const GAVE_UP = 'CONNECTION_BROKEN';
+
+/** The longest wait between two connection attempts of a node_redis client (ioredis waits up to 2 s by default). */
+export const REDIS_RETRY_MAX_DELAY_MS = 2500;
+
+/**
+ * node_redis 3 stops retrying for good once its waits add up to `connect_timeout` (one hour by default), and a
+ * `retry_strategy` does not change that. This is the largest timeout Node accepts, about 24.8 days. The same value is
+ * the time limit of one connection attempt; the operating system ends a TCP connect that gets no answer long before.
+ */
+export const REDIS_CONNECT_TIMEOUT_MS = 2 ** 31 - 1;
+
+/** The wait before connection attempt `attempt` of a node_redis client: 250 ms more each time, at most 2.5 s. */
+export function redisRetryDelay(attempt: number): number {
+  return Math.min(Math.max(attempt, 1) * 250, REDIS_RETRY_MAX_DELAY_MS);
+}
 
 /** ioredis and the node_redis 3 client are both event emitters. */
 export interface RedisEvents {
@@ -51,13 +67,13 @@ export function watchRedisClient(
   host: string,
   logger: RedisLogger = new Logger('Redis'),
   now: () => number = Date.now
-): void {
+): (error: unknown) => void {
   const label = `Redis client "${name}" at ${host}`;
   let failedSince: number | undefined;
   let lastLine = 0;
   let errors = 0;
 
-  client.on('error', (error) => {
+  const failed = (error: unknown) => {
     const at = now();
     errors += 1;
     const gaveUp = (error as { code?: unknown } | undefined)?.code === GAVE_UP;
@@ -72,8 +88,9 @@ export function watchRedisClient(
         `${label} ${state} after ${errors} errors in ${Math.round((at - failedSince) / 1000)} s: ${fields(error)}`
       );
     }
-  });
+  };
 
+  client.on('error', failed);
   client.on('ready', () => {
     if (failedSince === undefined) return;
     const seconds = Math.round((now() - failedSince) / 1000);
@@ -81,17 +98,30 @@ export function watchRedisClient(
     failedSince = undefined;
     errors = 0;
   });
+  return failed;
 }
 
 type RedisStoreOptions = Parameters<typeof redisStore.create>[0] & { url?: string };
 
-/** `cache-manager-redis-store` with the listener on its client, for `CacheModule.register` and `caching`. */
+/**
+ * `cache-manager-redis-store` for `CacheModule.register` and `caching`: its client retries however long Redis is away
+ * and logs through `watchRedisClient`. With a `retry_strategy`, node_redis no longer emits a failed connection as an
+ * `error` event, so the strategy reports it.
+ */
 export function watchedRedisStore(name: string, logger?: RedisLogger) {
   return {
     create(options?: RedisStoreOptions) {
-      const store = redisStore.create(options);
+      let failed: (error: unknown) => void = () => undefined;
+      const store = redisStore.create({
+        ...options,
+        connect_timeout: REDIS_CONNECT_TIMEOUT_MS,
+        retry_strategy: ({ attempt, error }) => {
+          failed(error ?? new Error('Connection closed'));
+          return redisRetryDelay(attempt);
+        },
+      });
       const host = options?.url ? redisHost(options.url) : `${options?.host ?? 'localhost'}:${options?.port ?? 6379}`;
-      watchRedisClient(store.getClient(), name, host, logger);
+      failed = watchRedisClient(store.getClient(), name, host, logger);
       return store;
     },
   };
