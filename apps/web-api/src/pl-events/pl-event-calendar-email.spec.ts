@@ -917,6 +917,8 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
         await scan(MONDAY_10AM - 10);
         await edit('t', MONDAY_10AM, day('2027-04-12'));
         await scan(MONDAY_10AM + 5);
+        // A scan less than 30 minutes before the email: it tells the event as that scan recorded it.
+        await scan(MONDAY_10AM + 50);
         expect(await emails.runHourly(LATE_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
         expect(mails[0].text).toContain('Mon, Apr 12');
         expect(await items()).toEqual([
@@ -964,18 +966,35 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
         await edit('t', 4, day('2027-04-11'));
         await scan(7);
         await scan(MONDAY_10AM - 10);
-        await edit('t', MONDAY_10AM, day('2027-04-12'));
+        // The last scan before the email is less than 30 minutes old, so the email uses the record.
+        await scan(MONDAY_10AM + 40);
+        await edit('t', MONDAY_10AM + 45, day('2027-04-12'));
         const snapshots = db().pLEventCalendarSnapshot;
         const read = snapshots.findMany.bind(snapshots);
         jest.spyOn(snapshots, 'findMany').mockImplementationOnce(async (...args: any[]) => {
           // After the plan read the last scan time, before it reads the record.
-          await scan(MONDAY_10AM + 5);
+          await scan(MONDAY_10AM + 55);
           return (read as any)(...args);
         });
         expect(await emails.runHourly(LATE_RUN)).toMatchObject({ emails: [] });
         expect(await emails.runHourly(NEXT_MONDAY_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
         expect(mails[0].text).toContain('Mon, Apr 12');
         expect(await emails.runHourly(utc('2027-03-22T12:05:00Z'))).toMatchObject({ emails: [] });
+      });
+
+      it('no scan for more than 30 minutes: it tells the date of now, and the refill does not tell it again', async () => {
+        await known('t');
+        await edit('t', 4, day('2027-04-11'));
+        await scan(7);
+        // The scans stop. The event moves before the next scan, and the email goes first.
+        await edit('t', MONDAY_10AM, day('2027-04-12'));
+        expect(await emails.runHourly(LATE_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
+        expect(mails[0].text).toContain('Mon, Apr 12');
+        expect(mails[0].text).not.toContain('Apr 11');
+        // The first scan after the gap refills the record with no change.
+        await scan(MONDAY_10AM + 70);
+        expect(await emails.runHourly(NEXT_MONDAY_RUN)).toMatchObject({ emails: [] });
+        expect(mails).toHaveLength(1);
       });
     });
 

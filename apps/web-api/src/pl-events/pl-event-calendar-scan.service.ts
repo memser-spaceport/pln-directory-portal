@@ -17,7 +17,20 @@ import {
   shownState,
   snapshotOf,
 } from './pl-event-calendar-changes';
-import { calendarChangeNotice, CalendarNoticeChange, calendarSummaryNotice } from './pl-event-calendar-notice';
+import {
+  calendarChangeNotice,
+  CalendarNoticeChange,
+  calendarSummaryNotice,
+  calendarWeeklyNotice,
+} from './pl-event-calendar-notice';
+import {
+  CALENDAR_EMAIL_FALLBACK_ZONE,
+  memberEmailZone,
+  MemberPlace,
+  nextWeeklySend,
+  thisWeeklySend,
+  weeklyWindow,
+} from './pl-event-calendar-email-timing';
 import { calendarEmailMode, calendarEmailSubscribedFrom } from './pl-event-calendar-notifications.constants';
 import { calendarChangeRecipients, membersWithCalendars } from './pl-event-calendar-recipients';
 import { VISIBLE_PL_EVENT_WHERE, visiblePLEventSql } from './pl-event-visibility';
@@ -66,6 +79,12 @@ export type CalendarScanResult = {
 /** A UTC instant for a `timestamp` column, whatever the session's time zone. */
 const utc = (date: Date) => Prisma.sql`(${date.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
 
+/** Same rule as the calendar emails: a new event, or a change whose old or new start, is before the next Monday send. */
+const beforeNextWeekly = (change: Pick<CalendarChange, 'before' | 'after'>, border: Date) =>
+  [change.before, change.after].some((state) => !!state && new Date(state.startDate) < border);
+
+const isWeeklyKey = (dedupeKey: string) => dedupeKey.startsWith('weekly:');
+
 /**
  * Finds what changed in the events calendars hold, and tells their followers and owners in the app (LAB-3751).
  *
@@ -90,7 +109,7 @@ export class PLEventCalendarScanService {
     if (found.outcome === 'locked') return { ...found, sent: 0 };
     // After the commit: the calls hold neither the transaction nor the lock, and the list read again has the change.
     if (found.changes) await this.refreshWebEventsList();
-    const sent = await this.deliver(now);
+    const sent = (await this.deliver(now)) + (await this.deliverWeekly(now));
     if (found.changes || found.outcome === 'refilled') {
       this.logger.log('info', `Calendar scan ${found.outcome}: ${found.changes} changes, ${sent} notices sent`);
     }
@@ -311,6 +330,7 @@ export class PLEventCalendarScanService {
     const recipients = await calendarChangeRecipients(tx, soonest);
     const members = [...new Set(recipients.flatMap((uids) => [...uids]))];
     if (!members.length) return;
+    const zones = await this.memberZones(tx, members);
     const today = now.toISOString().slice(0, 10);
     const claimedToday = await tx.pLEventCalendarNotice.findMany({
       where: {
@@ -325,9 +345,15 @@ export class PLEventCalendarScanService {
     claimedToday.forEach(({ memberUid }) => used.set(memberUid, (used.get(memberUid) ?? 0) + 1));
 
     const claims: Prisma.PLEventCalendarNoticeCreateManyInput[] = [];
+    const held: Prisma.PLEventCalendarWeeklyItemCreateManyInput[] = [];
     const overCap = new Set<string>();
-    stored.forEach(({ uid }, position) => {
+    stored.forEach(({ uid, change }, position) => {
       for (const memberUid of recipients[position]) {
+        const zone = zones.get(memberUid) ?? CALENDAR_EMAIL_FALLBACK_ZONE;
+        if (!beforeNextWeekly(change, nextWeeklySend(zone, now))) {
+          held.push({ memberUid, changeUid: uid, eventUid: change.eventUid, createdAt: now });
+          continue;
+        }
         const count = used.get(memberUid) ?? 0;
         if (count >= CALENDAR_NOTICES_PER_DAY) {
           overCap.add(memberUid);
@@ -337,6 +363,9 @@ export class PLEventCalendarScanService {
         claims.push({ memberUid, dedupeKey: `change:${uid}`, changeUid: uid, position, createdAt: now });
       }
     });
+    for (const data of chunk(held, WRITE_CHUNK)) {
+      await tx.pLEventCalendarWeeklyItem.createMany({ data, skipDuplicates: true });
+    }
     // A summary that was skipped was never seen: the day still has one.
     if (overCap.size) {
       await tx.pLEventCalendarNotice.deleteMany({
@@ -366,11 +395,12 @@ export class PLEventCalendarScanService {
         createdAt: { gte: new Date(now.getTime() - DAY_MS) },
       },
       orderBy: [{ createdAt: 'asc' }, { position: 'asc' }],
-      select: { uid: true, memberUid: true, changeUid: true, createdAt: true },
+      select: { uid: true, memberUid: true, changeUid: true, createdAt: true, dedupeKey: true },
     });
     const settled = now.getTime() - OTHER_SCAN_CLAIMS_MS;
     const waiting = unsent.filter(
-      ({ createdAt }) => createdAt.getTime() === now.getTime() || createdAt.getTime() <= settled
+      ({ createdAt, dedupeKey }) =>
+        !isWeeklyKey(dedupeKey) && (createdAt.getTime() === now.getTime() || createdAt.getTime() <= settled)
     );
     if (!waiting.length) return 0;
     const changeUids = [...new Set(waiting.flatMap((row) => (row.changeUid ? [row.changeUid] : [])))];
@@ -388,7 +418,7 @@ export class PLEventCalendarScanService {
     }
 
     let sent = 0;
-    for (const { uid, memberUid, changeUid } of waiting) {
+    for (const { uid, memberUid, changeUid, dedupeKey } of waiting) {
       if (outdated.has(uid) || held.has(uid)) continue;
       const change = changeUid ? changeByUid.get(changeUid) : null;
       if (change === undefined) continue;
@@ -399,7 +429,11 @@ export class PLEventCalendarScanService {
       if (!taken.count) continue;
       try {
         await this.pushNotifications.create(
-          change ? calendarChangeNotice(memberUid, change) : calendarSummaryNotice(memberUid)
+          change
+            ? calendarChangeNotice(memberUid, change)
+            : isWeeklyKey(dedupeKey)
+            ? calendarWeeklyNotice(memberUid)
+            : calendarSummaryNotice(memberUid)
         );
         sent += 1;
       } catch (error) {
@@ -407,6 +441,159 @@ export class PLEventCalendarScanService {
       }
     }
     return sent;
+  }
+
+  /**
+   * Monday summaries for later changes (LAB-3794). Runs on every scan: a member whose Monday window is open gets one
+   * notice for held items written before that week's send. A missed 08:00 still sends later that Monday.
+   */
+  private async deliverWeekly(now: Date): Promise<number> {
+    const open = await this.prisma.pLEventCalendarWeeklyItem.findMany({
+      where: { closedAt: null },
+      select: { uid: true, memberUid: true, changeUid: true, createdAt: true },
+    });
+    if (!open.length) return 0;
+    const zones = await this.memberZones(this.prisma, [...new Set(open.map((row) => row.memberUid))]);
+    const dueByMember = new Map<string, typeof open>();
+    for (const row of open) {
+      const zone = zones.get(row.memberUid) ?? CALENDAR_EMAIL_FALLBACK_ZONE;
+      const window = weeklyWindow(zone, now);
+      if (!window.open || row.createdAt >= thisWeeklySend(zone, now)) continue;
+      const list = dueByMember.get(row.memberUid) ?? [];
+      list.push(row);
+      dueByMember.set(row.memberUid, list);
+    }
+    if (!dueByMember.size) return 0;
+
+    let sent = 0;
+    for (const [memberUid, due] of dueByMember) {
+      const zone = zones.get(memberUid) ?? CALENDAR_EMAIL_FALLBACK_ZONE;
+      const { key } = weeklyWindow(zone, now);
+      const already = await this.prisma.pLEventCalendarNotice.findFirst({
+        where: { memberUid, dedupeKey: key },
+        select: { uid: true, sentAt: true, skippedAt: true },
+      });
+      if (already?.sentAt || already?.skippedAt) {
+        await this.closeWeeklyItems(
+          due.map((row) => row.uid),
+          now
+        );
+        continue;
+      }
+      const { tell, close } = await this.recheckWeekly(memberUid, due, now);
+      if (close.length) await this.closeWeeklyItems(close, now);
+      if (!tell.length) continue;
+      if (!already) {
+        await this.prisma.pLEventCalendarNotice.createMany({
+          data: [{ memberUid, dedupeKey: key, position: 0, createdAt: now }],
+          skipDuplicates: true,
+        });
+      }
+      const claim = await this.prisma.pLEventCalendarNotice.findFirst({
+        where: { memberUid, dedupeKey: key },
+        select: { uid: true },
+      });
+      if (!claim) continue;
+      const taken = await this.prisma.pLEventCalendarNotice.updateMany({
+        where: { uid: claim.uid, sentAt: null, skippedAt: null },
+        data: { sentAt: now },
+      });
+      if (!taken.count) continue;
+      try {
+        await this.pushNotifications.create(calendarWeeklyNotice(memberUid));
+        sent += 1;
+      } catch (error) {
+        this.logger.error(
+          `Calendar weekly notice ${claim.uid} was not sent: ${error instanceof Error ? error.message : error}`
+        );
+      }
+      await this.closeWeeklyItems(tell, now);
+    }
+    return sent;
+  }
+
+  private async closeWeeklyItems(uids: string[], now: Date): Promise<void> {
+    if (!uids.length) return;
+    await this.prisma.pLEventCalendarWeeklyItem.updateMany({
+      where: { uid: { in: uids }, closedAt: null },
+      data: { closedAt: now },
+    });
+  }
+
+  /** Held items still worth a Monday summary, those that are over, and those that wait (event in review). */
+  private async recheckWeekly(
+    memberUid: string,
+    due: { uid: string; changeUid: string }[],
+    now: Date
+  ): Promise<{ tell: string[]; close: string[]; hold: string[] }> {
+    const changes = await this.prisma.pLEventCalendarChange.findMany({
+      where: { uid: { in: due.map((row) => row.changeUid) } },
+    });
+    const changeByUid = new Map(changes.map((row) => [row.uid, row as unknown as CalendarNoticeChange]));
+    const eventUids = [...new Set(changes.map((row) => row.eventUid))];
+    const [events, hidden] = await Promise.all([
+      this.prisma.pLEvent.findMany({
+        where: { ...VISIBLE_PL_EVENT_WHERE, uid: { in: eventUids } },
+        select: CALENDAR_SCAN_EVENT_SELECT,
+      }),
+      // pl-event-visibility: only which events are in review or a draft again.
+      this.prisma.pLEvent.findMany({
+        where: {
+          uid: { in: eventUids },
+          isDeleted: false,
+          status: { in: [PLEventStatus.PENDING, PLEventStatus.DRAFT] },
+        },
+        select: { uid: true },
+      }),
+    ]);
+    const visible = new Map(events.map((event) => [event.uid, snapshotOf(event as CalendarScanEvent)]));
+    const hiddenUids = new Set(hidden.map((event) => event.uid));
+    const present = due.flatMap((row) => {
+      const change = changeByUid.get(row.changeUid);
+      return change ? [{ row, change }] : [];
+    });
+    const current = await this.withoutCopies(
+      this.prisma,
+      present
+        .map(({ change }) => change)
+        .filter((change) => visible.has(change.eventUid) === (change.kind !== PLEventCalendarChangeKind.REMOVED)),
+      now
+    );
+    const currentUids = new Set(current.map((change) => change.uid));
+    const recipients = await calendarChangeRecipients(
+      this.prisma,
+      current.map((change) => ({
+        ...change,
+        changedAt: now,
+        ownMemberUids: visible.get(change.eventUid)?.ownMemberUids ?? [],
+      }))
+    );
+    const recipientsOf = new Map(current.map((change, index) => [change.uid, recipients[index]]));
+    const tell: string[] = [];
+    const close: string[] = [];
+    const hold: string[] = [];
+    for (const { row, change } of present) {
+      if (change.kind !== PLEventCalendarChangeKind.REMOVED && hiddenUids.has(change.eventUid)) {
+        hold.push(row.uid);
+      } else if (currentUids.has(change.uid) && recipientsOf.get(change.uid)?.has(memberUid)) {
+        tell.push(row.uid);
+      } else {
+        close.push(row.uid);
+      }
+    }
+    for (const row of due) {
+      if (!changeByUid.has(row.changeUid)) close.push(row.uid);
+    }
+    return { tell, close, hold };
+  }
+
+  private async memberZones(db: Tx | PrismaService, uids: string[]): Promise<Map<string, string>> {
+    if (!uids.length) return new Map();
+    const rows = await db.member.findMany({
+      where: { uid: { in: uids } },
+      select: { uid: true, location: { select: { country: true, latitude: true, longitude: true } } },
+    });
+    return new Map(rows.map((row) => [row.uid, memberEmailZone(row.location as MemberPlace)]));
   }
 
   /**
@@ -484,6 +671,7 @@ export class PLEventCalendarScanService {
     const before = new Date(now.getTime() - KEEP_MS);
     await tx.pLEventCalendarSnapshot.deleteMany({ where: { endsAt: { lt: before } } });
     await tx.pLEventCalendarNotice.deleteMany({ where: { createdAt: { lt: before } } });
+    await tx.pLEventCalendarWeeklyItem.deleteMany({ where: { createdAt: { lt: before } } });
     await tx.pLEventCalendarChange.deleteMany({ where: { detectedAt: { lt: before } } });
   }
 }

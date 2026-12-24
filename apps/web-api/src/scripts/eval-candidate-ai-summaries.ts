@@ -5,7 +5,7 @@
  *   yarn api:eval-candidate-ai-summaries <output folder> [runs, default 3] [person ids, comma separated]
  *   yarn api:eval-candidate-ai-summaries <output folder> recheck    (no calls: checks the saved answers again)
  *
- * The provider and the model are those of the environment (`MEMBER_CV_PARSE_AI_PROVIDER`, `AI_PROVIDER`, ...).
+ * The model is `claude-sonnet-5-5`, the same as the CV parse.
  * Every HTTP request counts against `MAX_CALLS`, over all runs that use the same output folder.
  */
 

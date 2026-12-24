@@ -65,7 +65,7 @@ import {
 import * as recipients from './pl-event-calendar-recipients';
 import { CalendarKey, calendarKeyId } from './pl-event-calendar-recipients';
 import { CALENDARS_LINK } from './pl-event-calendar-notice';
-import { shownCopyKeys } from './pl-event-calendar-scan.service';
+import { CALENDAR_SCAN_MAX_GAP_MS, shownCopyKeys } from './pl-event-calendar-scan.service';
 import { VISIBLE_PL_EVENT_WHERE } from './pl-event-visibility';
 
 type Db = Prisma.TransactionClient;
@@ -711,6 +711,8 @@ export class PLEventCalendarEmailService {
 
     // An email sent late on Monday tells each event as the last scan recorded it, so it takes the items of that scan
     // and the ones before it, also from after 08:00: else next Monday would tell the same change again (LAB-3790).
+    // After a longer gap the next scan refills the record with no change, so the email tells the event as it is now.
+    const fresh = now.getTime() - recordedAt.getTime() <= CALENDAR_SCAN_MAX_GAP_MS;
     const groups = (
       await this.groups(
         db,
@@ -721,7 +723,7 @@ export class PLEventCalendarEmailService {
           memberUid: { in: [...sendOf.keys()] },
           createdAt: { lte: recordedAt < now ? recordedAt : now },
         },
-        recordedAt
+        fresh ? recordedAt : null
       )
     ).filter((group) => group.items.some((item) => item.createdAt.getTime() < sendOf.get(group.memberUid)!));
     const { members, frequencies, extras, names } = await this.context(db, groups, now);

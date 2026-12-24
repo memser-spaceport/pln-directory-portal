@@ -75,6 +75,7 @@ export type InMemoryTables = {
   pLEventCalendarSnapshot?: Row[];
   pLEventCalendarChange?: Row[];
   pLEventCalendarNotice?: Row[];
+  pLEventCalendarWeeklyItem?: Row[];
   pLEventCalendarScanState?: Row[];
   pLEventCalendarEmailItem?: Row[];
   pLEventCalendarEmail?: Row[];
@@ -143,11 +144,13 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   pLEventCalendar: { owner: { model: 'member', local: 'ownerUid', foreign: 'uid' } },
   follow: { member: { model: 'member', local: 'memberUid', foreign: 'uid' } },
   pLEventCalendarEmailItem: { change: { model: 'pLEventCalendarChange', local: 'changeUid', foreign: 'uid' } },
+  pLEventCalendarWeeklyItem: { change: { model: 'pLEventCalendarChange', local: 'changeUid', foreign: 'uid' } },
 };
 
 /** Compound unique keys a `where` may name, with their fields. */
 const COMPOUND_KEYS: Record<string, Record<string, string[]>> = {
   follow: { memberUid_entityType_entityUid: ['memberUid', 'entityType', 'entityUid'] },
+  pLEventCalendarNotice: { memberUid_dedupeKey: ['memberUid', 'dedupeKey'] },
   pLEventCalendarEmailSetting: {
     memberUid_calendarKind_calendarValue: ['memberUid', 'calendarKind', 'calendarValue'],
   },
@@ -186,6 +189,7 @@ const MODEL_DEFAULTS: Record<string, Row> = {
     weeklyEmailUid: null,
     weeklyClosedAt: null,
   },
+  pLEventCalendarWeeklyItem: { closedAt: null },
   memberAiSummary: { attempts: 0, providerFailures: 0 },
 };
 
@@ -195,6 +199,7 @@ const UNIQUE_KEYS: Record<string, string[]> = {
   follow: ['memberUid', 'entityType', 'entityUid'],
   pLEventCalendarSnapshot: ['eventUid'],
   pLEventCalendarNotice: ['memberUid', 'dedupeKey'],
+  pLEventCalendarWeeklyItem: ['memberUid', 'changeUid'],
   pLEventCalendarEmailItem: ['memberUid', 'changeUid'],
   pLEventCalendarEmail: ['memberUid', 'sendKey'],
   pLEventCalendarEmailSetting: ['memberUid', 'calendarKind', 'calendarValue'],
@@ -593,6 +598,7 @@ export class InMemoryPrisma {
       pLEventCalendarSnapshot: this.delegate('pLEventCalendarSnapshot'),
       pLEventCalendarChange: this.delegate('pLEventCalendarChange'),
       pLEventCalendarNotice: this.delegate('pLEventCalendarNotice'),
+      pLEventCalendarWeeklyItem: this.delegate('pLEventCalendarWeeklyItem'),
       pLEventCalendarScanState: this.delegate('pLEventCalendarScanState'),
       pLEventCalendarEmailItem: this.delegate('pLEventCalendarEmailItem'),
       pLEventCalendarEmail: this.delegate('pLEventCalendarEmail'),

@@ -6,6 +6,7 @@ Two faults in the calendar emails (LAB-3790). A weekly email that went late on M
 
 - A weekly email tells each event as the last scan recorded it (`PLEventCalendarSnapshot`), not as it is now, and closes the event's items up to that scan, also from after 08:00. An event with later items only still waits for next Monday.
 - An event that a scan changed after that read, or that is shown now and not recorded (or the reverse), waits for the next email. The right-away and combined emails do not change.
+- When the last scan is more than 30 minutes old (`CALENDAR_SCAN_MAX_GAP_MS`), the weekly email tells each event as it is now. The next scan refills the record with no change, so the email does not miss a change from the gap.
 - The `FAILED` write is tried again on a database error, 3 times. Each try reads the row and changes it only when it is still `CLAIMED`, so a commit that the caller did not see does not rename the key twice.
 - When every try fails, the run tries the same write once more after its other emails, so the count of failed runs stays. After that the row stays `CLAIMED`. Release (an error before SES) changes only a row that is still `CLAIMED`.
 - An error that may mean SES took the email still keeps the row `CLAIMED`.

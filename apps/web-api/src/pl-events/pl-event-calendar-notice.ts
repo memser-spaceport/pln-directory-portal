@@ -140,3 +140,17 @@ export function calendarSummaryNotice(recipientUid: string): CreatePushNotificat
     metadata: { trigger: 'event-calendar', change: 'SUMMARY' },
   };
 }
+
+/** Later changes since the last Monday send (LAB-3794). Copy chosen on the ticket. */
+export function calendarWeeklyNotice(recipientUid: string): CreatePushNotificationDto {
+  return {
+    category: PushNotificationCategory.EVENT,
+    recipientUid,
+    isPublic: false,
+    title: 'New events this week',
+    description: 'Open your calendars to see them.',
+    link: CALENDARS_LINK,
+    linkText: 'View calendars',
+    metadata: { trigger: 'event-calendar', change: 'WEEKLY' },
+  };
+}
