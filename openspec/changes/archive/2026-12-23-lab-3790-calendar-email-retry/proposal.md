@@ -6,6 +6,7 @@ A weekly email that went late on Monday told each event as it was then, but kept
 
 - A weekly email tells each event as the last scan recorded it (`PLEventCalendarSnapshot`), not as it is now, and closes the event's items up to that scan, also from after 08:00. An event with later items only still waits for next Monday.
 - An event that a scan changed after that read, or that is shown now and not recorded (or the reverse), waits for the next email. The right-away and combined emails do not change.
+- When the last scan is more than 30 minutes old (`CALENDAR_SCAN_MAX_GAP_MS`), the weekly email tells each event as it is now. The next scan refills the record with no change, so the email does not miss a change from the gap.
 
 ## Capabilities
 

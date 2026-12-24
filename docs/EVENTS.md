@@ -473,7 +473,7 @@ change with the recipients of step 3. Each item has two lanes: right away and we
   released (row deleted, items open). A row left `CLAIMED` counts as sent. An error SES surely did not take is tried 3 times; then the row is `FAILED`, its items open again and its key is
   freed (`<key>#failed:<uid>`) for up to 3 runs. A weekly email takes the items up to the last scan, also after 08:00, so
   next Monday does not tell them again (LAB-3790); an event the scan changed after that read, or shown now and not
-  recorded (or the reverse), waits.
+  recorded (or the reverse), waits. When the last scan is more than 30 minutes old, it tells the event as it is now.
 - **Switch-on**: by default only subscriptions from the first real run on count (`emailSendingStartedAt`, one place:
   `calendarEmailSubscribedFrom`). The first real run closes every older item; right-away items older than 2 days go only
   in the weekly email. A real run more than 3 days after the last real run (`lastRunAt`; a dry run does not count)
