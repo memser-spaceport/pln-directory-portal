@@ -40,7 +40,11 @@ import {
   updatedEventEmail,
   weeklyEmail,
 } from './pl-event-calendar-email';
-import { CalendarEmailSendStatus, PLEventCalendarEmailSender } from './pl-event-calendar-email-sender';
+import {
+  CalendarEmailNotSentError,
+  CalendarEmailSendStatus,
+  PLEventCalendarEmailSender,
+} from './pl-event-calendar-email-sender';
 import {
   hourKey,
   localDayStart,
@@ -61,7 +65,7 @@ import {
 import * as recipients from './pl-event-calendar-recipients';
 import { CalendarKey, calendarKeyId } from './pl-event-calendar-recipients';
 import { CALENDARS_LINK } from './pl-event-calendar-notice';
-import { shownCopyKeys } from './pl-event-calendar-scan.service';
+import { CALENDAR_SCAN_MAX_GAP_MS, shownCopyKeys } from './pl-event-calendar-scan.service';
 import { VISIBLE_PL_EVENT_WHERE } from './pl-event-visibility';
 
 type Db = Prisma.TransactionClient;
@@ -89,7 +93,7 @@ export type CalendarEmailRunResult = {
   sent: number;
   /** `IS_EMAIL_ENABLED` off: a local preview file each. */
   previews: number;
-  /** SES refused it before taking it; the items go with the next email. */
+  /** SES refused it before taking it (also when its FAILED write failed); the items go with the next email. */
   failed: number;
   /** SES may have it: kept as CLAIMED, never sent again. */
   unconfirmed: number;
@@ -175,14 +179,16 @@ const EMPTY_RESULT = (): CalendarEmailRunResult => ({
  *
  * Every email compares what the member last knew in that lane (the `before` of its first open item) with the event
  * now: added and removed again, or changed back, is nothing, an event that is over is dropped, an event in review or a
- * draft again waits. Who gets it is asked again with the same rule (`calendarChangeMatches`), with the frequencies and
- * names of now. An event in two calendars is one email; the highest frequency of its calendars wins.
+ * draft again waits. The weekly email takes the event as the last scan recorded it (`recorded`, LAB-3790). Who gets
+ * it is asked again with the same rule (`calendarChangeMatches`), with the frequencies and names of now. An event in
+ * two calendars is one email; the highest frequency of its calendars wins.
  *
  * At most once: the plan is made under an advisory lock (one pod at a time), then each email is claimed on its own
  * right before it is sent (`PLEventCalendarEmailSender.claim`, unique member + send key, with its items closed on it in
  * the same small transaction), so a crash or a deploy loses at most the email being sent. A row left CLAIMED (a crash,
  * or SES may have it) counts as sent: its items are never sent again. Only an error SES surely did not take is
- * retried; after the last try the row is FAILED, its key freed and its items open again. An error on one email does
+ * retried; after the last try the row is FAILED, its key freed and its items open again. When that FAILED write
+ * fails too, the run tries it once more after its other emails (LAB-3790). An error on one email does
  * not stop the others; before SES was called it releases that email.
  *
  * A dry run reads only: no lock, no claim, no closed or held item, no `emailSendingStartedAt`.
@@ -320,6 +326,7 @@ export class PLEventCalendarEmailService {
     const planned = started.emails;
     result.outcome = 'ran';
     let claimed = 0;
+    const refused: { error: CalendarEmailNotSentError; lane: Lane }[] = [];
     for (const email of planned) {
       let rowUid: string | null = null;
       const progress = { sesCalled: false };
@@ -335,11 +342,27 @@ export class PLEventCalendarEmailService {
         else if (status === 'FAILED') result.failed += 1;
         else result.unconfirmed += 1;
       } catch (error) {
+        if (error instanceof CalendarEmailNotSentError) {
+          // SES refused it, but the FAILED row was not written: tried once more after the other emails (LAB-3790).
+          result.failed += 1;
+          this.logger.error(`Calendar email ${describe(email)}: ${errorText(error)}`);
+          refused.push({ error, lane: email.lane });
+          continue;
+        }
         result.errors += 1;
         this.logger.error(
           `Calendar email ${describe(email)} failed ${progress.sesCalled ? 'after' : 'before'} SES: ${errorText(error)}`
         );
         if (rowUid && !progress.sesCalled) await this.release(rowUid, email.lane);
+      }
+    }
+    for (const { error, lane } of refused) {
+      try {
+        // The same FAILED write: it keeps the count of failed runs, and it does nothing to a row already FAILED.
+        await this.sender.recordFailed(error.rowUid, error.sesError, this.reopen(lane));
+      } catch (again) {
+        // The row stays CLAIMED and counts as sent: lost, never doubled.
+        this.logger.error(`Calendar email row ${error.rowUid} kept as claimed: ${errorText(again)}`);
       }
     }
     if (claimed || result.held || result.errors) {
@@ -486,10 +509,16 @@ export class PLEventCalendarEmailService {
     return rowUid;
   }
 
-  /** An email that failed before SES was called: its row goes, so the key is free, and its items open again. */
+  /**
+   * An email that failed before SES was called: its row goes, so the key is free, and its items open again. Only a row
+   * still CLAIMED (LAB-3790).
+   */
   private async release(rowUid: string, lane: Lane): Promise<void> {
     try {
       await this.prisma.$transaction(async (tx) => {
+        const row = await tx.pLEventCalendarEmail.findUnique({ where: { uid: rowUid }, select: { status: true } });
+        if (row?.status !== 'CLAIMED') return;
+        // The items first: the delete sets their email uid to null (onDelete: SetNull).
         await tx.pLEventCalendarEmailItem.updateMany({
           where: lane === 'instant' ? { instantEmailUid: rowUid } : { weeklyEmailUid: rowUid },
           data:
@@ -497,7 +526,7 @@ export class PLEventCalendarEmailService {
               ? { instantEmailUid: null, instantClosedAt: null }
               : { weeklyEmailUid: null, weeklyClosedAt: null },
         });
-        await tx.pLEventCalendarEmail.deleteMany({ where: { uid: rowUid } });
+        await tx.pLEventCalendarEmail.deleteMany({ where: { uid: rowUid, status: 'CLAIMED' } });
       });
     } catch (error) {
       // The row stays CLAIMED and counts as sent: lost, never doubled.
@@ -671,20 +700,32 @@ export class PLEventCalendarEmailService {
       waiting.map((row) => row.memberUid),
       now
     );
-    // This Monday's email takes what was written before this Monday 08:00 in the member's zone; later items wait for
-    // next Monday, so a quiet week does not give an S3 at any hour of Monday.
-    const bySend = new Map<number, string[]>();
+    // This Monday's email is for the events with an item written before this Monday 08:00 in the member's zone; an
+    // event with later items only waits for next Monday, so a quiet week does not give an S3 at any hour of Monday.
+    const sendOf = new Map<string, number>();
     for (const [uid, zone] of zones) {
-      if (!weeklyWindow(zone, now).open) continue;
-      const send = thisWeeklySend(zone, now).getTime();
-      bySend.set(send, [...(bySend.get(send) ?? []), uid]);
+      if (weeklyWindow(zone, now).open) sendOf.set(uid, thisWeeklySend(zone, now).getTime());
     }
-    if (!bySend.size) return plan;
+    const recordedAt = (await db.pLEventCalendarScanState.findUnique({ where: { id: 1 } }))?.lastScanAt;
+    if (!sendOf.size || !recordedAt) return plan;
 
-    const groups = await this.groups(db, now, startedAt, {
-      weeklyClosedAt: null,
-      OR: [...bySend].map(([send, uids]) => ({ memberUid: { in: uids }, createdAt: { lt: new Date(send) } })),
-    });
+    // An email sent late on Monday tells each event as the last scan recorded it, so it takes the items of that scan
+    // and the ones before it, also from after 08:00: else next Monday would tell the same change again (LAB-3790).
+    // After a longer gap the next scan refills the record with no change, so the email tells the event as it is now.
+    const fresh = now.getTime() - recordedAt.getTime() <= CALENDAR_SCAN_MAX_GAP_MS;
+    const groups = (
+      await this.groups(
+        db,
+        now,
+        startedAt,
+        {
+          weeklyClosedAt: null,
+          memberUid: { in: [...sendOf.keys()] },
+          createdAt: { lte: recordedAt < now ? recordedAt : now },
+        },
+        fresh ? recordedAt : null
+      )
+    ).filter((group) => group.items.some((item) => item.createdAt.getTime() < sendOf.get(group.memberUid)!));
     const { members, frequencies, extras, names } = await this.context(db, groups, now);
     const byMember = new Map<string, Group[]>();
     for (const group of groups) {
@@ -747,7 +788,8 @@ export class PLEventCalendarEmailService {
     db: Db,
     now: Date,
     startedAt: Date | null,
-    where: Prisma.PLEventCalendarEmailItemWhereInput
+    where: Prisma.PLEventCalendarEmailItemWhereInput,
+    recordedAt: Date | null = null
   ): Promise<Group[]> {
     const items: Item[] = await db.pLEventCalendarEmailItem.findMany({
       where,
@@ -785,10 +827,13 @@ export class PLEventCalendarEmailService {
     ]);
     const current = new Map(shown.map((event) => [event.uid, snapshotOf(event as CalendarScanEvent)]));
     const waiting = new Set(inReview.map((event) => event.uid));
+    const { shownAs, unsettled } = recordedAt
+      ? await this.recorded(db, eventUids, current, recordedAt, now)
+      : { shownAs: current, unsettled: new Set<string>() };
 
     const byKey = new Map<string, Group>();
     for (const item of [...items].sort(firstKnown)) {
-      if (waiting.has(item.eventUid) && !current.has(item.eventUid)) continue;
+      if ((waiting.has(item.eventUid) && !current.has(item.eventUid)) || unsettled.has(item.eventUid)) continue;
       const key = `${item.memberUid} ${item.eventUid}`;
       const group = byKey.get(key) ?? {
         memberUid: item.memberUid,
@@ -803,14 +848,14 @@ export class PLEventCalendarEmailService {
     }
     const groups = [...byKey.values()].map((group) => ({
       ...group,
-      sinceInstant: sinceInstant(group, current.get(group.eventUid) ?? null, now),
+      sinceInstant: sinceInstant(group, shownAs.get(group.eventUid) ?? null, now),
       entry: finalEntry(
         group.eventUid,
         // What the member last knew: nothing, when the event was new to them and no email told it yet.
         neverTold.has(`${group.memberUid} ${group.eventUid}`)
           ? null
           : ((group.items[0].change.before ?? null) as CalendarEventState | null),
-        current.get(group.eventUid) ?? null,
+        shownAs.get(group.eventUid) ?? null,
         now
       ),
     }));
@@ -877,7 +922,7 @@ export class PLEventCalendarEmailService {
           before: entry.before,
           after: entry.after,
           changedAt,
-          ownMemberUids: current.get(eventUid)?.ownMemberUids ?? [],
+          ownMemberUids: shownAs.get(eventUid)?.ownMemberUids ?? [],
         });
       }
       return index;
@@ -887,6 +932,36 @@ export class PLEventCalendarEmailService {
     });
     told.forEach(({ group, set }, position) => set(matches[indexOf[position]].get(group.memberUid) ?? []));
     return groups;
+  }
+
+  /**
+   * The weekly email tells each event as the scan recorded it (`PLEventCalendarSnapshot`) up to `recordedAt`, the last
+   * scan read before the items, not as it is now (LAB-3790). Each change in that state then has its item in the email,
+   * and a change the scan records later is told next Monday, so no change goes twice. Unsettled: the scan recorded a
+   * change after `recordedAt` (the snapshot may hold it, its item is not in the email), or the event is shown now and
+   * not in the record, or the reverse. Such an event waits for the next email.
+   */
+  private async recorded(
+    db: Db,
+    eventUids: string[],
+    current: Map<string, CalendarSnapshot>,
+    recordedAt: Date,
+    now: Date
+  ): Promise<{ shownAs: Map<string, CalendarSnapshot>; unsettled: Set<string> }> {
+    // In this order: a scan that commits between the two reads is seen by the second one.
+    const rows = await db.pLEventCalendarSnapshot.findMany({ where: { eventUid: { in: eventUids } } });
+    const later = await db.pLEventCalendarChange.findMany({
+      where: { eventUid: { in: eventUids }, detectedAt: { gt: recordedAt } },
+      select: { eventUid: true },
+    });
+    const shownAs = new Map(rows.map((row) => [row.eventUid, row as unknown as CalendarSnapshot]));
+    const unsettled = new Set(later.map((row) => row.eventUid));
+    for (const uid of eventUids) {
+      const record = shownAs.get(uid);
+      if (record && record.endsAt < now) continue;
+      if (!!record !== current.has(uid)) unsettled.add(uid);
+    }
+    return { shownAs, unsettled };
   }
 
   /**
@@ -1028,17 +1103,22 @@ export class PLEventCalendarEmailService {
     return this.sender.send(
       planned.rowUid,
       { memberUid: planned.member.uid, to: planned.member.email, token, ...content },
-      (tx, rowUid) =>
-        tx.pLEventCalendarEmailItem
-          .updateMany({
-            where: lane === 'instant' ? { instantEmailUid: rowUid } : { weeklyEmailUid: rowUid },
-            data:
-              lane === 'instant'
-                ? { instantEmailUid: null, instantClosedAt: null }
-                : { weeklyEmailUid: null, weeklyClosedAt: null },
-          })
-          .then(() => undefined)
+      this.reopen(lane)
     );
+  }
+
+  /** In the FAILED row's transaction: the items of that email open again in its lane. */
+  private reopen(lane: Lane): (tx: Db, rowUid: string) => Promise<void> {
+    return (tx, rowUid) =>
+      tx.pLEventCalendarEmailItem
+        .updateMany({
+          where: lane === 'instant' ? { instantEmailUid: rowUid } : { weeklyEmailUid: rowUid },
+          data:
+            lane === 'instant'
+              ? { instantEmailUid: null, instantClosedAt: null }
+              : { weeklyEmailUid: null, weeklyClosedAt: null },
+        })
+        .then(() => undefined);
   }
 }
 

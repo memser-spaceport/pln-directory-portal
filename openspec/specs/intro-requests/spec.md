@@ -79,6 +79,17 @@ The system SHALL post one HTML message to the chat in `TELEGRAM_ASKS_CHAT_ID` wi
 - **THEN** the group receives one message with the requester, the team, the profile link, the type, the target link, and the text
 - **AND** the stored row has the Telegram message id
 
+### Requirement: The message fits the Telegram limit
+
+The system SHALL send each request as one message of at most 4096 characters, counted on the HTML (LAB-3737). The system SHALL NOT split it. A long text is cut and ends with `… (shortened)`. Names and the team are cut only when they leave fewer than 1000 characters for the text. The line labels, the type and both link URLs stay. A cut SHALL NOT break an HTML entity or a surrogate pair.
+
+#### Scenario: A long text is shortened
+
+- **GIVEN** a request text that is too long after the HTML escape
+- **WHEN** the system posts the request
+- **THEN** the group receives one message of at most 4096 characters with the requester link, the team, the type and the target link
+- **AND** the text ends with `… (shortened)`
+
 ### Requirement: A failed post is retried and is not sent twice
 
 When the Telegram post fails, the system SHALL keep the request, return `{ uid }` to the member, and retry later. A retry SHALL post a request that has no message id. A request that already has a message id SHALL NOT be posted again. Two retries at the same time SHALL post the request once.
@@ -96,6 +107,27 @@ When the Telegram post fails, the system SHALL keep the request, return `{ uid }
 - **WHEN** the retry runs and the post succeeds
 - **THEN** the request is posted once and the message id is stored
 - **AND** a further retry does not post it again
+
+### Requirement: Retries are capped, kept in the row, and do not block newer requests
+
+The system SHALL make at most 5 attempts per request, the first post included (LAB-3737). The row keeps `telegramAttempts`, `telegramRetryAt` and `telegramFailedAt`, so a restart keeps them. The claim counts the attempt. A 400 SHALL fail the request at once. A 429 SHALL wait `retry_after` and SHALL NOT count. A missing bot config makes no call and SHALL NOT count. Other failures SHALL wait 1, 5, 30 and 120 minutes, and the request SHALL fail after attempt 5. A cut-off last attempt SHALL fail when its claim is stale.
+
+Before the send, the worker SHALL renew its claim only if it still holds it, and SHALL NOT send otherwise. Later writes need that claim, or an empty message id. This is not exactly-once: when the process stops after Telegram accepts a message and before the id is stored, a later attempt posts it again.
+
+The retry SHALL take up to 20 due requests, oldest first. A failed, waiting or freshly claimed request is not due.
+
+#### Scenario: Capped retries
+
+- **GIVEN** Telegram answers 502 to each post
+- **WHEN** the retry runs each time the wait ends
+- **THEN** the waits are 1, 5, 30 and 120 minutes, and the request fails after attempt 5
+- **AND** a 400 fails the request at once, and a 429 does not count
+
+#### Scenario: Stuck old requests
+
+- **GIVEN** many old failed, waiting or claimed requests, and one newer due request
+- **WHEN** the retry runs
+- **THEN** the newer request is posted
 
 ### Requirement: Route gate for saved agent drafts
 

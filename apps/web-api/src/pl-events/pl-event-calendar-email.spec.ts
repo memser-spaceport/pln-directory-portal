@@ -901,6 +901,103 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       expect(await emails.runHourly(utc('2027-03-15T12:05:00Z'))).toMatchObject({ emails: ['weekly bob 1'] });
     });
 
+    describe('a late weekly email (LAB-3790)', () => {
+      // Monday 2027-03-08, 10:00 in New York (after the 08:00 send); the email goes late, at 11:05.
+      const MONDAY_10AM = (utc('2027-03-08T15:00:00Z').getTime() - T0.getTime()) / 60_000;
+      const LATE_RUN = utc('2027-03-08T16:05:00Z');
+      const NEXT_MONDAY_RUN = utc('2027-03-15T12:05:00Z');
+      const day = (date: string) => ({ startDate: utc(`${date}T09:00:00Z`), endDate: utc(`${date}T17:00:00Z`) });
+
+      async function lateEmail() {
+        await known('t');
+        await edit('t', 4, day('2027-04-11'));
+        await scan(7);
+        // After this Monday's send, before the email goes: the email tells the event as it is now. First a refill scan
+        // after the days without one.
+        await scan(MONDAY_10AM - 10);
+        await edit('t', MONDAY_10AM, day('2027-04-12'));
+        await scan(MONDAY_10AM + 5);
+        // A scan less than 30 minutes before the email: it tells the event as that scan recorded it.
+        await scan(MONDAY_10AM + 50);
+        expect(await emails.runHourly(LATE_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
+        expect(mails[0].text).toContain('Mon, Apr 12');
+        expect(await items()).toEqual([
+          expect.objectContaining({ weeklyClosedAt: LATE_RUN }),
+          expect.objectContaining({ weeklyClosedAt: LATE_RUN }),
+        ]);
+      }
+
+      it('a change it told is not told again next Monday', async () => {
+        await lateEmail();
+        expect(await emails.runHourly(NEXT_MONDAY_RUN)).toMatchObject({ emails: [] });
+        expect(mails).toHaveLength(1);
+      });
+
+      it('a change after it goes next Monday, compared with what it told', async () => {
+        await lateEmail();
+        await scan(MONDAY_10AM + 110);
+        await edit('t', MONDAY_10AM + 120, day('2027-04-13'));
+        await scan(MONDAY_10AM + 125);
+        expect(await emails.runHourly(NEXT_MONDAY_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
+        expect(mails[1].text).toContain('Tue, Apr 13');
+        expect(mails[1].text).toContain('was Mon, Apr 12');
+      });
+
+      it('a change the scan has not recorded yet waits for next Monday, and goes once', async () => {
+        await known('t');
+        await edit('t', 4, day('2027-04-11'));
+        await scan(7);
+        await scan(MONDAY_10AM - 10);
+        await scan(MONDAY_10AM + 50);
+        // Saved after the last scan: the email does not tell it, and leaves no item open for it.
+        await edit('t', MONDAY_10AM + 55, day('2027-04-12'));
+        expect(await emails.runHourly(LATE_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
+        expect(mails[0].text).toContain('Sun, Apr 11');
+        expect(mails[0].text).not.toContain('Apr 12');
+        await scan(MONDAY_10AM + 70);
+        expect(await emails.runHourly(NEXT_MONDAY_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
+        expect(mails[1].text).toContain('Mon, Apr 12');
+        expect(mails[1].text).toContain('was Sun, Apr 11');
+        expect(await emails.runHourly(utc('2027-03-22T12:05:00Z'))).toMatchObject({ emails: [] });
+      });
+
+      it('a scan that commits while the email is planned: the event waits, then goes once', async () => {
+        await known('t');
+        await edit('t', 4, day('2027-04-11'));
+        await scan(7);
+        await scan(MONDAY_10AM - 10);
+        // The last scan before the email is less than 30 minutes old, so the email uses the record.
+        await scan(MONDAY_10AM + 40);
+        await edit('t', MONDAY_10AM + 45, day('2027-04-12'));
+        const snapshots = db().pLEventCalendarSnapshot;
+        const read = snapshots.findMany.bind(snapshots);
+        jest.spyOn(snapshots, 'findMany').mockImplementationOnce(async (...args: any[]) => {
+          // After the plan read the last scan time, before it reads the record.
+          await scan(MONDAY_10AM + 55);
+          return (read as any)(...args);
+        });
+        expect(await emails.runHourly(LATE_RUN)).toMatchObject({ emails: [] });
+        expect(await emails.runHourly(NEXT_MONDAY_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
+        expect(mails[0].text).toContain('Mon, Apr 12');
+        expect(await emails.runHourly(utc('2027-03-22T12:05:00Z'))).toMatchObject({ emails: [] });
+      });
+
+      it('no scan for more than 30 minutes: it tells the date of now, and the refill does not tell it again', async () => {
+        await known('t');
+        await edit('t', 4, day('2027-04-11'));
+        await scan(7);
+        // The scans stop. The event moves before the next scan, and the email goes first.
+        await edit('t', MONDAY_10AM, day('2027-04-12'));
+        expect(await emails.runHourly(LATE_RUN)).toMatchObject({ emails: ['weekly bob 1'] });
+        expect(mails[0].text).toContain('Mon, Apr 12');
+        expect(mails[0].text).not.toContain('Apr 11');
+        // The first scan after the gap refills the record with no change.
+        await scan(MONDAY_10AM + 70);
+        expect(await emails.runHourly(NEXT_MONDAY_RUN)).toMatchObject({ emails: [] });
+        expect(mails).toHaveLength(1);
+      });
+    });
+
     it('only the end time changed: the weekly row shows the range', async () => {
       await known('t');
       await edit('t', 4, { endDate: utc('2027-04-10T18:00:00Z') });
@@ -1253,14 +1350,12 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       await others();
       await event('soon', SOON);
       await scan(6);
-      const refused = Object.assign(new Error('Address refused'), { statusCode: 400 });
-      ses.sendHtmlEmail.mockRejectedValueOnce(refused).mockRejectedValueOnce(refused).mockRejectedValueOnce(refused);
       const real = db().$transaction.bind(db());
       let calls = 0;
       jest.spyOn(db(), '$transaction').mockImplementation(((...args: any[]) => {
         calls += 1;
-        // The FAILED row's transaction of the first email (after its claim) meets a pool error.
-        if (calls === 3) return Promise.reject(new Error('Timed out fetching a new connection from the pool'));
+        // The claim of the first email (after the plan) meets a pool error.
+        if (calls === 2) return Promise.reject(new Error('Timed out fetching a new connection from the pool'));
         return (real as any)(...args);
       }) as any);
       const result = await emails.runInstant(at(7));
@@ -1556,6 +1651,95 @@ describe.each(BACKENDS)('calendar emails %s', (_name, open) => {
       expect(await items()).toEqual([expect.objectContaining({ instantClosedAt: null, instantEmailUid: null })]);
       expect(await emails.runInstant(at(8))).toMatchObject({ sent: 1 });
       expect(subjects()).toEqual(['New in Lisbon: Event soon, this Friday']);
+    });
+
+    describe('SES refused it and the FAILED write meets a database error (LAB-3790)', () => {
+      const refuseAll = () =>
+        ses.sendHtmlEmail.mockRejectedValue(Object.assign(new Error('Address refused'), { statusCode: 400 }));
+      const sendAgain = () =>
+        ses.sendHtmlEmail.mockImplementation(async (mail: Mail) => {
+          mails.push(mail);
+          return { MessageId: 'again' };
+        });
+      /** The FAILED writes: the transactions after the 3 refusals, up to `failing` of them. */
+      function failedWrites(failing: number, commitFirst: boolean) {
+        const real = db().$transaction.bind(db());
+        let tries = 0;
+        jest.spyOn(db(), '$transaction').mockImplementation((async (...args: any[]) => {
+          if (ses.sendHtmlEmail.mock.calls.length < 3 || tries >= failing) return (real as any)(...args);
+          tries += 1;
+          // Committed, and the answer is lost on the way back.
+          if (commitFirst) await (real as any)(...args);
+          throw new Error('Connection terminated unexpectedly');
+        }) as any);
+        return () => tries;
+      }
+
+      it('a commit whose answer is lost: tried again, FAILED once, the key renamed once', async () => {
+        await event('soon', SOON);
+        await scan(6);
+        refuseAll();
+        const tries = failedWrites(1, true);
+        expect(await emails.runInstant(at(7))).toMatchObject({ failed: 1, errors: 0 });
+        expect(tries()).toBe(1);
+        const [row] = await rows();
+        expect(row.status).toBe('FAILED');
+        expect(row.sendKey.split(FAILED_KEY_MARK)).toHaveLength(2);
+        expect(await items()).toEqual([expect.objectContaining({ instantClosedAt: null, instantEmailUid: null })]);
+        jest.restoreAllMocks();
+        sendAgain();
+        expect(await emails.runInstant(at(8))).toMatchObject({ sent: 1 });
+        expect(await emails.runInstant(at(9))).toMatchObject({ emails: [] });
+        expect(mails).toHaveLength(1);
+      });
+
+      it('the 3 tries in the send fail: once more after the run, FAILED, and the next run sends it once', async () => {
+        await event('soon', SOON);
+        await scan(6);
+        refuseAll();
+        const tries = failedWrites(3, false);
+        expect(await emails.runInstant(at(7))).toMatchObject({ failed: 1, errors: 0, unconfirmed: 0 });
+        expect(tries()).toBe(3);
+        const [row] = await rows();
+        // The count of failed runs stays: the key is renamed as for any FAILED row.
+        expect(row.status).toBe('FAILED');
+        expect(row.sendKey.split(FAILED_KEY_MARK)).toHaveLength(2);
+        expect(await items()).toEqual([expect.objectContaining({ instantClosedAt: null, instantEmailUid: null })]);
+        jest.restoreAllMocks();
+        sendAgain();
+        expect(await emails.runInstant(at(8))).toMatchObject({ sent: 1 });
+        expect(await emails.runInstant(at(9))).toMatchObject({ emails: [] });
+        expect(mails).toHaveLength(1);
+      });
+
+      it('every FAILED write fails: kept CLAIMED, lost and never doubled', async () => {
+        await event('soon', SOON);
+        await scan(6);
+        refuseAll();
+        const tries = failedWrites(6, false);
+        expect(await emails.runInstant(at(7))).toMatchObject({ failed: 1, errors: 0 });
+        expect(tries()).toBe(6);
+        expect(await rows()).toEqual([expect.objectContaining({ status: 'CLAIMED' })]);
+        jest.restoreAllMocks();
+        sendAgain();
+        expect(await emails.runInstant(at(8))).toMatchObject({ emails: [] });
+        expect(mails).toHaveLength(0);
+      });
+
+      it('SES may have it: kept CLAIMED and never sent again, also when the row write fails', async () => {
+        await event('soon', SOON);
+        await scan(6);
+        ses.sendHtmlEmail.mockRejectedValueOnce(Object.assign(new Error('Service unavailable'), { statusCode: 503 }));
+        const record = jest
+          .spyOn(db().pLEventCalendarEmail, 'updateMany')
+          .mockRejectedValueOnce(new Error('Connection terminated unexpectedly'));
+        expect(await emails.runInstant(at(7))).toMatchObject({ unconfirmed: 1, failed: 0 });
+        expect(record).toHaveBeenCalledTimes(1);
+        record.mockRestore();
+        expect(await rows()).toEqual([expect.objectContaining({ status: 'CLAIMED' })]);
+        expect(await emails.runInstant(at(8))).toMatchObject({ emails: [] });
+        expect(ses.sendHtmlEmail).toHaveBeenCalledTimes(1);
+      });
     });
 
     it('refused in 3 runs: it stops trying right away, and the weekly email still carries the event', async () => {
