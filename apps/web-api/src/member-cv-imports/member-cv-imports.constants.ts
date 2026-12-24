@@ -1,4 +1,11 @@
-export const MEMBER_CV_PARSE_AI_PROVIDER_ENV = 'MEMBER_CV_PARSE_AI_PROVIDER';
+/** CV parse and the candidate summaries use this model. They do not follow `AI_PROVIDER` or `CLAUDE_MODEL`. */
+export const MEMBER_CV_PARSE_MODEL = 'claude-sonnet-5-5';
+
+export const MEMBER_CV_PARSE_MODEL_OPTIONS = {
+  providerOverride: 'anthropic' as const,
+  modelOverride: MEMBER_CV_PARSE_MODEL,
+  useSearchGrounding: false,
+};
 
 export const CV_IMPORT_MAX_BYTES = 10 * 1024 * 1024;
 export const CV_IMPORT_MAX_TEXT_CHARS = 100_000;

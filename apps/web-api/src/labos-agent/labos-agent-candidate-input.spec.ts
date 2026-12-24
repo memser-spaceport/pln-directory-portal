@@ -1,6 +1,6 @@
 import { MemberCvImportStatus } from '@prisma/client';
 import { AgentCandidate } from '../candidate-pool/candidate-pool.service';
-import { readsCvText } from '../candidate-ai-summaries/summary-input';
+import { buildSummaryInput, readsCvText } from '../candidate-ai-summaries/summary-input';
 import { candidateInput } from './labos-agent-candidate-input';
 
 jest.mock('../candidate-pool/candidate-pool.service', () => ({ CandidatePoolService: class CandidatePoolService {} }));
@@ -49,6 +49,42 @@ describe('candidateInput', () => {
       source: 'profile',
       data: { bio: 'Builds payment systems.' },
     });
+  });
+
+  it('has the redacted role and skills of the profile next to the bio', () => {
+    const { source, data, hash } = candidateInput(person(), NOW);
+    expect(source).toBe('profile');
+    expect(data).toEqual({
+      role: 'Engineer at',
+      skills: ['Rust', 'SQL'],
+      bio: 'Builds payment systems.',
+      experiences: [],
+    });
+    // A kept reply is read by this hash, so it must follow the role and the skills too.
+    expect(candidateInput(person({ role: 'Android Developer' }), NOW).hash).not.toBe(hash);
+    expect(candidateInput(person({ customSkills: ['Kotlin'] }), NOW).hash).not.toBe(hash);
+    expect(candidateInput(person(), new Date()).hash).toBe(hash);
+  });
+
+  it.each([
+    ['a bio', {}],
+    ['only a role and skills', { bio: null }],
+  ])('has the same hash in whatever order the database gives the skills: %s', (_name, fields) => {
+    const titles = ['Rust', 'Go', 'Kafka'].map((title) => ({ title }));
+    const before = candidateInput(person({ ...fields, skills: titles }), NOW);
+    const after = candidateInput(person({ ...fields, skills: [...titles].reverse() }), NOW);
+    expect(after).toEqual(before);
+    expect(before.data.skills).toEqual(['Go', 'Kafka', 'Rust', 'SQL']);
+  });
+
+  it('does not mix the role and skills of the profile into a CV', () => {
+    const { data } = candidateInput(person({ cvImport: cv('SUCCEEDED', { ...CV, role: '' }) }), NOW);
+    expect(data).toMatchObject({ role: '', skills: ['Go'] });
+    expect(JSON.stringify(data)).not.toMatch(/Rust|SQL|Engineer at|payment/);
+  });
+
+  it('does not add the role and skills to the shared input of the summaries', () => {
+    expect(buildSummaryInput(person(), NOW).input?.data).toEqual({ bio: 'Builds payment systems.', experiences: [] });
   });
 
   it.each([
@@ -142,6 +178,14 @@ describe('candidateInput', () => {
             name,
             cvImport: cv('SUCCEEDED', { skills: many(100_000, 'https://a.example/cv'), experiences: jobs }),
           });
+        },
+      ],
+      [
+        'with a bio, a role and skills',
+        (word) => {
+          const { name, text } = hostile(word);
+          const bio = 'Plain words. ' + text;
+          return person({ name, bio, role: text, skills: [], customSkills: many(1000, text) as string[] });
         },
       ],
       [

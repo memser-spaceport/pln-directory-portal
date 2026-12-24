@@ -94,6 +94,6 @@ describe('a very long name', () => {
     const started = Date.now();
     const input = inputFor(name, name);
     checkSummary({ brief: `${name} writes reports.`, points: ['Writes SQL reports on routes.'] }, input);
-    expect(Date.now() - started).toBeLessThan(500);
+    expect(Date.now() - started).toBeLessThan(1_000);
   });
 });

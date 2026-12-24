@@ -1,5 +1,5 @@
 /** Goes up with every change of the prompt or the output checks. Not part of `inputHash`. */
-export const CANDIDATE_SUMMARY_PROMPT_VERSION = 3;
+export const CANDIDATE_SUMMARY_PROMPT_VERSION = 4;
 
 /** The most characters of candidate data (as JSON) in one call. */
 export const SUMMARY_INPUT_MAX_CHARS = 12_000;
@@ -44,7 +44,7 @@ export const SUMMARY_CALLS_WINDOW_MS = 24 * HOUR_MS;
 export const SUMMARY_SLICE = 25;
 
 export const SUMMARY_SWEEP_CRON = '*/10 * * * *';
-export const SUMMARY_SWEEP_LIMIT = 20;
+export const SUMMARY_SWEEP_LIMIT = 40;
 export const SUMMARY_SWEEP_CONCURRENCY = 2;
 
 /** Every candidate who qualifies, or only these members. An empty list is nobody. */

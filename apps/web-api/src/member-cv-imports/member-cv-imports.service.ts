@@ -38,7 +38,8 @@ import {
   CV_PARSE_READABLE_MIN_LETTERS,
   CV_PREVIEW_URL_TTL_SECONDS,
   CV_REPARSE_STORAGE_TIMEOUT_MS,
-  MEMBER_CV_PARSE_AI_PROVIDER_ENV,
+  MEMBER_CV_PARSE_MODEL,
+  MEMBER_CV_PARSE_MODEL_OPTIONS,
   YEAR_MONTH_REGEX,
 } from './member-cv-imports.constants';
 import { CV_PARSE_SECOND_READ_PROMPT, CV_PARSE_SYSTEM_PROMPT, CvParseLlmProfileSchema } from './member-cv-parse.schema';
@@ -555,7 +556,7 @@ export class MemberCvImportsService {
     clock: CvParseClock
   ): Promise<ParsedCvProfile> {
     const prompt = `Extract the profile from this CV text:\n\n${text.slice(0, CV_IMPORT_MAX_TEXT_CHARS)}`;
-    const model = this.aiProvider.getModelName(MEMBER_CV_PARSE_AI_PROVIDER_ENV);
+    const model = MEMBER_CV_PARSE_MODEL;
     let system = CV_PARSE_SYSTEM_PROMPT;
     let kind: CvCallKind = 'first-read';
     let isSecondRead = false;
@@ -570,7 +571,7 @@ export class MemberCvImportsService {
         const { object, finishReason: reason } = await withTimeLimit(clock.end, (abortSignal) =>
           generateObject({
             model: withFinishReason(
-              this.aiProvider.getResponsesModel(MEMBER_CV_PARSE_AI_PROVIDER_ENV, { useSearchGrounding: false }),
+              this.aiProvider.getResponsesModel(undefined, MEMBER_CV_PARSE_MODEL_OPTIONS),
               (ended) => (finishReason = ended)
             ),
             schema: CvParseLlmProfileSchema,

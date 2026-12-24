@@ -487,7 +487,7 @@ describe('the CV parse (LAB-3782)', () => {
   });
 
   describe('the log', () => {
-    const base = { memberUid: 'member-1', importUid: 'import-1', textLength: CV_TEXT.length, model: 'gemini-test' };
+    const base = { memberUid: 'member-1', importUid: 'import-1', textLength: CV_TEXT.length, model: 'claude-sonnet-5-5' };
 
     it('has one line per read with the counts', async () => {
       const incomplete = { ...JOB, title: ' ' };

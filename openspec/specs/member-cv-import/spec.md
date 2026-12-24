@@ -6,6 +6,16 @@ The parse of a member's uploaded CV into a proposal of jobs, skills, role and lo
 
 ## Requirements
 
+### Requirement: CV-0. The parse uses Claude Sonnet 5.5
+
+Each parse SHALL use the Anthropic provider with `claude-sonnet-5-5`. It SHALL NOT follow `AI_PROVIDER`, `MEMBER_CV_PARSE_AI_PROVIDER`, `CLAUDE_MODEL` or `GEMINI_MODEL`.
+
+#### Scenario: The global provider is Gemini
+
+- **GIVEN** `AI_PROVIDER` is `gemini`
+- **WHEN** a CV is parsed
+- **THEN** the call uses `claude-sonnet-5-5`
+
 ### Requirement: CV-1. The model returns the list of jobs
 
 The schema sent to the model SHALL mark every field as required, at the top level and in each job, and nullable where the CV may not have the value. An answer without the list of jobs SHALL be an invalid answer. It SHALL NOT be read as an empty list. The stored payload and the API keep their shape: a missing text is stored as an empty string.
