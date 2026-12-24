@@ -2,6 +2,7 @@ import { ConflictException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../shared/prisma.service';
 import { PartnerSignUpService } from '../partner-sign-up/partner-sign-up.service';
 import { SignUpPartner } from '../partner-sign-up/partner-sign-up.constants';
+import { likeLiteral } from '../pl-events/pl-event-host-match';
 
 /**
  * The member behind an email that a partner app's reader has just proved (an email code, or a verified Google or
@@ -14,7 +15,7 @@ export class PartnerReadersService {
 
   async findMember(email: string): Promise<string | null> {
     const member = await this.prisma.member.findFirst({
-      where: { email: { equals: email.trim(), mode: 'insensitive' }, deletedAt: null },
+      where: { email: { equals: likeLiteral(email.trim()), mode: 'insensitive' }, deletedAt: null },
       select: { uid: true },
     });
     return member?.uid ?? null;
