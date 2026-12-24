@@ -75,10 +75,7 @@ export class AuthOtpService {
 
       return resp.data.access_token;
     } catch (e: any) {
-      this.logger.error(
-        'Failed to obtain client token from Auth Service',
-        e?.response?.data ?? e?.message,
-      );
+      this.logger.error('Failed to obtain client token from Auth Service', e);
 
       throw new HttpException(
         'Failed to get client token from Auth Service',
@@ -168,10 +165,7 @@ export class AuthOtpService {
 
       return { token: resp.data.token };
     } catch (e: any) {
-      this.logger.error(
-        'Failed to send OTP via Auth Service',
-        e?.response?.data ?? e?.message,
-      );
+      this.logger.error('Failed to send OTP via Auth Service', e);
 
       throw new HttpException(
         e?.response?.data ?? 'Failed to send OTP',
@@ -203,10 +197,7 @@ export class AuthOtpService {
         },
       );
     } catch (e: any) {
-      this.logger.warn(
-        'OTP verification failed in Auth Service',
-        e?.response?.data ?? e?.message,
-      );
+      this.logger.warn('OTP verification failed in Auth Service', e);
 
       // Bubble up status and error body from Auth Service where possible
       throw new HttpException(
