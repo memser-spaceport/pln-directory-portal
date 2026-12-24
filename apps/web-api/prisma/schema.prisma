@@ -2198,6 +2198,12 @@ model IntroRequest {
   telegramMessageId String?
   /// Held while one worker posts to Telegram. A second worker skips a fresh claim, so the request is not posted twice.
   telegramClaimedAt DateTime?
+  /// LAB-3737: Telegram attempts so far, cut-off ones included. 429 waits do not count. The cap is 5.
+  telegramAttempts  Int              @default(0)
+  /// LAB-3737: no retry before this time. Empty means due now.
+  telegramRetryAt   DateTime?
+  /// LAB-3737: set after a 400 or the last failed attempt. The retry skips the request.
+  telegramFailedAt  DateTime?
   createdAt         DateTime         @default(now())
 
   @@index([telegramMessageId, createdAt])
