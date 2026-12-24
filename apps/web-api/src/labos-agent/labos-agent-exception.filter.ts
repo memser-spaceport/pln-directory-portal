@@ -1,6 +1,7 @@
 import { ArgumentsHost, Catch, HttpException, Injectable, Logger } from '@nestjs/common';
 import { Response } from 'express';
 import { LogException } from '../filters/log-exception.filter';
+import { forConsole } from '../shared/request-error-log';
 import { LabosAgentRateLimitException } from './labos-agent-chat-limit';
 
 /**
@@ -19,7 +20,7 @@ export class LabosAgentExceptionFilter extends LogException {
   async catch(exception: HttpException, host: ArgumentsHost) {
     const body = exception.getResponse();
     if (!hasCode(body)) return super.catch(exception, host);
-    console.log('global exception filter', exception);
+    console.log('global exception filter', forConsole(exception));
     const res = host.switchToHttp().getResponse<Response>();
     if (exception instanceof LabosAgentRateLimitException) {
       res.setHeader('Retry-After', String(exception.retryAfterSeconds));

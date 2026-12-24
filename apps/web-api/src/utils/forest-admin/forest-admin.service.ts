@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import axios from 'axios';
 import { APP_ENV } from '../constants';
 import { LogService } from '../../shared/log.service';
+import { forConsole } from '../../shared/request-error-log';
 
 @Injectable()
 export class ForestAdminService {
@@ -19,7 +20,7 @@ export class ForestAdminService {
         highTouchSync(allSlugs['industry']),
       ]);
     } catch (e) {
-      console.log(e);
+      console.log(forConsole(e));
     }
   }
 }

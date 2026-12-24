@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { forConsole, safeJson } from './request-error-log';
 
 @Injectable()
 export class LogService {
@@ -10,7 +11,7 @@ export class LogService {
   }
   error(message: any, stack?: string, context?: string) {
     console.log("Error -------")
-    console.log(message)
-    this.logger.log('error', JSON.stringify(message), stack, context);
+    console.log(forConsole(message));
+    this.logger.log('error', safeJson(message), stack, context);
   }
 }

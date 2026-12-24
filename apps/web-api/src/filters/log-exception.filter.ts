@@ -7,6 +7,7 @@ import {
 import { BaseExceptionFilter } from '@nestjs/core';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime';
 import axios, { AxiosError } from 'axios';
+import { forConsole } from '../shared/request-error-log';
 
 @Injectable()
 export class LogException extends BaseExceptionFilter {
@@ -15,7 +16,7 @@ export class LogException extends BaseExceptionFilter {
   async catch(exception: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse();
-    console.log("global exception filter",exception)
+    console.log('global exception filter', forConsole(exception));
 
     if (exception instanceof PrismaClientKnownRequestError) {
       // Handle Prisma errors

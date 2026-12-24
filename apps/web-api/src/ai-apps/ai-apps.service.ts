@@ -4157,12 +4157,12 @@ export class AiAppsService {
         // this attempt never started — not a build failure. Don't stamp ERROR if a
         // concurrent attempt already moved the row off DEPLOYING.
         if (this.isHelmReleaseLocked(error) || message.includes(HELM_RELEASE_LOCKED_TEXT)) {
-          this.logger.warn(`AI App deploy rejected for ${app.appId}: release locked by another deploy (${message})`);
+          this.logger.warn(`AI App deploy rejected for ${app.appId}: release locked by another deploy`);
           await rejectLockedAttempt();
         }
 
         if (!this.isUncertainRunnerError(error)) {
-          this.logger.error(`AI App deploy failed for ${app.appId}: ${message}`);
+          this.logger.error(`AI App deploy failed for ${app.appId}`);
           await this.failDeploy(app, memberUid, eventContext, message, 'build', environment, attemptId);
           throw new BadGatewayException('Failed to deploy app to the sandbox runner');
         }
@@ -4170,7 +4170,7 @@ export class AiAppsService {
         // A gateway timeout (Cloudflare 504/524, etc.) or no response doesn't mean the
         // deploy failed — the build keeps running on the orchestrator.
         this.logger.warn(
-          `Runner /deploy gave no answer for ${app.appId}; waiting for the orchestrator's deployment record. (${message})`
+          `Runner /deploy gave no answer for ${app.appId}; waiting for the orchestrator's deployment record.`
         );
         await settleFromOrchestratorRecord(attemptStartedAt, message);
       }
@@ -4661,14 +4661,11 @@ export class AiAppsService {
     this.logger.log(`Runner ${op} response for ${appId}: status=${status ?? 'n/a'} body=${this.safeStringify(data)}`);
   }
 
-  /** Log a failed runner call: HTTP status + body when present, else the raw error / no-response cause. */
+  /** Log a failed runner call: HTTP status and message, without the response body (LAB-3800). */
   private logRunnerError(op: string, appId: string, error: unknown): void {
     if (axios.isAxiosError(error)) {
-      const status = error.response?.status;
-      const body = error.response
-        ? this.safeStringify(error.response.data)
-        : `no response (${error.code ?? error.message})`;
-      this.logger.error(`Runner ${op} error for ${appId}: status=${status ?? 'n/a'} body=${body}`);
+      const cause = error.response ? error.message : `no response (${error.code ?? error.message})`;
+      this.logger.error(`Runner ${op} error for ${appId}: status=${error.response?.status ?? 'n/a'} ${cause}`);
     } else {
       this.logger.error(`Runner ${op} error for ${appId}: ${(error as Error).message}`);
     }
@@ -4916,14 +4913,14 @@ export class AiAppsService {
       return await this.finalizeDelete(memberUid, app.uid, eventContext);
     } catch (error) {
       if (axios.isAxiosError(error) && error.response?.status === 404) {
-        this.logRunnerResponse('delete', app.appId, error.response.status, error.response.data);
+        this.logger.log(`Runner delete response for ${app.appId}: status=404`);
         return await this.finalizeDelete(memberUid, app.uid, eventContext);
       }
       this.logRunnerError('delete', app.appId, error);
       const message = axios.isAxiosError(error)
         ? `Runner error: ${error.response?.status ?? ''} ${JSON.stringify(error.response?.data ?? error.message)}`
         : `Delete failed: ${(error as Error).message}`;
-      this.logger.error(`AI App delete failed for ${app.appId}: ${message}`);
+      this.logger.error(`AI App delete failed for ${app.appId}`);
       await this.prisma.aiApp.update({
         where: { uid: app.uid },
         data: { status: app.status === 'DELETING' ? 'ERROR' : app.status, notes: message.slice(0, 2000) },

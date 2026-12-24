@@ -1,5 +1,5 @@
 /// <reference types="multer" />
-import { BadGatewayException } from '@nestjs/common';
+import { BadGatewayException, Logger } from '@nestjs/common';
 
 // axios ships ESM (not in the jest transform allowlist); the delete path under
 // test calls it, so mock the calls themselves.
@@ -81,6 +81,7 @@ beforeEach(() => {
 
 describe('AiAppsService.deleteApp runner outcomes', () => {
   it('treats a runner 404 as success — a never-deployed draft has nothing to tear down', async () => {
+    const logs = (['log', 'warn', 'error'] as const).map((level) => jest.spyOn(Logger.prototype, level));
     const { service, prisma } = buildService({ ...APP, status: 'DRAFT', deploymentId: null });
     mockedAxios.delete.mockRejectedValue(runnerError(404, { error: 'App not found', appId: 'demo' }));
 
@@ -89,9 +90,13 @@ describe('AiAppsService.deleteApp runner outcomes', () => {
     expect(result.status).toBe('DELETED');
     expect(lastWrite(prisma)).toMatchObject({ status: 'DELETED', notes: null });
     expect(recordedEvents(prisma)).toEqual(['DELETE_STARTED', 'DELETE_SUCCEEDED']);
+    const logged = JSON.stringify(logs.map((spy) => spy.mock.calls));
+    expect(logged).toContain('status=404');
+    expect(logged).not.toContain('App not found');
   });
 
   it('restores the prior status on a real runner failure so a draft keeps its DRAFT badge', async () => {
+    const logs = (['log', 'warn', 'error'] as const).map((level) => jest.spyOn(Logger.prototype, level));
     const { service, prisma } = buildService({ ...APP, status: 'DRAFT', deploymentId: null });
     mockedAxios.delete.mockRejectedValue(runnerError(500, { error: 'internal' }));
 
@@ -100,6 +105,9 @@ describe('AiAppsService.deleteApp runner outcomes', () => {
     expect(lastWrite(prisma)).toMatchObject({ status: 'DRAFT' });
     expect(lastWrite(prisma).notes).toContain('Runner error: 500');
     expect(recordedEvents(prisma)).toEqual(['DELETE_STARTED', 'DELETE_FAILED']);
+    const logged = JSON.stringify(logs.map((spy) => spy.mock.calls));
+    expect(logged).toContain('status=500');
+    expect(logged).not.toContain('internal');
   });
 
   it('restores READY on a failed delete of a live app', async () => {

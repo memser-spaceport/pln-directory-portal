@@ -35,6 +35,7 @@ jest.mock('../analytics/service/analytics.service', () => ({
   AnalyticsService: jest.fn(),
 }));
 
+import { Logger } from '@nestjs/common';
 import axios from 'axios';
 import { AiAppsService } from './ai-apps.service';
 import { withInlineDeploys } from './ai-apps-deploy-queue.spec-helper';
@@ -399,6 +400,7 @@ describe('concurrent deploy conflict', () => {
   });
 
   it('other /deploy errors stay build failures', async () => {
+    const logs = (['log', 'warn', 'error'] as const).map((level) => jest.spyOn(Logger.prototype, level));
     const { service, prisma } = buildService();
     scriptRunner({
       deploy: { reject: { isAxiosError: true, response: { status: 500, data: { error: 'kaniko blew up' } } } },
@@ -410,6 +412,9 @@ describe('concurrent deploy conflict', () => {
       failureStream: 'build',
       notes: 'Runner error: 500 kaniko blew up',
     });
+    const logged = JSON.stringify(logs.map((spy) => spy.mock.calls));
+    expect(logged).toContain('AI App deploy failed for');
+    expect(logged).not.toContain('kaniko');
   });
 });
 

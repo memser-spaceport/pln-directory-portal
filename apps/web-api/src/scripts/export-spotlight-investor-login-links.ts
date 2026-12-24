@@ -21,6 +21,7 @@ import { writeFileSync } from 'fs';
 import { join } from 'path';
 import { PrismaClient } from '@prisma/client';
 import { LOGIN_TOKEN_TTL_SECONDS } from '../auth/auth.constants';
+import { forConsole } from '../shared/request-error-log';
 
 const DELAY_MS = 50;
 
@@ -190,7 +191,7 @@ async function main(): Promise<void> {
 
 main()
   .catch((error) => {
-    console.error(error);
+    console.error(forConsole(error));
     process.exitCode = 1;
   })
   .finally(async () => {

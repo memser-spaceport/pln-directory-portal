@@ -26,7 +26,7 @@ export class EmailCodesClient {
       );
       return resp.data.access_token;
     } catch (e: any) {
-      this.logger.error('Auth Service client token failed', e?.response?.data ?? e?.message);
+      this.logger.error('Auth Service client token failed', e);
       throw new HttpException('Sign-in is unavailable', HttpStatus.BAD_GATEWAY);
     }
   }
@@ -43,7 +43,7 @@ export class EmailCodesClient {
       if (!resp.data?.token) throw new Error('No OTP token in the Auth Service response');
       return resp.data.token;
     } catch (e: any) {
-      this.logger.error('Auth Service could not send an email code', e?.response?.data ?? e?.message);
+      this.logger.error('Auth Service could not send an email code', e);
       throw new HttpException('The code could not be sent', HttpStatus.BAD_GATEWAY);
     }
   }
@@ -61,7 +61,7 @@ export class EmailCodesClient {
     } catch (e: any) {
       const status = e?.response?.status;
       if (status && status < 500) throw new BadRequestException({ error: 'invalid_code' });
-      this.logger.error('Auth Service could not check an email code', e?.response?.data ?? e?.message);
+      this.logger.error('Auth Service could not check an email code', e);
       throw new HttpException('The code could not be checked', HttpStatus.BAD_GATEWAY);
     }
     const email = String(data?.user?.email ?? data?.email ?? data?.userEmail ?? data?.recipient ?? '')

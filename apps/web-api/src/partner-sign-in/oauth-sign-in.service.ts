@@ -129,7 +129,7 @@ export class OAuthSignInService {
       const { code } = await this.signIn.issueCode(profile.email);
       return back({ code });
     } catch (error: any) {
-      this.logger.error(`${provider} sign-in failed`, error?.response?.data ?? error?.message);
+      this.logger.error(`${provider} sign-in failed`, error);
       return back({ error: 'sign_in_failed' });
     }
   }

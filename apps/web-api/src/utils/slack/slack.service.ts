@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { Injectable } from '@nestjs/common';
 import axios from 'axios';
+import { forConsole } from '../../shared/request-error-log';
 
 @Injectable()
 export class SlackService {
@@ -26,7 +27,7 @@ export class SlackService {
       });
       const slackData = slackResponse.data;
     } catch (e) {
-      console.error(e);
+      console.error(forConsole(e));
     }
   }
 }
