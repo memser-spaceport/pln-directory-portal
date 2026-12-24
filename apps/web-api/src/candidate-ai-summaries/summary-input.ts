@@ -10,6 +10,7 @@ import {
   redactProse,
   toPlainText,
 } from './summary-text';
+import { jobTime, skillsOfOneJob } from './summary-time';
 
 /**
  * Everything `buildSummaryInput` reads. Every caller (list, triggers, sweep, backfill) must load the member with this
@@ -25,7 +26,17 @@ export const summaryMemberSelect = Prisma.validator<Prisma.MemberSelect>()({
   telegramHandler: true,
   discordHandler: true,
   blueskyHandler: true,
-  experiences: { select: { title: true, company: true, description: true, startDate: true, isCurrent: true } },
+  experiences: {
+    select: {
+      title: true,
+      company: true,
+      description: true,
+      startDate: true,
+      endDate: true,
+      isCurrent: true,
+      isModifiedByUser: true,
+    },
+  },
   cvImport: { select: { status: true, payload: true, uploadedAt: true, updatedAt: true } },
 });
 
@@ -44,6 +55,8 @@ export type SummaryMember = {
     company: string;
     description: string | null;
     startDate: Date;
+    endDate: Date | null;
+    isModifiedByUser: boolean;
     isCurrent: boolean;
   }>;
   cvImport: {
@@ -54,7 +67,16 @@ export type SummaryMember = {
   } | null;
 };
 
-export type SummaryExperience = { title: string; company: string; description: string; isCurrent: boolean };
+export type SummaryExperience = {
+  title: string;
+  company: string;
+  /** "3 years" or "since 2021" (`jobTime`). Left out when a date is missing. */
+  time?: string;
+  /** The skills that only this job names, so that `time` is theirs too. Left out without a `time`. */
+  skills?: string[];
+  description: string;
+  isCurrent: boolean;
+};
 
 /** Exactly what is sent to the model about the person. */
 export type SummaryData =
@@ -90,7 +112,15 @@ const RAW_PROSE_MAX = 10_000;
 /** The bio and all descriptions of one person together, the newest job first. */
 const RAW_PROSE_TOTAL = 30_000;
 
-type RawExperience = { title: string; company: string; description: string; isCurrent: boolean; start: string };
+type RawExperience = {
+  title: string;
+  company: string;
+  description: string;
+  isCurrent: boolean;
+  start: string;
+  end: string;
+  isMonthUnsure?: boolean;
+};
 
 /**
  * The source of a candidate's summary and the data to send (LAB-3740). Pure: the same member gives the same hash.
@@ -118,6 +148,8 @@ export function buildSummaryInput(member: SummaryMember, now: Date): SummaryInpu
       description: entry.description ?? '',
       isCurrent: entry.isCurrent,
       start: entry.startDate.toISOString(),
+      end: entry.endDate?.toISOString() ?? '',
+      isMonthUnsure: !entry.isModifiedByUser && [entry.startDate, entry.endDate].some(isFirstOfJanuary),
     })),
   });
 }
@@ -208,12 +240,16 @@ function ready(member: SummaryMember, source: MemberAiSummarySource, raw: RawSou
     return redactProse(text, name, keep);
   };
   const bio = prose(raw.bio);
-  const experiences: SummaryExperience[] = labelled.map((entry) => ({
-    title: entry.title,
-    company: entry.company,
-    description: prose(entry.description),
-    isCurrent: entry.isCurrent,
-  }));
+  const jobs = labelled.map((entry) => ({ ...entry, description: prose(entry.description) }));
+  const ownSkills = skillsOfOneJob(skills, jobs);
+  const experiences = jobs.map(
+    ({ title, company, description, isCurrent, start, end, isMonthUnsure }, index): SummaryExperience => {
+      // Without an employer there is nothing that an answer could tie the time to.
+      const time = company && !isMonthUnsure ? jobTime(start, end, isCurrent) : '';
+      const own = time ? ownSkills[index] : [];
+      return { title, company, ...(time && { time }), ...(own.length && { skills: own }), description, isCurrent };
+    }
+  );
   // A bio of nothing but a link or the name is no source.
   if (source === MemberAiSummarySource.PROFILE && !/\p{L}{2}/u.test(bio.split(NAME_PLACEHOLDER).join(' '))) {
     return { input: null, reason: 'NO_SOURCE' };
@@ -240,7 +276,8 @@ export function sentText(data: SummaryData): string {
 
 /** Current jobs first, then by start date. The other fields settle a tie, as the database returns rows in any order. */
 function newestFirst(entries: RawExperience[]): RawExperience[] {
-  const key = (entry: RawExperience) => `${entry.title}\u0000${entry.company}\u0000${entry.description}`;
+  const key = (entry: RawExperience) =>
+    `${entry.title}\u0000${entry.company}\u0000${entry.description}\u0000${entry.end}\u0000${!!entry.isMonthUnsure}`;
   const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   return [...entries].sort(
     (a, b) => Number(b.isCurrent) - Number(a.isCurrent) || compare(b.start, a.start) || compare(key(a), key(b))
@@ -278,6 +315,9 @@ function fitToCap<T extends SummaryData>(data: T, max: number): T {
   return fitted as T;
 }
 
+/** The LinkedIn import stores a date with only a year ("2019") as 1 January, on a row that the member has not edited. */
+const isFirstOfJanuary = (date: Date | null) => !!date && date.getUTCMonth() === 0 && date.getUTCDate() === 1;
+
 /** The stored parse of the CV. It is JSON, so nothing about its shape is taken for granted. */
 function readCvPayload(payload: Prisma.JsonValue): RawSource | null {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
@@ -291,6 +331,7 @@ function readCvPayload(payload: Prisma.JsonValue): RawSource | null {
       description: text(entry.description),
       isCurrent: entry.isCurrent === true,
       start: text(entry.startDate),
+      end: text(entry.endDate),
     }))
     .filter((entry) => entry.title || entry.company || entry.description);
   const skills = (Array.isArray(record.skills) ? record.skills : []).map(text).filter(Boolean);
