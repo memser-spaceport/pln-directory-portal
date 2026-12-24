@@ -16,6 +16,7 @@ import { defaultMemberServicesFrom } from '../utils/email/member-services-from';
 import { Member, MemberApprovalState } from '@prisma/client';
 import { MemberService } from '../admin/member.service';
 import { MemberSignUpNotificationsService } from '../member-sign-up-notifications/member-sign-up-notifications.service';
+import { redisHost, watchRedisClient } from '../shared/redis-error-log';
 
 @Injectable()
 export class LinkedInVerificationService implements OnModuleDestroy {
@@ -40,6 +41,7 @@ export class LinkedInVerificationService implements OnModuleDestroy {
         },
       }),
     });
+    watchRedisClient(this.redis, 'linkedin-verification', redisHost(process.env.REDIS_CACHE_URL));
     this.adminEmails = this.getAdminEmails();
   }
 
