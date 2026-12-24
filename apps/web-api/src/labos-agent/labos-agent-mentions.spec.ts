@@ -153,7 +153,13 @@ type RoleFx = { team: ReturnType<typeof team>; role?: string; mainTeam?: boolean
 const member = (
   uid: string,
   name: string,
-  extra: { state?: string; deletedAt?: Date | null; roles?: RoleFx[]; image?: string | null } = {}
+  extra: {
+    state?: string;
+    deletedAt?: Date | null;
+    roles?: RoleFx[];
+    image?: string | null;
+    isServiceAccount?: boolean;
+  } = {}
 ) => ({
   uid,
   name,
@@ -163,6 +169,7 @@ const member = (
   bio: 'A private bio.',
   officeHours: 'https://calendly.example.com/x',
   deletedAt: extra.deletedAt ?? null,
+  isServiceAccount: extra.isServiceAccount ?? false,
   memberApproval: { state: extra.state ?? 'APPROVED' },
   image: extra.image === null ? null : { url: `https://img.example.com/${uid}.jpg` },
   teamMemberRoles: (extra.roles ?? []).map((role) => ({
@@ -485,6 +492,7 @@ describe('LabOS agent mention search C4 (LAB-3318)', () => {
           member('m-pending', 'Ada Pending', { state: 'PENDING' }),
           member('m-rejected', 'Ada Rejected', { state: 'REJECTED' }),
           member('m-deleted', 'Ada Deleted', { deletedAt: PAST }),
+          member('m-service', 'Ada Service', { isServiceAccount: true }),
         ],
       });
       expect(uids((await h.search({ q: 'ada', limit: '10' })).members)).toEqual(['m-approved']);

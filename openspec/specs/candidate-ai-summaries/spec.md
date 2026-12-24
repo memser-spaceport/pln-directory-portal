@@ -70,7 +70,7 @@ HTML, emails, links, phone numbers and handles SHALL be removed from every text.
 
 ### Requirement: CAS-6. The model call
 
-A summary SHALL be one call to the provider of the CV parse (`MEMBER_CV_PARSE_AI_PROVIDER`), with no web search, tools, temperature or retry, and a 30 second timeout. The data SHALL sit in its own block that it cannot close. A CV gives a brief and points, a bio only a brief. An error SHALL be a code with no candidate text.
+A summary SHALL be one call to the same model as the CV parse (`claude-sonnet-5-5` on the Anthropic provider), with no web search, tools, temperature or retry, and a 30 second timeout. The data SHALL sit in its own block that it cannot close. A CV gives a brief and points, a bio only a brief. An error SHALL be a code with no candidate text.
 
 #### Scenario: The data tries to close its block
 
@@ -234,7 +234,7 @@ Every model call SHALL write one log line that starts with `candidate summary ca
 
 ### Requirement: CAS-11. What starts a summary
 
-A finished CV parse, successful or not, and a CV removal SHALL start a check of the member at once. A saved profile or experience SHALL start it 30 seconds after the last save. Every 10 minutes a sweep SHALL check all candidates and run at most 20 of them, two at a time. The save SHALL NOT wait for the check or fail with it.
+A finished CV parse, successful or not, and a CV removal SHALL start a check of the member at once. A saved profile or experience SHALL start it 30 seconds after the last save. Every 10 minutes a sweep SHALL check all candidates and run at most 40 of them, two at a time. The save SHALL NOT wait for the check or fail with it.
 
 #### Scenario: Several saves
 

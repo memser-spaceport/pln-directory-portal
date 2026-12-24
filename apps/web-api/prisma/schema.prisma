@@ -216,6 +216,7 @@ model Member {
   following                          Follow[]                          @relation("MemberFollowing")
   eventCalendars                     PLEventCalendar[]                 @relation("MemberEventCalendars")
   eventCalendarNotices               PLEventCalendarNotice[]
+  eventCalendarWeeklyItems           PLEventCalendarWeeklyItem[]
   eventCalendarEmails                PLEventCalendarEmail[]
   eventCalendarEmailItems            PLEventCalendarEmailItem[]
   eventCalendarEmailSettings         PLEventCalendarEmailSetting[]
@@ -1023,8 +1024,9 @@ model PLEventCalendarChange {
   /// When it was made, as far as the rows tell. Nobody who subscribed after this is told about it.
   changedAt  DateTime
   detectedAt DateTime
-  notices    PLEventCalendarNotice[]
-  emailItems PLEventCalendarEmailItem[]
+  notices     PLEventCalendarNotice[]
+  emailItems  PLEventCalendarEmailItem[]
+  weeklyItems PLEventCalendarWeeklyItem[]
 
   @@index([detectedAt])
 }
@@ -1035,7 +1037,7 @@ model PLEventCalendarNotice {
   uid       String                 @id @default(cuid())
   member    Member                 @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
   memberUid String
-  /// `change:<change uid>` or `summary:<UTC date>`.
+  /// `change:<change uid>`, `summary:<UTC date>` or `weekly:<ISO week>`.
   dedupeKey String
   change    PLEventCalendarChange? @relation(fields: [changeUid], references: [uid], onDelete: Cascade)
   changeUid String?
@@ -1050,6 +1052,23 @@ model PLEventCalendarNotice {
   @@unique([memberUid, dedupeKey])
   @@index([createdAt])
   @@index([changeUid])
+}
+
+/// LAB-3794: a later calendar change held for the member's next Monday in-app summary. Unique per member and change.
+/// Closed when that summary told it, or when there was nothing left to tell. Goes with its change after 90 days.
+model PLEventCalendarWeeklyItem {
+  uid       String                @id @default(cuid())
+  member    Member                @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
+  memberUid String
+  change    PLEventCalendarChange @relation(fields: [changeUid], references: [uid], onDelete: Cascade)
+  changeUid String
+  eventUid  String
+  createdAt DateTime
+  closedAt  DateTime?
+
+  @@unique([memberUid, changeUid])
+  @@index([closedAt, createdAt])
+  @@index([memberUid, closedAt])
 }
 
 /// LAB-3751: one change for one member's calendar emails, written by the scan with the same recipients as the in-app
@@ -2179,6 +2198,12 @@ model IntroRequest {
   telegramMessageId String?
   /// Held while one worker posts to Telegram. A second worker skips a fresh claim, so the request is not posted twice.
   telegramClaimedAt DateTime?
+  /// LAB-3737: Telegram attempts so far, cut-off ones included. 429 waits do not count. The cap is 5.
+  telegramAttempts  Int              @default(0)
+  /// LAB-3737: no retry before this time. Empty means due now.
+  telegramRetryAt   DateTime?
+  /// LAB-3737: set after a 400 or the last failed attempt. The retry skips the request.
+  telegramFailedAt  DateTime?
   createdAt         DateTime         @default(now())
 
   @@index([telegramMessageId, createdAt])

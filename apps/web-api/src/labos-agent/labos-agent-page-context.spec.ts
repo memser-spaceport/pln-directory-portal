@@ -81,6 +81,7 @@ type Person = {
   approval: 'APPROVED' | 'PENDING' | 'REJECTED' | null;
   /** Holds `member.profile.visible`. */
   profileVisible: boolean;
+  isServiceAccount: boolean;
 };
 type Team = { uid: string; name: string; status: string; accessLevel: string | null; shortDescription: string | null };
 type Job = {
@@ -89,6 +90,7 @@ type Job = {
   status: string;
   roleTitle: string;
   descriptionHtml: string | null;
+  inactiveAt: Date | null;
   [key: string]: unknown;
 };
 
@@ -106,6 +108,7 @@ const person = (uid: string, name: string, extra: Partial<Person> = {}): Person 
   policies: [],
   approval: 'APPROVED',
   profileVisible: false,
+  isServiceAccount: false,
   ...extra,
 });
 
@@ -134,6 +137,7 @@ const job = (uid: string, extra: Partial<Job> = {}): Job => ({
   payCurrency: 'USD',
   payPeriod: 'year',
   equityNote: null,
+  inactiveAt: null,
   ...extra,
 });
 
@@ -146,7 +150,8 @@ function known(where: Record<string, unknown>, keys: string[]) {
 
 function matchJob(row: Job, where: any): boolean {
   if (!where) return true;
-  known(where, ['status', 'teamUid', 'uid', 'AND']);
+  known(where, ['status', 'inactiveAt', 'teamUid', 'uid', 'AND']);
+  if (where.inactiveAt === null && row.inactiveAt !== null) return false;
   if (where.status?.notIn && where.status.notIn.includes(row.status)) return false;
   if (where.teamUid !== undefined) {
     const t = where.teamUid;
@@ -185,6 +190,7 @@ function setup(viewer: Viewer = {}, env: string = APP_ENV.DEV) {
       ],
     }),
     person('m-gone', 'Gone', { deletedAt: PAST }),
+    person('m-service', 'Service Bot', { isServiceAccount: true }),
     // S6 (LAB-3318): a second member for the mention tests.
     person('m-alan', 'Alan Turing'),
     // LAB-3318 review: members who are not directory-visible, and one who is visible by permission only.
@@ -207,6 +213,7 @@ function setup(viewer: Viewer = {}, env: string = APP_ENV.DEV) {
     job('j-confirmed', { status: 'CONFIRMED' }),
     ...HIDDEN.map((status) => job(`j-${status.toLowerCase()}`, { status })),
     job('j-no-team', { teamUid: null }),
+    job('j-inactive', { inactiveAt: PAST }),
     // Q4: a job of a deleted (INACTIVE) team still shows, as on GET /v1/job-openings/:uid (bug LAB-3322).
     job('j-deleted-team', { teamUid: 't-deleted' }),
   ];
@@ -250,13 +257,14 @@ function setup(viewer: Viewer = {}, env: string = APP_ENV.DEV) {
   const prisma = {
     member: {
       findFirst: jest.fn(async ({ where, select }: any) => {
-        known(where, ['uid', 'email', 'deletedAt', 'OR']);
+        known(where, ['uid', 'email', 'deletedAt', 'isServiceAccount', 'OR']);
         // The only `OR` the fake knows is the real `directoryVisibleMemberWhere()` rule.
         if (where.OR && JSON.stringify(where.OR) !== VISIBLE_OR) throw new Error('fake Prisma: unsupported OR');
         const row = people.find(
           (item) =>
             (where.email ? item.email === where.email : item.uid === where.uid) &&
             (!('deletedAt' in where) || item.deletedAt === where.deletedAt) &&
+            (!('isServiceAccount' in where) || item.isServiceAccount === where.isServiceAccount) &&
             (!where.OR || directoryVisible(item))
         );
         if (!row) return null;
@@ -304,6 +312,18 @@ function setup(viewer: Viewer = {}, env: string = APP_ENV.DEV) {
     },
     jobOpening: {
       count: jest.fn(async ({ where }: any) => jobs.filter((row) => matchJob(row, where)).length),
+      // One row for each team and board, as `by: ['teamUid', 'boardGroup']` gives.
+      groupBy: jest.fn(async ({ where }: any) => {
+        const groups = new Map<string, { teamUid: string | null; boardGroup: unknown; _count: { _all: number } }>();
+        for (const row of jobs.filter((item) => matchJob(item, where))) {
+          const boardGroup = row.boardGroup ?? null;
+          const key = JSON.stringify([row.teamUid, boardGroup]);
+          const group = groups.get(key) ?? { teamUid: row.teamUid, boardGroup, _count: { _all: 0 } };
+          group._count._all += 1;
+          groups.set(key, group);
+        }
+        return [...groups.values()];
+      }),
       findMany: jest.fn(async ({ where }: any) =>
         jobs
           .filter((row) => matchJob(row, where))
@@ -565,6 +585,7 @@ describe('LabOS agent page context (LAB-3302)', () => {
     it.each([
       ['an unknown member', 'm-missing'],
       ['a deleted member', 'm-gone'],
+      ['a service account', 'm-service'],
     ])('S5-C9: %s gives 404 MEMBER_NOT_FOUND and no model call', async (_name, memberUid) => {
       const h = setup();
       expect404(await h.chatError({ page: 'member', memberUid }), 'MEMBER_NOT_FOUND', h);
@@ -639,6 +660,7 @@ describe('LabOS agent page context (LAB-3302)', () => {
       ['an unknown jobUid', 'j-missing'],
       ...HIDDEN.map((status) => [`hidden status ${status}`, `j-${status.toLowerCase()}`]),
       ['a job with no team', 'j-no-team'],
+      ['a job that its poster made inactive', 'j-inactive'],
     ])('S5-C13: %s gives 404 JOB_NOT_FOUND', async (_name, jobUid) => {
       const h = setup();
       expect404(await h.chatError({ page: 'job', jobUid }), 'JOB_NOT_FOUND', h);
@@ -994,6 +1016,7 @@ describe('LabOS agent mentions in chat (LAB-3318)', () => {
     it.each([
       ['an unknown member', 'm-missing'],
       ['a deleted member', 'm-gone'],
+      ['a service account', 'm-service'],
     ])('S6-C27: %s mention gives 404 MEMBER_NOT_FOUND with mentionIndex and no model call', async (_n, uid) => {
       const h = setup();
       const error = await h.chatErrorBody({
