@@ -536,6 +536,7 @@ export class PLEventCalendarScanService {
         where: { ...VISIBLE_PL_EVENT_WHERE, uid: { in: eventUids } },
         select: CALENDAR_SCAN_EVENT_SELECT,
       }),
+      // pl-event-visibility: only which events are in review or a draft again.
       this.prisma.pLEvent.findMany({
         where: {
           uid: { in: eventUids },
