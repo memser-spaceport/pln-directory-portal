@@ -37,23 +37,12 @@ const TITLE_WORDS: Record<Exclude<CandidatesLaunchReason, 'lead'>, string[]> = {
   recruiter: RECRUITER_TITLE,
 };
 
-/** Every reason, in the order they are shown. Each one alone is enough. */
+/** Every reason, in the order they are shown. */
 const REASONS: readonly CandidatesLaunchReason[] = ['lead', 'founder', 'recruiter'];
 
-/** A founder or recruiting title. */
-const TITLE_WHERE: Prisma.TeamMemberRoleWhereInput = {
-  OR: Object.values(TITLE_WORDS)
-    .flat()
-    .map((word) => ({ role: { contains: word, mode: 'insensitive' } })),
-};
-
-/**
- * The shared rule about roles: a current role on a selected (live PL Portfolio) team with the team lead mark, or with a
- * founder or recruiting title. `AND`, not a spread: the team rule has its own `OR` for the end date, and a second `OR` key
- * would replace it and let ended roles in.
- */
+/** The shared rule about roles: a current role on a selected (live PL Portfolio) team with the team lead mark. */
 export function candidatesRoleWhere(now: Date): Prisma.TeamMemberRoleWhereInput {
-  return { AND: [candidatesLaunchTeamRoleWhere(now), { OR: [{ teamLead: true }, TITLE_WHERE] }] };
+  return { AND: [candidatesLaunchTeamRoleWhere(now), { teamLead: true }] };
 }
 
 /**
@@ -95,7 +84,7 @@ export function candidatesLaunchMemberWhere(now: Date): Prisma.MemberWhereInput 
   return { ...approvedMemberWhere(), teamMemberRoles: { some: candidatesRoleWhere(now) } };
 }
 
-/** Why a role that matches `candidatesRoleWhere` does: the TypeScript twin of the lead mark and `TITLE_WHERE`. */
+/** The reasons a role shows: the team lead mark, and a founder or recruiting title. */
 export function candidatesLaunchReasons(role: { teamLead: boolean; role: string | null }): CandidatesLaunchReason[] {
   const title = role.role?.toLowerCase() ?? '';
   return REASONS.filter((reason) =>
