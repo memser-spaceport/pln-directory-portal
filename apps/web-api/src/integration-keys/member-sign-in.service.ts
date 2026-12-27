@@ -3,6 +3,7 @@ import { Cache } from 'cache-manager';
 import { createHash, randomBytes } from 'crypto';
 import { PrismaService } from '../shared/prisma.service';
 import { AccessControlV2Service } from '../access-control-v2/services/access-control-v2.service';
+import { likeLiteral } from '../pl-events/pl-event-host-match';
 
 const CODE_TTL_SECONDS = 60;
 
@@ -34,7 +35,7 @@ export class MemberSignInService {
 
   async issueCode(email: string): Promise<{ code: string }> {
     const member = await this.prisma.member.findFirst({
-      where: { email: { equals: email, mode: 'insensitive' } },
+      where: { email: { equals: likeLiteral(email), mode: 'insensitive' } },
       select: { uid: true },
     });
     if (!member) throw new NotFoundException('Member not found');

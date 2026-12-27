@@ -27,11 +27,18 @@ export const ProfileDetails = ({ existingImageUrl, showServiceAccountOption = fa
         description="Hides the email from members and excludes this member from job applications and referrals."
       />
       {showServiceAccountOption ? (
-        <FormCheckboxField
-          name="isServiceAccount"
-          label="Service account"
-          description="Hides this account from the public directory, search, and automated emails. Sign-in and assigned access stay the same."
-        />
+        <>
+          <FormCheckboxField
+            name="isServiceAccount"
+            label="Service account"
+            description="Hides this account from the public directory, search, and automated emails. Sign-in and assigned access stay the same."
+          />
+          <FormCheckboxField
+            name="canViewCandidates"
+            label="Can view Candidates"
+            description="Opens the Candidates page for this member. Team leads keep access without this flag."
+          />
+        </>
       ) : null}
       <div className="items-startq flex gap-4">
         <FormAreaField name="bio" placeholder="Short description" label="Bio" />

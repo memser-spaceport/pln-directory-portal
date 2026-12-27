@@ -7,6 +7,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { PrismaService } from "../shared/prisma.service";
+import { likeLiteral } from '../pl-events/pl-event-host-match';
 import { CurrentUserAccessDto } from './rbac.types';
 import { AVAILABLE_SCOPES } from './rbac.constants';
 
@@ -437,7 +438,7 @@ export class RbacService {
     return this.prisma.member.findFirst({
       where: {
         email: {
-          equals: email,
+          equals: likeLiteral(email),
           mode: 'insensitive',
         }
       },

@@ -5,7 +5,7 @@ import {
   candidatesLaunchMemberWhere,
   candidatesLaunchReasons,
   candidatesLaunchRecipientWhere,
-  candidatesRoleWhere,
+  candidatesLaunchTeamRoleWhere,
   type CandidatesLaunchReason,
 } from './candidates-launch-audience';
 import { openRolesWhere } from './open-roles-where';
@@ -59,9 +59,10 @@ export class CandidatesLaunchAudienceService {
       select: {
         uid: true,
         name: true,
+        canViewCandidates: true,
         policyAssignmentsV2: { where: JOB_ASPIRANT_ASSIGNMENT_WHERE, select: { uid: true }, take: 1 },
         teamMemberRoles: {
-          where: candidatesRoleWhere(now),
+          where: candidatesLaunchTeamRoleWhere(now),
           select: { teamLead: true, role: true, team: { select: { uid: true, name: true } } },
         },
       },
@@ -69,6 +70,7 @@ export class CandidatesLaunchAudienceService {
     });
     return members.map((member) => {
       const teams = member.teamMemberRoles
+        .filter(({ teamLead }) => member.canViewCandidates || teamLead)
         .map(({ teamLead, role, team }) => ({
           uid: team.uid,
           name: team.name,

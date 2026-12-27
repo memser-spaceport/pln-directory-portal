@@ -82,6 +82,7 @@ describe('CandidatePoolService', () => {
     jest.clearAllMocks();
     teamMemberRoleFindMany.mockResolvedValue([]);
     jobOpeningFindMany.mockResolvedValue([]);
+    memberFindFirst.mockResolvedValue(null);
     isEmailServiceEnabled.mockReturnValue(false);
   });
 
@@ -93,6 +94,12 @@ describe('CandidatePoolService', () => {
   it('grants access to a directory admin', async () => {
     findMemberByEmail.mockResolvedValue(ADMIN);
     await expect(service.access('admin@example.com')).resolves.toEqual({ canAccess: true, leadTeams: [] });
+  });
+
+  it('grants access to a member with the Candidates flag and no lead role', async () => {
+    findMemberByEmail.mockResolvedValue(MEMBER);
+    memberFindFirst.mockResolvedValue({ uid: 'member-1' });
+    await expect(service.access('member@example.com')).resolves.toEqual({ canAccess: true, leadTeams: [] });
   });
 
   it('grants access to a current portfolio team lead and lists live roles', async () => {
@@ -359,7 +366,11 @@ describe('CandidatePoolService', () => {
 
   it('lets a portfolio lead view a pool aspirant CV and nobody else', async () => {
     teamMemberRoleFindMany.mockResolvedValue([]);
+    memberFindFirst.mockResolvedValue(null);
     await expect(service.canViewAspirantCv('member-1', 'asp-1')).resolves.toBe(false);
+
+    memberFindFirst.mockResolvedValueOnce({ uid: 'member-1' }).mockResolvedValueOnce({ uid: 'asp-1' });
+    await expect(service.canViewAspirantCv('member-1', 'asp-1')).resolves.toBe(true);
 
     teamMemberRoleFindMany.mockResolvedValue([
       { teamLead: true, team: { uid: 'team-1', name: 'Filecoin Foundation' } },
