@@ -22,6 +22,9 @@ const VIEWERS: Record<string, [allowed: boolean, member: object, role?: object]>
   admin: [true, { isDirectoryAdmin: true }],
   'admin who is a Job Aspirant': [true, { isDirectoryAdmin: true, policyAssignmentsV2: policies('job_aspirant') }],
   lead: [true, {}, { teamLead: true }],
+  flagged: [true, { canViewCandidates: true }],
+  'flagged Job Aspirant': [false, { canViewCandidates: true, policyAssignmentsV2: policies('job_aspirant') }],
+  'pending flagged': [false, { canViewCandidates: true, memberApproval: { state: 'PENDING' } }],
   'title Co-Founder': [false, {}, { role: 'Co-Founder' }],
   'title Recruiter': [false, {}, { role: 'Recruiter' }],
   'title Hiring manager': [false, {}, { role: 'HIRING manager' }],
@@ -194,7 +197,8 @@ describe('candidateForAgent', () => {
       };
       const listed = await readsFor('looking');
       expect(listed[0]).toBe('findMemberByEmail');
-      expect(listed).not.toContain('member.findFirst');
+      if (caller === 'nobody') expect(listed).not.toContain('member.findFirst');
+      else expect(listed.filter((read) => read === 'member.findFirst')).toHaveLength(1);
       expect(await readsFor('no status')).toEqual(listed);
       expect(await readsFor('not a member')).toEqual(listed);
     }

@@ -932,13 +932,13 @@ It SHALL be sent with no SDK retries (`maxRetries: 0`), because a retry after a 
 
 ### Requirement: Candidates launch, why the reader gets it
 
-Under the button the email SHALL say why the reader gets it (LAB-3738, LAB-3725), by the open roles of the teams that put them in the audience (the lead mark, or a founder or recruiting title, LAB-3743):
+Under the button the email SHALL say why the reader gets it (LAB-3738, LAB-3725), by the open roles of the teams that put them in the audience (the lead mark, or the current selected-team roles of a member with the Candidates flag):
 
 - their only such team has an open role (`one-team`): "You are getting this email since your team shows open roles on the Job Board.";
 - they have more than one such team and at least one has an open role (`several-teams`): "You are getting this email since one of your teams shows open roles on the Job Board.";
 - none has an open role (`no-open-roles`): "You are getting this email because you are on a team in the PL Portfolio. See the Job Board."
 
-"Job Board" SHALL link to `/jobs`, with no UTM values. The line SHALL name no team and no role. No sentence SHALL say the reader leads a team: founders and recruiters get the email too. The plain text SHALL have the same line, with the URL in parentheses after "Job Board". When the line wraps in the HTML, "on the Job Board." and "See the Job Board." SHALL stay in one piece (non-breaking spaces); the plain text SHALL have plain spaces.
+"Job Board" SHALL link to `/jobs`, with no UTM values. The line SHALL name no team and no role. No sentence SHALL say the reader leads a team: members with the Candidates flag get the email too. The plain text SHALL have the same line, with the URL in parentheses after "Job Board". When the line wraps in the HTML, "on the Job Board." and "See the Job Board." SHALL stay in one piece (non-breaking spaces); the plain text SHALL have plain spaces.
 
 #### Scenario: Two teams, one with an open role
 
@@ -946,9 +946,9 @@ Under the button the email SHALL say why the reader gets it (LAB-3738, LAB-3725)
 - **WHEN** the email is made
 - **THEN** it says "one of your teams shows open roles"
 
-#### Scenario: A founder title on the team with roles
+#### Scenario: A flagged member on two teams, one with an open role
 
-- **GIVEN** a lead of a team with no open role, who has a founder title and no lead mark on another team that has open roles
+- **GIVEN** a member with `canViewCandidates` true and current roles on two selected teams, and only one of them has an open role
 - **WHEN** the email is made
 - **THEN** it says "one of your teams shows open roles"
 
@@ -978,7 +978,7 @@ Who fits SHALL be decided as the page does it: the candidates of `eligibleAspira
 
 ### Requirement: Candidates launch, which open roles count
 
-For that line and the role filter the selected teams where the person has the team lead mark, or a founder or recruiting title, SHALL count, each once. An open role SHALL be one the Candidates page counts (`openRolesWhere`: `teamUid` set, `inactiveAt` null, `publishedAt` set, status not hidden) with no `boardGroup`: a board-group role is its own group on the board and is not on the host team's page.
+For that line and the role filter the selected teams where the person has the team lead mark SHALL count, each once. For a member with `canViewCandidates` true, their current roles on selected teams SHALL count, each once. An open role SHALL be one the Candidates page counts (`openRolesWhere`: `teamUid` set, `inactiveAt` null, `publishedAt` set, status not hidden) with no `boardGroup`: a board-group role is its own group on the board and is not on the host team's page.
 
 #### Scenario: Only board-group roles
 

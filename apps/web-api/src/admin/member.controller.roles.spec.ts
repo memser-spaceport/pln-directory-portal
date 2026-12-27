@@ -142,6 +142,24 @@ describe('MemberController access-code and email changes', () => {
     expect(memberService.updateMemberFromParticipantsRequest).not.toHaveBeenCalled();
   });
 
+  it('rejects a demo day admin turning on the Candidates flag via PATCH /:uid', async () => {
+    memberService.findMemberByUid.mockResolvedValueOnce({ ...current, canViewCandidates: false });
+    const body = { newData: { ...current, canViewCandidates: true } };
+    await expect(controller.updateMemberAndVerify(hostAdminReq, 'u1', body)).rejects.toThrow(ForbiddenException);
+    expect(memberService.updateMemberFromParticipantsRequest).not.toHaveBeenCalled();
+  });
+
+  it('lets a directory admin turn on the Candidates flag via PATCH /:uid', async () => {
+    const body = { newData: { ...current, canViewCandidates: true } };
+    await controller.updateMemberAndVerify(directoryAdminReq, 'u1', body);
+    expect(memberService.updateMemberFromParticipantsRequest).toHaveBeenCalledWith(
+      'u1',
+      body,
+      'admin@example.com',
+      true
+    );
+  });
+
   it('rejects a demo day admin changing a member email via PATCH /:uid', async () => {
     const body = { newData: { ...current, email: 'attacker@example.com' } };
     await expect(controller.updateMemberAndVerify(hostAdminReq, 'u1', body)).rejects.toThrow(ForbiddenException);

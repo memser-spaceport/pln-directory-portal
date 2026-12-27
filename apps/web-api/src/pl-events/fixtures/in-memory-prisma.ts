@@ -13,7 +13,7 @@
  * Deleting a `pLEventAssociation` removes the guest rows that point at it, as the database cascade does.
  *
  * `pLEvent` rows get the column defaults (`status: 'APPROVED'`, `isDeleted: false`) when a spec leaves them out, and
- * `member` rows get `isServiceAccount: false` (LAB-3718).
+ * `member` rows get `isServiceAccount: false` (LAB-3718) and `canViewCandidates: false`.
  *
  * LAB-3637: the member relations `directoryVisibleMemberWhere()` reads (`memberApproval`, `policyAssignmentsV2` down to
  * `permission`, `memberPermissionsV2`), `member.image` and `team.logo` can come from their tables, and
@@ -177,7 +177,7 @@ const EVENT_DEFAULTS = { status: 'APPROVED', isDeleted: false };
 
 /** Column defaults a spec row or a `create` may leave out. */
 const MODEL_DEFAULTS: Record<string, Row> = {
-  member: { isServiceAccount: false },
+  member: { isServiceAccount: false, canViewCandidates: false },
   pLEvent: EVENT_DEFAULTS,
   pLEventAssociation: { fromHostName: false },
   pLEventCalendar: { ownerNotified: true },
