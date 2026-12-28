@@ -5,7 +5,9 @@ import { ProjectActivityService } from './project-activity.service';
 /** Mondays at 07:00 UTC, an hour after the team closure review, so team statuses are fresh. */
 export const PROJECT_ACTIVITY_DEFAULT_CRON = '0 7 * * 1';
 
-export const isProjectActivityJobEnabled = () => process.env.PROJECT_ACTIVITY_JOB_ENABLED === 'true';
+/** Case is ignored: the deploy passes the value as "True". */
+export const isProjectActivityJobEnabled = () =>
+  (process.env.PROJECT_ACTIVITY_JOB_ENABLED ?? '').trim().toLowerCase() === 'true';
 
 /** Weekly project activity check (LAB-3709). Off unless PROJECT_ACTIVITY_JOB_ENABLED is "true". */
 @Injectable()
