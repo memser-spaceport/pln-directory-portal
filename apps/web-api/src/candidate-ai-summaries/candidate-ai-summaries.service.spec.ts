@@ -622,6 +622,19 @@ describe('CandidateAiSummariesService', () => {
         expect(row()).toMatchObject({ ...SUMMARY, promptVersion: CANDIDATE_SUMMARY_PROMPT_VERSION });
       });
 
+      it('does not lift the daily limit of calls: the old one stays, and the sweep takes the member up later', async () => {
+        const { service, prisma, row } = setup([member()], [old()]);
+        for (let slot = 0; slot < SUMMARY_CALLS_PER_DAY; slot += 1) {
+          await prisma.memberAiSummaryCall.create({ data: { memberUid: 'm1', slot, calledAt: START } });
+        }
+        await expect(service.refresh('m1')).resolves.toBe('over-limit');
+        await expect(service.sweep()).resolves.toEqual({ due: 0, outcomes: {} });
+        expect(generate).not.toHaveBeenCalled();
+        expect(row()).toMatchObject({ status: 'READY', brief: 'The brief that is stored.' });
+        jest.setSystemTime(START.getTime() + 24 * HOUR);
+        await expect(service.sweep()).resolves.toEqual({ due: 1, outcomes: { generated: 1 } });
+      });
+
       it('keeps the old one while the provider fails, and goes on trying', async () => {
         const { service, row } = setup([member()], [old()]);
         generate.mockResolvedValue(bad('MODEL_ERROR'));
