@@ -4,6 +4,7 @@ jest.mock('../shared/ai-provider.service', () => ({ AiProviderService: jest.fn()
 jest.mock('./summary-generate', () => ({ generateCandidateSummary: jest.fn() }));
 
 import { Logger } from '@nestjs/common';
+import { generateObject } from 'ai';
 import { MemberCvImportStatus } from '@prisma/client';
 import { InMemoryPrisma } from '../pl-events/fixtures/in-memory-prisma';
 import {
@@ -378,9 +379,10 @@ describe('CandidateAiSummariesService', () => {
       it('logs the uid and the code, never the text of the model', async () => {
         const { service } = setup();
         const warn = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
-        generate.mockResolvedValue({ ...bad('NAME_IN_TEXT'), rejected: 'Tomasz is great' });
+        const violations = [{ code: 'MEMBER_NAME', match: 'Tomasz is great' }];
+        generate.mockResolvedValue({ ...bad('MEMBER_NAME'), rejected: { output: null, violations } });
         await service.refresh('m1');
-        expect(warn.mock.calls).toEqual([['candidate summary of m1 failed: NAME_IN_TEXT, run 1']]);
+        expect(warn.mock.calls).toEqual([['candidate summary of m1 failed: MEMBER_NAME, run 1']]);
       });
     });
 
@@ -477,6 +479,74 @@ describe('CandidateAiSummariesService', () => {
         ]);
       });
 
+      describe('of an answer that the real checks reject', () => {
+        const JOB = { title: 'Analyst', company: 'Saltmarsh Analytics', description: 'Keeps the Kafka pipelines.' };
+        const parsedCv = cv({
+          payload: {
+            role: 'Analyst',
+            skills: ['Kafka'],
+            experiences: [{ ...JOB, startDate: '2021-05', endDate: null, isCurrent: true }],
+          },
+        });
+        const askWith = async (answer: { brief: string; points: string[] }) => {
+          const { prisma } = setup([member()], [], [parsedCv]);
+          const aiProvider = { getResponsesModel: () => ({ doGenerate: jest.fn() }) };
+          (generateObject as jest.Mock).mockResolvedValue({ object: answer, usage: {} });
+          generate.mockImplementation(jest.requireActual('./summary-generate').generateCandidateSummary);
+          await new CandidateAiSummariesService(prisma, aiProvider as never).refresh('m1');
+        };
+        const BRIEF = 'Analyst at Saltmarsh Analytics since 2021, Kafka.';
+        const LONG = `Keeps the Kafka pipelines at Saltmarsh Analytics${' and more of them'.repeat(9)}.`;
+
+        it('has every code once and all lengths', async () => {
+          await askWith({
+            brief: BRIEF,
+            points: [LONG, 'Kafka.', 'Builds the Kafka pipelines at Saltmarsh Analytics for 7 years.'],
+          });
+          const rejected = {
+            outcome: 'POINT_LENGTH',
+            codes: ['POINT_LENGTH', 'TIME_NOT_IN_DATA', 'METRIC_OR_AWARD', 'VERB_NOT_IN_JOB', 'NAME_NOT_IN_SOURCE'],
+            briefLength: 49,
+            pointLengths: [LONG.length, 6, 62],
+          };
+          expect(parsed()).toMatchObject([
+            { ...rejected, ask: 1 },
+            { ...rejected, ask: 2 },
+          ]);
+        });
+
+        it('has the codes and no lengths when the shape is wrong', async () => {
+          await askWith({ brief: BRIEF } as never);
+          expect(parsed()[0]).toMatchObject({ outcome: 'INVALID_SHAPE', codes: ['INVALID_SHAPE'] });
+          expect(parsed()[0]).not.toHaveProperty('pointLengths');
+        });
+
+        it('has no codes when the answer passes', async () => {
+          await askWith({ brief: BRIEF, points: ['Keeps the Kafka pipelines at Saltmarsh Analytics.'] });
+          expect(parsed()).toHaveLength(1);
+          expect(Object.keys(parsed()[0]).sort()).toEqual(
+            'ask attempt input inputTokens memberUid model ms outcome outputTokens'.split(' ')
+          );
+        });
+
+        it('has no text of the answer or the CV, at any log level', async () => {
+          const levels = (['warn', 'error', 'debug', 'verbose'] as const).map((level) =>
+            jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined)
+          );
+          await askWith({
+            brief: 'Tomasz Wrzesniak is an ideal hire, 9/10, tomasz@mail.example.',
+            points: [LONG, 'Builds **Kafka** at Globex for 7 years, he is senior and excellent.', 'Led 5 teams.'],
+          });
+          const all = [logged, ...levels].flatMap((spy) => spy.mock.calls.map((call) => JSON.stringify(call)));
+          levels.forEach((spy) => spy.mockRestore());
+          expect(parsed()[0].codes.length).toBeGreaterThan(8);
+          expect(all.length).toBeGreaterThanOrEqual(3);
+          const words =
+            'Tomasz|Wrzesniak|mail|ideal|9/10|Kafka|Saltmarsh|Analyst|pipelines|more|Globex|7 years|senior|excellent|Led|teams|Builds|\\*';
+          expect(all.join('\n')).not.toMatch(new RegExp(words));
+        });
+      });
+
       it.each(['MODEL_ERROR', 'MODEL_TIMEOUT', 'EMPTY_SUMMARY'])('is written once for %s', async (code) => {
         const { service } = setup();
         generate.mockResolvedValue({ ...bad(code), inputTokens: null, outputTokens: null });
@@ -517,7 +587,7 @@ describe('CandidateAiSummariesService', () => {
         const output = { brief: 'Tomasz is a top candidate.', points: [] };
         generate.mockResolvedValueOnce({
           ...bad('NAME_IN_TEXT'),
-          rejected: { output, violations: [{ match: 'Tomasz' }] },
+          rejected: { output, violations: [{ code: 'MEMBER_NAME', match: 'Tomasz' }] },
         });
         await service.refresh('m1');
         expect(lines()).toHaveLength(2);
