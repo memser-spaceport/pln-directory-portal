@@ -192,10 +192,14 @@ export class PrismaService extends PrismaClient implements OnModuleInit {
       : ['Member', 'Team', 'PLEvent', 'Project'];
     const actions = ['create', 'update', 'delete'];
     const { action, model } = params;
-    const { uid } = result;
 
-    // Validate that we have all required data and that the entity is tracked
-    if (!(model && models.includes(model) && action && actions.includes(action) && uid)) {
+    // Checked before the result is read: a lookup that finds nothing gives null
+    if (!(model && models.includes(model) && action && actions.includes(action))) {
+      return;
+    }
+
+    const uid = result?.uid;
+    if (!uid) {
       return;
     }
 

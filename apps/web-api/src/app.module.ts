@@ -7,7 +7,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
 import { InternalServiceThrottlerGuard } from './guards/internal-service-throttler.guard';
 import { ScheduleModule } from '@nestjs/schedule';
 import { EventEmitterModule } from '@nestjs/event-emitter';
-import * as redisStore from 'cache-manager-redis-store';
+import { cacheModuleOptions } from './cache-module.options';
 import { AppController } from './app.controller';
 import { FundingStagesModule } from './funding-stages/funding-stages.module';
 import { HealthModule } from './health/health.module';
@@ -129,19 +129,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
       ttl: 1,
       limit: 10,
     }),
-    CacheModule.register<any>({
-      store: redisStore,
-      url: process.env.REDIS_TLS_URL,
-      isGlobal: true,
-      ttl: 86400, // 1 day in seconds
-      max: 100, // maximum number of items in cache
-      tls: process.env.REDIS_WITH_TLS
-        ? {
-            rejectUnauthorized: false,
-            requestCert: true,
-          }
-        : null,
-    }),
+    CacheModule.register<any>(cacheModuleOptions()),
     BullModule.forRoot({
       url: process.env.QUEUE_REDIS_WITH_TLS,
       redis: {

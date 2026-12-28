@@ -1,6 +1,6 @@
 import { CollectionCustomizer } from '@forestadmin/agent';
 import cacheManager from 'cache-manager';
-import redisStore from 'cache-manager-redis-store';
+import { watchedRedisStore } from '../../shared/redis-error-log';
 
 /**
  * This is a quick & short-term solution
@@ -23,7 +23,7 @@ export async function resetCacheAfterCreateOrUpdateOrDelete(
     ? [collection]
     : dataSource.collections;
   const redisCache = cacheManager.caching({
-    store: redisStore,
+    store: watchedRedisStore('forest-admin-cache-reset'),
     host: process.env.REDIS_HOST,
     url: process.env.REDIS_TLS_URL,
     port: Number(process.env.REDIS_PORT),

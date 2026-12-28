@@ -3,6 +3,7 @@ jest.mock('ioredis', () =>
     get: jest.fn().mockResolvedValue(JSON.stringify({ memberUid: 'member-1', redirectUrl: 'https://x.test/profile' })),
     del: jest.fn().mockResolvedValue(1),
     quit: jest.fn(),
+    on: jest.fn(),
   }))
 );
 jest.mock('axios', () => ({

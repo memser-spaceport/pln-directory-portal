@@ -1,6 +1,7 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import Redis from 'ioredis';
 import { HuskyCacheDbService } from './husky-db.interface';
+import { redisHost, watchRedisClient } from '../../shared/redis-error-log';
 
 @Injectable()
 export class RedisCacheDbService implements OnModuleDestroy, HuskyCacheDbService {
@@ -14,6 +15,7 @@ export class RedisCacheDbService implements OnModuleDestroy, HuskyCacheDbService
         },
       }),
     });
+    watchRedisClient(this.redis, 'husky-cache', redisHost(process.env.REDIS_CACHE_URL));
   }
 
   async set(key: string, value: any): Promise<void> {
