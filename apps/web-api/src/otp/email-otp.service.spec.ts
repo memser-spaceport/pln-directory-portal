@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { Logger } from '@nestjs/common';
 import { EmailOtpService } from './email-otp.service';
 
 jest.mock('axios');
@@ -53,5 +54,89 @@ describe('EmailOtpService per-email cap', () => {
     for (let i = 0; i < 5; i++) await service.sendEmailOtp(i % 2 ? 'Jane@Example.com' : 'jane@example.com');
     await expect(service.sendEmailOtp('JANE@example.com')).rejects.toMatchObject({ status: 429 });
     await expect(service.resendEmailOtp('t')).rejects.toMatchObject({ status: 429 });
+  });
+});
+
+describe('EmailOtpService while the cache is away (LAB-3803)', () => {
+  const down = () =>
+    Promise.reject(Object.assign(new Error("GET can't be processed. Stream not writeable."), { code: 'NR_CLOSED' }));
+  let warn: jest.SpyInstance;
+  let authApi: { post: jest.Mock; interceptors: { response: { use: jest.Mock } } };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    process.env.AUTH_API_URL = 'https://auth.example';
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    authApi = {
+      post: jest.fn().mockResolvedValue({ data: { ok: true } }),
+      interceptors: { response: { use: jest.fn() } },
+    };
+    (axios.create as jest.Mock).mockReturnValue(authApi);
+    (axios.post as jest.Mock).mockResolvedValue({ data: { access_token: 'fresh-client-token' } });
+  });
+  afterEach(() => warn.mockRestore());
+
+  it('verifies with a new client token when the cached one cannot be read, and logs one line without the token', async () => {
+    const unhandled: unknown[] = [];
+    const listener = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', listener);
+    try {
+      const cache = { store: { get: jest.fn(down), set: jest.fn(down) } };
+      const service = new EmailOtpService(cache as any, { info: jest.fn(), error: jest.fn() } as any);
+
+      await service.verifyEmailOtp('123456', 'otp-token');
+      await service.verifyEmailOtp('123456', 'otp-token');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(axios.post).toHaveBeenCalledTimes(2);
+      expect(authApi.post).toHaveBeenCalledWith('/mfa/otp/verify', expect.anything(), {
+        headers: { Authorization: 'Bearer fresh-client-token' },
+      });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toMatch(/^Cache calls of "otp auth client token" fail/);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('fresh-client-token');
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', listener);
+    }
+  });
+
+  it('a new token from the 401 retry is stored without an unhandled rejection when the cache fails', async () => {
+    const unhandled: unknown[] = [];
+    const listener = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', listener);
+    try {
+      const cache = { store: { get: jest.fn().mockResolvedValue('old-token'), set: jest.fn(down) } };
+      const service = new EmailOtpService(cache as any, { info: jest.fn(), error: jest.fn() } as any);
+      await service.verifyEmailOtp('123456', 'otp-token');
+      const [, onError] = authApi.interceptors.response.use.mock.calls[0];
+      await onError({ config: { headers: {} }, response: { status: 401 } });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(cache.store.set).toHaveBeenCalledWith('authserviceClientToken', 'fresh-client-token', { ttl: 3600 });
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', listener);
+    }
+  });
+
+  it('refuses a send when the send limit cannot be read, and sends nothing', async () => {
+    const cache = { store: { get: jest.fn(down), set: jest.fn() } };
+    const service = new EmailOtpService(cache as any, { info: jest.fn(), error: jest.fn() } as any);
+    await expect(service.sendEmailOtp('jane@example.com')).rejects.toThrow("can't be processed");
+    expect(authApi.post).not.toHaveBeenCalled();
+  });
+
+  // A resend whose token is not found skips the send limit: a cache error must never read as "not found".
+  it('refuses a resend when its token cannot be read, and sends nothing', async () => {
+    const cache = {
+      store: {
+        get: jest.fn((key: string) => (key.startsWith('otp-token-email:') ? down() : Promise.resolve('client-token'))),
+        set: jest.fn(),
+      },
+    };
+    const service = new EmailOtpService(cache as any, { info: jest.fn(), error: jest.fn() } as any);
+    await expect(service.resendEmailOtp('otp-token')).rejects.toThrow("can't be processed");
+    expect(authApi.post).not.toHaveBeenCalled();
+    expect(cache.store.set).not.toHaveBeenCalled();
   });
 });

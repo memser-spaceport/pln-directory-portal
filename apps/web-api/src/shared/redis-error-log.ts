@@ -107,6 +107,10 @@ type RedisStoreOptions = Parameters<typeof redisStore.create>[0] & { url?: strin
  * `cache-manager-redis-store` for `CacheModule.register` and `caching`: its client retries however long Redis is away
  * and logs through `watchRedisClient`. With a `retry_strategy`, node_redis no longer emits a failed connection as an
  * `error` event, so the strategy reports it.
+ *
+ * A command fails at once while the client is not connected (LAB-3803). With the offline queue, node_redis held it
+ * until Redis was back, so a request waited for as long as the outage lasted, and the queue had no size limit. A
+ * caller that can go on without the cache catches the error; `cacheFailureLog` logs it.
  */
 export function watchedRedisStore(name: string, logger?: RedisLogger) {
   return {
@@ -114,6 +118,7 @@ export function watchedRedisStore(name: string, logger?: RedisLogger) {
       let failed: (error: unknown) => void = () => undefined;
       const store = redisStore.create({
         ...options,
+        enable_offline_queue: false,
         connect_timeout: REDIS_CONNECT_TIMEOUT_MS,
         retry_strategy: ({ attempt, error }) => {
           failed(error ?? new Error('Connection closed'));
@@ -123,6 +128,33 @@ export function watchedRedisStore(name: string, logger?: RedisLogger) {
       const host = options?.url ? redisHost(options.url) : `${options?.host ?? 'localhost'}:${options?.port ?? 6379}`;
       failed = watchRedisClient(store.getClient(), name, host, logger);
       return store;
+    },
+  };
+}
+
+export interface CacheFailureLog {
+  /** Logs the first failure of an outage, and nothing more until a call works again. */
+  failed(error: unknown): void;
+  /** Ends the outage with one line, if there was one. */
+  worked(): void;
+}
+
+/**
+ * The log of a caller that goes on without the app cache when a cache call fails (LAB-3803): one line when calls start
+ * to fail, one when one works again, with the number of failed calls. The client's own log (`watchRedisClient`) says
+ * why. The line has named fields of the error only: an error of node_redis carries the arguments of the command.
+ */
+export function cacheFailureLog(name: string, logger: RedisLogger = new Logger('Redis')): CacheFailureLog {
+  let failures = 0;
+  return {
+    failed(error) {
+      failures += 1;
+      if (failures === 1) logger.warn(`Cache calls of "${name}" fail, going on without the cache: ${fields(error)}`);
+    },
+    worked() {
+      if (failures === 0) return;
+      logger.log('info', `Cache calls of "${name}" work again after ${failures} failed calls`);
+      failures = 0;
     },
   };
 }
