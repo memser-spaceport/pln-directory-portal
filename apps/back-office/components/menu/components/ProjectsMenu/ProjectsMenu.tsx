@@ -24,7 +24,7 @@ export const ProjectsMenu = () => {
       <div ref={menuRef} className={clsx(s.menu, { [s.open]: open })}>
         <Link href="/projects/activity-review" className={s.menuItem}>
           <ProjectsIcon />
-          <span className={s.menuItemLabel}>Activity Review</span>
+          <span className={s.menuItemLabel}>Closure Review</span>
           <CaretIcon />
         </Link>
       </div>

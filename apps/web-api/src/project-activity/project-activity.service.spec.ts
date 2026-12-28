@@ -100,7 +100,14 @@ describe('ProjectActivityService.run', () => {
     (readGithubActivity as jest.Mock).mockImplementation(async ([{ repo }]) =>
       github({ live: 10, dead: 800, unknown: 200 }[repo as string] ?? null)
     );
-    expect(await service.run()).toEqual({ checked: 3, active: 1, inactive: 1, unclassified: 1, failed: 0 });
+    expect(await service.run()).toEqual({
+      checked: 3,
+      active: 1,
+      inactive: 1,
+      unclassified: 1,
+      failed: 0,
+      autoClosed: 0,
+    });
     const rows = stored(prisma);
     expect(rows.live).toMatchObject({
       proposal: 'ACTIVE',
@@ -108,7 +115,7 @@ describe('ProjectActivityService.run', () => {
       lastError: null,
       checkedAt: expect.any(Date),
     });
-    expect(rows.dead).toMatchObject({ proposal: 'INACTIVE' });
+    expect(rows.dead).toMatchObject({ proposal: 'INACTIVE', score: 70 });
     expect(rows.dead.evidence.github.lastActivityAt).toEqual(expect.any(String));
     expect(rows.unknown).toMatchObject({ proposal: 'UNCLASSIFIED' });
     expect(prisma.project.update).not.toHaveBeenCalled();
@@ -157,6 +164,61 @@ describe('ProjectActivityService.run', () => {
   });
 });
 
+describe('ProjectActivityService automatic closing', () => {
+  const row = { proposal: 'INACTIVE', score: 80, decidedStatus: null, decidedAt: null };
+  const setup = (status = 'ACTIVE', rest = {}) => {
+    const built = build([claimed('a')]);
+    built.prisma.project.findFirst.mockResolvedValue({ status, activityAssessment: { ...row, ...rest } });
+    return built;
+  };
+  beforeEach(() => {
+    process.env.PROJECT_ACTIVITY_AUTO_CLOSE_ENABLED = 'True';
+    (readGithubActivity as jest.Mock).mockResolvedValue(github(900));
+  });
+  afterEach(() => {
+    delete process.env.PROJECT_ACTIVITY_AUTO_CLOSE_ENABLED;
+    delete process.env.PROJECT_ACTIVITY_AUTO_CLOSE_MIN_SCORE;
+  });
+
+  it('closes the project, records the rule as the decider and refreshes the lists once', async () => {
+    const { service, prisma, cache } = setup();
+    expect(await service.run()).toMatchObject({ inactive: 1, autoClosed: 1 });
+    expect(prisma.project.update).toHaveBeenCalledWith({ where: { uid: 'a' }, data: { status: 'INACTIVE' } });
+    expect(prisma.projectActivityAssessment.update).toHaveBeenLastCalledWith({
+      where: { projectUid: 'a' },
+      data: {
+        decidedStatus: 'INACTIVE',
+        decidedOnProposal: 'INACTIVE',
+        decidedAt: expect.any(Date),
+        decidedByEmail: 'system',
+        decisionNote: 'Closed automatically: 80% inactive',
+      },
+    });
+    expect(cache.reset).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, string, object]>([
+    ['the score is too low', 'ACTIVE', { score: 75 }],
+    ['an admin kept the project active while the check ran', 'ACTIVE', { decidedStatus: 'ACTIVE', decidedAt: ago(0) }],
+    ['the project is already inactive', 'INACTIVE', {}],
+  ])('changes nothing when %s', async (_name, status, rest) => {
+    const { service, prisma, cache } = setup(status, rest);
+    expect(await service.run()).toMatchObject({ checked: 1, autoClosed: 0 });
+    expect(prisma.project.update).not.toHaveBeenCalled();
+    expect(cache.reset).not.toHaveBeenCalled();
+  });
+
+  it('is off unless switched on, and uses the configured minimum', async () => {
+    process.env.PROJECT_ACTIVITY_AUTO_CLOSE_MIN_SCORE = '90';
+    expect(await setup().service.run()).toMatchObject({ autoClosed: 0 });
+    delete process.env.PROJECT_ACTIVITY_AUTO_CLOSE_MIN_SCORE;
+    delete process.env.PROJECT_ACTIVITY_AUTO_CLOSE_ENABLED;
+    const { service, prisma } = setup();
+    expect(await service.run()).toMatchObject({ autoClosed: 0 });
+    expect(prisma.project.update).not.toHaveBeenCalled();
+  });
+});
+
 describe('ProjectActivityService.startRun', () => {
   it('returns before the run ends and refuses a second one meanwhile', async () => {
     const { service } = build([claimed('a')]);
@@ -202,6 +264,19 @@ describe('ProjectActivityService.list', () => {
     expect(await names('active')).toEqual(['Silent', 'Kept', 'Live', 'Unclear', 'Unchecked']);
     expect(await names('unclassified')).toEqual(['Unclear', 'Unchecked']);
     expect(await names('all')).toHaveLength(6);
+  });
+
+  it('puts the highest score first and counts what the score closed', async () => {
+    const { service } = build([
+      listed('Low', 'ACTIVE', 'INACTIVE', { score: 55 }),
+      listed('Unscored', 'ACTIVE', 'INACTIVE', { score: null }),
+      listed('Closed', 'INACTIVE', 'INACTIVE', { score: 90, decidedAt: ago(1), decidedByEmail: 'system' }),
+      listed('High', 'ACTIVE', 'INACTIVE', { score: 75 }),
+    ]);
+    const result = await service.list({ view: 'all', page: 1, pageSize: 20 });
+    expect(result.items.map(({ project }) => project.name)).toEqual(['Closed', 'High', 'Low', 'Unscored']);
+    expect(result.items[0]).toMatchObject({ score: 90, decision: { automatic: true } });
+    expect(result).toMatchObject({ autoClosed: 1, autoClose: { enabled: false, minScore: 80 } });
   });
 
   it('counts every view whatever the page, and searches by name among listed projects', async () => {
