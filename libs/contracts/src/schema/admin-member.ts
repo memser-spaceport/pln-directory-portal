@@ -88,6 +88,7 @@ export const CreateMemberSchema = z.object({
   ohInterest: z.array(z.string()).default([]),
   ohHelpWith: z.array(z.string()).default([]),
   isServiceAccount: z.boolean().optional(),
+  canViewCandidates: z.boolean().optional(),
   currentCompany: z.string().nullable().optional(),
   jobSearchStatus: z.enum(['actively-looking', 'open-to-right-role', 'not-looking']).nullable().optional(),
 
@@ -139,6 +140,7 @@ export const UpdateMemberSchema = z.object({
   ohInterest: z.array(z.string()).optional(),
   ohHelpWith: z.array(z.string()).optional(),
   isServiceAccount: z.boolean().optional(),
+  canViewCandidates: z.boolean().optional(),
   currentCompany: z.string().optional().nullable(),
   jobSearchStatus: z.enum(['actively-looking', 'open-to-right-role', 'not-looking']).optional().nullable(),
 

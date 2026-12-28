@@ -34,7 +34,7 @@ import { PrismaService } from '../shared/prisma.service';
 import { AwsService } from '../utils/aws/aws.service';
 import { defaultMemberServicesFrom } from '../utils/email/member-services-from';
 import { candidateAgentScope, isInCandidateAgentScope } from './candidate-agent.constants';
-import { candidatesPageRoleWhere } from './candidates-launch-audience';
+import { candidatesFlagMemberWhere, candidatesPageRoleWhere } from './candidates-launch-audience';
 import { CandidatesLaunchAudienceService } from './candidates-launch-audience.service';
 import { renderPoolReachOutEmail } from './candidate-pool-reach-out-email';
 import { isCandidatesLaunchModalEnabled } from './candidates-launch-modal.constants';
@@ -108,11 +108,10 @@ export class CandidatePoolService {
     const viewer = await this.findViewer(userEmail);
     if (!viewer) return { canAccess: false, leadTeams: [] };
     const roles = await this.pageRoles(viewer.uid);
-    // Members type their own title (LAB-3743): keep a trace of who gets in by one alone. The uid only.
-    if (!viewer.isDirectoryAdmin && roles.length > 0 && !roles.some((role) => role.teamLead)) {
-      this.logger.log(`candidate pool access by role title only: ${viewer.uid}`);
-    }
-    return { canAccess: viewer.isDirectoryAdmin || roles.length > 0, leadTeams: await this.withOpenRoles(roles) };
+    return {
+      canAccess: await this.canOpenPool(viewer, roles.length > 0),
+      leadTeams: await this.withOpenRoles(roles),
+    };
   }
 
   /**
@@ -133,7 +132,7 @@ export class CandidatePoolService {
   async list(userEmail: string | undefined): Promise<CandidatePoolResponse> {
     const viewer = await this.requireViewer(userEmail);
     const leadTeams = await this.leadTeams(viewer.uid);
-    if (!viewer.isDirectoryAdmin && leadTeams.length === 0) {
+    if (!(await this.canOpenPool(viewer, leadTeams.length > 0))) {
       throw new ForbiddenException(POOL_FORBIDDEN);
     }
     const items = await this.poolItems();
@@ -156,7 +155,7 @@ export class CandidatePoolService {
   async candidateForAgent(userEmail: string | undefined, memberUid: string): Promise<AgentCandidate | null> {
     const viewer = await this.findViewer(userEmail);
     if (!viewer) return null;
-    if (!viewer.isDirectoryAdmin && (await this.pageRoles(viewer.uid)).length === 0) return null;
+    if (!(await this.viewerCanOpenPool(viewer))) return null;
     if (!isInCandidateAgentScope(memberUid)) return null;
     return this.prisma.member.findFirst({
       where: { uid: memberUid, ...eligibleAspirantWhere() },
@@ -236,7 +235,7 @@ export class CandidatePoolService {
   async reachOut(userEmail: string | undefined, memberUid: string, message: string): Promise<{ sent: true }> {
     const viewer = await this.requireViewer(userEmail);
     const leadTeams = await this.leadTeams(viewer.uid);
-    if (!viewer.isDirectoryAdmin && leadTeams.length === 0) {
+    if (!(await this.canOpenPool(viewer, leadTeams.length > 0))) {
       throw new ForbiddenException(POOL_FORBIDDEN);
     }
     const candidate = await this.prisma.member.findFirst({
@@ -286,12 +285,12 @@ export class CandidatePoolService {
   }
 
   /**
-   * Whoever may open the page through a role (`candidatesPageRoleWhere`) may open a pool Job Aspirant's CV.
+   * Whoever may open the page through a lead role or the admin flag may open a pool Job Aspirant's CV.
    * Directory admins are already allowed by the CV service before this runs.
    */
   async canViewAspirantCv(viewerUid: string, memberUid: string): Promise<boolean> {
     const leadTeams = await this.leadTeams(viewerUid);
-    if (leadTeams.length === 0) return false;
+    if (leadTeams.length === 0 && !(await this.flagOpensPool(viewerUid))) return false;
     const aspirant = await this.prisma.member.findFirst({
       where: { uid: memberUid, ...eligibleAspirantWhere() },
       select: { uid: true },
@@ -318,6 +317,24 @@ export class CandidatePoolService {
     };
   }
 
+  private async canOpenPool(viewer: Viewer, hasLeadRole: boolean): Promise<boolean> {
+    if (viewer.isDirectoryAdmin || hasLeadRole) return true;
+    return this.flagOpensPool(viewer.uid);
+  }
+
+  private async viewerCanOpenPool(viewer: Viewer): Promise<boolean> {
+    if (viewer.isDirectoryAdmin) return true;
+    return this.canOpenPool(viewer, (await this.pageRoles(viewer.uid)).length > 0);
+  }
+
+  private async flagOpensPool(memberUid: string): Promise<boolean> {
+    const member = await this.prisma.member.findFirst({
+      where: candidatesFlagMemberWhere(memberUid),
+      select: { uid: true },
+    });
+    return Boolean(member);
+  }
+
   /** The roles that open the page to this member. A team they lead comes first: the reach-out email names the first one. */
   private pageRoles(memberUid: string): Promise<PageRole[]> {
     return this.prisma.teamMemberRole.findMany({
@@ -328,7 +345,7 @@ export class CandidatePoolService {
   }
 
   /**
-   * The teams of those roles: the ones they lead, and the ones where they have a founder or recruiting title (LAB-3743).
+   * The teams of those roles: the ones they lead.
    * The field keeps the name `leadTeams` for the deployed frontend.
    */
   private async leadTeams(memberUid: string): Promise<CandidatePoolLeadTeam[]> {

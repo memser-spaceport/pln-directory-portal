@@ -4,10 +4,11 @@ import { portfolioTeamRoleWhere } from '../intro-requests/intro-requester-where'
 import { M1_APPROVED_STATES } from '../member-viewers/member-viewers.constants';
 
 /**
- * Who the Candidates page and its launch announcement are for (LAB-3725, LAB-3743): live, approved members who are not Job
- * Aspirants (`announcedMemberWhere`) and have a qualifying role (`candidatesRoleWhere`). The page (`CandidatePoolService`),
- * the launch email (LAB-3728) and the in-app modal (LAB-3729) all use both rules, so nobody gets an email to a page that
- * refuses them. The page also opens to every Directory Admin.
+ * Who the Candidates page and its launch announcement are for: live, approved members who are not Job Aspirants
+ * (`announcedMemberWhere`) and have a qualifying role (`candidatesRoleWhere`) or the admin Candidates flag
+ * (`canViewCandidates`). The page (`CandidatePoolService`), the launch email (LAB-3728) and the in-app modal
+ * (LAB-3729) all use that rule, so nobody gets an email to a page that refuses them. The page also opens to every
+ * Directory Admin.
  *
  * Reasons that only stop an email (no address, opted out, already sent) are not here: `ActivationEmailService` checks
  * them, and an opted-out person still sees the modal. A leaf file.
@@ -37,23 +38,12 @@ const TITLE_WORDS: Record<Exclude<CandidatesLaunchReason, 'lead'>, string[]> = {
   recruiter: RECRUITER_TITLE,
 };
 
-/** Every reason, in the order they are shown. Each one alone is enough. */
+/** Every reason, in the order they are shown. */
 const REASONS: readonly CandidatesLaunchReason[] = ['lead', 'founder', 'recruiter'];
 
-/** A founder or recruiting title. */
-const TITLE_WHERE: Prisma.TeamMemberRoleWhereInput = {
-  OR: Object.values(TITLE_WORDS)
-    .flat()
-    .map((word) => ({ role: { contains: word, mode: 'insensitive' } })),
-};
-
-/**
- * The shared rule about roles: a current role on a selected (live PL Portfolio) team with the team lead mark, or with a
- * founder or recruiting title. `AND`, not a spread: the team rule has its own `OR` for the end date, and a second `OR` key
- * would replace it and let ended roles in.
- */
+/** The shared rule about roles: a current role on a selected (live PL Portfolio) team with the team lead mark. */
 export function candidatesRoleWhere(now: Date): Prisma.TeamMemberRoleWhereInput {
-  return { AND: [candidatesLaunchTeamRoleWhere(now), { OR: [{ teamLead: true }, TITLE_WHERE] }] };
+  return { AND: [candidatesLaunchTeamRoleWhere(now), { teamLead: true }] };
 }
 
 /**
@@ -81,21 +71,33 @@ function approvedMemberWhere(): Prisma.MemberWhereInput {
 }
 
 /** The same, and not a Job Aspirant, also with the lead mark (LAB-3743). `none` is true for a member with no policy assignments. */
-function announcedMemberWhere(): Prisma.MemberWhereInput {
+export function announcedMemberWhere(): Prisma.MemberWhereInput {
   return { ...approvedMemberWhere(), policyAssignmentsV2: { none: JOB_ASPIRANT_ASSIGNMENT_WHERE } };
+}
+
+/** An admin-granted Candidates flag, with the same member rules as a lead. */
+export function candidatesFlagMemberWhere(memberUid: string): Prisma.MemberWhereInput {
+  return { uid: memberUid, canViewCandidates: true, ...announcedMemberWhere() };
+}
+
+/** A lead role, or the admin Candidates flag. `AND` keeps the access-level `OR` of the member rule. */
+export function candidatesLaunchAudienceWhere(now: Date): Prisma.MemberWhereInput {
+  return {
+    OR: [{ teamMemberRoles: { some: candidatesRoleWhere(now) } }, { canViewCandidates: true }],
+  };
 }
 
 /** Who gets the email and the modal, and, with the Directory Admins, who opens the page. */
 export function candidatesLaunchRecipientWhere(now: Date): Prisma.MemberWhereInput {
-  return { ...announcedMemberWhere(), teamMemberRoles: { some: candidatesRoleWhere(now) } };
+  return { AND: [announcedMemberWhere(), candidatesLaunchAudienceWhere(now)] };
 }
 
-/** The dry-run list: the people who get it, and the Job Aspirants with a qualifying role. */
+/** The dry-run list: the people who get it, and the Job Aspirants with a qualifying role or the flag. */
 export function candidatesLaunchMemberWhere(now: Date): Prisma.MemberWhereInput {
-  return { ...approvedMemberWhere(), teamMemberRoles: { some: candidatesRoleWhere(now) } };
+  return { AND: [approvedMemberWhere(), candidatesLaunchAudienceWhere(now)] };
 }
 
-/** Why a role that matches `candidatesRoleWhere` does: the TypeScript twin of the lead mark and `TITLE_WHERE`. */
+/** The reasons a role shows: the team lead mark, and a founder or recruiting title. */
 export function candidatesLaunchReasons(role: { teamLead: boolean; role: string | null }): CandidatesLaunchReason[] {
   const title = role.role?.toLowerCase() ?? '';
   return REASONS.filter((reason) =>

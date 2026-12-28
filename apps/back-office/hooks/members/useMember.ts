@@ -41,6 +41,7 @@ interface IMemberResponse {
   officeHours?: string;
   hasInactiveEmail?: boolean;
   isServiceAccount?: boolean;
+  canViewCandidates?: boolean;
 }
 
 export const getMemberInfo = async (memberUid: string, authToken?: string) => {
