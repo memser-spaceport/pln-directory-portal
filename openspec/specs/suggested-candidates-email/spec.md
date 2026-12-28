@@ -73,7 +73,7 @@ Each week, a team lead SHALL get at most one suggested-candidates email per team
 
 ### Requirement: Role sections and cards
 
-Each role section SHALL show its title with a "View role" link to the public posting, and "N matches · none have applied" (or "1 has applied" / "N have applied", counting matched members who applied). It SHALL then show up to two cards and end with an "All N matches for this role" button to the role's Suggested tab. A card SHALL show the photo or initials, name, match pill, "role · company, location", one "Why" line (the run's blurb) and "View profile", and no requirements count.
+Each role section SHALL show its title with a "View role" link to the public posting, and "N matches · none have applied" (or "1 has applied" / "N have applied", counting matched members who applied). It SHALL then show up to two cards and end with an "All N matches for this role" button to the role's Suggested tab. A card SHALL show the photo or initials, name, match pill, "role · company, location", one "Why" line ("AI-generated: " and the run's blurb) and "View profile", and no requirements count.
 
 #### Scenario: A lead reads a card
 

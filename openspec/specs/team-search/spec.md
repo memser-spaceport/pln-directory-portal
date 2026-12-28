@@ -40,7 +40,7 @@ The system SHALL serve `GET /v1/teams-search/stats` with the same query params, 
 
 - `teams`: the number of those teams; it SHALL equal the list's `total` for the same params.
 - `members`: distinct members with a current role on at least one of those teams (no `endDate`, or one not before now) whom the members list shows (`directoryListedMemberWhere()`).
-- `projects`: distinct projects, not deleted, that one of those teams maintains (`maintainingTeamUid`) or helps with (`contributingTeams`).
+- `projects`: distinct projects, not deleted, with status `ACTIVE`, that one of those teams maintains (`maintainingTeamUid`) or helps with (`contributingTeams`).
 - `postsThisMonth`: `TeamNewsItem`s of those teams whose `eventDate` is within the last 30 days up to now (`TEAM_STATS_NEWS_WINDOW_DAYS`), both ends included. The team's own news feed hides no items, so none is left out.
 
 #### Scenario: Same set as the list
