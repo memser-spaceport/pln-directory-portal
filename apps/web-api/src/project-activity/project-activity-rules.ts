@@ -7,6 +7,27 @@ export const RECENT_DAYS = 90;
 export const LONG_SILENCE_DAYS = 365;
 /** How long a decision against a proposal keeps that proposal out of review. */
 export const DECISION_SILENCE_DAYS = 365;
+/** Silence longer than this scores higher than LONG_SILENCE_DAYS. */
+export const VERY_LONG_SILENCE_DAYS = 730;
+
+/** Points of the inactivity score, 0-100. The first group is the starting score, the second is added to it. */
+export const SCORE = {
+  active: 5,
+  noCommitDate: 25,
+  quiet: 40,
+  longSilence: 65,
+  veryLongSilence: 80,
+  allArchived: 90,
+
+  teamInactive: 20,
+  websiteClosed: 35,
+  websiteUnreachable: 20,
+  websiteOk: -10,
+} as const;
+/** The highest score while a website may still work or a GitHub link is broken: always below automatic closing. */
+export const UNCERTAIN_MAX_SCORE = 75;
+/** The highest score of a project whose evidence is not enough for a proposal. */
+export const UNCLASSIFIED_MAX_SCORE = 45;
 
 export type ActivityReasonCode =
   | 'RECENT_COMMIT'
@@ -38,6 +59,8 @@ export type GithubSignal = {
 export type WebsiteSignal = {
   state: 'OK' | 'DEAD' | 'FAILED_ONCE' | 'UNCLEAR' | 'NOT_CHECKED' | 'NONE';
   detail: string;
+  /** A DEAD website that says so itself: a shutdown notice or a parked domain. */
+  closedPage?: boolean;
 };
 
 export type ProjectSignals = {
@@ -67,7 +90,7 @@ const WEBSITE_REASONS: Record<WebsiteSignal['state'], ActivityReasonCode> = {
 export function assessProject(
   signals: ProjectSignals,
   now: Date
-): { proposal: ProjectActivityProposal; reasons: ActivityReason[] } {
+): { proposal: ProjectActivityProposal; score: number; reasons: ActivityReason[] } {
   const { github, website, teamInactive, teamName, createdAt } = signals;
   const { lastActivityAt } = github;
   const recentCommit = !!lastActivityAt && !olderThan(lastActivityAt, RECENT_DAYS, now);
@@ -100,7 +123,33 @@ export function assessProject(
     const inactive = lastActivityAt ? teamInactive || websiteDead : teamInactive && websiteDead;
     return inactive ? ProjectActivityProposal.INACTIVE : ProjectActivityProposal.UNCLASSIFIED;
   };
-  return { proposal: propose(), reasons };
+  const proposal = propose();
+  return { proposal, score: scoreProject(signals, proposal, now), reasons };
+}
+
+/** How likely the project is inactive, 0-100. */
+function scoreProject(signals: ProjectSignals, proposal: ProjectActivityProposal, now: Date): number {
+  const { github, website, teamInactive } = signals;
+  if (proposal === ProjectActivityProposal.ACTIVE) return SCORE.active;
+
+  let score: number = SCORE.noCommitDate;
+  if (github.allArchived) score = SCORE.allArchived;
+  else if (github.lastActivityAt) {
+    if (olderThan(github.lastActivityAt, VERY_LONG_SILENCE_DAYS, now)) score = SCORE.veryLongSilence;
+    else score = olderThan(github.lastActivityAt, LONG_SILENCE_DAYS, now) ? SCORE.longSilence : SCORE.quiet;
+  }
+  if (teamInactive) score += SCORE.teamInactive;
+  if (website.state === 'DEAD') score += website.closedPage ? SCORE.websiteClosed : SCORE.websiteUnreachable;
+  if (website.state === 'OK') score += SCORE.websiteOk;
+
+  const websiteSettled = website.state === 'DEAD' || website.state === 'NONE';
+  const max =
+    proposal === ProjectActivityProposal.UNCLASSIFIED
+      ? UNCLASSIFIED_MAX_SCORE
+      : websiteSettled && github.missing.length === 0
+      ? 100
+      : UNCERTAIN_MAX_SCORE;
+  return Math.min(score, max);
 }
 
 /** Whether an admin should look at the project: its proposal differs from its status and was not decided against lately. */
@@ -117,4 +166,25 @@ export function needsReview(
   if (proposal === ProjectActivityProposal.UNCLASSIFIED || proposal === status) return false;
   const decided = decidedOnProposal === proposal && !!decidedAt && !olderThan(decidedAt, DECISION_SILENCE_DAYS, now);
   return !decided;
+}
+
+/**
+ * Whether a check may close the project without an admin: it is active, proposed inactive with at least `minScore`, and
+ * no one decided to keep it active in the last DECISION_SILENCE_DAYS.
+ */
+export function canAutoClose(
+  project: {
+    status: ProjectStatus;
+    proposal: ProjectActivityProposal;
+    score: number;
+    decidedStatus: ProjectStatus | null;
+    decidedAt: Date | null;
+  },
+  minScore: number,
+  now: Date
+): boolean {
+  const { status, proposal, score, decidedStatus, decidedAt } = project;
+  if (status !== ProjectStatus.ACTIVE || proposal !== ProjectActivityProposal.INACTIVE || score < minScore)
+    return false;
+  return !(decidedStatus === ProjectStatus.ACTIVE && !!decidedAt && !olderThan(decidedAt, DECISION_SILENCE_DAYS, now));
 }

@@ -47,7 +47,7 @@
 - Purpose: Tracks project information, their teams, and contributions
 - Key fields:
   - Basic info: name, tagline, description, logo
-  - Status: status (ACTIVE or INACTIVE, set only by an admin's decision), lookingForFunding, isFeatured, isDeleted
+  - Status: status (ACTIVE or INACTIVE, set by an admin's decision, or by a high inactivity score when automatic closing is on), lookingForFunding, isFeatured, isDeleted
   - Details: projectLinks, kpis, readMe, score
 - Relationships:
   - Has one Creator (Member)
@@ -59,12 +59,12 @@
   - Has one optional ProjectActivityAssessment
 
 ### ProjectActivityAssessment
-- Latest activity evidence of a project (GitHub commits, website, maintainer team) and the last admin decision
-- Purpose: Proposes ACTIVE, INACTIVE or UNCLASSIFIED for an admin to decide on; a check never changes the Project
+- Latest activity evidence of a project (GitHub commits, website, maintainer team) and the last decision
+- Purpose: Proposes ACTIVE, INACTIVE or UNCLASSIFIED with a 0-100 inactivity score, for an admin to decide on. A check changes the Project only when automatic closing is on and the score is high enough
 - Key fields:
-  - Assessment: proposal, reasons, evidence, checkedAt, lastError
+  - Assessment: proposal, score, reasons, evidence, checkedAt, lastError
   - Website failures in a row: websiteFailures, websiteFailedAt
-  - Decision: decidedStatus, decidedOnProposal, decidedAt, decidedByEmail, decisionNote
+  - Decision: decidedStatus, decidedOnProposal, decidedAt, decidedByEmail (`system` when closed automatically), decisionNote
   - Run lease: claimedAt
 - Relationships:
   - Belongs to one Project

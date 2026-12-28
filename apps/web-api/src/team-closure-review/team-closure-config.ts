@@ -14,9 +14,9 @@ export const MAX_AI_PER_RUN = 500;
 /** The reviewer recorded on decisions a rule made without an admin. */
 export const SYSTEM_REVIEWER = 'system';
 
-const isTrue = (value: string | undefined): boolean => (value ?? '').trim().toLowerCase() === 'true';
+export const isTrue = (value: string | undefined): boolean => (value ?? '').trim().toLowerCase() === 'true';
 
-const intInRange = (raw: string | undefined, fallback: number, min: number, max: number): number => {
+export const intInRange = (raw: string | undefined, fallback: number, min: number, max: number): number => {
   if (raw === undefined || raw.trim() === '') return fallback;
   const value = Number(raw);
   if (!Number.isInteger(value) || value < min || value > max) return fallback;

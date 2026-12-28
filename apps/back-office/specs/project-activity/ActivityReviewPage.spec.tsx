@@ -28,6 +28,7 @@ jest.mock('../../layout/approval-layout', () => ({
   ApprovalLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 
+let mockAutoClose = { enabled: false, minScore: 80 };
 const mockGet = api.get as jest.Mock;
 const mockPost = api.post as jest.Mock;
 
@@ -56,6 +57,7 @@ const serve = (rows: Row[]) => {
             project: { uid: name, name, status, logoUrl: null },
             team: { uid: 't', name: 'Acme', status: 'ACTIVE' },
             proposal,
+            score: 80,
             reasons: [{ code: 'LONG_SILENCE', detail: 'Last commit by a person: 2023-01-02' }],
             evidence: {
               github: {
@@ -80,6 +82,9 @@ const serve = (rows: Row[]) => {
           })),
         total: inView.length,
         counts: Object.fromEntries(Object.entries(views).map(([view, test]) => [view, found.filter(test).length])),
+        autoClosed: found.filter(({ rest }) => (rest as { decision?: { automatic?: boolean } })?.decision?.automatic)
+          .length,
+        autoClose: mockAutoClose,
         page,
         pageSize,
       },
@@ -93,12 +98,14 @@ const renderPage = () =>
       <ActivityReviewPage />
     </QueryClientProvider>
   );
+const menuLinks = () => screen.queryAllByText('Closure Review').map((el) => el.closest('a')?.getAttribute('href'));
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
 
 describe('ActivityReviewPage', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockIsDirectoryAdmin = true;
+    mockAutoClose = { enabled: false, minScore: 80 };
   });
 
   it('opens on the projects that need review, with a count on every tab', async () => {
@@ -126,10 +133,33 @@ describe('ActivityReviewPage', () => {
     expect(screen.getByText(/GitHub answered 403/)).toBeTruthy();
   });
 
+  it('shows the percent with its signals, and that nothing closes by itself while automatic closing is off', async () => {
+    serve([{ name: 'Atlas' }]);
+    renderPage();
+    expect(await screen.findByText('80% inactive')).toBeTruthy();
+    expect(screen.getByText('No commits for over a year')).toBeTruthy();
+    expect(screen.getByText(/Nothing changes until you decide/)).toBeTruthy();
+    expect(screen.queryByText('Auto · high score')).toBeNull();
+  });
+
+  it('marks a project the score closed, and offers to set it back', async () => {
+    mockAutoClose = { enabled: true, minScore: 80 };
+    const decision = { status: 'INACTIVE', onProposal: 'INACTIVE', at: '2026-12-28T07:00:00.000Z', byEmail: 'system' };
+    serve([{ name: 'Dune', status: 'INACTIVE', rest: { decision: { ...decision, note: null, automatic: true } } }]);
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Inactive (1)' }));
+    expect(await screen.findByText('Auto · high score')).toBeTruthy();
+    expect(screen.getByText(/Projects at 80% or more are closed automatically/)).toBeTruthy();
+    expect(screen.getByText(/1 of them closed/)).toBeTruthy();
+    expect(screen.getByText(/· Automatic/)).toBeTruthy();
+    expect(button('Mark active')).toBeTruthy();
+  });
+
   it('says when a project was never checked', async () => {
-    serve([{ name: 'Atlas', rest: { evidence: null, reasons: [], checkedAt: null } }]);
+    serve([{ name: 'Atlas', rest: { evidence: null, reasons: [], score: null, checkedAt: null } }]);
     renderPage();
     expect(await screen.findByText('Not checked yet')).toBeTruthy();
+    expect(screen.getByText('Not scored yet')).toBeTruthy();
   });
 
   it('marks a project inactive with a note; the row leaves and the counts change', async () => {
@@ -218,14 +248,14 @@ describe('ActivityReviewPage', () => {
   it('is for directory admins only, in the menu too', async () => {
     serve([{ name: 'Atlas' }]);
     const { unmount } = render(<Menu />);
-    expect(screen.getByText('Activity Review').closest('a')?.getAttribute('href')).toBe('/projects/activity-review');
+    expect(menuLinks()).toContain('/projects/activity-review');
     unmount();
 
     mockIsDirectoryAdmin = false;
     render(<Menu />);
-    expect(screen.queryByText('Activity Review')).toBeNull();
+    expect(menuLinks()).not.toContain('/projects/activity-review');
     renderPage();
     expect(mockReplace).toHaveBeenCalledWith('/access-denied');
-    expect(screen.queryByText('Projects — Activity Review')).toBeNull();
+    expect(screen.queryByText('Projects — Closure Review')).toBeNull();
   });
 });
