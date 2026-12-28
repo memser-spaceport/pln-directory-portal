@@ -138,13 +138,19 @@ The code SHALL work out the time of each job from its dates and send it as text;
 - The times of jobs are never added up, also when the jobs overlap.
 - A skill has the time of a job only when the title or description of that one job names it, and no other job does.
 
-An answer SHALL be rejected with `TIME_NOT_IN_DATA` when any word for a length of time ("year", "month", "decade") or a "since" with a year in it is not part of a time that the code made for that member, copied as it is. So "five years", "60 months", "over 5 years", "a decade", "10 years of experience" and any time in the summary of a member without jobs are rejected, also when the CV or bio says them. The time SHALL be that of the employer it stands with or, in a sentence with no employer, of the skill. The employer may be written in other letters, without its legal form, city or a text in brackets ("QUAYSIDE HOSTING S.L., Berlin" is "Quayside Hosting"). Whole phrases that name no length are allowed: "year-end", "month-end", "end of (the) year", "once a year", "per" or "each year", "per", "each" or "every month", and "fiscal", "financial" or "academic year" without a number or "a" before it. A year, month or time inside an employer, title or skill of the data does not count. The check covers the brief and the points.
+An answer SHALL be rejected with `TIME_NOT_IN_DATA` when any word for a length of time ("year", "month", "decade") or a "since" with a year in it is not part of a time that the code made for that member, copied as it is. Two things say the same and SHALL pass: "and" or a comma between the years and the months ("2 years and 10 months" for "2 years 10 months"), and a time that stands after "after", "formerly", "previously" or "tenure of", or in brackets after a title ("Former analyst (3 years) at X"). A time after "after", "formerly" or "previously" is that of the employer that follows, never of the one before it. So "five years", "60 months", "over 5 years", "a decade", "10 years of experience" and any time in the summary of a member without jobs are rejected, also when the CV or bio says them. The time SHALL be that of the employer it stands with or, in a sentence with no employer, of the skill. The employer may be written in other letters, without its legal form, city or a text in brackets ("QUAYSIDE HOSTING S.L., Berlin" is "Quayside Hosting"). Whole phrases that name no length are allowed: "year-end", "month-end", "end of (the) year", "once a year", "per" or "each year", "per", "each" or "every month", and "fiscal", "financial" or "academic year" without a number or "a" before it. A year, month or time inside an employer, title or skill of the data does not count. The check covers the brief and the points.
 
 #### Scenario: The length of an ended job
 
 - **GIVEN** a job at Quayside Hosting from January 2019 to December 2021
 - **WHEN** the input is built and the model answers with "Former backend engineer, 3 years at Quayside Hosting"
 - **THEN** the time of the job is "3 years" and the answer passes, and "4 years at Quayside Hosting" is rejected with `TIME_NOT_IN_DATA`
+
+#### Scenario: The same time in other words
+
+- **GIVEN** an ended job of 2 years 10 months at Tidewater Maps, and a current one at Larkfield Payments
+- **WHEN** the model answers with "Works at Larkfield Payments, after 2 years and 10 months at Tidewater Maps"
+- **THEN** the answer passes, and it is rejected with "after over 2 years", with "2 years and 11 months" and with the time given to Larkfield Payments
 
 #### Scenario: No length
 
