@@ -8,6 +8,7 @@ import * as net from 'net';
 import cacheManager from 'cache-manager';
 import Redis from 'ioredis';
 import {
+  cacheFailureLog,
   REDIS_CONNECT_TIMEOUT_MS,
   REDIS_RETRY_MAX_DELAY_MS,
   REDIS_STILL_DOWN_LOG_MS,
@@ -218,6 +219,45 @@ describe('watchRedisClient', () => {
   });
 });
 
+describe('cacheFailureLog', () => {
+  const error = Object.assign(new Error("GET can't be processed. Stream not writeable."), {
+    code: 'NR_CLOSED',
+    args: ['authserviceClientToken', 'secret-token'],
+  });
+
+  it('logs the first failure of an outage and the end of it, with named fields only', () => {
+    const logger = fakeLogger();
+    const log = cacheFailureLog('cache reset', logger);
+
+    log.worked();
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.log).not.toHaveBeenCalled();
+
+    for (let i = 0; i < 30; i++) log.failed(error);
+    expect(warnLines(logger)).toEqual([
+      `Cache calls of "cache reset" fail, going on without the cache: {"name":"Error","message":"GET can't be processed. Stream not writeable.","code":"NR_CLOSED"}`,
+    ]);
+
+    log.worked();
+    log.worked();
+    expect(infoLines(logger)).toEqual(['Cache calls of "cache reset" work again after 30 failed calls']);
+
+    log.failed(error);
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify([logger.warn.mock.calls, logger.log.mock.calls])).not.toContain('secret-token');
+  });
+
+  it('writes to the Nest Logger by default', () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      cacheFailureLog('cache reset').failed(error);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
 describe('redisHost', () => {
   it('keeps the host and port, never the user, password, path or query', () => {
     expect(redisHost('rediss://admin:s3cret@cache.example.com:6380/2?password=q-secret')).toBe(
@@ -298,6 +338,97 @@ describe('real clients against a Redis that goes away and comes back', () => {
       expect(await client.get('k')).toBe('v');
     } finally {
       client.disconnect();
+    }
+  });
+});
+
+/** The promise's outcome, or 'no answer' after `ms`. */
+async function within(promise: Promise<unknown>, ms: number) {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise((resolve) => (timer = setTimeout(() => resolve('no answer'), ms)));
+  try {
+    return await Promise.race([
+      promise.then(
+        (value) => ({ value }),
+        (error: Error) => ({ error: error.message })
+      ),
+      late,
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+describe('the app cache while Redis is away (LAB-3803)', () => {
+  type Cache = {
+    get(key: string): Promise<unknown>;
+    set(key: string, value: unknown): Promise<unknown>;
+    reset(): Promise<unknown>;
+    store: {
+      getClient(): EventEmitter & { end(flush: boolean): void; ready: boolean; offline_queue: { length: number } };
+    };
+  };
+
+  it('fails a command at once, queues nothing, and works again when Redis is back', async () => {
+    const redis = new FakeRedis();
+    await redis.start();
+    const cache = cacheManager.caching({
+      store: watchedRedisStore('cache', fakeLogger()),
+      url: `redis://127.0.0.1:${redis.port}`,
+      ttl: 60,
+    } as never) as unknown as Cache;
+    const client = cache.store.getClient();
+    let retries = 0;
+    client.on('reconnecting', () => (retries += 1));
+    try {
+      await until(() => client.ready);
+      await cache.set('k', 'v');
+
+      await redis.stop();
+      await until(() => retries >= 1);
+      const start = Date.now();
+      expect(await within(cache.get('k'), 1000)).toEqual({ error: expect.stringContaining("can't be processed") });
+      expect(await within(cache.set('k', 'w'), 1000)).toEqual({ error: expect.stringContaining("can't be processed") });
+      expect(await within(cache.reset(), 1000)).toEqual({ error: expect.stringContaining("can't be processed") });
+      expect(Date.now() - start).toBeLessThan(500);
+      expect(client.offline_queue.length).toBe(0);
+
+      await redis.start();
+      await until(() => client.ready);
+      expect(await cache.get('k')).toBe('v');
+    } finally {
+      client.end(false);
+      await redis.stop();
+    }
+  });
+
+  it('the Forest Admin hook ends at once and logs one line when the reset fails', async () => {
+    const env = { ...process.env };
+    process.env.REDIS_TLS_URL = `redis://127.0.0.1:${await closedPort()}`;
+    delete process.env.REDIS_WITH_TLS;
+    delete process.env.REDIS_PASSWORD;
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const clients: { end(flush: boolean): void }[] = [];
+    const create = redisStoreModule.create;
+    const spy = jest.spyOn(redisStoreModule, 'create').mockImplementation((...args: unknown[]) => {
+      const store = create(...args);
+      clients.push(store.getClient());
+      return store;
+    });
+    const hooks: (() => Promise<void>)[] = [];
+    try {
+      await resetCacheAfterCreateOrUpdateOrDelete(null, {
+        addHook: (_when: string, _what: string, hook: () => Promise<void>) => hooks.push(hook),
+      });
+      expect(hooks).toHaveLength(3);
+      for (const hook of [...hooks, ...hooks]) expect(await within(hook(), 1000)).toEqual({ value: undefined });
+      const lines = warn.mock.calls.map(([line]) => String(line));
+      expect(lines.filter((line) => line.startsWith('Cache calls of "forest-admin-cache-reset" fail'))).toHaveLength(1);
+    } finally {
+      clients.forEach((client) => client.end(false));
+      spy.mockRestore();
+      warn.mockRestore();
+      process.env = env;
     }
   });
 });

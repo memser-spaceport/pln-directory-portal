@@ -4,6 +4,7 @@ import { createHash } from 'crypto';
 import { PrismaService } from '../../shared/prisma.service';
 import { MemberApprovalsService } from '../../member-approvals/member-approvals.service';
 import { expandEffectivePermissions, MCP_PERMISSIONS } from '../access-control-v2.constants';
+import { cacheFailureLog } from '../../shared/redis-error-log';
 
 function memberAccessCacheKey(token: string): string {
   const env = process.env.ENVIRONMENT ?? 'local';
@@ -32,6 +33,8 @@ export class AccessControlV2Service {
     private readonly memberApprovalsService: MemberApprovalsService,
     @Inject(CACHE_MANAGER) private readonly cache: Cache
   ) {}
+
+  private readonly accessCacheFailures = cacheFailureLog('member access');
 
   async listPolicies() {
     const policies = await this.prisma.policy.findMany({
@@ -365,9 +368,19 @@ export class AccessControlV2Service {
     return this.getMemberAccess(member.uid);
   }
 
+  /** Reads the database when the cache fails (LAB-3803): the check is the same, only slower. */
   async getCachedMemberAccess(token: string, email: string) {
     const key = memberAccessCacheKey(token);
-    const cached = await this.cache.get(key);
+    const cached = await this.cache.get(key).then(
+      (value) => {
+        this.accessCacheFailures.worked();
+        return value;
+      },
+      (error) => {
+        this.accessCacheFailures.failed(error);
+        return undefined;
+      }
+    );
     if (cached) {
       return cached;
     }
@@ -375,7 +388,10 @@ export class AccessControlV2Service {
     const access = await this.getMemberAccessByEmail(email);
     const ttl = tokenTtlSeconds(token);
     if (ttl > 0) {
-      await this.cache.set(key, access, ttl);
+      await this.cache.set(key, access, ttl).then(
+        () => this.accessCacheFailures.worked(),
+        (error) => this.accessCacheFailures.failed(error)
+      );
     }
     return access;
   }

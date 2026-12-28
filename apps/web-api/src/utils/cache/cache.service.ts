@@ -2,6 +2,7 @@ import { Injectable, Inject, CACHE_MANAGER, InternalServerErrorException } from 
 import { Cache } from 'cache-manager';
 import axios from 'axios';
 import { LogService } from '../../shared/log.service';
+import { cacheFailureLog } from '../../shared/redis-error-log';
 
 @Injectable()
 export class CacheService {
@@ -20,10 +21,21 @@ export class CacheService {
     'member-subscription': ["featured"]
   };
 
-  // Reset cache and call API based on service
+  private readonly resetFailures = cacheFailureLog('cache reset');
+
+  /**
+   * Empties the API cache and asks the web app to drop its cached data of `service`. Never throws (LAB-3803): many
+   * callers do not wait for it, and a save must not fail after its write because the cache is away. A missed reset
+   * leaves old answers in the cache until they expire, one day at most.
+   */
   async reset(data) {
     const { service } = data;
-    await this.cache.reset(); // Reset the cache
+    try {
+      await this.cache.reset();
+      this.resetFailures.worked();
+    } catch (error) {
+      this.resetFailures.failed(error);
+    }
     const tags = this.serviceTagsMap[service];
     if (tags) {
       await this.revalidateCache(tags);

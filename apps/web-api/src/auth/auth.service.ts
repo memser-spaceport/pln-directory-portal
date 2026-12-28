@@ -24,6 +24,7 @@ import { TeamsService } from '../teams/teams.service';
 import { NotificationServiceClient } from '../notifications/notification-service.client';
 import { applyDemoDayParticipantPolicyAssignments } from '../demo-days/demo-day-investor-policy.util';
 import { LOGIN_TOKEN_TTL_SECONDS } from './auth.constants';
+import { AuthClientTokenCache } from './auth-client-token-cache';
 
 /** A hung auth node must fail the call. It must not hold the request open. */
 const AUTH_HTTP_TIMEOUT_MS = 3000;
@@ -41,6 +42,8 @@ export class AuthService implements OnModuleInit {
     private prisma: PrismaService,
     private notificationServiceClient: NotificationServiceClient
   ) {}
+
+  private readonly clientTokenCache = new AuthClientTokenCache(this.cacheService, 'auth client token');
 
   onModuleInit() {
     this.membersService = this.moduleRef.get(MembersService, { strict: false });
@@ -545,7 +548,7 @@ export class AuthService implements OnModuleInit {
         if (error.response.status === 401 && !originalRequest._retry) {
           originalRequest._retry = true;
           return this.getClientToken().then((accessToken) => {
-            this.cacheService.store.set('authserviceClientToken', accessToken, { ttl: 3600 });
+            void this.clientTokenCache.save(accessToken);
             originalRequest.headers.Authorization = `Bearer ${accessToken}`;
             return axios(originalRequest);
           });
@@ -580,12 +583,12 @@ export class AuthService implements OnModuleInit {
   }
 
   private async getAuthClientToken() {
-    const tokenFromMemory = await this.cacheService.store.get('authserviceClientToken');
+    const tokenFromMemory = await this.clientTokenCache.read();
     if (tokenFromMemory) {
       return tokenFromMemory;
     }
     const newClientToken = await this.getClientToken();
-    await this.cacheService.store.set('authserviceClientToken', newClientToken, { ttl: 3600 });
+    void this.clientTokenCache.save(newClientToken);
     return newClientToken;
   }
 
