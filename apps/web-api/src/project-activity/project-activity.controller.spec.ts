@@ -64,15 +64,16 @@ describe('ProjectActivityJob', () => {
     process.env = env;
   });
 
-  it.each([undefined, '', 'false', '1'])('does nothing when the flag is %p', async (flag) => {
+  it.each([undefined, '', 'false', 'False', '1'])('does nothing when the flag is %p', async (flag) => {
     process.env = { ...env, PROJECT_ACTIVITY_JOB_ENABLED: flag };
     const activity = { run: jest.fn() };
     await new ProjectActivityJob(activity as any).run();
     expect(activity.run).not.toHaveBeenCalled();
   });
 
-  it('runs when the flag is on and swallows errors', async () => {
-    process.env = { ...env, PROJECT_ACTIVITY_JOB_ENABLED: 'true' };
+  // The prod deploy passes the value as "True".
+  it.each(['true', 'True', ' TRUE '])('runs when the flag is %p and swallows errors', async (flag) => {
+    process.env = { ...env, PROJECT_ACTIVITY_JOB_ENABLED: flag };
     const activity = { run: jest.fn().mockRejectedValue(new Error('db down')) };
     await expect(new ProjectActivityJob(activity as any).run()).resolves.toBeUndefined();
     expect(activity.run).toHaveBeenCalledTimes(1);
