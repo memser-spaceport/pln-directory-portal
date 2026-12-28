@@ -12,6 +12,41 @@ The prompt SHALL ask for points of 6 to 20 words, each with one or two things ab
 - **WHEN** the model answers with "rated 10/10"
 - **THEN** the answer is rejected with `SCORE_OR_FIT`
 
+### Requirement: CAS-22. The tense of a job, and filler
+
+The prompt SHALL ask for the present tense for a job with `isCurrent: true`, the past tense for one with `isCurrent: false`, and no filler that names a skill without a fact. A point of a CV summary SHALL be rejected when it:
+
+- names an ended employer, and no current one, with a present-tense verb of the person, "currently" or "now" (`ENDED_JOB_IN_PRESENT`);
+- names an ended employer, and no current one, with "has" or "have" and a participle of the person ("Has written map tiles at X", "Has been working at X"), with or without a time, unless the sentence says "previously" or "formerly" (`ENDED_JOB_IN_PRESENT`);
+- names a current employer, and no ended one, with a past-tense verb of the person (`CURRENT_JOB_IN_PAST`). Work that is done once ("founded", "launched") is allowed, and so is finished work when the candidate describes that job in the past tense themselves, but "worked at" is not;
+- has filler such as "using support skills" (`SKILL_FILLER`), unless the words are a skill, title or employer of the data ("Claude Skills").
+
+The prompt SHALL ask for "has worked" and the like only about a job with `isCurrent: true`. An employer with an ended and a current job SHALL be skipped, and so SHALL a point that names a current and an ended employer. The brief SHALL NOT be checked for these. It SHALL be rejected with `ENDED_ROLE_IN_BRIEF` when it has the title of an ended job that is not marked as such ("former", "worked as", "started as"), unless a present title, the role of the CV or the bio has it too. The checks read verbs of a fixed list that are tied to the employer ("at X", "for X", "X's"), so they miss a point that names no employer.
+
+#### Scenario: An ended job that goes on
+
+- **GIVEN** a CV with an ended job at Brindlewood Freight
+- **WHEN** the model answers with "Writes SQL reports at Brindlewood Freight."
+- **THEN** the answer is rejected with `ENDED_JOB_IN_PRESENT`
+
+#### Scenario: An ended job with "has"
+
+- **GIVEN** a CV with an ended job at Tidewater Maps and a current one at Quayside Hosting
+- **WHEN** a point is "Has written map tiles at Tidewater Maps for 2 years 10 months."
+- **THEN** the answer is rejected with `ENDED_JOB_IN_PRESENT`, and "Has worked at Quayside Hosting since 2021." passes
+
+#### Scenario: A current job that sounds ended
+
+- **GIVEN** a CV with a current job at Quayside Hosting
+- **WHEN** the model answers with "Worked at Quayside Hosting as a Site Reliability Engineer."
+- **THEN** the answer is rejected with `CURRENT_JOB_IN_PAST`
+
+#### Scenario: Two jobs at one employer
+
+- **GIVEN** a CV with an ended and a current job at Copperline
+- **WHEN** the model answers with "Worked at Copperline on SQL reports."
+- **THEN** the tense is not a reason to reject it
+
 ### Requirement: CAS-23. The time in a job
 
 The code SHALL work out the time of each job from its dates and send it as text; the model never gets the dates and never calculates. The prompt SHALL ask for that time word for word, next to the employer, once in an answer.

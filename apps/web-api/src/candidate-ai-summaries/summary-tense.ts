@@ -46,6 +46,18 @@ const joined = (verbs: Set<string>) =>
 const AND_PAST = joined(PAST);
 const AND_PRESENT = joined(PRESENT);
 
+/**
+ * "Has written map tiles at X" reads as a job that goes on (LAB-3806). Only the person's own "has": at the start, after
+ * "who", or joined with "and" when no "that" or "which" comes before it.
+ */
+const HAS_DONE = new RegExp(
+  `(?:^(?:(?:as|at|for|in|within|inside) [^,]+, )?|\\bwho |^(?:(?!\\b(?:that|which)\\b).)*?\\band )` +
+    `((?:has|have) (?:(?:also|now|[a-z]+ly) )*(?!(?:need|advanced|detailed|related|limited|varied)\\b)` +
+    `(?:[a-z]+ed|been|run|kept|built|written|made|taught|drawn|sold|overseen|held|taken|done|given|set|spent|driven|grown|brought|shown|begun))\\b`,
+  'i'
+);
+const NOT_ANY_MORE = /\b(?:previously|formerly)\b/i;
+
 // No "i" flag: "Now" inside a sentence is a name.
 const NOW = /\b(?:currently|now)\b|^(?:Currently|Now)\b/;
 const STILL = /\b(?:currently|now|still|today|ongoing|continues?)\b/i;
@@ -89,7 +101,10 @@ export function wrongTense(point: string, experiences: SummaryExperience[]): Ten
   );
 
   for (const sentence of text.split(/(?<=[.!?;])\s+/)) {
-    if (!AT_EMPLOYER.test(sentence) || OTHER_TIME.test(sentence)) continue;
+    if (!AT_EMPLOYER.test(sentence)) continue;
+    const hasDone = !isCurrent && !NOT_ANY_MORE.test(sentence) && HAS_DONE.exec(sentence)?.[1];
+    if (hasDone) return { code: 'ENDED_JOB_IN_PRESENT', match: hasDone.toLowerCase() };
+    if (OTHER_TIME.test(sentence)) continue;
     const verbs = PERSON_VERBS.map((pattern) => pattern.exec(sentence)?.[1].toLowerCase() ?? '');
     const present = verbs.find((verb) => PRESENT.has(verb));
     if (isCurrent) {

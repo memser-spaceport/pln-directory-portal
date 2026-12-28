@@ -53,6 +53,7 @@ describe('the summary prompt', () => {
   ])('asks for a copied time, one verb and whole sentences, for a %s', (_, system) => {
     expect(system).toContain('Copy it exactly, word for word, with no "and" and no comma inside it');
     expect(system).toContain('right next to the employer of that job');
+    expect(system).toContain('Write "has worked", "has kept" and the like only about a job with "isCurrent": true');
     expect(system).toContain('A sentence with a time always names that employer too.');
     expect(system).toContain('Name the time of a job once in the whole answer.');
     expect(system).toContain('Do not add a second verb');

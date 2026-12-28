@@ -11,3 +11,7 @@
 
 - [x] 3.1 Accept the same time in other words, with fixtures both ways
 - [x] 3.2 Tie a time after "after", "formerly" or "previously" to the employer that follows
+
+## 4. Tense
+
+- [x] 4.1 Reject "has" and a participle about an ended job in a point, and ask for it only about a current job
