@@ -13,6 +13,7 @@ import {
 import axios from 'axios';
 import { Cache } from 'cache-manager';
 import { LogService } from '../shared/log.service';
+import { AuthClientTokenCache } from '../auth/auth-client-token-cache';
 
 const OTP_MAX_PER_EMAIL = 5;
 const OTP_WINDOW_SECONDS = 15 * 60;
@@ -23,6 +24,8 @@ export class EmailOtpService {
         @Inject(CACHE_MANAGER) private cacheService: Cache,
         private logger: LogService
         ) { }
+
+    private readonly clientTokenCache = new AuthClientTokenCache(this.cacheService, 'otp auth client token');
 
     // Per-target-email cap shared by every send/resend path (cache store, so it holds across instances).
     // ponytail: get/set is not atomic; concurrent bursts can overshoot slightly, use INCR if that matters.
@@ -89,12 +92,12 @@ export class EmailOtpService {
 
     /*************************************** PRIVATE METHODS *************************/
     private async getAuthClientToken() {
-        const tokenFromMemory = await this.cacheService.store.get("authserviceClientToken");
+        const tokenFromMemory = await this.clientTokenCache.read();
         if (tokenFromMemory) {
             return tokenFromMemory
         }
         const newClientToken = await this.getClientToken();
-        await this.cacheService.store.set("authserviceClientToken", newClientToken, {ttl: 3600});
+        void this.clientTokenCache.save(newClientToken);
         return newClientToken;
     }
 
@@ -125,7 +128,7 @@ export class EmailOtpService {
                 if (error.response.status === 401 && !originalRequest._retry) {
                     originalRequest._retry = true;
                     return this.getClientToken().then((accessToken) => {
-                        this.cacheService.store.set("authserviceClientToken", accessToken, {ttl: 3600});
+                        void this.clientTokenCache.save(accessToken);
                         originalRequest.headers.Authorization = `Bearer ${accessToken}`;
                         return axios(originalRequest);
                     });

@@ -725,8 +725,8 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
         variant: response.recipients[0].variant,
         reason: text
           .split('\n')
-          .find((line) => line.startsWith('You are getting this email '))
-          ?.slice(27),
+          .map((line) => /^You (?:are getting|received) this email (.+)$/.exec(line)?.[1])
+          .find(Boolean),
         /** The role filter of the button's link; null: none. */
         roles: new URL(/Browse candidates: (\S+)/.exec(text)?.[1] ?? '').searchParams.get('role'),
         html,
@@ -960,7 +960,7 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
     expect(email.html).toContain('>Manage preferences</a>');
     expect(email.html).toContain('>Unsubscribe</a>');
     // Hidden in the design (LAB-3725).
-    expect(email.html + email.text).not.toContain('You received this email because');
+    expect(email.html + email.text).not.toContain('because you are a member of the Protocol Labs network');
     expect(email.text).toContain('Cheers,\nThe LabOS Team\n\nManage preferences: ');
     // The phone picture needs the shell's opt-in CSS.
     expect(email.html).toContain('.email-phone-only { display: block !important; max-height: none !important; }');

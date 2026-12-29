@@ -54,7 +54,8 @@ export async function checkWebsite(
   }
   if (DEAD_PAGES.has(outcome)) {
     const page = outcome === 'PARKED' ? 'a parked domain' : 'a shutdown notice';
-    const signal: WebsiteSignal = { state: 'DEAD', detail: `Website shows ${page}: "${matchedPhrase ?? finalUrl}"` };
+    const detail = `Website shows ${page}: "${matchedPhrase ?? finalUrl}"`;
+    const signal: WebsiteSignal = { state: 'DEAD', detail, closedPage: true };
     return { ...reset, url, outcome, finalUrl, signal };
   }
   if (outcome === 'OK') {

@@ -3,6 +3,7 @@ jest.mock('axios', () => jest.requireActual('axios/dist/node/axios.cjs'));
 
 import { createServer, Server, ServerResponse } from 'http';
 import { AddressInfo } from 'net';
+import { Logger } from '@nestjs/common';
 import { CacheService } from './cache.service';
 
 describe('CacheService: revalidateTags and warmPages', () => {
@@ -143,6 +144,76 @@ describe('CacheService.reset', () => {
     } finally {
       (server as any).closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});
+
+describe('CacheService.reset while the cache is away (LAB-3803)', () => {
+  const env = { ...process.env };
+  let warn: jest.SpyInstance;
+  let info: jest.SpyInstance;
+
+  beforeEach(() => {
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    info = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    process.env = { ...env };
+    warn.mockRestore();
+    info.mockRestore();
+  });
+
+  it('does not throw, still drops the web app tags, and logs one line per outage', async () => {
+    const bodies: string[] = [];
+    const server = createServer((request, response) => {
+      let body = '';
+      request.on('data', (part) => (body += part));
+      request.on('end', () => {
+        bodies.push(body);
+        response.end('{}');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    process.env.WEB_UI_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    process.env.REVALIDATE_API_TOKEN = 'secret-token';
+    const failure = Object.assign(new Error("FLUSHDB can't be processed. Stream not writeable."), {
+      code: 'NR_CLOSED',
+    });
+    const store = { reset: jest.fn().mockRejectedValue(failure) };
+    const service = new CacheService(store as any, { info: jest.fn(), error: jest.fn() } as any);
+    try {
+      await expect(service.reset({ service: 'member-subscription' })).resolves.toBeUndefined();
+      await expect(service.reset({ service: 'member-subscription' })).resolves.toBeUndefined();
+      expect(bodies).toEqual(['{"tags":["featured"]}', '{"tags":["featured"]}']);
+      expect(warn.mock.calls.map(([line]) => line)).toEqual([
+        `Cache calls of "cache reset" fail, going on without the cache: {"name":"Error","message":"FLUSHDB can't be processed. Stream not writeable.","code":"NR_CLOSED"}`,
+      ]);
+
+      store.reset.mockResolvedValue(undefined);
+      await service.reset({ service: 'unknown' });
+      expect(info.mock.calls.map(([, line]) => line)).toEqual([
+        'Cache calls of "cache reset" work again after 2 failed calls',
+      ]);
+    } finally {
+      (server as any).closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('a caller that does not wait for it gets no unhandled rejection', async () => {
+    delete process.env.WEB_UI_BASE_URL;
+    const unhandled: unknown[] = [];
+    const listener = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', listener);
+    try {
+      const store = { reset: jest.fn().mockRejectedValue(new Error('Stream not writeable.')) };
+      const service = new CacheService(store as any, { info: jest.fn(), error: jest.fn() } as any);
+      service.reset({ service: 'PLEventGuest' });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(store.reset).toHaveBeenCalled();
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', listener);
     }
   });
 });

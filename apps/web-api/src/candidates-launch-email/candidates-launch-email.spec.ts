@@ -4,14 +4,17 @@ import { candidatesLaunchEmail } from './candidates-launch-email';
 /** LAB-3728: the content of the Candidates launch email (Figma "C1 · Candidates page is live"). */
 
 const LINK = 'https://ui.example.com/jobs/candidates?utm_source=job_candidates_announcement_email&utm_medium=email';
-const BODY =
-  'Introducing "Candidates" page. It shows job seekers from outside the PL network. Each person created a job profile and is open to hearing from network teams. Filter by your open roles, read their CVs and reach out with a short message.';
-/** For a reader with no open role on any team. */
-const BODY_NO_ROLES = BODY.replace('Filter by your open roles, read', 'Filter by role, read');
+/** The same for every reader (LAB-3810). */
+const HEADLINE = 'Meet the Candidates page.';
+const LIST = [
+  'The page shows job seekers from outside the PL network.',
+  'Each person created a job profile and is open to messages from network teams.',
+  'Filter by role, read CVs, and send a short message.',
+];
 const JOBS = 'https://ui.example.com/jobs';
 const ONE = 'You are getting this email since your team shows open roles on the Job Board.';
 const ONE_OF = 'You are getting this email since one of your teams shows open roles on the Job Board.';
-const NONE = 'You are getting this email because you are on a team in the PL Portfolio. See the Job Board.';
+const NONE = 'You received this email because you are on a team in the PL Portfolio. See the Job Board.';
 const ACME = { openRoles: ['Rust Engineer'] };
 const NO_ROLES = { openRoles: [] };
 
@@ -33,16 +36,31 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
     const email = candidatesLaunchEmail({ name: 'Jordan Lee', teams: [NO_ROLES], pool: [] });
     expect(email.subject).toBe('Find candidates for your roles');
     expect(email.preheader).toBe('Job seekers from outside the PL network, open to hearing from network teams.');
-    expect(byTag(email.html, 'p').map((p) => plain(DomUtils.textContent(p)))).toEqual([
-      'Hi Jordan,',
-      BODY_NO_ROLES,
-      NONE,
-    ]);
+    expect(byTag(email.html, 'p').map((p) => plain(DomUtils.textContent(p)))).toEqual(['Hi Jordan,', HEADLINE, NONE]);
     expect(email.text).toBe(
-      `Hi Jordan,\n\n${BODY_NO_ROLES}\n\nBrowse candidates: ${LINK}\n\n${NONE.replace(
+      `Hi Jordan,\n\n${HEADLINE}\n\n- ${LIST.join('\n- ')}\n\nBrowse candidates: ${LINK}\n\n${NONE.replace(
         'Job Board',
         `Job Board (${JOBS})`
       )}`
+    );
+  });
+
+  it('has "Candidates page" in bold with no quotation marks, and a left-aligned list (LAB-3810)', () => {
+    const { html, text } = candidatesLaunchEmail({ name: 'Jordan', teams: [ACME], pool: [] });
+    const strong = byTag(html, 'strong');
+    expect(strong.map((el) => [DomUtils.textContent(el), el.attribs.style])).toEqual([
+      ['Candidates page', 'font-weight: 600;'],
+    ]);
+    const visible = byTag(html, 'p').map((p) => DomUtils.textContent(p));
+    expect(visible.join(' ') + text).not.toMatch(/["“”]/);
+    // 440px in the middle; `email-fluid` makes it as wide as the text on a phone.
+    const lists = byTag(html, 'table').filter(({ attribs }) => attribs.class === 'email-fluid');
+    expect(lists.map(({ attribs }) => [attribs.width, attribs.align])).toEqual([['440', 'center']]);
+    const cells = DomUtils.getElementsByTagName('td', lists[0]);
+    expect(cells.map((td) => DomUtils.textContent(td))).toEqual(LIST.flatMap((item) => ['•', item]));
+    const texts = cells.filter((_td, index) => index % 2 === 1);
+    expect(texts.every(({ attribs }) => attribs.align === 'left' && /text-align: left;/.test(attribs.style))).toBe(
+      true
     );
   });
 
@@ -57,8 +75,8 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
     const { html } = candidatesLaunchEmail({ name: 'Jordan', teams: [NO_ROLES], pool: [] });
     const images = byTag(html, 'img').map(({ attribs }) => [attribs.src, attribs.width, attribs.height]);
     expect(images).toEqual([
-      ['https://ui.example.com/images/email/email-candidates-preview@3x.png', '520', '196'],
-      ['https://ui.example.com/images/email/email-candidates-preview-mobile@3x.png', '327', '196'],
+      ['https://ui.example.com/images/email/email-candidates-summaries@3x.png', '520', '284'],
+      ['https://ui.example.com/images/email/email-candidates-summaries-mobile@3x.png', '327', '316'],
     ]);
     expect(byTag(html, 'img').every(({ attribs }) => attribs.alt.length > 20)).toBe(true);
     const wrappers = byTag(html, 'div').map(({ attribs }) => [attribs.class, attribs.style]);
@@ -76,9 +94,16 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
     );
   });
 
-  it('goes in the order picture, greeting, paragraph, button, why the reader gets it, all centred', () => {
+  it('goes in the order picture, greeting, headline, list, button, why the reader gets it, all centred', () => {
     const { html } = candidatesLaunchEmail({ name: 'Jordan', teams: [ACME], pool: [] });
-    const at = ['email-candidates-preview@3x.png', 'Hi Jordan,', 'Introducing', 'Browse candidates', 'You are getting'];
+    const at = [
+      'email-candidates-summaries@3x.png',
+      'Hi Jordan,',
+      'Meet the',
+      ...LIST,
+      'Browse candidates',
+      'You are getting',
+    ];
     const positions = at.map((part) => html.indexOf(part));
     expect(positions).not.toContain(-1);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
@@ -96,13 +121,8 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
     function reason(teams: Array<{ openRoles: string[] }>) {
       const { html, text } = candidatesLaunchEmail({ name: 'Jordan', teams, pool: [] });
       const paragraphs = byTag(html, 'p');
-      expect(paragraphs.map((p) => DomUtils.textContent(p))).toEqual([
-        'Hi Jordan,',
-        teams.some(({ openRoles }) => openRoles.length > 0) ? BODY : BODY_NO_ROLES,
-        expect.any(String),
-      ]);
-      expect(text.split('\n\n')[1]).toBe(DomUtils.textContent(paragraphs[1]));
-      expect(text.split('\n\n')[1]).toBe(teams.some(({ openRoles }) => openRoles.length > 0) ? BODY : BODY_NO_ROLES);
+      expect(paragraphs.map((p) => DomUtils.textContent(p))).toEqual(['Hi Jordan,', HEADLINE, expect.any(String)]);
+      expect(text.split('\n\n').slice(1, 3)).toEqual([HEADLINE, LIST.map((item) => `- ${item}`).join('\n')]);
       const links = DomUtils.getElementsByTagName('a', paragraphs[2]);
       expect(links.map((a) => [plain(DomUtils.textContent(a)), a.attribs.href])).toEqual([['Job Board', JOBS]]);
       // As drawn: 13px #455468, the link in the brand blue.

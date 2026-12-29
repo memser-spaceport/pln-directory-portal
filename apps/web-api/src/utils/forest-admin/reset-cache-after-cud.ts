@@ -1,6 +1,6 @@
 import { CollectionCustomizer } from '@forestadmin/agent';
 import cacheManager from 'cache-manager';
-import redisStore from 'cache-manager-redis-store';
+import { cacheFailureLog, watchedRedisStore } from '../../shared/redis-error-log';
 
 /**
  * This is a quick & short-term solution
@@ -23,7 +23,7 @@ export async function resetCacheAfterCreateOrUpdateOrDelete(
     ? [collection]
     : dataSource.collections;
   const redisCache = cacheManager.caching({
-    store: redisStore,
+    store: watchedRedisStore('forest-admin-cache-reset'),
     host: process.env.REDIS_HOST,
     url: process.env.REDIS_TLS_URL,
     port: Number(process.env.REDIS_PORT),
@@ -37,17 +37,22 @@ export async function resetCacheAfterCreateOrUpdateOrDelete(
       : null,
   });
 
+  // A failed reset must not fail the admin action after its write (LAB-3803).
+  const failures = cacheFailureLog('forest-admin-cache-reset');
+  const reset = async () => {
+    try {
+      await redisCache.reset();
+      failures.worked();
+    } catch (error) {
+      failures.failed(error);
+    }
+  };
+
   // Clear cache after create or update
   for (const currentCollection of collections) {
-    currentCollection.addHook('After', 'Create', async () => {
-     await redisCache.reset();
-    });
-    currentCollection.addHook('After', 'Update', async () => {
-     await redisCache.reset();
-    });
-    currentCollection.addHook('After', 'Delete', async () => {
-     await redisCache.reset();
-    });
+    currentCollection.addHook('After', 'Create', reset);
+    currentCollection.addHook('After', 'Update', reset);
+    currentCollection.addHook('After', 'Delete', reset);
   }
   
 }
