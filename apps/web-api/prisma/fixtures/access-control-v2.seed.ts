@@ -63,6 +63,7 @@ const permissionSeeds: PermissionSeed[] = [
   { code: 'demoday.report_link.read', module: 'PL Demo Day' },
   { code: 'team_pitch.admin', module: 'Team Pitch' },
   { code: 'pl.advisors.access', module: 'PL Advisors' },
+  { code: 'candidates.view', module: 'Job Board' },
 ];
 
 const policies: PolicySeed[] = [
@@ -92,6 +93,7 @@ const policies: PolicySeed[] = [
       'oh.supply.write',
       'oh.demand.read',
       'oh.demand.write',
+      'candidates.view',
     ],
   },
   {
@@ -163,6 +165,7 @@ const policies: PolicySeed[] = [
       'forum.write',
       'deals.read',
       'founder_guides.view.plvs',
+      'candidates.view',
     ],
   },
   {
@@ -182,6 +185,7 @@ const policies: PolicySeed[] = [
       'forum.write',
       'deals.read',
       'founder_guides.view.plcc',
+      'candidates.view',
     ],
   },
   {
@@ -200,6 +204,7 @@ const policies: PolicySeed[] = [
       'forum.read',
       'forum.write',
       'deals.read',
+      'candidates.view',
     ],
   },
   {
@@ -217,6 +222,7 @@ const policies: PolicySeed[] = [
       'oh.demand.write',
       'forum.read',
       'forum.write',
+      'candidates.view',
     ],
   },
   {
@@ -235,6 +241,7 @@ const policies: PolicySeed[] = [
       'forum.read',
       'forum.write',
       'member.onboarding',
+      'candidates.view',
     ],
   },
   {
@@ -252,6 +259,7 @@ const policies: PolicySeed[] = [
       'oh.demand.write',
       'forum.read',
       'forum.write',
+      'candidates.view',
     ],
   },
   {
@@ -269,6 +277,7 @@ const policies: PolicySeed[] = [
       'oh.demand.write',
       'forum.read',
       'forum.write',
+      'candidates.view',
     ],
   },
   {

@@ -15,9 +15,9 @@ import { CandidatesLaunchAudienceService } from './candidates-launch-audience.se
 
 /**
  * LAB-3728: who gets the Candidates launch email and modal (`includes`: the team lead mark on a current role of a
- * selected team, or the admin Candidates flag, and no Job Aspirant policy), who is only listed for an admin
- * (`list`: Job Aspirants with such a role or the flag), and that the Candidates page opens to the same people and
- * Directory Admins.
+ * selected team, and no Job Aspirant policy), who is only listed for an admin
+ * (`list`: Job Aspirants with such a role), and that the Candidates page opens to those people, Directory Admins,
+ * and members with `candidates.view`.
  * The real `where` runs over in-memory rows.
  */
 
@@ -30,6 +30,35 @@ const policies = (...codes: string[]) => ({
   policyAssignmentsV2: codes.map((code) => ({ uid: code, policy: { code } })),
 });
 const ASPIRANT = policies('job_aspirant');
+const FOUNDER_POLICY = policies('founder_plc_other');
+const CANDIDATES_VIEW_POLICIES = new Set([
+  'directory_admin_pl_internal',
+  'founder_plc_plvs',
+  'founder_plc_crypto',
+  'founder_plc_founder_forge',
+  'founder_plc_neuro',
+  'founder_pln_close_contributor',
+  'founder_plc_other',
+  'founder_pln_other',
+]);
+
+function candidatesViewAccess(
+  members: Array<{ uid: string; policyAssignmentsV2?: Array<{ policy: { code: string } }> }>
+) {
+  return {
+    hasPermission: async (memberUid: string, permissionCode: string) => ({
+      memberUid,
+      permissionCode,
+      allowed:
+        permissionCode === 'candidates.view' &&
+        Boolean(
+          members
+            .find((member) => member.uid === memberUid)
+            ?.policyAssignmentsV2?.some(({ policy }) => CANDIDATES_VIEW_POLICIES.has(policy.code))
+        ),
+    }),
+  };
+}
 
 type Role = { team?: string; teamLead?: boolean; role?: string | null; endDate?: Date | null };
 
@@ -178,22 +207,11 @@ describe('the Candidates launch audience (LAB-3728)', () => {
   });
 
   it.each<[string, Role[], Record<string, unknown>]>([
-    ['a flagged recruiter', [{ role: 'Recruiter' }], { canViewCandidates: true }],
-    ['a flagged member with no role', [], { canViewCandidates: true }],
-    ['a flagged founder', [{ role: 'Founder' }], { canViewCandidates: true }],
-  ])('gets the email and is listed: %s', async (_label, roles, member) => {
-    await expect(answers(setup(roles, member))).resolves.toEqual([true, true]);
-  });
-
-  it.each<[string, Record<string, unknown>]>([
-    ['a flagged Job Aspirant', { canViewCandidates: true, ...ASPIRANT }],
-    ['a pending flagged member', { canViewCandidates: true, memberApproval: { state: 'PENDING' } }],
-    ['a deleted flagged member', { canViewCandidates: true, deletedAt: YESTERDAY }],
-    ['a service account with the flag', { canViewCandidates: true, isServiceAccount: true }],
-    ['a flagged member with access level Rejected', { canViewCandidates: true, accessLevel: 'Rejected' }],
-  ])('leaves out %s from the email and the modal', async (_label, member) => {
-    const listed = member.policyAssignmentsV2 ? true : false;
-    await expect(answers(setup([{ role: 'Recruiter' }], member))).resolves.toEqual([listed, false]);
+    ['a recruiter with a founder policy', [{ role: 'Recruiter' }], FOUNDER_POLICY],
+    ['a founder-policy member with no role', [], FOUNDER_POLICY],
+    ['a founder with a founder policy', [{ role: 'Founder' }], FOUNDER_POLICY],
+  ])('does not get the email and is not listed: %s', async (_label, roles, member) => {
+    await expect(answers(setup(roles, member))).resolves.toEqual([false, false]);
   });
 
   it('is about the asked member only', async () => {
@@ -239,21 +257,12 @@ describe('the Candidates launch audience (LAB-3728)', () => {
     );
   });
 
-  it('lists a flagged recruiter with the team and the title reason', async () => {
-    await expect(setup([{ role: 'Recruiter' }], { canViewCandidates: true }).list(NOW)).resolves.toEqual([
-      {
-        uid: 'm',
-        name: 'Maya',
-        isJobAspirant: false,
-        teams: [{ uid: 't-acme', name: 'Acme', reasons: ['recruiter'], role: 'Recruiter' }],
-      },
-    ]);
+  it('does not list a recruiter with a founder policy and no lead mark', async () => {
+    await expect(setup([{ role: 'Recruiter' }], FOUNDER_POLICY).list(NOW)).resolves.toEqual([]);
   });
 
-  it('lists a flagged member with no role and no teams', async () => {
-    await expect(setup([], { canViewCandidates: true }).list(NOW)).resolves.toEqual([
-      { uid: 'm', name: 'Maya', isJobAspirant: false, teams: [] },
-    ]);
+  it('does not list a founder-policy member with no role', async () => {
+    await expect(setup([], FOUNDER_POLICY).list(NOW)).resolves.toEqual([]);
   });
 
   describe('a Job Aspirant (LAB-3743)', () => {
@@ -295,10 +304,9 @@ describe('the Candidates launch audience (LAB-3728)', () => {
       );
     });
 
-    it('lists a flagged Job Aspirant as job-aspirant, and gets neither the email nor the modal', async () => {
-      const service = setup([{ role: 'Recruiter' }], { canViewCandidates: true, ...ASPIRANT });
-      await expect(answers(service)).resolves.toEqual([true, false]);
-      expect((await service.list(NOW)).map(({ isJobAspirant }) => isJobAspirant)).toEqual([true]);
+    it('does not list a Job Aspirant with a founder policy and no lead mark', async () => {
+      const service = setup([{ role: 'Recruiter' }], policies('founder_plc_other', 'job_aspirant'));
+      await expect(answers(service)).resolves.toEqual([false, false]);
     });
   });
 
@@ -354,7 +362,7 @@ describe('the Candidates launch audience (LAB-3728)', () => {
       // Every user of the rule has it: the list, the people shown and the one gate.
       expect(candidatesRoleWhere(NOW)).toEqual({ AND: [team, { teamLead: true }] });
       expect(candidatesLaunchAudienceWhere(NOW)).toEqual({
-        OR: [{ teamMemberRoles: { some: candidatesRoleWhere(NOW) } }, { canViewCandidates: true }],
+        teamMemberRoles: { some: candidatesRoleWhere(NOW) },
       });
       expect(candidatesLaunchRecipientWhere(NOW).AND).toEqual([expect.anything(), candidatesLaunchAudienceWhere(NOW)]);
       expect(candidatesLaunchMemberWhere(NOW).AND).toEqual([expect.anything(), candidatesLaunchAudienceWhere(NOW)]);
@@ -389,6 +397,10 @@ describe('the Candidates launch audience (LAB-3728)', () => {
           })),
         };
         const prisma = new InMemoryPrisma(tables).client() as never;
+        const members = tables.member as Array<{
+          uid: string;
+          policyAssignmentsV2?: Array<{ policy: { code: string } }>;
+        }>;
         return new CandidatePoolService(
           prisma,
           {
@@ -396,7 +408,8 @@ describe('the Candidates launch audience (LAB-3728)', () => {
           } as never,
           {} as never,
           new CandidatesLaunchAudienceService(prisma),
-          {} as never
+          {} as never,
+          candidatesViewAccess(members) as never
         ).announcement('m@x.test');
       };
 
@@ -416,9 +429,9 @@ describe('the Candidates launch audience (LAB-3728)', () => {
         }
       });
 
-      it('shows for a flagged recruiter, and not for a flagged Job Aspirant', async () => {
-        await expect(modal([{ role: 'Recruiter' }], { canViewCandidates: true })).resolves.toEqual({ show: true });
-        await expect(modal([{ role: 'Recruiter' }], { canViewCandidates: true, ...ASPIRANT })).resolves.toEqual({
+      it('does not show for a recruiter with a founder policy, or for a Job Aspirant with that policy', async () => {
+        await expect(modal([{ role: 'Recruiter' }], FOUNDER_POLICY)).resolves.toEqual({ show: false });
+        await expect(modal([{ role: 'Recruiter' }], policies('founder_plc_other', 'job_aspirant'))).resolves.toEqual({
           show: false,
         });
       });
@@ -508,14 +521,15 @@ describe('who opens the Candidates page', () => {
     'service account founder': [[{ role: 'Founder' }], { isServiceAccount: true }, false, null],
     engineer: [[{ role: 'Founding Engineer' }], {}, false, null],
     'no role': [[], {}, false, null],
-    'flagged with no role': [[], { canViewCandidates: true }, true, []],
-    'flagged recruiter': [[{ role: 'Recruiter' }], { canViewCandidates: true }, true, []],
-    'flagged Job Aspirant': [[], { canViewCandidates: true, ...ASPIRANT }, false, null],
-    'pending flagged': [[], { canViewCandidates: true, memberApproval: { state: 'PENDING' } }, false, null],
-    'deleted flagged': [[], { canViewCandidates: true, deletedAt: YESTERDAY }, false, null],
-    'service account flagged': [[], { canViewCandidates: true, isServiceAccount: true }, false, null],
-    'flagged with access level Rejected': [[], { canViewCandidates: true, accessLevel: 'Rejected' }, false, null],
-    'flagged lead': [[{ teamLead: true }], { canViewCandidates: true }, true, ['t-acme']],
+    'permission with no role': [[], FOUNDER_POLICY, false, []],
+    'permission recruiter': [[{ role: 'Recruiter' }], FOUNDER_POLICY, false, []],
+    'permission Job Aspirant': [[], policies('founder_plc_other', 'job_aspirant'), false, null],
+    'pending permission': [[], { ...FOUNDER_POLICY, memberApproval: { state: 'PENDING' } }, false, null],
+    'deleted permission': [[], { ...FOUNDER_POLICY, deletedAt: YESTERDAY }, false, null],
+    'service account permission': [[], { ...FOUNDER_POLICY, isServiceAccount: true }, false, null],
+    'permission with access level Rejected': [[], { ...FOUNDER_POLICY, accessLevel: 'Rejected' }, false, null],
+    'permission lead': [[{ teamLead: true }], FOUNDER_POLICY, true, ['t-acme']],
+    'investor policy': [[], policies('investor_pl'), false, null],
     // An admin gets in as an admin, with no team to filter by; the announcement still follows the role rule.
     'Directory Admin with no role': [[], { isDirectoryAdmin: true }, false, []],
     'Directory Admin who is a Job Aspirant': [[], { isDirectoryAdmin: true, ...ASPIRANT }, false, []],
@@ -593,7 +607,8 @@ describe('who opens the Candidates page', () => {
       { findMemberByEmail: byEmail } as never,
       { sendHtmlEmail, isEmailServiceEnabled: () => true } as never,
       audience,
-      {} as never
+      {} as never,
+      candidatesViewAccess(members) as never
     );
     return { audience, pool, sendHtmlEmail };
   }
@@ -610,8 +625,14 @@ describe('who opens the Candidates page', () => {
       expect(team.openRoles).toEqual(open);
     }
     // The list, the message and the CV follow the same rule. (An admin's CV access is the CV service's own.)
-    const flagged = PEOPLE[uid][1].canViewCandidates === true && teams !== null;
-    await expect(pool.canViewAspirantCv(uid, 'candidate')).resolves.toBe((teams ?? []).length > 0 || flagged);
+    const permitted =
+      teams !== null &&
+      Boolean(
+        (PEOPLE[uid][1].policyAssignmentsV2 as Array<{ policy: { code: string } }> | undefined)?.some(({ policy }) =>
+          CANDIDATES_VIEW_POLICIES.has(policy.code)
+        )
+      );
+    await expect(pool.canViewAspirantCv(uid, 'candidate')).resolves.toBe((teams ?? []).length > 0 || permitted);
     if (teams === null) {
       await expect(pool.list(uid)).rejects.toBeInstanceOf(ForbiddenException);
       await expect(pool.reachOut(uid, 'candidate', 'Hello')).rejects.toBeInstanceOf(ForbiddenException);
@@ -623,7 +644,7 @@ describe('who opens the Candidates page', () => {
     }
   });
 
-  it('opens to nobody else but the Directory Admins and the Candidates flag', async () => {
+  it('opens to nobody else but the Directory Admins and candidates.view', async () => {
     const { pool } = world();
     for (const [uid, [, , , teams]] of Object.entries(PEOPLE)) {
       const { canAccess } = await pool.access(uid);
@@ -651,7 +672,7 @@ describe('who opens the Candidates page', () => {
     for (const { uid, teams } of listed) {
       const access = await pool.access(uid);
       expect([uid, access.canAccess]).toEqual([uid, true]);
-      // A lead filters the page by the teams in the email. A flagged member who is not a lead has empty `leadTeams`.
+      // A lead filters the page by the teams in the email.
       if (access.leadTeams.length > 0) {
         expect(access.leadTeams.map((team) => team.uid)).toEqual(expect.arrayContaining(teams.map((team) => team.uid)));
       }

@@ -41,7 +41,6 @@ export const memberFormSchema = yup.object({
   officeHours: yup.string().defined(),
   hasInactiveEmail: yup.boolean().defined(),
   isServiceAccount: yup.boolean().defined(),
-  canViewCandidates: yup.boolean().defined(),
   memberStateStatus: yup
     .object({ label: yup.string().required(), value: yup.string().required() })
     .nullable()

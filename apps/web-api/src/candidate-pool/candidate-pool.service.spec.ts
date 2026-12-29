@@ -65,6 +65,7 @@ describe('CandidatePoolService', () => {
   const sendHtmlEmail = jest.fn();
   const isEmailServiceEnabled = jest.fn();
   const agentIsEnabled = jest.fn();
+  const hasPermission = jest.fn();
 
   const service = new CandidatePoolService(
     {
@@ -75,7 +76,8 @@ describe('CandidatePoolService', () => {
     { findMemberByEmail } as never,
     { sendHtmlEmail, isEmailServiceEnabled } as never,
     { includes: audienceIncludes } as never,
-    { isEnabled: agentIsEnabled } as never
+    { isEnabled: agentIsEnabled } as never,
+    { hasPermission } as never
   );
 
   beforeEach(() => {
@@ -84,6 +86,7 @@ describe('CandidatePoolService', () => {
     jobOpeningFindMany.mockResolvedValue([]);
     memberFindFirst.mockResolvedValue(null);
     isEmailServiceEnabled.mockReturnValue(false);
+    hasPermission.mockResolvedValue({ allowed: false });
   });
 
   it('denies access to a member with no role that opens the page', async () => {
@@ -96,8 +99,9 @@ describe('CandidatePoolService', () => {
     await expect(service.access('admin@example.com')).resolves.toEqual({ canAccess: true, leadTeams: [] });
   });
 
-  it('grants access to a member with the Candidates flag and no lead role', async () => {
+  it('grants access to a member with candidates.view and no lead role', async () => {
     findMemberByEmail.mockResolvedValue(MEMBER);
+    hasPermission.mockResolvedValue({ allowed: true });
     memberFindFirst.mockResolvedValue({ uid: 'member-1' });
     await expect(service.access('member@example.com')).resolves.toEqual({ canAccess: true, leadTeams: [] });
   });
@@ -369,6 +373,7 @@ describe('CandidatePoolService', () => {
     memberFindFirst.mockResolvedValue(null);
     await expect(service.canViewAspirantCv('member-1', 'asp-1')).resolves.toBe(false);
 
+    hasPermission.mockResolvedValue({ allowed: true });
     memberFindFirst.mockResolvedValueOnce({ uid: 'member-1' }).mockResolvedValueOnce({ uid: 'asp-1' });
     await expect(service.canViewAspirantCv('member-1', 'asp-1')).resolves.toBe(true);
 

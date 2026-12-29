@@ -93,7 +93,6 @@ export const EditMember = ({ className, member, authToken, showRbacSection = fal
           githubHandler: string;
           hasInactiveEmail: boolean;
           isServiceAccount?: boolean;
-          canViewCandidates?: boolean;
           memberState?: string;
           roleCodes?: string[];
           policyCodes?: string[];
@@ -132,7 +131,7 @@ export const EditMember = ({ className, member, authToken, showRbacSection = fal
           githubHandler: formData.github,
           hasInactiveEmail: formData.hasInactiveEmail,
           ...(showRbacSection
-            ? { isServiceAccount: formData.isServiceAccount, canViewCandidates: formData.canViewCandidates }
+            ? { isServiceAccount: formData.isServiceAccount }
             : {}),
         };
 
@@ -250,7 +249,6 @@ export const EditMember = ({ className, member, authToken, showRbacSection = fal
       officeHours: data.officeHours ?? '',
       hasInactiveEmail: data.hasInactiveEmail ?? false,
       isServiceAccount: data.isServiceAccount ?? false,
-      canViewCandidates: data.canViewCandidates ?? false,
       telegram: data.telegramHandler ?? '',
       twitter: data.twitterHandler ?? '',
       bluesky: data.blueskyHandler ?? '',
