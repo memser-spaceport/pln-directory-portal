@@ -920,7 +920,7 @@ The masthead of every email on the shared layout (`emailShell`: the activation e
 
 ### Requirement: Candidates launch, the email
 
-The Candidates launch email (LAB-3728, kind `candidates-launch`) SHALL have the subject "Find candidates for your roles", the preheader "Job seekers from outside the PL network, open to hearing from network teams." and, centred, in this order: a picture of the Candidates page, "Hi <first name>,", one paragraph, the button "Browse candidates" and, 24px below it, a small line (13px, #455468, the link in the brand blue) that says why the reader gets it (below). The paragraph SHALL be "Introducing "Candidates" page. It shows job seekers from outside the PL network. Each person created a job profile and is open to hearing from network teams. Filter by your open roles, read their CVs and reach out with a short message." (LAB-3725); for a reader with no open role on any of these teams (`no-open-roles`, below) its last sentence SHALL be "Filter by role, read their CVs and reach out with a short message." The picture and the button SHALL link to `/jobs/candidates?utm_source=job_candidates_announcement_email&utm_medium=email`, the values the frontend reads, with the role filter below. The footer SHALL have "Manage preferences" and "Unsubscribe" but not the line "You received this email because you are a member of the Protocol Labs network.", in the HTML and in the plain text (`hideFooterReason`); every other email keeps that line. It SHALL have no came-back check and no profile-update pause.
+The Candidates launch email (LAB-3728, kind `candidates-launch`) SHALL have the subject "Find candidates for your roles", the preheader "Job seekers from outside the PL network, open to hearing from network teams." and, centred, in this order: a picture of the Candidates page, "Hi <first name>,", a headline, a list, the button "Browse candidates" and, 24px below it, a small line (13px on 20px, #455468, the link in the brand blue) that says why the reader gets it (below). The headline SHALL be "Meet the **Candidates page**." (18px, "Candidates page" in semi-bold, no quotation marks). The list SHALL be the same for every reader (LAB-3810), left-aligned, 440px wide in the middle of the email and as wide as the text on a phone, with three bullets: "The page shows job seekers from outside the PL network.", "Each person created a job profile and is open to messages from network teams." and "Filter by role, read CVs, and send a short message." The plain text SHALL have the headline and the list, a "- " before each bullet. The picture and the button SHALL link to `/jobs/candidates?utm_source=job_candidates_announcement_email&utm_medium=email`, the values the frontend reads, with the role filter below. The footer SHALL have "Manage preferences" and "Unsubscribe" but not the line "You received this email because you are a member of the Protocol Labs network.", in the HTML and in the plain text (`hideFooterReason`); every other email keeps that line. It SHALL have no came-back check and no profile-update pause.
 
 It SHALL be sent with no SDK retries (`maxRetries: 0`), because a retry after a lost answer could send it twice. When SES may have sent it (a 2xx or 3xx whose body was late or unreadable, a 5xx, a timeout or a lost connection after the request went), the send row SHALL be kept and the result SHALL be `failed` with reason `send-unconfirmed`; the run response counts these in `sendUnconfirmed`. A person SHALL check SES (the recipient's mail log) before deleting that member's `ActivationEmailSend` row to let a later run send again. Every other failure (a 4xx such as throttling, no connection, a connect timeout, a refused TLS certificate, no credentials) SHALL release the row as for the other kinds. A socket error once connected SHALL keep the row, whatever code the SDK gives it: a missed email is better than two. An error with no request behind it (no region, bad parameters, a mail that could not be built) SHALL release the row. Reading an SES error for the log SHALL never throw, whatever it holds (an empty or HTML 4xx or 5xx body gives no message), so the row is always released or kept. Only this email behaves so; every other kind still releases its row on a 5xx and uses the SDK default retries.
 
@@ -930,13 +930,19 @@ It SHALL be sent with no SDK retries (`maxRetries: 0`), because a retry after a 
 - **WHEN** the launch email is sent for them
 - **THEN** it is sent
 
+#### Scenario: The headline and the list
+
+- **GIVEN** a reader with or without open roles on their teams
+- **WHEN** the email is made
+- **THEN** it says "Meet the Candidates page." with "Candidates page" in bold, then the three bullets
+
 ### Requirement: Candidates launch, why the reader gets it
 
 Under the button the email SHALL say why the reader gets it (LAB-3738, LAB-3725), by the open roles of the teams that put them in the audience (the lead mark, or the current selected-team roles of a member with the Candidates flag):
 
 - their only such team has an open role (`one-team`): "You are getting this email since your team shows open roles on the Job Board.";
 - they have more than one such team and at least one has an open role (`several-teams`): "You are getting this email since one of your teams shows open roles on the Job Board.";
-- none has an open role (`no-open-roles`): "You are getting this email because you are on a team in the PL Portfolio. See the Job Board."
+- none has an open role (`no-open-roles`): "You received this email because you are on a team in the PL Portfolio. See the Job Board."
 
 "Job Board" SHALL link to `/jobs`, with no UTM values. The line SHALL name no team and no role. No sentence SHALL say the reader leads a team: members with the Candidates flag get the email too. The plain text SHALL have the same line, with the URL in parentheses after "Job Board". When the line wraps in the HTML, "on the Job Board." and "See the Job Board." SHALL stay in one piece (non-breaking spaces); the plain text SHALL have plain spaces.
 
@@ -994,7 +1000,7 @@ For that line and the role filter the selected teams where the person has the te
 
 ### Requirement: Candidates launch, the picture on a phone
 
-The email SHALL show `email-candidates-preview@3x.png` (520x196), and under 640px `email-candidates-preview-mobile@3x.png` (327x196) in its place. A mail app without media queries SHALL show only the first one. The CSS for it SHALL be in this email only (`emailShell`'s `phoneSwap`).
+The email SHALL show `email-candidates-summaries@3x.png` (520x284), and under 640px `email-candidates-summaries-mobile@3x.png` (327x316) in its place. A mail app without media queries SHALL show only the first one. The CSS for it SHALL be in this email only (`emailShell`'s `phoneSwap`).
 
 #### Scenario: Another email on the shared layout
 
