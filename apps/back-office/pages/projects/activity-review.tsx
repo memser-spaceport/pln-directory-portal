@@ -30,6 +30,24 @@ const TABS: { value: ProjectActivityView; label: string }[] = [
 const LABELS = { ACTIVE: 'Active', INACTIVE: 'Inactive', UNCLASSIFIED: 'Unclassified' } as const;
 const PROPOSAL_CLASSES = { ACTIVE: s.scoreLow, INACTIVE: s.scoreHigh, UNCLASSIFIED: s.scoreNone } as const;
 
+/** The signals behind the score, as chips. A code without a label shows only in the evidence. */
+const SIGNAL_LABELS: Record<string, string> = {
+  RECENT_COMMIT: 'Recent commits',
+  RECENTLY_CREATED: 'New project',
+  LONG_SILENCE: 'No commits for over a year',
+  QUIET: 'No commits for 3 months',
+  ALL_ARCHIVED: 'Repositories archived',
+  BOT_COMMITS_ONLY: 'Bot commits only',
+  GITHUB_NOT_FOUND: 'GitHub link broken',
+  NO_GITHUB_LINK: 'No GitHub link',
+  TEAM_INACTIVE: 'Team inactive',
+  WEBSITE_DEAD: 'Website dead',
+  WEBSITE_FAILED_ONCE: 'Website failed once',
+  WEBSITE_OK: 'Website works',
+  NO_WEBSITE: 'No website',
+};
+const REVIEW_SCORE = 50;
+
 const formatDate = (value: string | null) => (value ? new Date(value).toLocaleDateString() : '—');
 // Commit dates are shown in UTC, like the dates in the reasons.
 const formatCommitDate = (value: string | null) => (value ? value.slice(0, 10) : 'no commit by a person');
@@ -65,6 +83,28 @@ const Evidence: React.FC<{ item: ProjectActivityItem }> = ({ item }) => {
     </div>
   );
 };
+
+const Signals: React.FC<{ item: ProjectActivityItem }> = ({
+  item: { proposal, score, reasons, decision, project },
+}) => (
+  <div className={s.chips}>
+    {project.status === 'INACTIVE' && decision?.automatic && <span className={s.autoChip}>Auto · high score</span>}
+    {score === null ? (
+      <span className={s.sourceChip}>Not scored yet</span>
+    ) : (
+      <span className={score >= REVIEW_SCORE ? s.scoreChip : s.sourceChip}>{score}% inactive</span>
+    )}
+    <span className={PROPOSAL_CLASSES[proposal]}>{LABELS[proposal]}</span>
+    {reasons.map(
+      ({ code }) =>
+        SIGNAL_LABELS[code] && (
+          <span key={code} className={s.chip}>
+            {SIGNAL_LABELS[code]}
+          </span>
+        )
+    )}
+  </div>
+);
 
 type Pending = { item: ProjectActivityItem; status: ProjectStatus };
 
@@ -150,11 +190,20 @@ const ActivityReviewPage: React.FC = () => {
       <div className={s.root}>
         <div className={s.header}>
           <div>
-            <span className={s.title}>Projects — Activity Review</span>
+            <span className={s.title}>Projects — Closure Review</span>
             <p className={s.subtitle}>
-              A weekly check proposes a status from GitHub commits, the website and the maintainer team. Nothing changes
-              until you decide.
+              A weekly check scores how likely each project is inactive, from GitHub commits, the website and the
+              maintainer team.{' '}
+              {data?.autoClose.enabled
+                ? `Projects at ${data.autoClose.minScore}% or more are closed automatically and can be set back to active. The rest wait for your decision.`
+                : 'Nothing changes until you decide.'}
             </p>
+            {data && (
+              <p className={s.stats}>
+                {data.counts.needs_review} to review · {data.counts.inactive} inactive, {data.autoClosed} of them closed
+                automatically
+              </p>
+            )}
           </div>
           <div className={s.controls}>
             <button className={s.secondary} disabled={startRun.isLoading} onClick={onRun}>
@@ -196,7 +245,7 @@ const ActivityReviewPage: React.FC = () => {
             <thead>
               <tr>
                 <th>Project</th>
-                <th>Proposal</th>
+                <th>Signals</th>
                 <th>Evidence</th>
                 <th>Checked</th>
                 <th>Decision</th>
@@ -204,7 +253,7 @@ const ActivityReviewPage: React.FC = () => {
             </thead>
             <tbody>
               {items.map((item) => {
-                const { project, team, proposal, decision } = item;
+                const { project, team, decision } = item;
                 return (
                   <tr key={project.uid}>
                     <td>
@@ -232,7 +281,7 @@ const ActivityReviewPage: React.FC = () => {
                       </div>
                     </td>
                     <td>
-                      <span className={PROPOSAL_CLASSES[proposal]}>{LABELS[proposal]}</span>
+                      <Signals item={item} />
                     </td>
                     <td>
                       <Evidence item={item} />
@@ -242,7 +291,8 @@ const ActivityReviewPage: React.FC = () => {
                       <div className={s.review}>
                         {decision && (
                           <div className={s.muted}>
-                            {LABELS[decision.status]} · {formatDate(decision.at)} · {decision.byEmail ?? '—'}
+                            {LABELS[decision.status]} · {formatDate(decision.at)} ·{' '}
+                            {decision.automatic ? 'Automatic' : decision.byEmail ?? '—'}
                             {decision.note && <div className={s.note}>“{decision.note}”</div>}
                           </div>
                         )}

@@ -1,6 +1,13 @@
 import { ProjectActivityProposal, ProjectStatus } from '@prisma/client';
 import { DAY_IN_MS } from '../constants/time';
-import { GithubSignal, ProjectSignals, WebsiteSignal, assessProject, needsReview } from './project-activity-rules';
+import {
+  GithubSignal,
+  ProjectSignals,
+  WebsiteSignal,
+  assessProject,
+  canAutoClose,
+  needsReview,
+} from './project-activity-rules';
 
 const NOW = new Date('2026-12-22T12:00:00Z');
 const ago = (days: number) => new Date(NOW.getTime() - days * DAY_IN_MS);
@@ -59,6 +66,60 @@ describe('assessProject', () => {
     expect(missing.proposal).toBe('UNCLASSIFIED');
     expect(missing.reasons[0]).toEqual({ code: 'GITHUB_NOT_FOUND', detail: 'Not found on GitHub: acme/gone' });
     expect(codes({ github: { ...NO_LINK, outcome: 'BOT_ONLY' } })).toContain('BOT_COMMITS_ONLY');
+  });
+});
+
+describe('score', () => {
+  const closed: WebsiteSignal = { ...site('DEAD'), closedPage: true };
+  it.each<[string, Partial<ProjectSignals>, number]>([
+    ['recent work, whatever else', { github: commit(7), teamInactive: true, website: closed }, 5],
+    ['over 2 years of silence, no website', { github: commit(731), website: site('NONE') }, 80],
+    ['exactly 2 years of silence', { github: commit(730), website: site('NONE') }, 65],
+    ['the same under an inactive team', { github: commit(900), website: site('NONE'), teamInactive: true }, 100],
+    ['archived repositories', { github: commit(900, { allArchived: true }), website: site('NONE') }, 90],
+    ['over a year of silence and an unreachable website', { github: commit(400), website: site('DEAD') }, 85],
+    ['a shutdown notice and an inactive team, no GitHub', { website: closed, teamInactive: true }, 80],
+    ['an unreachable website and an inactive team, no GitHub', { website: site('DEAD'), teamInactive: true }, 65],
+    // Uncertain evidence stays below automatic closing
+    ['a working website', { github: commit(900, { allArchived: true }), teamInactive: true }, 75],
+    ['a website that failed once', { github: commit(900), website: site('FAILED_ONCE') }, 75],
+    ['a website that refuses checks', { github: commit(900), website: site('UNCLEAR') }, 75],
+    ['a website that was not checked', { github: commit(900), website: site('NOT_CHECKED') }, 75],
+    ['a broken GitHub link', { github: commit(900, { missing: ['acme/gone'] }), website: site('NONE') }, 75],
+    // Not enough evidence for a proposal
+    ['an active team with a shutdown notice, no GitHub', { website: closed }, 45],
+    ['nothing known, a working website', {}, 15],
+  ])('%s', (_name, signals, expected) => {
+    expect(assess(signals).score).toBe(expected);
+  });
+
+  it('is at least 50 for every inactive proposal', () => {
+    expect(assess({ github: commit(100), teamInactive: true })).toMatchObject({ proposal: 'INACTIVE', score: 50 });
+    expect(assess({ github: commit(400) })).toMatchObject({ proposal: 'INACTIVE', score: 55 });
+  });
+});
+
+describe('canAutoClose', () => {
+  const project = {
+    status: ProjectStatus.ACTIVE,
+    proposal: ProjectActivityProposal.INACTIVE,
+    score: 80,
+    decidedStatus: null,
+    decidedAt: null,
+  };
+  const can = (rest: object, minScore = 80) => canAutoClose({ ...project, ...rest }, minScore, NOW);
+
+  it('needs an active project, an inactive proposal and the minimum score', () => {
+    expect(can({})).toBe(true);
+    expect(can({ score: 79 })).toBe(false);
+    expect(can({ score: 85 }, 90)).toBe(false);
+    expect(can({ status: 'INACTIVE' })).toBe(false);
+    expect(can({ proposal: 'UNCLASSIFIED' })).toBe(false);
+  });
+
+  it('respects a decision to keep the project active for 12 months', () => {
+    expect(can({ decidedStatus: 'ACTIVE', decidedAt: ago(365) })).toBe(false);
+    expect(can({ decidedStatus: 'ACTIVE', decidedAt: ago(366) })).toBe(true);
   });
 });
 
