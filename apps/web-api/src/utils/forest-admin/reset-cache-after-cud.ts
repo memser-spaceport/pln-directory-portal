@@ -1,6 +1,6 @@
 import { CollectionCustomizer } from '@forestadmin/agent';
 import cacheManager from 'cache-manager';
-import { watchedRedisStore } from '../../shared/redis-error-log';
+import { cacheFailureLog, watchedRedisStore } from '../../shared/redis-error-log';
 
 /**
  * This is a quick & short-term solution
@@ -37,17 +37,22 @@ export async function resetCacheAfterCreateOrUpdateOrDelete(
       : null,
   });
 
+  // A failed reset must not fail the admin action after its write (LAB-3803).
+  const failures = cacheFailureLog('forest-admin-cache-reset');
+  const reset = async () => {
+    try {
+      await redisCache.reset();
+      failures.worked();
+    } catch (error) {
+      failures.failed(error);
+    }
+  };
+
   // Clear cache after create or update
   for (const currentCollection of collections) {
-    currentCollection.addHook('After', 'Create', async () => {
-     await redisCache.reset();
-    });
-    currentCollection.addHook('After', 'Update', async () => {
-     await redisCache.reset();
-    });
-    currentCollection.addHook('After', 'Delete', async () => {
-     await redisCache.reset();
-    });
+    currentCollection.addHook('After', 'Create', reset);
+    currentCollection.addHook('After', 'Update', reset);
+    currentCollection.addHook('After', 'Delete', reset);
   }
   
 }
