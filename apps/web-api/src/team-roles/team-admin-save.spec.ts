@@ -21,17 +21,17 @@ import {
   findMemberByEmail,
   POSTGRES,
   rolesOf,
+  rolesService,
   seed,
   STORED_ROLES,
   STORED_TEAM,
   testDatabaseUrl,
 } from './fixtures/team-roles-harness';
-import { TeamRolesService } from './team-roles.service';
 
 type Row = Record<string, unknown>;
 
 /** The real controller, validation pipe, team service and roles service over one database. */
-function app(prisma: any) {
+function app(prisma: any, sendHtmlEmail = jest.fn()) {
   const teams: any = Object.create(TeamsService.prototype);
   const hooks = { postUpdateActions: jest.fn() };
   Object.assign(teams, {
@@ -41,7 +41,7 @@ function app(prisma: any) {
     teamEnrichmentService: { handleUserFieldChange: jest.fn() },
     teamsHooksService: hooks,
     notificationService: { notifyForTeamEditApproval: jest.fn() },
-    teamRoles: new TeamRolesService(prisma),
+    teamRoles: rolesService(prisma, sendHtmlEmail).roles,
   });
   const controller: any = Object.create(TeamsController.prototype);
   Object.assign(controller, { teamsService: teams, profileActivity: { teamEdited: jest.fn() } });
@@ -64,7 +64,7 @@ function app(prisma: any) {
         { teamUid: 'team-1', ...args }
       );
   const agent = (who: string, args: Row) => callTool('update_team_roster', who, args);
-  return { teams, controller, save, agent, callTool, enrichment, hooks };
+  return { teams, controller, save, agent, callTool, enrichment, hooks, sendHtmlEmail };
 }
 
 /** The whole team as every team form of the frontend sends it. */
@@ -443,6 +443,61 @@ describe.each(DATABASES)('Team Admin on a team save, $name (LAB-3814)', ({ open 
   });
 });
 
+describe.each(DATABASES)('an open request for Team Admin, $name (LAB-3815)', ({ open }) => {
+  let db: ReturnType<typeof open>;
+  let run: ReturnType<typeof app>;
+  let requestUid: string;
+
+  beforeAll(() => {
+    db = open();
+  });
+  beforeEach(async () => {
+    process.env.TEAM_ADMIN_REQUEST_EMAILS_ENABLED = 'true';
+    process.env.WEB_UI_BASE_URL = 'https://web.example.com';
+    await seed(db.prisma);
+    run = app(db.prisma);
+    requestUid = (await db.prisma.teamAdminRequest.create({ data: { teamUid: 'team-1', memberUid: 'member' } })).uid;
+  });
+  afterAll(async () => {
+    delete process.env.TEAM_ADMIN_REQUEST_EMAILS_ENABLED;
+    await db.close();
+  });
+
+  const give = ACTIONS['make a member a team admin'];
+  const paths = (['lead', 'staff'] as const).flatMap((who): [string, string, () => Promise<unknown>][] => [
+    ['a team save', who, () => run.save(who, { ...FORM, teamMemberRoles: [give.row] })],
+    ['the roster tool', who, () => run.agent(who, give.agent)],
+  ]);
+
+  it.each(paths)('%s of %s approves it, with one email', async (_, who, act) => {
+    await act();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const stored = await db.prisma.teamAdminRequest.findUnique({ where: { uid: requestUid } });
+    expect(stored).toMatchObject({ status: 'APPROVED', decidedByUid: who });
+    expect(run.sendHtmlEmail.mock.calls.map(([email]) => email.to)).toEqual([['member@example.com']]);
+  });
+
+  it('a refused save leaves it open', async () => {
+    expect(await status(run.save('admin', { ...FORM, teamMemberRoles: [give.row] }))).toBe(403);
+    const stored = await db.prisma.teamAdminRequest.findUnique({ where: { uid: requestUid } });
+    expect(stored.status).toBe('OPEN');
+    expect(run.sendHtmlEmail).not.toHaveBeenCalled();
+  });
+
+  it('a team save keeps the date a member joined, and gives a new member one', async () => {
+    const joinedAt = async (memberUid: string) =>
+      (await db.prisma.teamMemberRole.findFirst({ where: { teamUid: 'team-1', memberUid } })).joinedAt;
+    await db.prisma.teamMemberRole.updateMany({ where: { memberUid: 'member' }, data: { joinedAt: null } });
+    const sent = [
+      row('member', { status: 'Update', role: 'Designer', joinedAt: '2020-01-01T00:00:00.000Z' }),
+      row('new', { status: 'Add', joinedAt: '2020-01-01T00:00:00.000Z' }),
+    ];
+    await run.save('lead', { ...FORM, teamMemberRoles: sent });
+    expect(await joinedAt('member')).toBeNull();
+    expect(Date.now() - (await joinedAt('new')).getTime()).toBeLessThan(60000);
+  });
+});
+
 (testDatabaseUrl() ? describe : describe.skip).each(POSTGRES)('two people at once, $name (LAB-3814)', ({ open }) => {
   let db: ReturnType<typeof open>;
   let run: ReturnType<typeof app>;
@@ -457,7 +512,7 @@ describe.each(DATABASES)('Team Admin on a team save, $name (LAB-3814)', ({ open 
   afterAll(() => db.close());
 
   it('a team admin who is lowered while their save waits is refused', async () => {
-    const roles = new TeamRolesService(db.prisma);
+    const roles = rolesService(db.prisma).roles;
     let waiting: Promise<number> | undefined;
     await db.prisma.$transaction(async (tx: any) => {
       await roles.lockTeam(tx, 'team-1');

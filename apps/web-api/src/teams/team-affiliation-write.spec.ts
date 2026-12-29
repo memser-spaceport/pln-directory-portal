@@ -139,7 +139,7 @@ function setup() {
     teamEnrichmentService: enrichment,
     teamsHooksService: { postCreateActions: jest.fn(), postUpdateActions: jest.fn() },
     notificationService: { notifyForTeamEditApproval: jest.fn() },
-    teamRoles: new TeamRolesService(prisma),
+    teamRoles: new TeamRolesService(prisma, { answered: jest.fn() } as any),
     updateTeamWithFocusAreas: jest.fn().mockResolvedValue(undefined),
     findTeamByName: jest.fn().mockResolvedValue(null),
     isMemberTeamLead: jest.fn(async (teamUid, memberUid) =>

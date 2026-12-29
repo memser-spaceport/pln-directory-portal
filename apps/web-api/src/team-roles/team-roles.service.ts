@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { directoryAdminMemberWhere } from '../members/member-directory-admin-where';
 import { PrismaService } from '../shared/prisma.service';
+import { approvedMemberWhere, isLiveRequest, requestSelect } from '../team-admin-requests/live-request';
+import { TeamAdminRequestEmailsService } from '../team-admin-requests/team-admin-request-emails.service';
 import {
   LEAD_MARKS,
   opensTeamRight,
@@ -33,6 +35,7 @@ type RoleFields = Marks & Pick<RoleChange, 'role' | 'roleTags' | 'mainTeam' | 'i
 /** Role writes that passed the check. Only `planRoleChanges` makes one. */
 export type RolePlan = {
   teamUid: string;
+  actorUid?: string;
   adds: (RoleFields & { memberUid: string })[];
   updates: { memberUid: string; data: RoleFields }[];
   removals: string[];
@@ -53,7 +56,7 @@ export const MEMBERS_CHANGED = "The team's members have changed. Reload the page
  */
 @Injectable()
 export class TeamRolesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly requestEmails: TeamAdminRequestEmailsService) {}
 
   async standingOf(
     teamUid: string,
@@ -73,10 +76,15 @@ export class TeamRolesService {
     return opensTeamRight(await this.standingOf(teamUid, memberUid), right);
   }
 
-  /** The leads who are on the team now. */
-  async currentLeadUids(teamUid: string): Promise<string[]> {
-    const rows = await this.prisma.teamMemberRole.findMany({
-      where: { teamUid, teamLead: true, OR: [{ endDate: null }, { endDate: { gt: new Date() } }] },
+  /** The leads who are on the team now, approved and not deleted: they review the requests for Team Admin. */
+  async currentLeadUids(teamUid: string, db: Prisma.TransactionClient = this.prisma): Promise<string[]> {
+    const rows = await db.teamMemberRole.findMany({
+      where: {
+        teamUid,
+        teamLead: true,
+        OR: [{ endDate: null }, { endDate: { gt: new Date() } }],
+        member: approvedMemberWhere(),
+      },
       select: { memberUid: true },
     });
     return rows.map((row) => row.memberUid);
@@ -132,7 +140,7 @@ export class TeamRolesService {
       (action === 'Update' && !stored.has(memberUid)) || (action === 'Add' && stored.has(memberUid));
     if (changes.some(isStale)) throw new ConflictException(MEMBERS_CHANGED);
 
-    const plan: RolePlan = { teamUid, adds: [], updates: [], removals: [] };
+    const plan: RolePlan = { teamUid, actorUid: actor.uid, adds: [], updates: [], removals: [] };
     for (const change of changes) {
       const { action, memberUid } = change;
       if (action === 'Delete') plan.removals.push(memberUid);
@@ -143,8 +151,22 @@ export class TeamRolesService {
     return plan;
   }
 
-  async applyRoleChanges(tx: Prisma.TransactionClient, plan: RolePlan): Promise<void> {
+  /**
+   * Writes the plan, and settles the open Team Admin requests of the members in it (LAB-3815). It returns the requests
+   * that the plan approved: pass them to `announceApproved` after the commit.
+   */
+  async applyRoleChanges(tx: Prisma.TransactionClient, plan: RolePlan): Promise<string[]> {
     const { teamUid, adds, updates, removals } = plan;
+    const changed = new Map<string, Marks>([
+      ...adds.map((add): [string, Marks] => [add.memberUid, add]),
+      ...updates.map(({ memberUid, data }): [string, Marks] => [memberUid, data]),
+      ...removals.map((memberUid): [string, Marks] => [memberUid, {}]),
+    ]);
+    // Read before the writes: a request counts only while its member has no mark.
+    const open = await tx.teamAdminRequest.findMany({
+      where: { teamUid, status: 'OPEN', memberUid: { in: [...changed.keys()] } },
+      select: requestSelect(teamUid),
+    });
     for (const { memberUid, data } of updates) {
       await tx.teamMemberRole.update({ where: { memberUid_teamUid: { memberUid, teamUid } }, data });
     }
@@ -154,6 +176,29 @@ export class TeamRolesService {
     if (removals.length > 0) {
       await tx.teamMemberRole.deleteMany({ where: { teamUid, memberUid: { in: removals } } });
     }
+
+    const approved: string[] = [];
+    for (const request of open) {
+      const { teamLead, teamAdmin } = changed.get(request.memberUid) ?? {};
+      const isLive = isLiveRequest(request);
+      if (isLive && !teamLead && !teamAdmin && !removals.includes(request.memberUid)) continue;
+      const isApproved = isLive && !!teamAdmin;
+      await tx.teamAdminRequest.update({
+        where: { uid: request.uid },
+        data: {
+          status: isApproved ? 'APPROVED' : 'CLOSED',
+          decidedAt: new Date(),
+          ...(isApproved ? { decidedByUid: plan.actorUid } : {}),
+        },
+      });
+      if (isApproved) approved.push(request.uid);
+    }
+    return approved;
+  }
+
+  /** Emails the members whose requests were approved by a role given by hand. Not awaited, and it never throws. */
+  announceApproved(requestUids: string[]): void {
+    for (const uid of requestUids) void this.requestEmails.answered(uid);
   }
 
   /**

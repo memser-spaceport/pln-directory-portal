@@ -10,6 +10,7 @@ export * from './role';
 export * from './skill';
 export * from './team';
 export * from './team-member-role';
+export * from './team-admin-request';
 export * from './technology';
 export * from './faq';
 export * from './project';

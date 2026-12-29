@@ -107,9 +107,9 @@ export function emailShell(
     /** The activation footer without the `FOOTER_REASON` line: the email gives its own reason (Candidates launch, LAB-3725). */
     hideFooterReason?: boolean;
     /**
-     * The activation footer's "why you get this" line, for an email that goes for another reason (the calendar update
+     * The footer's "why you get this" line, for an email that goes for another reason (the calendar update
      * email, LAB-3751). Without it: `FOOTER_REASON`, as in every other email. `null`: no reason line, for an email that
-     * says it in its body (the calendar emails).
+     * says it in its body (the calendar emails; the activation footer only).
      */
     footerReason?: string | null;
   } & EmailFooterLinks
@@ -158,7 +158,7 @@ ${args.rawRows.join('\n')}
 ${
   args.stopUrl !== undefined
     ? activationFooter(args.stopUrl, args.activationPreferencesUrl, args.hideFooterReason ? null : args.footerReason)
-    : footer(args.preferencesUrl, args.unsubscribeUrl)
+    : footer(args.preferencesUrl, args.unsubscribeUrl, args.footerReason ?? FOOTER_REASON)
 }
           </table>
         </td>
@@ -188,7 +188,7 @@ const LEFT_LOGO_PADDING = '30px 24px 13px 58px';
 
 export const FOOTER_REASON = 'You received this email because you are a member of the Protocol Labs network.';
 
-function footer(preferencesUrl: string, unsubscribeUrl: string | undefined): string {
+function footer(preferencesUrl: string, unsubscribeUrl: string | undefined, why: string): string {
   const caption = font({ size: 12, line: 16, color: COLORS.caption });
   const footerLink = (href: string, text: string) =>
     `<a href="${escapeHtml(href)}" style="${font({
@@ -201,7 +201,7 @@ function footer(preferencesUrl: string, unsubscribeUrl: string | undefined): str
     unsubscribeUrl ? ` &middot; ${footerLink(unsubscribeUrl, 'Unsubscribe')}` : '.'
   }`;
   return signOff(caption, [
-    `<p style="margin: 0; text-align: center; ${caption}">${escapeHtml(FOOTER_REASON)}</p>`,
+    `<p style="margin: 0; text-align: center; ${caption}">${escapeHtml(why)}</p>`,
     `<p style="margin: 0; text-align: center; ${caption}">${preferences}</p>`,
   ]);
 }

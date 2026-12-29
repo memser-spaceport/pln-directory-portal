@@ -2024,6 +2024,12 @@ export class MemberService {
       }
 
       if (teamMemberRoles) {
+        // The rows are written again, so a team that stays keeps its date (LAB-3815).
+        const joined = await tx.teamMemberRole.findMany({
+          where: { memberUid: uid },
+          select: { teamUid: true, joinedAt: true },
+        });
+        const joinedAt = new Map(joined.map((row) => [row.teamUid, row.joinedAt]));
         await tx.teamMemberRole.deleteMany({
           where: {
             memberUid: uid,
@@ -2033,6 +2039,7 @@ export class MemberService {
         data.teamMemberRoles = {
           create: teamMemberRoles.map(({ teamUid, role }) => ({
             role,
+            joinedAt: joinedAt.get(teamUid),
             team: {
               connect: { uid: teamUid },
             },

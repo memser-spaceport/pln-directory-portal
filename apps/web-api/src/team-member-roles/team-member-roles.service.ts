@@ -82,6 +82,8 @@ export class TeamMemberRolesService {
                   role: airtableMember.fields['Role'].split(', ')[index].trim(),
                 }),
                 mainTeam: false,
+                // Airtable does not say when the member was added to the team.
+                joinedAt: null,
                 teamLead: airtableMember.fields['Team lead'] || false,
                 ...(airtableMember.fields?.['PLN Start Date'] && {
                   startDate: new Date(airtableMember.fields['PLN Start Date']),
