@@ -634,7 +634,7 @@ describe('the prompt', () => {
   });
 
   it('has a new version, so that every summary is made again', () => {
-    expect(CANDIDATE_SUMMARY_PROMPT_VERSION).toBe(5);
+    expect(CANDIDATE_SUMMARY_PROMPT_VERSION).toBe(6);
   });
 
   it('asks for the time in the brief of a CV', () => {

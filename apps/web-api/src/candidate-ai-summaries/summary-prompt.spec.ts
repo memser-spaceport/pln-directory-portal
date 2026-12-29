@@ -60,6 +60,21 @@ describe('the summary prompt', () => {
     expect(system).toContain('Do not add a part with "where" after the employer');
   });
 
+  it.each([
+    ['CV', CV],
+    ['profile', PROFILE],
+  ])('asks to keep who the work was done with, or to leave that work out, for a %s', (_, system) => {
+    const rule = line(system, '- Keep who the person did the work with');
+    ['together with', 'with assistants', 'jointly', 'co-'].forEach((marker) => expect(rule).toContain(marker));
+    expect(rule).toContain('or leave that work out');
+    expect(rule).toContain('Never give shared work to the person alone');
+    // The prompt forbids numbers of people, so the others are named without one.
+    expect(rule).toContain('without a number');
+    expect(rule).toContain(
+      '"Planned the exhibition jointly with the curator" must not become "Planned the exhibition"'
+    );
+  });
+
   // An example that our own checks reject would teach the model to fail.
   it.each([
     'Drew icons at Quayside.',
@@ -69,6 +84,9 @@ describe('the summary prompt', () => {
     'Has worked at Larkfield since 2021.',
     'Keeps the pipelines at Larkfield.',
     'Works on pipelines at Larkfield.',
+    'Planned the exhibition jointly with the curator at Quayside.',
+    'Catalogued prints with assistants at Quayside.',
+    'Co-wrote the guide at Quayside.',
   ])('has examples in a form that the checks let through: %s', (point) => {
     const jobs = [
       { ...job('Analyst', 'Quayside', '3 years 4 months', 'Drew icons in Go.'), skills: ['Go'] },
