@@ -13,7 +13,7 @@ import { unfoundedRating, upgradedVerb } from './summary-claims';
 import { SAME_THING } from './summary-spellings';
 import { endedRole, skillFiller, wrongTense } from './summary-tense';
 import { exactRanges, foldAccents, hasContacts, mentionsName, Range } from './summary-text';
-import { checkTimes } from './summary-time';
+import { checkTimes, TimeMiss } from './summary-time';
 
 export type SummaryOutput = { brief: string; points: string[] };
 
@@ -39,8 +39,11 @@ export type SummaryCheckCode =
   | 'CURRENT_JOB_IN_PAST'
   | 'SKILL_FILLER';
 
-/** `match` is model output, so it is for tests and the eval report only: never log or store it. */
-export type SummaryViolation = { code: SummaryCheckCode; match: string };
+/**
+ * `match` is model output, so it is for tests and the eval report only: never log or store it. `time` is the cause of a
+ * `TIME_NOT_IN_DATA` in fixed words, for the log.
+ */
+export type SummaryViolation = { code: SummaryCheckCode; match: string; time?: TimeMiss };
 
 export type SummaryCheckResult =
   | { output: SummaryOutput; violations: [] }
@@ -80,8 +83,8 @@ export function checkSummary(raw: unknown, input: SummaryInput): SummaryCheckRes
     if (mentionsName(text, input.name, keep, sent)) add('MEMBER_NAME', text);
     const inName = exactRanges(text, names);
     addMatch(SCORE_OR_FIT, text, inName, 'SCORE_OR_FIT', add);
-    const { allowed, wrong } = checkTimes(text, input.data, inName);
-    if (wrong) add('TIME_NOT_IN_DATA', wrong);
+    const { allowed, wrong, miss } = checkTimes(text, input.data, inName);
+    if (wrong) violations.push({ code: 'TIME_NOT_IN_DATA', match: wrong, time: miss });
     addMatch(METRIC_OR_AWARD, text, [...inName, ...allowed], 'METRIC_OR_AWARD', add);
     addMatch([GENDERED_PRONOUN], text, inName, 'GENDERED_PRONOUN', add);
     for (const { word, inSource } of SENIORITY) {
