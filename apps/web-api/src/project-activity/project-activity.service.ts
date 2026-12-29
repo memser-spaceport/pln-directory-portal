@@ -6,10 +6,12 @@ import { PrismaService } from '../shared/prisma.service';
 import { CacheService } from '../utils/cache/cache.service';
 import { ListProjectActivityQuery, ProjectActivityDecision, ProjectActivityView } from './dto/project-activity.dto';
 import { readGithubActivity } from './github-activity';
-import { RECENT_DAYS, assessProject, needsReview } from './project-activity-rules';
+import { isProjectAutoCloseEnabled, projectAutoCloseMinScore } from './project-activity-config';
+import { RECENT_DAYS, assessProject, canAutoClose, needsReview } from './project-activity-rules';
 import { findWebsite, parseGithubLinks } from './project-links';
 import { checkWebsite } from './website-check';
 import { DAY_IN_MS } from '../constants/time';
+import { SYSTEM_REVIEWER } from '../team-closure-review/team-closure-config';
 
 export const PROJECT_ACTIVITY_LOCK_KEY = 'project-activity';
 export const CLAIM_LEASE_MS = 60 * 60 * 1000;
@@ -25,6 +27,8 @@ export type ProjectActivityRunResult = {
   unclassified: number;
   /** Lookups that failed; these projects keep their earlier assessment. */
   failed: number;
+  /** Projects this run closed by the score. */
+  autoClosed: number;
 };
 
 const CLAIMED_SELECT = Prisma.validator<Prisma.ProjectSelect>()({
@@ -45,6 +49,7 @@ const LIST_SELECT = Prisma.validator<Prisma.ProjectSelect>()({
   activityAssessment: {
     select: {
       proposal: true,
+      score: true,
       reasons: true,
       evidence: true,
       checkedAt: true,
@@ -62,6 +67,7 @@ type ListedProject = Prisma.ProjectGetPayload<{ select: typeof LIST_SELECT }>;
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const proposalOf = (project: ListedProject) =>
   project.activityAssessment?.proposal ?? ProjectActivityProposal.UNCLASSIFIED;
+const isAutoDecided = (project: ListedProject) => project.activityAssessment?.decidedByEmail === SYSTEM_REVIEWER;
 
 const VIEW_FILTERS: Record<ProjectActivityView, (project: ListedProject, now: Date) => boolean> = {
   needs_review: (project, now) =>
@@ -84,6 +90,7 @@ const toResponse = (project: ListedProject) => ({
   project: { uid: project.uid, name: project.name, status: project.status, logoUrl: project.logo?.url ?? null },
   team: project.maintainingTeam,
   proposal: proposalOf(project),
+  score: project.activityAssessment?.score ?? null,
   reasons: project.activityAssessment?.reasons ?? [],
   evidence: project.activityAssessment?.evidence ?? null,
   checkedAt: project.activityAssessment?.checkedAt ?? null,
@@ -95,13 +102,15 @@ const toResponse = (project: ListedProject) => ({
         at: project.activityAssessment.decidedAt,
         byEmail: project.activityAssessment.decidedByEmail,
         note: project.activityAssessment.decisionNote,
+        automatic: isAutoDecided(project),
       }
     : null,
 });
 
 /**
- * Project activity (LAB-3709). A check reads each listed project's GitHub commits, website and maintainer team and
- * proposes a status; only an admin's decision changes the project.
+ * Project activity (LAB-3709). A check reads each listed project's GitHub commits, website and maintainer team,
+ * proposes a status and scores how likely the project is inactive. An admin's decision changes the project; so does a
+ * high score, when automatic closing is on.
  */
 @Injectable()
 export class ProjectActivityService {
@@ -154,6 +163,9 @@ export class ProjectActivityService {
       select: LIST_SELECT,
       orderBy: [{ name: 'asc' }, { uid: 'asc' }],
     });
+    // Highest score first; projects without a score last. The sort keeps the name order within a score.
+    const scoreOf = (project: ListedProject) => project.activityAssessment?.score ?? -1;
+    projects.sort((a, b) => scoreOf(b) - scoreOf(a));
     const inView = (view: ProjectActivityView) => projects.filter((project) => VIEW_FILTERS[view](project, now));
     const counts = Object.fromEntries(
       Object.keys(VIEW_FILTERS).map((view) => [view, inView(view as ProjectActivityView).length])
@@ -165,6 +177,9 @@ export class ProjectActivityService {
         .map(toResponse),
       total: counts[query.view],
       counts,
+      autoClosed: projects.filter((project) => project.status === ProjectStatus.INACTIVE && isAutoDecided(project))
+        .length,
+      autoClose: { enabled: isProjectAutoCloseEnabled(), minScore: projectAutoCloseMinScore() },
       page: query.page,
       pageSize: query.pageSize,
     };
@@ -174,6 +189,7 @@ export class ProjectActivityService {
   async decide(projectUid: string, decision: ProjectActivityDecision, adminMemberUid?: string) {
     const decidedByEmail = await this.adminEmail(adminMemberUid);
     const result = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "Project" WHERE "uid" = ${projectUid} FOR UPDATE`;
       const project = await tx.project.findFirst({
         where: { uid: projectUid, isDeleted: false },
         select: { uid: true, status: true, activityAssessment: { select: { proposal: true } } },
@@ -233,7 +249,14 @@ export class ProjectActivityService {
   }
 
   private async checkAll(projects: ClaimedProject[]): Promise<ProjectActivityRunResult> {
-    const result: ProjectActivityRunResult = { checked: 0, active: 0, inactive: 0, unclassified: 0, failed: 0 };
+    const result: ProjectActivityRunResult = {
+      checked: 0,
+      active: 0,
+      inactive: 0,
+      unclassified: 0,
+      failed: 0,
+      autoClosed: 0,
+    };
     if (projects.some(({ projectLinks }) => parseGithubLinks(projectLinks).length > 0) && !process.env.GITHUB_API_KEY) {
       this.logger.warn('GITHUB_API_KEY is not set: GitHub allows only 60 requests an hour, so most lookups will fail');
     }
@@ -242,8 +265,9 @@ export class ProjectActivityService {
       projects.map((project) =>
         limit(async () => {
           try {
-            const proposal = await this.check(project);
+            const { proposal, autoClosed } = await this.check(project);
             result.checked++;
+            if (autoClosed) result.autoClosed++;
             if (proposal === ProjectActivityProposal.ACTIVE) result.active++;
             else if (proposal === ProjectActivityProposal.INACTIVE) result.inactive++;
             else result.unclassified++;
@@ -260,12 +284,13 @@ export class ProjectActivityService {
         })
       )
     );
+    if (result.autoClosed > 0) await this.cache.reset({ service: 'projects' });
     this.logger.log(`Project activity run: ${JSON.stringify(result)}`);
     return result;
   }
 
   /** Checks one project and stores the assessment. Throws, storing nothing, when GitHub gave no usable answer. */
-  private async check(project: ClaimedProject): Promise<ProjectActivityProposal> {
+  private async check(project: ClaimedProject): Promise<{ proposal: ProjectActivityProposal; autoClosed: boolean }> {
     const now = new Date();
     const { repos, error, ...github } = await readGithubActivity(parseGithubLinks(project.projectLinks));
     const recent =
@@ -282,7 +307,7 @@ export class ProjectActivityService {
       now
     );
     const team = project.maintainingTeam;
-    const { proposal, reasons } = assessProject(
+    const { proposal, score, reasons } = assessProject(
       {
         github,
         website: signal,
@@ -302,6 +327,7 @@ export class ProjectActivityService {
       where: { projectUid: project.uid },
       data: {
         proposal,
+        score,
         reasons,
         evidence,
         websiteFailures: failures,
@@ -311,7 +337,45 @@ export class ProjectActivityService {
         lastError: null,
       },
     });
-    return proposal;
+    return { proposal, autoClosed: await this.autoClose(project.uid, now) };
+  }
+
+  /**
+   * Closes the project when automatic closing is on and its stored score allows it. The status and the last decision
+   * are read again under a row lock, because an admin may have decided while the check ran.
+   */
+  private async autoClose(projectUid: string, now: Date): Promise<boolean> {
+    if (!isProjectAutoCloseEnabled()) return false;
+    const minScore = projectAutoCloseMinScore();
+    const score = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "Project" WHERE "uid" = ${projectUid} FOR UPDATE`;
+      const project = await tx.project.findFirst({
+        where: { ...LISTED_PROJECT_WHERE, uid: projectUid },
+        select: {
+          status: true,
+          activityAssessment: { select: { proposal: true, score: true, decidedStatus: true, decidedAt: true } },
+        },
+      });
+      const assessment = project?.activityAssessment;
+      if (!project || !assessment || assessment.score === null) return null;
+      const candidate = { ...assessment, score: assessment.score, status: project.status };
+      if (!canAutoClose(candidate, minScore, now)) return null;
+      await tx.project.update({ where: { uid: projectUid }, data: { status: ProjectStatus.INACTIVE } });
+      await tx.projectActivityAssessment.update({
+        where: { projectUid },
+        data: {
+          decidedStatus: ProjectStatus.INACTIVE,
+          decidedOnProposal: assessment.proposal,
+          decidedAt: now,
+          decidedByEmail: SYSTEM_REVIEWER,
+          decisionNote: `Closed automatically: ${assessment.score}% inactive`,
+        },
+      });
+      return assessment.score;
+    });
+    if (score === null) return false;
+    this.logger.log(`Project closed automatically: project=${projectUid} score=${score}`);
+    return true;
   }
 
   private async adminEmail(memberUid?: string): Promise<string> {
