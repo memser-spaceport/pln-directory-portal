@@ -45,6 +45,7 @@ type MakeTeamAdminInput = { tx: Prisma.TransactionClient; teamUid: string; membe
 export type MakeTeamAdminResult = 'made-admin' | 'already-admin' | 'already-lead';
 
 export const ROLE_CHANGE_REFUSED = 'Only a team lead or a directory admin can change roles';
+export const MEMBERS_CHANGED = "The team's members have changed. Reload the page and try again.";
 
 /**
  * LAB-3814: who holds which role on a team, and who may change it. Every write of a lead or admin mark by a person of
@@ -101,7 +102,8 @@ export class TeamRolesService {
 
   /**
    * Checks every row of a save against the stored marks and gives back the writes. It throws before the first of them:
-   * 400 for a malformed row, 403 for a row the actor may not write.
+   * 400 for a malformed row, 403 for a row the actor may not write, 409 for an edit of someone who left or an add of
+   * someone who is on the team. Removing someone who is gone passes.
    */
   async planRoleChanges({ tx, teamUid, actor, changes: sent }: PlanInput): Promise<RolePlan> {
     const changes = sent.map(parseChange);
@@ -125,6 +127,10 @@ export class TeamRolesService {
         throw new ForbiddenException(ROLE_CHANGE_REFUSED);
       }
     }
+
+    const isStale = ({ action, memberUid }: RoleChange) =>
+      (action === 'Update' && !stored.has(memberUid)) || (action === 'Add' && stored.has(memberUid));
+    if (changes.some(isStale)) throw new ConflictException(MEMBERS_CHANGED);
 
     const plan: RolePlan = { teamUid, adds: [], updates: [], removals: [] };
     for (const change of changes) {

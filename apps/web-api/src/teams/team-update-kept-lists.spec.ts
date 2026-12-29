@@ -61,7 +61,10 @@ function setup() {
       ),
     },
     teamMemberRole: {
-      findMany: jest.fn(async () => [{ memberUid: 'lead', teamLead: true, teamAdmin: false, endDate: null }]),
+      findMany: jest.fn(async () => [
+        { memberUid: 'lead', teamLead: true, teamAdmin: false, endDate: null },
+        { memberUid: 'colleague', teamLead: false, teamAdmin: false, endDate: null },
+      ]),
       update: jest.fn(),
       createMany: jest.fn(),
       deleteMany: jest.fn(),
@@ -130,7 +133,7 @@ const TEAM_PAGE_FORMS: [string, object][] = [
   ['Contact details', { website: 'https://example.com', contactMethod: 'team@example.com', telegramHandler: '' }],
   // TeamMembers: TeamMembersAdd.tsx and TeamMembersEditMember.tsx
   ['Add member', { teamMemberRoles: [{ ...role, status: 'Add' }] }],
-  ['Edit member', { teamMemberRoles: [{ ...role, status: 'Update' }] }],
+  ['Edit member', { teamMemberRoles: [{ ...role, memberUid: 'colleague', status: 'Update' }] }],
   ['Remove member', { teamMemberRoles: [{ ...role, status: 'Delete' }] }],
   // TeamsTagsListSection/components/TeamsTagsListSectionEdit/TeamsTagsListSectionEdit.tsx
   ['Community affiliations', { communityAffiliations: [] }],

@@ -36,7 +36,7 @@ A save by a Team Admin SHALL leave `status`, `tier`, `priority`, `plnFriend` and
 
 Only a Team Lead of that team or a Directory Admin SHALL give or take away Team Admin and Team Lead. A Team Admin SHALL NOT change or remove a Team Lead or another Team Admin, and SHALL NOT change their own mark or their own row by a team save. The stored row decides, not the marks in the request. The rule SHALL be the same for `PUT /v1/teams/:uid`, the MCP tool `update_team_roster` and the LabOS agent. A refused change SHALL be 403 with `Only a team lead or a directory admin can change roles`, and nothing of that save SHALL be stored, the other fields of the team included.
 
-A row in `teamMemberRoles` with no `status` SHALL change nothing. A request with no `teamAdmin` SHALL keep the stored mark, unless it makes the member a lead. A request that names a member twice, or gives one member both marks, SHALL be 400.
+A row in `teamMemberRoles` with no `status` SHALL change nothing. A request with no `teamAdmin` SHALL keep the stored mark, unless it makes the member a lead. A request that names a member twice, or gives one member both marks, SHALL be 400. An edit of someone who is no longer on the team, or an add of someone who already is, SHALL be 409 with `The team's members have changed. Reload the page and try again.`, and nothing SHALL be stored. Removing someone who is already gone SHALL pass.
 
 Role changes on one team SHALL be checked and stored one after another (a lock on the team row), so that a role taken away does not pass a check that ran before it.
 
@@ -64,6 +64,12 @@ A member MAY leave a team, or change their own title, from their own profile, wh
 - **GIVEN** a team with a Team Admin
 - **WHEN** a lead saves the team from a client that sends `teamLead` and no `teamAdmin`, with a new title for that Team Admin
 - **THEN** the title is stored and the member stays a Team Admin
+
+#### Scenario: The form is out of date
+
+- **GIVEN** a member who left team T after the lead opened the form
+- **WHEN** the lead saves T with a new title for that member and a new description
+- **THEN** the response is 409 and the description is as before
 
 #### Scenario: A lead of another team
 

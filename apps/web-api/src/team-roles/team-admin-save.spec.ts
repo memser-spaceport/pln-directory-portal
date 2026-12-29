@@ -50,18 +50,21 @@ function app(prisma: any) {
     const sent = new ParticipantsReqValidationPipe().transform(JSON.parse(JSON.stringify(body)), { type: 'body' });
     return controller.updateOne(teamUid, sent, { userEmail: `${who}@example.com` });
   };
-  const tools = directoryCoverageTools({ teams, prisma } as any);
-  const roster = tools.find((tool) => tool.name === 'update_team_roster')!;
-  const agent = (who: string, args: Row) =>
-    roster.execute(
-      {
-        memberUid: who,
-        email: `${who}@example.com`,
-        permissions: new Set(who === 'staff' ? ['directory.admin.full'] : []),
-      } as any,
-      { teamUid: 'team-1', ...args }
-    );
-  return { teams, controller, save, agent, hooks };
+  const enrichment = { reviewEnrichment: jest.fn() };
+  const tools = directoryCoverageTools({ teams, prisma, enrichment } as any);
+  const callTool = async (name: string, who: string, args: Row) =>
+    tools
+      .find((tool) => tool.name === name)!
+      .execute(
+        {
+          memberUid: who,
+          email: `${who}@example.com`,
+          permissions: new Set(who === 'staff' ? ['directory.admin.full'] : []),
+        } as any,
+        { teamUid: 'team-1', ...args }
+      );
+  const agent = (who: string, args: Row) => callTool('update_team_roster', who, args);
+  return { teams, controller, save, agent, callTool, enrichment, hooks };
 }
 
 /** The whole team as every team form of the frontend sends it. */
@@ -270,6 +273,38 @@ describe.each(DATABASES)('Team Admin on a team save, $name (LAB-3814)', ({ open 
     });
   });
 
+  describe('rows that are out of date', () => {
+    const CHANGED = "The team's members have changed. Reload the page and try again.";
+
+    it.each<[string, Row]>([
+      ['an edit of someone who left', row('new', { status: 'Update' })],
+      ['an add of someone already on the team', row('member', { status: 'Add' })],
+    ])('answers 409 for %s, and stores nothing', async (_label, stale) => {
+      for (const who of ['staff', 'lead', 'admin']) {
+        const rows = [row('member2', { status: 'Delete' }), stale];
+        const error = await run.save(who, { ...FORM, teamMemberRoles: rows }).catch((e: unknown) => e);
+        expect([error.getStatus?.(), error.message]).toEqual([409, CHANGED]);
+        expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
+        expect((await team()).shortDescription).toBe('Old pitch');
+      }
+    });
+
+    it('a person who may not send the row still gets 403', async () => {
+      const stale = row('new', { status: 'Update', teamLead: true });
+      expect(await status(run.save('admin', { ...FORM, teamMemberRoles: [stale] }))).toBe(403);
+      expect(await status(run.save('member', { ...FORM, teamMemberRoles: [row('new', { status: 'Update' })] }))).toBe(
+        403
+      );
+    });
+
+    it('a removal of someone already gone passes', async () => {
+      const gone = row('new', { status: 'Delete' });
+      expect(await status(run.save('lead', { ...FORM, teamMemberRoles: [gone] }))).toBe(200);
+      expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
+      expect((await team()).shortDescription).toBe('New pitch');
+    });
+  });
+
   describe('malformed rows', () => {
     it.each<[string, Row[]]>([
       ['both marks', [row('member', { status: 'Update', teamLead: true, teamAdmin: true })]],
@@ -378,6 +413,33 @@ describe.each(DATABASES)('Team Admin on a team save, $name (LAB-3814)', ({ open 
     const request = { userEmail: `${who}@example.com` };
     expect(await status(run.controller.reviewEnrichment('team-1', { status: 'Reviewed' }, request))).toBe(expected);
     expect(enrichment.reviewEnrichment).toHaveBeenCalledTimes(expected === 200 ? 1 : 0);
+  });
+
+  const EDITORS: [string, number][] = [
+    ['lead', 200],
+    ['admin', 200],
+    ['member', 403],
+    ['ended', 403],
+    ['other-admin', 403],
+    ['new', 403],
+  ];
+  /** `other-admin` is `new` as a Team Admin of team-2. */
+  const caller = async (who: string) => {
+    if (who !== 'other-admin') return who;
+    await prisma.teamMemberRole.create({ data: { memberUid: 'new', teamUid: 'team-2', teamAdmin: true } });
+    return 'new';
+  };
+
+  it.each(EDITORS)('MCP update_team_fund_profile by %s: %s', async (who, expected) => {
+    const args = { teamUid: 'team-1', isFund: true };
+    expect(await status(run.callTool('update_team_fund_profile', await caller(who), args))).toBe(expected);
+    expect(!!(await team()).isFund).toBe(expected === 200);
+  });
+
+  it.each(EDITORS)('MCP review_team_enrichment by %s: %s', async (who, expected) => {
+    const args = { teamUid: 'team-1', status: 'Reviewed' };
+    expect(await status(run.callTool('review_team_enrichment', await caller(who), args))).toBe(expected);
+    expect(run.enrichment.reviewEnrichment).toHaveBeenCalledTimes(expected === 200 ? 1 : 0);
   });
 });
 
