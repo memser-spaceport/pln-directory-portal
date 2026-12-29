@@ -711,12 +711,14 @@ The API has two health routes. Neither needs a sign-in, and neither is cached.
 
 | Route | What a 200 means | Use it for |
 |-------|------------------|------------|
-| `GET /health` | The process answers and the database answers `SELECT 1`. A failed database check gives 503 | Startup and readiness probes, the load balancer |
+| `GET /health` | The process answers and the database answers `SELECT 1`. A failed database check gives 503 | Startup and readiness probes, the load balancer (dev) |
 | `GET /health/live` | The process answers HTTP. It asks neither the database nor Redis, has no request limit and always returns `{"status":"ok"}` | Liveness probe |
 
 A failed liveness probe restarts the pod. A restart does not repair a slow or lost database, so do not add a check of another service to `/health/live`. See `openspec/specs/health-checks/spec.md`.
 
-The probe paths are set by the Helm chart in `pl-infra-pipeline` (`deployment/chart`), not in this repository. The chart has one path for all probes (`ingress.healthcheck_path`), so `/health/live` is used only after the chart gets a path of its own for liveness.
+The probes themselves are in the Helm chart of `pl-infra-pipeline` (`deployment/chart`). Their path is set in this repository, with `--set ingress.healthcheck_path` in the deploy workflows: `/health` on dev, `/` on UAT and production. `/` does not ask the database, but it reads the Redis cache. So with `/health/live` a restart no longer depends on the database on dev, and no longer on Redis on UAT and production.
+
+The chart uses that one path for all probes and the load balancer. `/health/live` is used only after the chart has a path of its own for liveness and the workflows set it.
 
 ### 11.2 Monitoring Stack
 
