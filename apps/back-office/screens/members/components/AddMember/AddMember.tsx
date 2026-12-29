@@ -107,7 +107,7 @@ export const AddMember = ({ className, authToken, onClick, showRbacSection = fal
           officeHours: formData.officeHours,
           githubHandler: formData.github,
           ...(showRbacSection
-            ? { isServiceAccount: formData.isServiceAccount, canViewCandidates: formData.canViewCandidates }
+            ? { isServiceAccount: formData.isServiceAccount }
             : {}),
           investorProfile: {
             investmentFocus: formData.investorProfile.investmentFocus.map(

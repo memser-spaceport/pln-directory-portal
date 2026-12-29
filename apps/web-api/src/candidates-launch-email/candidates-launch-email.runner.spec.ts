@@ -124,7 +124,14 @@ function setup(
   const analytics = { trackEvent: jest.fn(async () => undefined) };
   const activationEmails = new ActivationEmailService(prisma as never, aws as never, analytics as never);
   const audience = new CandidatesLaunchAudienceService(prisma as never);
-  const pool = new CandidatePoolService(prisma as never, {} as never, aws as never, audience, {} as never);
+  const pool = new CandidatePoolService(
+    prisma as never,
+    {} as never,
+    aws as never,
+    audience,
+    {} as never,
+    { hasPermission: async () => ({ allowed: false }) } as never
+  );
   const runner = new CandidatesLaunchEmailRunner(audience, pool, activationEmails, aws as never);
   const run = async (options: { dryRun: boolean; memberUids?: string[]; allMembers?: boolean }) => {
     const response = await runner.run(options);
@@ -422,38 +429,14 @@ describe('CandidatesLaunchEmailRunner (LAB-3728)', () => {
       expect(mailed()).toEqual([]);
     });
 
-    it('sends to a flagged recruiter, and not to a flagged Job Aspirant', async () => {
-      const { run, mailed, sends } = setup([
-        recruiter('cy', { canViewCandidates: true }),
-        recruiter('eve', { canViewCandidates: true, ...ASPIRANT }),
+    it('does not send to a recruiter with a founder policy and no lead mark', async () => {
+      const { run, mailed } = setup([
+        recruiter('cy', { policyAssignmentsV2: [{ uid: 'fp', policy: { code: 'founder_plc_other' } }] }),
         recruiter('fox'),
       ]);
-      const dry = await run({ dryRun: true });
-      expect(dry).toMatchObject({
-        audience: 1,
-        wouldSend: 1,
-        reasons: { lead: 0, founder: 0, recruiter: 1 },
-        skipped: { 'job-aspirant': 1 },
-      });
-      expect(dry.recipients.map(({ memberUid, teams }) => [memberUid, teams[0]?.reasons, teams[0]?.role])).toEqual([
-        ['eve', ['recruiter'], 'Head of Talent'],
-        ['cy', ['recruiter'], 'Head of Talent'],
-      ]);
-      expect(await run(ALL)).toMatchObject({ audience: 1, sent: 1 });
-      expect(mailed()).toEqual(['cy@example.com']);
-      expect(sends()).toHaveLength(1);
-    });
-
-    it('does not send when the Candidates flag is cleared after the list was read', async () => {
-      const { run, audience, db } = setup([recruiter('cy', { canViewCandidates: true })]);
-      const list = audience.list.bind(audience);
-      jest.spyOn(audience, 'list').mockImplementation(async (...args) => {
-        const members = await list(...args);
-        const flagged = db.all('member').find((member) => member.uid === 'cy');
-        if (flagged) flagged.canViewCandidates = false;
-        return members;
-      });
-      expect(statuses(await run(ALL))).toEqual([['cy', 'skipped', 'left-audience']]);
+      expect(await run({ dryRun: true })).toMatchObject({ audience: 0, wouldSend: 0 });
+      expect(await run(ALL)).toMatchObject({ audience: 0, sent: 0 });
+      expect(mailed()).toEqual([]);
     });
 
     it('title roles on two teams send nothing without the lead mark', async () => {

@@ -186,7 +186,8 @@ async function world() {
     { findMemberByEmail: async (email: string) => members.find((member) => member.uid === email) ?? null } as any,
     {} as any,
     {} as any,
-    access as any
+    access as any,
+    { hasPermission: async () => ({ allowed: false }) } as any
   );
   // Through Nest, so that the listener of the CV removal is the wired one.
   const app = await NestFactory.createApplicationContext(

@@ -192,8 +192,6 @@ model Member {
   isTierViewer                       Boolean?                          @default(false)
   isVerified                         Boolean?                          @default(false)
   hasInactiveEmail                   Boolean                           @default(false)
-  /// Admin grant for the Candidates page. Team leads keep access without this flag.
-  canViewCandidates                  Boolean                           @default(false)
   /// LabOS bot identity. Same sign-in and access as a member, hidden from people lists.
   isServiceAccount                   Boolean                           @default(false)
   signUpSource                       String?

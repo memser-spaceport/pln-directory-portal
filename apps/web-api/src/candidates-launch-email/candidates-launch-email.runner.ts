@@ -37,7 +37,7 @@ export type CandidatesLaunchEmailRunOptions = {
 
 /**
  * The one-time Candidates launch email (LAB-3728): one email to each person in the audience: the team lead mark on a
- * selected team, or the admin Candidates flag, and no Job Aspirant policy. A Job Aspirant with such a role or the flag
+ * selected team, and no Job Aspirant policy. A Job Aspirant with such a role
  * is listed as skipped (`job-aspirant`), for an admin to see, and never sent to. Each send goes through
  * `ActivationEmailService.send`, which skips members without an address, opted out or already sent, and records each send
  * under a per-member lock. So a second run, or two at once, never send twice. Started by hand through the service route;
