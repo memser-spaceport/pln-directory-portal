@@ -30,6 +30,8 @@ const logger = { info: () => undefined, error: () => undefined };
       await seed(db.prisma);
       await db.prisma.member.updateMany({ data: { accessLevel: 'L4' } });
       await db.prisma.team.updateMany({ data: { accessLevel: 'L1' } });
+      await db.prisma.team.create({ data: { uid: 'closed', name: 'Closed', accessLevel: 'L1', status: 'INACTIVE' } });
+      await db.prisma.teamMemberRole.create({ data: { memberUid: 'member', teamUid: 'closed' } });
       membersService = make(MembersService, { prisma: db.prisma, logger });
       members = make(MemberController, {
         membersService,
@@ -48,6 +50,15 @@ const logger = { info: () => undefined, error: () => undefined };
     const query = (values: Record<string, string>) => ({ query: values, headers: {} });
     it.each<[string, () => Promise<unknown>]>([
       ['GET /v1/members/:uid', () => members.findOne(query({}), { params: { uid: 'member' } })],
+      [
+        'GET /v1/members/:uid, signed in, with inactiveTeamMemberRoles',
+        async () => {
+          const viewer = { ...query({}), userEmail: 'lead@example.com' };
+          const member = await members.findOne(viewer, { params: { uid: 'member' } });
+          expect(member.inactiveTeamMemberRoles).toHaveLength(1);
+          return member;
+        },
+      ],
       ['GET /v1/members?with=teamMemberRoles', () => members.findAll(query({ with: 'teamMemberRoles' }))],
       ['GET /v1/members?with=teamMemberRoles.team', () => members.findAll(query({ with: 'teamMemberRoles.team' }))],
       ['GET /v1/teams?with=teamMemberRoles', () => teams.findAll(query({ with: 'teamMemberRoles' }))],

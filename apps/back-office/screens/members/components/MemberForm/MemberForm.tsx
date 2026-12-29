@@ -59,7 +59,6 @@ export const MemberForm = ({
     officeHours: '',
     hasInactiveEmail: false,
     isServiceAccount: false,
-    canViewCandidates: false,
     telegram: '',
     twitter: '',
     bluesky: '',

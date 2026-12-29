@@ -767,7 +767,6 @@ export class MemberService {
       const memberData: any = (memberParticipantsRequest as any)?.newData ?? memberParticipantsRequest;
       if (!isDirectoryAdmin) {
         delete memberData.isServiceAccount;
-        delete memberData.canViewCandidates;
       }
       const existingMember = await this.findMemberByUid(memberUid, tx);
       existingMemberBeforeUpdate = existingMember;
@@ -912,7 +911,6 @@ export class MemberService {
       'isVerified',
       'hasInactiveEmail',
       'isServiceAccount',
-      'canViewCandidates',
       'signUpSource',
       'signUpMedium',
       'signUpCampaign',
@@ -1910,7 +1908,6 @@ export class MemberService {
         currentCompany: memberData.currentCompany ?? null,
         jobSearchStatus: toPrismaJobSearchStatus(memberData.jobSearchStatus),
         isServiceAccount: memberData.isServiceAccount === true,
-        canViewCandidates: memberData.canViewCandidates === true,
       };
 
       createdMember = await this.createMember(newMember, tx);

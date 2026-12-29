@@ -33,11 +33,6 @@ export const ProfileDetails = ({ existingImageUrl, showServiceAccountOption = fa
             label="Service account"
             description="Hides this account from the public directory, search, and automated emails. Sign-in and assigned access stay the same."
           />
-          <FormCheckboxField
-            name="canViewCandidates"
-            label="Can view Candidates"
-            description="Opens the Candidates page for this member. Team leads keep access without this flag."
-          />
         </>
       ) : null}
       <div className="items-startq flex gap-4">
