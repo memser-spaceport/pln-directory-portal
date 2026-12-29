@@ -18,6 +18,8 @@ export type ProjectActivityItem = {
   project: { uid: string; name: string; status: ProjectStatus; logoUrl: string | null };
   team: { uid: string; name: string; status: ProjectStatus } | null;
   proposal: ProjectProposal;
+  /** 0-100, how likely the project is inactive; null until the first scored check. */
+  score: number | null;
   reasons: { code: string; detail: string }[];
   /** Null until the first check. */
   evidence: {
@@ -32,6 +34,7 @@ export type ProjectActivityItem = {
     at: string;
     byEmail: string | null;
     note: string | null;
+    automatic: boolean;
   } | null;
 };
 
@@ -39,6 +42,9 @@ type ProjectActivityResponse = {
   items: ProjectActivityItem[];
   total: number;
   counts: Record<ProjectActivityView, number>;
+  /** Projects that are inactive now because the score closed them. */
+  autoClosed: number;
+  autoClose: { enabled: boolean; minScore: number };
   page: number;
   pageSize: number;
 };
