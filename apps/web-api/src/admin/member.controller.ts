@@ -89,22 +89,6 @@ export class MemberController {
     }
   }
 
-  /** Only directory admins may set or change the Candidates access flag. */
-  private async assertCanViewCandidatesChangeAllowed(req: any, uid: string | null, incoming: unknown): Promise<void> {
-    if (incoming === undefined || this.isDirectoryAdmin(req)) return;
-    if (typeof incoming !== 'boolean') {
-      throw new ForbiddenException('Only directory admins can change Candidates access');
-    }
-    if (!uid) {
-      if (incoming) throw new ForbiddenException('Only directory admins can change Candidates access');
-      return;
-    }
-    const member = await this.memberService.findMemberByUid(uid);
-    if (Boolean(member.canViewCandidates) !== incoming) {
-      throw new ForbiddenException('Only directory admins can change Candidates access');
-    }
-  }
-
   /** Only directory admins may set or change the service-account flag. */
   private async assertServiceAccountChangeAllowed(req: any, uid: string | null, incoming: unknown): Promise<void> {
     if (incoming === undefined || this.isDirectoryAdmin(req)) return;
@@ -270,7 +254,6 @@ export class MemberController {
       throw new ForbiddenException('Only directory admins can assign access codes');
     }
     await this.assertServiceAccountChangeAllowed(req, null, body?.isServiceAccount);
-    await this.assertCanViewCandidatesChangeAllowed(req, null, body?.canViewCandidates);
     return this.memberService.createMemberByAdmin(
       body as CreateMemberDto & {
         roleCodes?: string[];
@@ -286,7 +269,6 @@ export class MemberController {
   async editMember(@Req() req: any, @Param('uid') uid: string, @Body() body: UpdateMemberDto): Promise<string> {
     await this.assertEmailUnchanged(req, uid, body.email);
     await this.assertServiceAccountChangeAllowed(req, uid, body.isServiceAccount);
-    await this.assertCanViewCandidatesChangeAllowed(req, uid, body.canViewCandidates);
     return this.memberService.updateMemberByAdmin(uid, body);
   }
 
@@ -319,7 +301,6 @@ export class MemberController {
     const memberPayload = participantsRequest?.newData ?? participantsRequest;
     await this.assertEmailUnchanged(req, uid, memberPayload?.email);
     await this.assertServiceAccountChangeAllowed(req, uid, memberPayload?.isServiceAccount);
-    await this.assertCanViewCandidatesChangeAllowed(req, uid, memberPayload?.canViewCandidates);
     const requestor = await this.memberService.findMemberByRole();
     const requestorEmail = requestor?.email ?? '';
     return await this.memberService.updateMemberFromParticipantsRequest(

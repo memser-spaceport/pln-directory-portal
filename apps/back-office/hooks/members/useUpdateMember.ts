@@ -31,7 +31,6 @@ interface MutationParams {
     githubHandler: string;
     hasInactiveEmail?: boolean;
     isServiceAccount?: boolean;
-    canViewCandidates?: boolean;
     memberState?: string;
     roleCodes?: string[];
     policyCodes?: string[];

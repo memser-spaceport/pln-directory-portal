@@ -27,6 +27,8 @@ import {
   ShownSummaryRow,
   shownSummarySelect,
 } from '../candidate-ai-summaries/summary-read';
+import { CANDIDATES_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
+import { AccessControlV2Service } from '../access-control-v2/services/access-control-v2.service';
 import { LabosAgentAccessService } from '../labos-agent/labos-agent-access.service';
 import { toWireJobSearchStatus } from '../members/job-search-status';
 import { MembersService } from '../members/members.service';
@@ -34,7 +36,7 @@ import { PrismaService } from '../shared/prisma.service';
 import { AwsService } from '../utils/aws/aws.service';
 import { defaultMemberServicesFrom } from '../utils/email/member-services-from';
 import { candidateAgentScope, isInCandidateAgentScope } from './candidate-agent.constants';
-import { candidatesFlagMemberWhere, candidatesPageRoleWhere } from './candidates-launch-audience';
+import { announcedMemberWhere, candidatesPageRoleWhere } from './candidates-launch-audience';
 import { CandidatesLaunchAudienceService } from './candidates-launch-audience.service';
 import { renderPoolReachOutEmail } from './candidate-pool-reach-out-email';
 import { isCandidatesLaunchModalEnabled } from './candidates-launch-modal.constants';
@@ -101,7 +103,8 @@ export class CandidatePoolService {
     private readonly membersService: MembersService,
     private readonly awsService: AwsService,
     private readonly launchAudience: CandidatesLaunchAudienceService,
-    private readonly agentAccess: LabosAgentAccessService
+    private readonly agentAccess: LabosAgentAccessService,
+    private readonly accessControl: AccessControlV2Service
   ) {}
 
   async access(userEmail: string | undefined): Promise<CandidatePoolAccessResponse> {
@@ -285,12 +288,12 @@ export class CandidatePoolService {
   }
 
   /**
-   * Whoever may open the page through a lead role or the admin flag may open a pool Job Aspirant's CV.
+   * Whoever may open the page through a lead role or `candidates.view` may open a pool Job Aspirant's CV.
    * Directory admins are already allowed by the CV service before this runs.
    */
   async canViewAspirantCv(viewerUid: string, memberUid: string): Promise<boolean> {
     const leadTeams = await this.leadTeams(viewerUid);
-    if (leadTeams.length === 0 && !(await this.flagOpensPool(viewerUid))) return false;
+    if (leadTeams.length === 0 && !(await this.permissionOpensPool(viewerUid))) return false;
     const aspirant = await this.prisma.member.findFirst({
       where: { uid: memberUid, ...eligibleAspirantWhere() },
       select: { uid: true },
@@ -319,7 +322,7 @@ export class CandidatePoolService {
 
   private async canOpenPool(viewer: Viewer, hasLeadRole: boolean): Promise<boolean> {
     if (viewer.isDirectoryAdmin || hasLeadRole) return true;
-    return this.flagOpensPool(viewer.uid);
+    return this.permissionOpensPool(viewer.uid);
   }
 
   private async viewerCanOpenPool(viewer: Viewer): Promise<boolean> {
@@ -327,9 +330,15 @@ export class CandidatePoolService {
     return this.canOpenPool(viewer, (await this.pageRoles(viewer.uid)).length > 0);
   }
 
-  private async flagOpensPool(memberUid: string): Promise<boolean> {
+  private async permissionOpensPool(memberUid: string): Promise<boolean> {
+    try {
+      const { allowed } = await this.accessControl.hasPermission(memberUid, CANDIDATES_PERMISSIONS.VIEW);
+      if (!allowed) return false;
+    } catch {
+      return false;
+    }
     const member = await this.prisma.member.findFirst({
-      where: candidatesFlagMemberWhere(memberUid),
+      where: { uid: memberUid, ...announcedMemberWhere() },
       select: { uid: true },
     });
     return Boolean(member);

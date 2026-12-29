@@ -22,9 +22,13 @@ const VIEWERS: Record<string, [allowed: boolean, member: object, role?: object]>
   admin: [true, { isDirectoryAdmin: true }],
   'admin who is a Job Aspirant': [true, { isDirectoryAdmin: true, policyAssignmentsV2: policies('job_aspirant') }],
   lead: [true, {}, { teamLead: true }],
-  flagged: [true, { canViewCandidates: true }],
-  'flagged Job Aspirant': [false, { canViewCandidates: true, policyAssignmentsV2: policies('job_aspirant') }],
-  'pending flagged': [false, { canViewCandidates: true, memberApproval: { state: 'PENDING' } }],
+  permission: [true, { policyAssignmentsV2: policies('founder_plc_other') }],
+  'permission Job Aspirant': [false, { policyAssignmentsV2: policies('founder_plc_other', 'job_aspirant') }],
+  'pending permission': [
+    false,
+    { policyAssignmentsV2: policies('founder_plc_other'), memberApproval: { state: 'PENDING' } },
+  ],
+  'investor policy': [false, { policyAssignmentsV2: policies('investor_pl') }],
   'title Co-Founder': [false, {}, { role: 'Co-Founder' }],
   'title Recruiter': [false, {}, { role: 'Recruiter' }],
   'title Hiring manager': [false, {}, { role: 'HIRING manager' }],
@@ -112,12 +116,37 @@ function world(looking: object = {}) {
     return members.find((member) => member.uid === email) ?? null;
   });
   const isEnabled = jest.fn().mockResolvedValue(true);
+  const CANDIDATES_VIEW_POLICIES = new Set([
+    'directory_admin_pl_internal',
+    'founder_plc_plvs',
+    'founder_plc_crypto',
+    'founder_plc_founder_forge',
+    'founder_plc_neuro',
+    'founder_pln_close_contributor',
+    'founder_plc_other',
+    'founder_pln_other',
+  ]);
   const pool = new CandidatePoolService(
     prisma,
     { findMemberByEmail } as never,
     {} as never,
     {} as never,
-    { isEnabled } as never
+    { isEnabled } as never,
+    {
+      hasPermission: async (memberUid: string, permissionCode: string) => ({
+        memberUid,
+        permissionCode,
+        allowed:
+          permissionCode === 'candidates.view' &&
+          Boolean(
+            members
+              .find((member) => member.uid === memberUid)
+              ?.policyAssignmentsV2?.some(({ policy }: { policy: { code: string } }) =>
+                CANDIDATES_VIEW_POLICIES.has(policy.code)
+              )
+          ),
+      }),
+    } as never
   );
   const edit = (uid: string, data: object) => client.member.update({ where: { uid }, data });
   return { pool, reads, isEnabled, teamMemberRole, edit };
@@ -197,8 +226,7 @@ describe('candidateForAgent', () => {
       };
       const listed = await readsFor('looking');
       expect(listed[0]).toBe('findMemberByEmail');
-      if (caller === 'nobody') expect(listed).not.toContain('member.findFirst');
-      else expect(listed.filter((read) => read === 'member.findFirst')).toHaveLength(1);
+      expect(listed).not.toContain('member.findFirst');
       expect(await readsFor('no status')).toEqual(listed);
       expect(await readsFor('not a member')).toEqual(listed);
     }
