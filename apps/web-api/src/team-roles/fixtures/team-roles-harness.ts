@@ -1,6 +1,8 @@
 import { PrismaClient } from '@prisma/client';
 import { InMemoryPrisma } from '../../pl-events/fixtures/in-memory-prisma';
+import { TeamAdminRequestEmailsService } from '../../team-admin-requests/team-admin-request-emails.service';
 import { adminTeamUids } from '../team-rights';
+import { TeamRolesService } from '../team-roles.service';
 
 /**
  * The databases the Team Admin specs run on (LAB-3814). In memory always. On a real Postgres when
@@ -63,7 +65,8 @@ export async function seed(prisma: any): Promise<void> {
   if (prisma.$executeRawUnsafe) {
     await prisma.$executeRawUnsafe('TRUNCATE "TeamMemberRole", "Team", "Member", "MemberRole" CASCADE');
   } else {
-    for (const table of ['teamMemberRole', 'team', 'member']) await prisma[table].deleteMany();
+    for (const table of ['teamAdminRequest', 'memberApproval', 'teamMemberRole', 'team', 'member'])
+      await prisma[table].deleteMany();
   }
   await prisma.team.create({ data: { uid: 'team-1', ...STORED_TEAM } });
   await prisma.team.create({ data: { uid: 'team-2', name: 'Other' } });
@@ -79,9 +82,16 @@ export async function seed(prisma: any): Promise<void> {
           : { memberPermissionsV2: directoryAdmin ? [{ permission: { code: 'directory.admin.full' } }] : [] }),
       },
     });
+    await prisma.memberApproval.create({ data: { memberUid: uid, state: 'APPROVED' } });
   }
   for (const data of ROLES)
     await prisma.teamMemberRole.create({ data: { ...data, role: 'Engineer', mainTeam: false } });
+}
+
+/** The roles service with the real emails service; `sendHtmlEmail` records what would be sent. */
+export function rolesService(prisma: any, sendHtmlEmail: (email: any) => unknown = () => null) {
+  const emails = new TeamAdminRequestEmailsService(prisma, { sendHtmlEmail } as any);
+  return { roles: new TeamRolesService(prisma, emails), emails };
 }
 
 /** `MembersService.findMemberByEmail`, as much of it as the team rights read. */

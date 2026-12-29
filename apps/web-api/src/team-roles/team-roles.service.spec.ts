@@ -1,5 +1,13 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
-import { DATABASES, POSTGRES, rolesOf, seed, STORED_ROLES, testDatabaseUrl } from './fixtures/team-roles-harness';
+import {
+  DATABASES,
+  POSTGRES,
+  rolesOf,
+  rolesService,
+  seed,
+  STORED_ROLES,
+  testDatabaseUrl,
+} from './fixtures/team-roles-harness';
 import { LEAD_MARKS } from './team-rights';
 import { TeamRolesService } from './team-roles.service';
 
@@ -14,7 +22,7 @@ describe.each(DATABASES)('TeamRolesService, $name (LAB-3814)', ({ open }) => {
   beforeEach(async () => {
     prisma = db.prisma;
     await seed(prisma);
-    roles = new TeamRolesService(prisma);
+    roles = rolesService(prisma).roles;
   });
   afterAll(() => db.close());
 

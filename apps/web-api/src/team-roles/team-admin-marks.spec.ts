@@ -45,6 +45,7 @@ describe('the marks of a team role (LAB-3814)', () => {
     it('the Airtable import', async () => {
       const { prisma, own } = setup();
       prisma.$transaction = (writes: Promise<unknown>[]) => Promise.all(writes);
+      prisma.$executeRaw = async () => 0;
       const service = new TeamMemberRolesService(prisma);
       await service.insertManyFromAirtable(
         [{ id: 'rec-ada', fields: { Teams: ['rec-team'], 'Team lead': true } }] as any,

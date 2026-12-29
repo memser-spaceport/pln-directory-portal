@@ -41,6 +41,8 @@
  *
  * LAB-3814: `teamMemberRole` has its unique key, and a row with both role marks throws, as the CHECK in the database does.
  *
+ * LAB-3815: `teamAdminRequest`, with one OPEN row per team and member. The triggers that close a row are only in Postgres.
+ *
  * LAB-3730: `team.teamFocusAreas` and `team.industryTags`, given inline on the team row, take `some` and a nested `where`.
  */
 
@@ -88,6 +90,7 @@ export type InMemoryTables = {
   memberCvImport?: Row[];
   memberAiSummary?: Row[];
   memberAiSummaryCall?: Row[];
+  teamAdminRequest?: Row[];
 };
 
 const RELATIONS: Record<string, Record<string, Relation>> = {
@@ -142,6 +145,11 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     member: { model: 'member', local: 'memberUid', foreign: 'uid' },
     team: { model: 'team', local: 'teamUid', foreign: 'uid' },
   },
+  teamAdminRequest: {
+    team: { model: 'team', local: 'teamUid', foreign: 'uid' },
+    member: { model: 'member', local: 'memberUid', foreign: 'uid' },
+    decidedBy: { model: 'member', local: 'decidedByUid', foreign: 'uid' },
+  },
   demoDay: { participants: { model: 'demoDayParticipant', local: 'uid', foreign: 'demoDayUid', many: true } },
   pLEventCalendar: { owner: { model: 'member', local: 'ownerUid', foreign: 'uid' } },
   follow: { member: { model: 'member', local: 'memberUid', foreign: 'uid' } },
@@ -194,6 +202,7 @@ const MODEL_DEFAULTS: Record<string, Row> = {
   },
   pLEventCalendarWeeklyItem: { closedAt: null },
   memberAiSummary: { attempts: 0, providerFailures: 0 },
+  teamAdminRequest: { status: 'OPEN', decidedByUid: null, decidedAt: null },
 };
 
 /** The compound unique keys `createMany({ skipDuplicates: true })` checks. */
@@ -471,6 +480,11 @@ export class InMemoryPrisma {
     if (key && this.table(model).some((other) => key.every((field) => same(other[field], row[field])))) {
       throw Object.assign(new Error(`Unique constraint failed on the fields: (${key.join(', ')})`), { code: 'P2002' });
     }
+    const isOpenTwice = (other: Row) =>
+      other.status === 'OPEN' && other.teamUid === row.teamUid && other.memberUid === row.memberUid;
+    if (model === 'teamAdminRequest' && row.status === 'OPEN' && this.table(model).some(isOpenTwice)) {
+      throw Object.assign(new Error('Unique constraint failed: TeamAdminRequest_open_key'), { code: 'P2002' });
+    }
     assertRowAllowed(model, row);
     this.table(model).push(row);
     return this.project(model, row, args.select) as Row;
@@ -621,6 +635,7 @@ export class InMemoryPrisma {
       memberCvImport: this.delegate('memberCvImport'),
       memberAiSummary: this.delegate('memberAiSummary'),
       memberAiSummaryCall: this.delegate('memberAiSummaryCall'),
+      teamAdminRequest: this.delegate('teamAdminRequest'),
     };
   }
 }

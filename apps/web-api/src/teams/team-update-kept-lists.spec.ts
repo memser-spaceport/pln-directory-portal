@@ -69,6 +69,7 @@ function setup() {
       createMany: jest.fn(),
       deleteMany: jest.fn(),
     },
+    teamAdminRequest: { findMany: jest.fn(async () => []) },
     $queryRaw: jest.fn(async () => []),
     $transaction: jest.fn((run) => run(prisma)),
   };
@@ -82,7 +83,7 @@ function setup() {
     teamEnrichmentService: { handleUserFieldChange: jest.fn() },
     teamsHooksService: { postUpdateActions: jest.fn() },
     notificationService: { notifyForTeamEditApproval: jest.fn() },
-    teamRoles: new TeamRolesService(prisma),
+    teamRoles: new TeamRolesService(prisma, { answered: jest.fn() } as any),
   });
   const controller: any = Object.create(TeamsController.prototype);
   Object.assign(controller, { teamsService, profileActivity: { teamEdited: jest.fn() } });

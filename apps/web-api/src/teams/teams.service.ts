@@ -503,6 +503,7 @@ export class TeamsService {
       throw new ForbiddenException('teamMemberRoles must belong to the team being updated');
     }
     let result;
+    let approvedRequests: string[] = [];
     this.logger.info(`Going to update information about the '${teamUid}' team`);
     const requestor = await this.membersService.findMemberByEmail(requestorEmail);
     await this.prisma.$transaction(async (tx) => {
@@ -532,7 +533,7 @@ export class TeamsService {
         await this.teamEnrichmentService.handleUserFieldChange(teamUid, changedEnrichableFieldValues, tx);
       }
 
-      if (rolePlan) await this.teamRoles.applyRoleChanges(tx, rolePlan);
+      if (rolePlan) approvedRequests = await this.teamRoles.applyRoleChanges(tx, rolePlan);
 
       // Team forms echo the stored investorProfile. A lead without investor-manage must still save the other fields.
       if (investorProfileData) {
@@ -544,6 +545,7 @@ export class TeamsService {
         }
       }
     });
+    this.teamRoles.announceApproved(approvedRequests);
     await this.notificationService.notifyForTeamEditApproval(updatedTeam.name, teamUid, requestorEmail);
     return result;
   }
@@ -554,10 +556,11 @@ export class TeamsService {
     actor: { uid: string; isDirectoryAdmin: boolean },
     changes: RoleChange[]
   ): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
+    const approvedRequests = await this.prisma.$transaction(async (tx) => {
       const plan = await this.teamRoles.planRoleChanges({ tx, teamUid, actor, changes });
-      await this.teamRoles.applyRoleChanges(tx, plan);
+      return this.teamRoles.applyRoleChanges(tx, plan);
     });
+    this.teamRoles.announceApproved(approvedRequests);
   }
 
   /**
