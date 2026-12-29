@@ -398,10 +398,12 @@ export class CandidateAiSummariesService {
   }
 }
 
-/** Why an answer was rejected, in codes and lengths only: `match` and the texts are model output (LAB-3806). */
+/** Why an answer was rejected, in codes, causes and lengths only: `match` and the texts are model output (LAB-3806). */
 function rejectionNumbers({ output, violations }: RejectedSummary) {
+  const timeMisses = violations.flatMap(({ time }) => time ?? []);
   return {
     codes: [...new Set(violations.map(({ code }) => code))],
+    ...(timeMisses.length > 0 && { timeMisses }),
     ...(output && { briefLength: output.brief.length, pointLengths: output.points.map((point) => point.length) }),
   };
 }

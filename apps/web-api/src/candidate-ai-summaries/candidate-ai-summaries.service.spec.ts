@@ -508,11 +508,33 @@ describe('CandidateAiSummariesService', () => {
             codes: ['POINT_LENGTH', 'TIME_NOT_IN_DATA', 'METRIC_OR_AWARD', 'VERB_NOT_IN_JOB', 'NAME_NOT_IN_SOURCE'],
             briefLength: 49,
             pointLengths: [LONG.length, 6, 62],
+            timeMisses: [{ cause: 'not-a-known-time', employerStart: true }],
           };
           expect(parsed()).toMatchObject([
             { ...rejected, ask: 1 },
             { ...rejected, ask: 2 },
           ]);
+        });
+
+        it('has one cause for each text with a wrong time, in fixed words only', async () => {
+          await askWith({
+            brief: BRIEF,
+            points: [
+              'Has worked since 2021 and keeps pipelines.',
+              'Keeps the Kafka pipelines at Saltmarsh Analytics.',
+              'Has worked for 7 years at Saltmarsh.',
+            ],
+          });
+          expect(parsed()[0].timeMisses).toEqual([
+            { cause: 'no-employer', employerStart: false },
+            { cause: 'not-a-known-time', employerStart: false },
+          ]);
+        });
+
+        it('has no cause when no time is wrong', async () => {
+          await askWith({ brief: BRIEF, points: ['Kafka.'] });
+          expect(parsed()[0]).toMatchObject({ codes: ['POINT_LENGTH'] });
+          expect(parsed()[0]).not.toHaveProperty('timeMisses');
         });
 
         it('has the codes and no lengths when the shape is wrong', async () => {
