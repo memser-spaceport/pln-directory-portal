@@ -34,7 +34,7 @@ The system SHALL set a team's access level to `L0` and its status to `INACTIVE` 
 
 ### Requirement: Deleted teams are hidden
 
-The system SHALL answer `GET /v1/teams/:uid` (and the other team reads that share its rule) with 404 when the team's status is `INACTIVE`, unless the caller is a directory admin. A team is `INACTIVE` when an admin deleted it or confirmed its closure. The team lists, `GET /v1/search`, `GET /v1/search/autocomplete`, the Teams section of a member profile and the AI Search teams tool SHALL NOT contain an `INACTIVE` team.
+The system SHALL answer `GET /v1/teams/:uid` (and the other team reads that share its rule) with 404 when the team's status is `INACTIVE`, unless the caller is a directory admin. A team is `INACTIVE` when an admin deleted it or confirmed its closure. The team lists, `GET /v1/search`, `GET /v1/search/autocomplete`, `teamMemberRoles` of a member profile and the AI Search teams tool SHALL NOT contain an `INACTIVE` team.
 
 #### Scenario: A member opens a deleted team
 
@@ -59,6 +59,7 @@ The system SHALL answer `GET /v1/teams/:uid` (and the other team reads that shar
 - **GIVEN** a member with a role in a team with status `INACTIVE`
 - **WHEN** `GET /v1/members/<uid>` is called
 - **THEN** `teamMemberRoles` does not contain that team
+- **AND** when the team's access level is `L0`, no other list of the response contains it
 
 #### Scenario: An admin opens a team whose closure was confirmed
 
