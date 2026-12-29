@@ -5,6 +5,7 @@ import {
   HttpStatus,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
@@ -39,6 +40,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const TEAM_ADMIN_REQUEST_WAIT_MS = DAY_MS;
 /** New requests per member in 24 hours, over all teams: anyone can join any team, and each request sends emails. */
 export const TEAM_ADMIN_REQUESTS_PER_DAY = 5;
+/** Postgres: a row that `NOWAIT` asked for is locked. Together the tries last longer than a transaction may (5 seconds). */
+const LOCK_NOT_AVAILABLE = '55P03';
+const LOCK_ATTEMPTS = 60;
+const LOCK_RETRY_MS = 100;
 
 const REFUSALS: Record<TeamAdminRequestRefusal, { status: HttpStatus; message: string }> = {
   NOT_ON_TEAM: { status: HttpStatus.FORBIDDEN, message: 'Only a current member of this team can ask for edit access' },
@@ -84,19 +89,7 @@ export class TeamAdminRequestsService {
   async ask(teamUid: string, email: string): Promise<MyTeamAdminRequest> {
     await this.requireTeam(teamUid);
     const actor = await this.actorOf(email);
-    const requestUid = await this.prisma.$transaction(async (tx) => {
-      await this.teamRoles.lockTeam(tx, teamUid);
-      // The limit over all teams: requests of one member wait for each other.
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`team-admin-request:${actor.uid}`}))::text`;
-      await this.lockApplicant(tx, teamUid, actor.uid);
-      const { reason } = await this.askState(tx, teamUid, actor);
-      if (reason) throw new HttpException({ message: REFUSALS[reason].message, reason }, REFUSALS[reason].status);
-      const { uid } = await tx.teamAdminRequest.create({
-        data: { teamUid, memberUid: actor.uid },
-        select: { uid: true },
-      });
-      return uid;
-    });
+    const requestUid = await this.whenFree((tx) => this.store(tx, teamUid, actor));
     const leadUids = await this.teamRoles.currentLeadUids(teamUid);
     const reviewerUids = leadUids.length > 0 ? leadUids : await this.directoryAdminUids();
     void this.emails.asked(requestUid, reviewerUids, leadUids.length === 0);
@@ -139,11 +132,15 @@ export class TeamAdminRequestsService {
     const { teamUid, requestUid, decision } = input;
     await this.requireTeam(teamUid);
     const actor = await this.actorOf(input.email);
-    const view = await this.prisma.$transaction(async (tx) => {
+    const view = await this.whenFree(async (tx) => {
       await this.teamRoles.lockTeam(tx, teamUid);
       await this.requireReviewer(tx, teamUid, actor);
       const { memberUid } = await this.request(tx, teamUid, requestUid);
-      await this.lockApplicant(tx, teamUid, memberUid);
+      // A member leaves, or loses approval, without the team lock. The trigger that closes the request waits for its row,
+      // so there is no lock on the approval here. NOWAIT: see `whenFree`.
+      await tx.$queryRaw`SELECT "id" FROM "TeamMemberRole"
+        WHERE "memberUid" = ${memberUid} AND "teamUid" = ${teamUid} FOR UPDATE NOWAIT`;
+      await tx.$queryRaw`SELECT "uid" FROM "TeamAdminRequest" WHERE "uid" = ${requestUid} FOR UPDATE`;
       const row = await this.request(tx, teamUid, requestUid);
       const status = statusOf(row);
       if (status === 'CLOSED') {
@@ -219,14 +216,40 @@ export class TeamAdminRequestsService {
     };
   }
 
-  /**
-   * A member leaves, or loses approval, without the team lock. After this both are as they are until the commit, and the
-   * triggers that close a request run after it and see it.
-   */
-  private async lockApplicant(tx: Db, teamUid: string, memberUid: string): Promise<void> {
+  private async store(tx: Db, teamUid: string, actor: Actor): Promise<string> {
+    await this.teamRoles.lockTeam(tx, teamUid);
+    // The limit over all teams: requests of one member wait for each other.
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`team-admin-request:${actor.uid}`}))::text`;
+    // A member leaves, or loses approval, without the team lock. After this both are as they are until the commit, and
+    // the triggers that close a request run after it and see it. NOWAIT: see `whenFree`.
     await tx.$queryRaw`SELECT "id" FROM "TeamMemberRole"
-      WHERE "memberUid" = ${memberUid} AND "teamUid" = ${teamUid} FOR UPDATE`;
-    await tx.$queryRaw`SELECT "uid" FROM "MemberApproval" WHERE "memberUid" = ${memberUid} FOR UPDATE`;
+      WHERE "memberUid" = ${actor.uid} AND "teamUid" = ${teamUid} FOR UPDATE NOWAIT`;
+    await tx.$queryRaw`SELECT "uid" FROM "MemberApproval" WHERE "memberUid" = ${actor.uid} FOR UPDATE NOWAIT`;
+    const { reason } = await this.askState(tx, teamUid, actor);
+    if (reason) throw new HttpException({ message: REFUSALS[reason].message, reason }, REFUSALS[reason].status);
+    const { uid } = await tx.teamAdminRequest.create({
+      data: { teamUid, memberUid: actor.uid },
+      select: { uid: true },
+    });
+    return uid;
+  }
+
+  /**
+   * Runs `work` again while another save holds a row that it locks with NOWAIT. A back office save and the sign-in of a
+   * demo day guest lock the role or the approval and then the team, so waiting here, with the team locked, would stop
+   * both.
+   */
+  private async whenFree<T>(work: (tx: Db) => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.prisma.$transaction(work);
+      } catch (error) {
+        const busy = error instanceof Prisma.PrismaClientKnownRequestError && error.meta?.code === LOCK_NOT_AVAILABLE;
+        if (!busy) throw error;
+        if (attempt === LOCK_ATTEMPTS) throw new ServiceUnavailableException('Try again in a moment');
+        await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
+      }
+    }
   }
 
   private async view(db: Db, teamUid: string, row: RequestRow): Promise<TeamAdminRequestView> {

@@ -41,7 +41,7 @@ The list SHALL hold the open requests, oldest first, all of them: a team has at 
 
 ### Requirement: TAR-3. A decision
 
-`POST .../:requestUid/decision` with `approve` SHALL make the member a Team Admin in the same transaction. With `decline` it SHALL leave their role as it is. The first decision SHALL count; a later one is 409 `ALREADY_DECIDED`. The right to review SHALL be checked again after the lock on the team.
+`POST .../:requestUid/decision` with `approve` SHALL make the member a Team Admin in the same transaction. With `decline` it SHALL leave their role as it is. The first decision SHALL count; a later one is 409 `ALREADY_DECIDED`. The right to review SHALL be checked again after the lock on the team. A decision or a request SHALL NOT wait for the member's role or approval row while it holds the lock on the team: other saves lock them first and the team after. It SHALL start again until the row is free, for about 6 seconds, then 503.
 
 #### Scenario: Two reviewers at once
 

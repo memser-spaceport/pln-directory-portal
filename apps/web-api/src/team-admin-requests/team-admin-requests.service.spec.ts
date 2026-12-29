@@ -569,6 +569,62 @@ describe.each(DATABASES)('Team Admin requests, $name (LAB-3815)', ({ open }) => 
     expect(run.sent).not.toHaveBeenCalled();
   });
 
+  // Both write the approval first and the team after it. The back office does the second on another connection, where the
+  // database cannot see a deadlock.
+  describe.each<[string, (tx: any) => any]>([
+    ['the sign-in of a demo day guest', (tx) => tx],
+    ['a back office save on an L0 team', () => run.prisma],
+  ])('beside %s', (_, teamWriter) => {
+    const title = (tx: any) => tx.teamMemberRole.updateMany({ where: { memberUid: 'member' }, data: { role: 'Lead' } });
+    const beside = async (start: () => PromiseLike<{ status: number }>, first?: (tx: any) => Promise<unknown>) => {
+      let answer: PromiseLike<{ status: number }> | undefined;
+      await run.prisma.$transaction(async (tx: any) => {
+        await tx.memberApproval.update({
+          where: { memberUid: 'member' },
+          data: { state: 'APPROVED', reason: 'again' },
+        });
+        await first?.(tx);
+        answer = start();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await teamWriter(tx).team.update({ where: { uid: 'team-1' }, data: { accessLevel: 'L1' } });
+      });
+      const saved = await run.prisma.memberApproval.findUnique({ where: { memberUid: 'member' } });
+      expect(saved.reason).toBe('again');
+      return (await answer)?.status;
+    };
+
+    it('a decision and the save both pass', async () => {
+      const uid = await asked();
+      expect(await beside(() => decide('lead', uid).then((res) => res))).toBe(200);
+      expect(await row(uid)).toMatchObject({ status: 'APPROVED' });
+    });
+
+    it('a decision and a save with a new title both pass', async () => {
+      const uid = await asked();
+      expect(await beside(() => decide('lead', uid).then((res) => res), title)).toBe(200);
+      expect((await rolesOf(run.prisma)).member).toBe('admin');
+    });
+
+    it.each([
+      ['a save', undefined],
+      ['a save with a new title', title],
+    ])('a request and %s both pass', async (_name, first) => {
+      expect(await beside(() => ask('member').then((res) => res), first)).toBe(201);
+    });
+  });
+
+  it('approval lost while the decision waits: closed, no role', async () => {
+    const uid = await asked();
+    let decision: Promise<any> | undefined;
+    await run.prisma.$transaction(async (tx: any) => {
+      await tx.memberApproval.update({ where: { memberUid: 'member' }, data: { state: 'REJECTED' } });
+      decision = decide('lead', uid).then((res) => res);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(await decision).toMatchObject({ status: 409, body: { reason: 'REQUEST_CLOSED' } });
+    expect((await rolesOf(run.prisma)).member).toBe('member');
+  });
+
   it('a lead who is lowered while their decision waits is refused', async () => {
     const uid = await asked();
     let decision: Promise<number> | undefined;
