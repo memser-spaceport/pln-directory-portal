@@ -13,6 +13,7 @@ import { ParticipantsRequestModule } from '../participants-request/participants-
 import { OpenSearchModule } from '../opensearch/opensearch.module';
 import { TeamEnrichmentModule } from '../team-enrichment/team-enrichment.module';
 import { FollowsModule } from '../follows/follows.module';
+import { TeamRolesModule } from '../team-roles/team-roles.module';
 import { JwtService } from '../utils/jwt/jwt.service';
 import { ActivationEmailsCoreModule } from '../activation-emails/activation-emails-core.module';
 
@@ -28,6 +29,7 @@ import { ActivationEmailsCoreModule } from '../activation-emails/activation-emai
     OpenSearchModule,
     forwardRef(() => TeamEnrichmentModule),
     FollowsModule,
+    TeamRolesModule,
   ],
   controllers: [TeamsController, TeamPageViewsController],
   providers: [TeamsService, TeamsHooksService, TeamPageViewsService, JwtService],

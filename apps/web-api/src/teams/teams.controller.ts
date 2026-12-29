@@ -253,7 +253,7 @@ export class TeamsController {
 
   /* Allows a team member to self-update their role within a team.
     - Any authenticated user: can upsert their TeamMemberRole (role, investmentTeam).
-    - Team lead only: can also update team.isFund and team investor profile.*/
+    - Team lead or team admin: can also update team.isFund and team investor profile.*/
   @Patch('v1/teams/:uid/profile-update')
   @UseGuards(UserTokenValidation)
   @NoCache()
@@ -376,10 +376,8 @@ export class TeamsController {
     const userEmail = req['userEmail'];
     const member = await this.membersService.findMemberByEmail(userEmail);
 
-    // Verify requestor is team lead
-    const isTeamLead = await this.teamsService.isMemberTeamLead(uid, member.uid);
-    if (!isTeamLead) {
-      throw new ForbiddenException('Only team leads can review enrichment');
+    if (!(await this.teamsService.hasTeamRight(uid, member.uid, 'editTeam'))) {
+      throw new ForbiddenException('Only team leads and team admins can review enrichment');
     }
 
     await this.teamEnrichmentService.reviewEnrichment(uid, body.status, userEmail);

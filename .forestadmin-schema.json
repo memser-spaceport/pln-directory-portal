@@ -13132,6 +13132,24 @@
       {
         "defaultValue": false,
         "enums": null,
+        "field": "teamAdmin",
+        "integration": null,
+        "inverseOf": null,
+        "isFilterable": true,
+        "isPrimaryKey": false,
+        "isReadOnly": false,
+        "isRequired": true,
+        "isSortable": true,
+        "isVirtual": false,
+        "reference": null,
+        "type": "Boolean",
+        "validations": [
+          {"type": "is present", "message": "Failed validation rule: 'Present'"}
+        ]
+      },
+      {
+        "defaultValue": false,
+        "enums": null,
         "field": "teamLead",
         "integration": null,
         "inverseOf": null,

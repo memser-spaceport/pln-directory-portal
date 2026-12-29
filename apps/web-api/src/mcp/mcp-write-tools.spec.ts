@@ -390,6 +390,17 @@ describe('directory write tools', () => {
       expect(result).toMatchObject({ updated: ['shortDescription', 'blog'], team: { uid: 'team-1' } });
     });
 
+    it.each([
+      ['a team admin', { teamAdmin: true }, true],
+      ['a team admin whose role ended', { teamAdmin: true, endDate: new Date('2020-01-01') }, false],
+    ])('LAB-3814: %s', async (_label, marks, allowed) => {
+      const { updateTeam, teams } = build({ roles: [{ teamUid: 'team-1', teamLead: false, ...marks }] });
+      const call = updateTeam.execute(CTX, { teamUid: 'team-1', blog: 'x' });
+      if (allowed) await call;
+      else await expect(call).rejects.toBeInstanceOf(ForbiddenException);
+      expect(teams.updateTeamProfileFields).toHaveBeenCalledTimes(allowed ? 1 : 0);
+    });
+
     it('lets directory admins edit any team', async () => {
       const { updateTeam, teams } = build({ roles: [] });
       await updateTeam.execute(ADMIN, { teamUid: 'team-9', website: 'https://t9.xyz' });
@@ -682,4 +693,3 @@ describe('team and project membership tools', () => {
     });
   });
 });
-

@@ -21,6 +21,7 @@ import {
 import { JOB_ASPIRANT_POLICY_CODE } from '../access-control-v2/access-control-v2.constants';
 import { directoryAdminMemberWhere } from '../members/member-directory-admin-where';
 import { PrismaService } from '../shared/prisma.service';
+import { opensTeamRight, TEAM_ROLE_ROW_SELECT, teamStanding } from '../team-roles/team-rights';
 import { sanitizeJobDescriptionHtml } from './job-description-html.util';
 import { isVisibleStatus } from './job-opening-visibility';
 import { HIDDEN_JOB_OPENING_STATUSES } from './job-openings-query.service';
@@ -69,7 +70,7 @@ const managedJobSelect = {
 
 type ManagedJob = Prisma.JobOpeningGetPayload<{ select: typeof managedJobSelect }>;
 
-type Membership = { teamUid: string; teamName: string; teamLead: boolean; mainTeam: boolean };
+type Membership = { teamUid: string; teamName: string; managesJobs: boolean; mainTeam: boolean };
 
 type Actor = {
   uid: string;
@@ -96,10 +97,10 @@ const currentMembershipWhere = (now: Date): Prisma.TeamMemberRoleWhereInput => (
   OR: [{ endDate: null }, { endDate: { gte: now } }],
 });
 
-const leadsTeam = (actor: Actor, teamUid: string): boolean =>
-  actor.memberships.some((row) => row.teamUid === teamUid && row.teamLead);
+const managesJobs = (actor: Actor, teamUid: string): boolean =>
+  actor.memberships.some((row) => row.teamUid === teamUid && row.managesJobs);
 
-const canManageTeam = (actor: Actor, teamUid: string): boolean => actor.isAdmin || leadsTeam(actor, teamUid);
+const canManageTeam = (actor: Actor, teamUid: string): boolean => actor.isAdmin || managesJobs(actor, teamUid);
 
 @Injectable()
 export class JobOpeningSubmissionsService {
@@ -224,7 +225,7 @@ export class JobOpeningSubmissionsService {
       throw new ForbiddenException('An integration role cannot be hidden');
     }
     if (!canManageTeam(actor, job.teamUid)) {
-      throw new ForbiddenException('Only a team lead or a Directory Admin can change this role');
+      throw new ForbiddenException('Only a team lead, a team admin or a Directory Admin can change this role');
     }
     const now = new Date();
     const data: Prisma.JobOpeningUpdateInput = {};
@@ -348,7 +349,7 @@ export class JobOpeningSubmissionsService {
   }
 
   private canResubmit(actor: Actor, teamUid: string): boolean {
-    if (actor.isAdmin || leadsTeam(actor, teamUid)) return true;
+    if (actor.isAdmin || managesJobs(actor, teamUid)) return true;
     if (!actor.approved || actor.isJobAspirant) return false;
     return actor.memberships.some((row) => row.teamUid === teamUid);
   }
@@ -364,7 +365,7 @@ export class JobOpeningSubmissionsService {
       throw new NotFoundException('Submission not found');
     }
     if (!canManageTeam(actor, existing.teamUid)) {
-      throw new ForbiddenException('Only a team lead or a Directory Admin can edit this role');
+      throw new ForbiddenException('Only a team lead, a team admin or a Directory Admin can edit this role');
     }
     const descriptionHtml = this.descriptionOrThrow(body.descriptionHtml);
     const sourceLink = body.applyUrl === undefined ? existing.sourceLink : this.postingLinkOrThrow(body.applyUrl);
@@ -470,13 +471,13 @@ export class JobOpeningSubmissionsService {
   }
 
   private async managedJobRows(actor: Actor, teamUid?: string): Promise<Listed[]> {
-    const leadTeamUids = actor.memberships
-      .filter((row) => row.teamLead && (!teamUid || row.teamUid === teamUid))
+    const managedTeamUids = actor.memberships
+      .filter((row) => row.managesJobs && (!teamUid || row.teamUid === teamUid))
       .map((row) => row.teamUid);
-    if (!actor.isAdmin && leadTeamUids.length === 0) return [];
+    if (!actor.isAdmin && managedTeamUids.length === 0) return [];
     const jobs = await this.prisma.jobOpening.findMany({
       where: {
-        teamUid: actor.isAdmin ? (teamUid ? teamUid : { not: null }) : { in: leadTeamUids },
+        teamUid: actor.isAdmin ? (teamUid ? teamUid : { not: null }) : { in: managedTeamUids },
         AND: [
           {
             OR: [
@@ -595,7 +596,7 @@ export class JobOpeningSubmissionsService {
         },
         teamMemberRoles: {
           where: currentMembershipWhere(now),
-          select: { teamUid: true, teamLead: true, mainTeam: true, team: { select: { name: true } } },
+          select: { teamUid: true, mainTeam: true, team: { select: { name: true } }, ...TEAM_ROLE_ROW_SELECT },
         },
       },
     });
@@ -613,7 +614,7 @@ export class JobOpeningSubmissionsService {
       memberships: member.teamMemberRoles.map((row) => ({
         teamUid: row.teamUid,
         teamName: row.team.name,
-        teamLead: row.teamLead,
+        managesJobs: opensTeamRight(teamStanding(row, now), 'manageJobs'),
         mainTeam: row.mainTeam,
       })),
     };

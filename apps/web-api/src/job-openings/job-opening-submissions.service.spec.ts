@@ -453,6 +453,65 @@ describe('JobOpeningSubmissionsService', () => {
     );
   });
 
+  describe('LAB-3814: a team admin', () => {
+    const closed = {
+      uid: 'job-7',
+      teamUid: 'team-1',
+      status: JobOpeningStatus.CONFIRMED,
+      inactiveAt: new Date('2026-12-04T00:00:00.000Z'),
+      restoredAt: null,
+      managedBy: JobOpeningManagedBy.ENRICHMENT,
+      roleTitle: 'Crawled',
+      location: [],
+      updatedAt: new Date('2026-12-04T00:00:00.000Z'),
+      team: { uid: 'team-1', name: 'Acme' },
+    };
+    const as = (marks: Record<string, unknown>) =>
+      memberFindUnique.mockResolvedValue(
+        // Not approved: an approved member may resubmit without the right to manage.
+        member({
+          memberApproval: { state: 'VERIFIED' },
+          teamMemberRoles: [{ teamUid: 'team-1', teamLead: false, team: { name: 'Acme' }, ...marks }],
+        })
+      );
+
+    it.each<[string, Record<string, unknown>, boolean]>([
+      ['a lead', { teamLead: true }, true],
+      ['a team admin', { teamAdmin: true }, true],
+      ['a member', {}, false],
+      ['an admin of another team', { teamUid: 'team-2', teamAdmin: true }, false],
+    ])('%s edits, hides, resubmits and lists hidden roles: %s', async (_label, marks, allowed) => {
+      as(marks);
+      const rejected = submission({ status: JobOpeningSubmissionStatus.REJECTED });
+      submissionFindUnique.mockImplementation(async ({ where }: { where: { uid?: string } }) =>
+        where.uid ? rejected : null
+      );
+      submissionUpdate.mockResolvedValue(submission());
+      jobFindUnique.mockResolvedValue(closed);
+      jobUpdate.mockResolvedValue({ ...closed, inactiveAt: null });
+      jobFindMany.mockImplementation(async ({ where }: { where: { teamUid: { in: string[] } } }) =>
+        where.teamUid.in.includes('team-1') ? [closed] : []
+      );
+      const passes = async (call: Promise<unknown>) =>
+        call.then(
+          () => true,
+          (error) => (error instanceof ForbiddenException ? false : Promise.reject(error))
+        );
+      expect([
+        await passes(service.patch(EMAIL, 'sub-1', fields)),
+        await passes(service.patch(EMAIL, 'sub-1', { status: 'OPEN' })),
+        await passes(service.setInactive(EMAIL, 'job-7', false)),
+        (await service.list(EMAIL, 1, 20)).items.some((item) => item.uid === 'job-7' && item.canSetInactive),
+      ]).toEqual([allowed, allowed, allowed, allowed]);
+    });
+
+    it('does not review a role', async () => {
+      as({ teamAdmin: true });
+      submissionFindUnique.mockResolvedValue(submission());
+      await expect(service.patch(EMAIL, 'sub-1', { status: 'APPROVED' })).rejects.toBeInstanceOf(ForbiddenException);
+    });
+  });
+
   it('refuses an edit from a member who is not a lead', async () => {
     submissionFindUnique.mockResolvedValue(submission());
     await expect(service.patch(EMAIL, 'sub-1', fields)).rejects.toBeInstanceOf(ForbiddenException);
