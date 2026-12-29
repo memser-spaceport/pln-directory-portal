@@ -6,6 +6,7 @@ import {
   InvestorBulkProvisionOptions,
   InvestorBulkProvisionResult,
 } from './investor-bulk.types';
+import { LEAD_MARKS } from '../team-roles/team-rights';
 
 type TransactionClient = Omit<
   Prisma.TransactionClient,
@@ -297,7 +298,7 @@ export class InvestorBulkProvisionService {
               memberUid_teamUid: { memberUid, teamUid: orgTeamUid },
             },
             data: {
-              teamLead: newTeamLead,
+              ...(newTeamLead ? LEAD_MARKS : { teamLead: false }),
               role: newRole,
               investmentTeam:
                 !!isTeamInvestorProfile && !existingMember?.teamMemberRoles?.find((r) => r.investmentTeam),

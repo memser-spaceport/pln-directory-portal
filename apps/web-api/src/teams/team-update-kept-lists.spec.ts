@@ -16,6 +16,7 @@ import '../members/members.service';
 import { ParticipantsReqValidationPipe } from '../pipes/participant-request-validation.pipe';
 import { TeamsController } from './teams.controller';
 import { TeamsService } from './teams.service';
+import { TeamRolesService } from '../team-roles/team-roles.service';
 
 const AREA = { uid: 'fa-1', title: 'Digital Human Rights' };
 const SUB_AREA = { uid: 'fa-2', title: 'Identity' };
@@ -59,7 +60,13 @@ function setup() {
           : []
       ),
     },
-    teamMemberRole: { update: jest.fn(), createMany: jest.fn(), deleteMany: jest.fn() },
+    teamMemberRole: {
+      findMany: jest.fn(async () => [{ memberUid: 'lead', teamLead: true, teamAdmin: false, endDate: null }]),
+      update: jest.fn(),
+      createMany: jest.fn(),
+      deleteMany: jest.fn(),
+    },
+    $queryRaw: jest.fn(async () => []),
     $transaction: jest.fn((run) => run(prisma)),
   };
   const teamsService: any = Object.create(TeamsService.prototype);
@@ -72,6 +79,7 @@ function setup() {
     teamEnrichmentService: { handleUserFieldChange: jest.fn() },
     teamsHooksService: { postUpdateActions: jest.fn() },
     notificationService: { notifyForTeamEditApproval: jest.fn() },
+    teamRoles: new TeamRolesService(prisma),
   });
   const controller: any = Object.create(TeamsController.prototype);
   Object.assign(controller, { teamsService, profileActivity: { teamEdited: jest.fn() } });

@@ -6,6 +6,7 @@ export const TeamMemberRoleSchema = z.object({
   role: z.string(),
   mainTeam: z.boolean(),
   teamLead: z.boolean(),
+  teamAdmin: z.boolean(),
   memberUid: z.string(),
   teamUid: z.string()
 });

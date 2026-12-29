@@ -169,7 +169,13 @@ function pick(row: Record<string, unknown>, select: Record<string, unknown> | un
   return Object.fromEntries(Object.keys(select).map((key) => [key, row[key]]));
 }
 
-type Viewer = { isDirectoryAdmin?: boolean; leadingTeams?: string[]; policies?: string[]; permissions?: string[] };
+type Viewer = {
+  isDirectoryAdmin?: boolean;
+  leadingTeams?: string[];
+  adminTeams?: string[];
+  policies?: string[];
+  permissions?: string[];
+};
 
 function setup(viewer: Viewer = {}, env: string = APP_ENV.DEV) {
   process.env.ENVIRONMENT = env;
@@ -350,6 +356,7 @@ function setup(viewer: Viewer = {}, env: string = APP_ENV.DEV) {
       uid: 'm-ada',
       isDirectoryAdmin: !!viewer.isDirectoryAdmin,
       leadingTeams: viewer.leadingTeams ?? [],
+      adminTeams: viewer.adminTeams ?? [],
     })),
   };
   const none = {} as any;
@@ -357,6 +364,7 @@ function setup(viewer: Viewer = {}, env: string = APP_ENV.DEV) {
     prisma as any,
     none,
     membersService as any,
+    none,
     none,
     none,
     none,
@@ -648,6 +656,7 @@ describe('LabOS agent page context (LAB-3302)', () => {
 
     it.each([
       ['a lead of the team', { leadingTeams: ['t-l0'] }],
+      ['an admin of the team (LAB-3814)', { adminTeams: ['t-l0'] }],
       ['a directory admin', { isDirectoryAdmin: true }],
     ])('S5-C12: %s gets 200 on an L0 team', async (_name, viewer) => {
       const h = setup(viewer);

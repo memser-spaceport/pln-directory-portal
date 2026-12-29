@@ -129,8 +129,10 @@ export class TeamEventAttendanceService {
     if (!team) {
       throw new NotFoundException(`Team not found with uid ${teamUid}.`);
     }
-    if (!requester.isAdmin && !(await this.teamsService.isMemberTeamLead(teamUid, requester.uid))) {
-      throw new ForbiddenException('Only a lead of this team or a directory admin can manage its event attendance.');
+    if (!requester.isAdmin && !(await this.teamsService.hasTeamRight(teamUid, requester.uid, 'manageAttendance'))) {
+      throw new ForbiddenException(
+        'Only a lead or an admin of this team or a directory admin can manage its event attendance.'
+      );
     }
     return team;
   }

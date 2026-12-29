@@ -540,6 +540,8 @@ model TeamMemberRole {
   id             Int       @id @default(autoincrement())
   mainTeam       Boolean   @default(false)
   teamLead       Boolean   @default(false)
+  /// LAB-3814: edits the team without being its lead. Never true together with teamLead (CHECK in the migration).
+  teamAdmin      Boolean   @default(false)
   investmentTeam Boolean   @default(false)
   startDate      DateTime?
   endDate        DateTime?

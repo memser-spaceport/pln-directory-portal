@@ -46,6 +46,7 @@ These properties are independent of access level and grant additional capabiliti
 |----------|------|--------|---------|
 | `roles` | `string[]` | DB `MemberRole` table | Contains `'DIRECTORYADMIN'` and/or `'DEMO_DAY_ADMIN'` |
 | `leadingTeams` | `string[]` | DB `TeamMemberRole` where `teamLead=true` | Array of team UIDs the user leads |
+| `adminTeams` | `string[]` | DB `TeamMemberRole` where `teamAdmin=true` and the role has not ended | Array of team UIDs the user administers (LAB-3814). Never the same team as in `leadingTeams` |
 | `isTierViewer` | `boolean` | DB / auth cookie | Can see team priority/tier tags and membership source |
 
 ---
@@ -83,10 +84,12 @@ Legend: ✅ Allowed | ❌ Denied | 🔑 Conditional | `--` Not applicable
 | Action | Who Can Do It | Condition |
 |--------|---------------|-----------|
 | View team details | Everyone | Public |
-| Edit team details (all sections) | Team Lead, Directory Admin | `isTeamLeaderOrAdmin(userInfo, teamId)` = `isAdminUser()` OR `leadingTeams.includes(teamId)` |
-| Manage team members | Team Lead, Directory Admin | Same as above |
+| Edit team details (all sections) | Team Lead, Team Admin, Directory Admin | Backend: `editTeam` in `apps/web-api/src/team-roles/team-rights.ts`. Frontend, until it knows Team Admins: `isTeamLeaderOrAdmin(userInfo, teamId)` = `isAdminUser()` OR `leadingTeams.includes(teamId)` |
+| Manage team members | Team Lead, Team Admin (ordinary members only), Directory Admin | Backend: `TeamRolesService.planRoleChanges` |
+| Give or take away Team Lead and Team Admin | Team Lead of that team, Directory Admin | Same as above |
+| Change where job applications are sent (`jobReferEmail`, `jobReferCcEmails`) | Team Lead, Directory Admin | `setApplicantEmail` in `team-rights.ts` |
 | Delete team (soft delete) | Directory Admin only | `isAdminUser(userInfo)` |
-| Review team enrichment | Team Lead only | `isMemberTeamLead(teamUid, memberUid)` (backend) |
+| Review team enrichment | Team Lead, Team Admin | `hasTeamRight(teamUid, memberUid, 'editTeam')` (backend) |
 | View team priority/tier tags | Tier Viewers, Directory Admin | `isTierUser(userInfo)` OR `isAdminUser(userInfo)` |
 | View team membership source | Tier Viewers, Directory Admin | Same as above |
 | Filter teams by tier | Tier Viewers, Directory Admin | Same as above |
@@ -251,9 +254,9 @@ These features use admin-managed whitelists independent of access level:
 |---------------|:--:|:--:|:--:|:--:|:--:|:--:|:--:|------------------|
 | Participants Request (POST) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | Projects: create / update / delete / asks | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
-| Teams: update / asks | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | + team lead or admin |
+| Teams: update / asks | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | + team lead, team admin or directory admin |
 | Teams: delete | — | — | — | — | — | — | — | Directory Admin only |
-| Teams: enrichment review | — | — | — | — | — | — | — | Team Lead only |
+| Teams: enrichment review | — | — | — | — | — | — | — | Team Lead or Team Admin |
 | PL Events: guest CRUD | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | PL Events: send presence request | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | Admin: member management | — | — | — | — | — | — | — | `AdminAuthGuard` (DIRECTORY_ADMIN) |

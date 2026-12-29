@@ -1,0 +1,104 @@
+## ADDED Requirements
+
+### Requirement: TR-1. A role on a team has at most one mark
+
+`TeamMemberRole` SHALL hold two marks, `teamLead` and `teamAdmin`, and SHALL NOT hold both on one row (the database checks this). A row with neither is an ordinary member. A Team Admin role SHALL count only while the member is on the team: a row with an `endDate` that has passed gives no Team Admin rights. Every write that raises an existing row to Team Lead SHALL clear `teamAdmin`. Existing rows SHALL start with `teamAdmin` false. Team and member responses SHALL give `teamAdmin` next to `teamLead`. The user info SHALL list the teams a member administers in `adminTeams`, and SHALL NOT list them in `leadingTeams`.
+
+#### Scenario: A lead makes a member a Team Admin
+
+- **GIVEN** a lead and an ordinary member of team T
+- **WHEN** the lead saves T with that member as `teamAdmin: true`
+- **THEN** the member can edit T
+- **AND** T is in their `adminTeams` and not in their `leadingTeams`
+
+#### Scenario: A Team Admin becomes a lead
+
+- **WHEN** a lead saves a Team Admin with `teamLead: true`, also from a client that does not know `teamAdmin`
+- **THEN** the row has `teamLead` true and `teamAdmin` false
+
+### Requirement: TR-2. What a Team Admin may do
+
+A Team Admin SHALL be allowed to do the following on their team, as a Team Lead is: edit the team (the page, the MCP tools, the LabOS agent, the fund profile, the enrichment review, and opening the page of an `L0` team), add, edit and remove ordinary members, set who goes to an event, and edit, hide and restore job listings. The list of rights SHALL be kept in one place (`apps/web-api/src/team-roles/team-rights.ts`). An admin of one team SHALL have no rights on another.
+
+A save by a Team Admin SHALL leave `status`, `tier`, `priority`, `plnFriend` and `airtableRecId` as they are.
+
+#### Scenario: A Team Admin edits the team
+
+- **WHEN** a Team Admin saves the description of their team
+- **THEN** it is stored
+
+#### Scenario: An admin of another team
+
+- **WHEN** a Team Admin of team U saves team T
+- **THEN** the response is 403 and nothing is stored
+
+### Requirement: TR-3. Who gives and takes away a role
+
+Only a Team Lead of that team or a Directory Admin SHALL give or take away Team Admin and Team Lead. A Team Admin SHALL NOT change or remove a Team Lead or another Team Admin, and SHALL NOT change their own mark or their own row by a team save. The stored row decides, not the marks in the request. The rule SHALL be the same for `PUT /v1/teams/:uid`, the MCP tool `update_team_roster` and the LabOS agent. A refused change SHALL be 403 with `Only a team lead or a directory admin can change roles`, and nothing of that save SHALL be stored, the other fields of the team included.
+
+A row in `teamMemberRoles` with no `status` SHALL change nothing. A request with no `teamAdmin` SHALL keep the stored mark, unless it makes the member a lead. A request that names a member twice, or gives one member both marks, SHALL be 400.
+
+Role changes on one team SHALL be checked and stored one after another (a lock on the team row), so that a role taken away does not pass a check that ran before it.
+
+A member MAY leave a team, or change their own title, from their own profile, whatever their role. That save SHALL NOT change a mark.
+
+#### Scenario: A Team Admin makes someone a lead
+
+- **GIVEN** a Team Admin of team T
+- **WHEN** they save T with a new description and with a member, or themselves, as `teamLead: true` or `teamAdmin: true`
+- **THEN** the response is 403
+- **AND** the description and the roles are as before
+
+#### Scenario: A Team Admin removes a lead
+
+- **WHEN** a Team Admin sends a lead's row with `status: "Delete"` and `teamLead: false`
+- **THEN** the response is 403 and the lead stays
+
+#### Scenario: A Team Admin adds a member
+
+- **WHEN** a Team Admin saves T with a new member and no marks
+- **THEN** the member is on the team as an ordinary member
+
+#### Scenario: A client that sends only the lead mark
+
+- **GIVEN** a team with a Team Admin
+- **WHEN** a lead saves the team from a client that sends `teamLead` and no `teamAdmin`, with a new title for that Team Admin
+- **THEN** the title is stored and the member stays a Team Admin
+
+#### Scenario: A lead of another team
+
+- **WHEN** a lead of team U changes a role on team T
+- **THEN** the response is 403 and nothing is stored
+
+### Requirement: TR-4. What stays closed to a Team Admin
+
+A Team Admin SHALL be answered as an ordinary member by everything that opens with the lead mark: the applicants of the team and their CVs, the suggested candidates, the Candidates page and its reach-out, and deleting a project. A Team Admin SHALL get no email that goes to team leads.
+
+#### Scenario: Applicants
+
+- **WHEN** a Team Admin asks for the applicants of their team
+- **THEN** the answer is the refusal an ordinary member gets
+
+### Requirement: TR-5. Where applications are sent
+
+`jobReferEmail` and `jobReferCcEmails` receive the applications to the team's roles, so only a Team Lead or a Directory Admin SHALL change them. A Team Admin's save that has another value SHALL be 403 with `Only a team lead or a directory admin can change where job applications go`, and nothing SHALL be stored. A save that sends the stored value back, or leaves the fields out, SHALL pass. Null, an empty string and a missing value are the same value; letter case, outer spaces and the order of the list do not matter.
+
+#### Scenario: A Team Admin sends the form back
+
+- **GIVEN** a team with a `jobReferEmail`
+- **WHEN** a Team Admin saves the whole form with that address unchanged and a new description
+- **THEN** the description is stored and the address stays
+
+#### Scenario: A Team Admin changes the address
+
+- **WHEN** a Team Admin saves another `jobReferEmail`
+- **THEN** the response is 403 and nothing is stored
+
+### Requirement: TR-6. One function makes a member a Team Admin
+
+`TeamRolesService.makeTeamAdmin` SHALL make a current member of the team a Team Admin inside the caller's transaction, by the same rule of who may give a role. It SHALL answer `already-admin` or `already-lead` and write nothing for a member who has a mark, and SHALL be 409 for someone who is not a current member.
+
+#### Scenario: Asked twice
+
+- **WHEN** a lead makes the same member a Team Admin twice
+- **THEN** the second call answers `already-admin` and writes nothing

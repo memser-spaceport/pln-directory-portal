@@ -193,11 +193,11 @@ The `events` scope SHALL offer `rsvp_event` and `cancel_event_rsvp` at `write`. 
 
 ### Requirement: Agents edit teams and projects the member may edit
 
-The `directory` scope SHALL offer `update_team` and `update_project` at `write`, with the same edit rights as the pages: a team lead or directory admin for a team; a member of the project's maintaining or a contributing team, its creator, or a directory admin for a project. `update_team` SHALL change shortDescription, longDescription, website, blog, contactMethod, the social handles (twitter, linkedin, telegram, bluesky), officeHours, moreDetails, name, dateFounded, teamSize, location, locations, fundingStage and industryTags (existing titles). Directory admins MAY also set status to ACTIVE or INACTIVE. `update_project` SHALL change only tagline, description, readMe, lookingForFunding, tags and projectLinks (https links). Both SHALL reject a call that names any other field without changing anything. Team updates SHALL leave the logo, focus areas, members and membership sources untouched. Project updates SHALL leave the logo, name, contributing teams and contributions untouched. Team updates SHALL run the normal team post-update actions and record the change against AI-enriched fields; project updates SHALL reset the project cache.
+The `directory` scope SHALL offer `update_team` and `update_project` at `write`, with the same edit rights as the pages: a team lead, a team admin or a directory admin for a team; a member of the project's maintaining or a contributing team, its creator, or a directory admin for a project. `update_team` SHALL change shortDescription, longDescription, website, blog, contactMethod, the social handles (twitter, linkedin, telegram, bluesky), officeHours, moreDetails, name, dateFounded, teamSize, location, locations, fundingStage and industryTags (existing titles). Directory admins MAY also set status to ACTIVE or INACTIVE. `update_project` SHALL change only tagline, description, readMe, lookingForFunding, tags and projectLinks (https links). Both SHALL reject a call that names any other field without changing anything. Team updates SHALL leave the logo, focus areas, members and membership sources untouched. Project updates SHALL leave the logo, name, contributing teams and contributions untouched. Team updates SHALL run the normal team post-update actions and record the change against AI-enriched fields; project updates SHALL reset the project cache.
 
 #### Scenario: Team member who is not a lead
 
-- **WHEN** an agent calls `update_team` for a team where the member is not a lead (and not an admin)
+- **WHEN** an agent calls `update_team` for a team where the member is not a lead or a team admin (and not a directory admin)
 - **THEN** the call fails and the team is unchanged
 
 #### Scenario: A field the team page does not give an agent
@@ -492,7 +492,7 @@ The connected agent SHALL be able to do the member actions LabOS allows by hand,
 
 The `profile` scope SHALL offer investor profile, privacy, role on a team the member already belongs to, an existing project contribution, the profile role label, photo delete, recommendation notification settings, job apply and interest, guide comments, office hours, Demo Day and pitch actions that are not file uploads, deal submit and request, support, notification delete, and roadmap create, edit, pin and unpin when the member has that roadmap permission.
 
-The `directory` scope SHALL offer team fund profile, membership sources (directory admins only), community tags, roster edits, team create, enrichment review, and project create and delete. The directory scope SHALL NOT offer a tool that creates, updates, closes, or deletes an ask.
+The `directory` scope SHALL offer team fund profile, membership sources (directory admins only), community tags, roster edits (by the role rules of `team-roles`), team create, enrichment review, and project create and delete. The directory scope SHALL NOT offer a tool that creates, updates, closes, or deletes an ask.
 
 The `events` scope SHALL offer event submit, an update of the member's own RSVP details, and a presence request.
 
@@ -509,7 +509,7 @@ The `investors` scope SHALL offer warm-intro regenerate, list membership, pathfi
 
 #### Scenario: Fund profile by a member who is not a lead
 
-- **WHEN** an agent calls `update_team_fund_profile` for a team the member does not lead
+- **WHEN** an agent calls `update_team_fund_profile` for a team the member does not lead or administer
 - **THEN** the call fails and `isFund` is unchanged
 
 #### Scenario: Membership sources

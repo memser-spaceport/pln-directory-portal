@@ -69,6 +69,8 @@ function setup() {
   process.env.ENVIRONMENT = APP_ENV.DEV;
   let callerUid = 'member-1';
   const leads = new Set(['team-led']);
+  /** LAB-3814: the teams where the member is a Team Admin. */
+  const admins = new Set<string>();
   const member = () => ({
     uid: 'member-1',
     name: 'Ada',
@@ -84,7 +86,10 @@ function setup() {
     jobSearchStatus: null,
     skills: [],
     location: null,
-    teamMemberRoles: [...leads].map((teamUid) => ({ teamUid, teamLead: true })),
+    teamMemberRoles: [
+      ...[...leads].map((teamUid) => ({ teamUid, teamLead: true, teamAdmin: false })),
+      ...[...admins].map((teamUid) => ({ teamUid, teamLead: false, teamAdmin: true })),
+    ],
   });
   const team = {
     uid: 'team-led',
@@ -117,7 +122,9 @@ function setup() {
     },
     teamMemberRole: {
       findFirst: jest.fn(async ({ where }) =>
-        where.memberUid === 'member-1' && leads.has(where.teamUid) ? { teamUid: where.teamUid } : null
+        where.memberUid === 'member-1'
+          ? member().teamMemberRoles.find((row) => row.teamUid === where.teamUid) ?? null
+          : null
       ),
     },
     team: {
@@ -252,6 +259,7 @@ function setup() {
     confirm,
     writes,
     leads,
+    admins,
     members,
     experiences,
     teams,
@@ -430,6 +438,23 @@ describe('C2 POST /v1/labos-agent/actions/confirm (LAB-3299)', () => {
       expect.objectContaining({ statusCode: 403, code: 'ACTION_NOT_ALLOWED' })
     );
     expect(h.teams.updateTeamProfileFields).not.toHaveBeenCalled();
+  });
+
+  it('LAB-3814: a team admin gets the card and saves it, and neither once the role is gone', async () => {
+    const h = setup();
+    h.leads.clear();
+    h.admins.add('team-led');
+    const args = { teamUid: 'team-led', shortDescription: 'New pitch' };
+    const first = await h.propose('update_team', args);
+    await h.confirm(first.proposal.proposalId);
+    expect(h.teams.updateTeamProfileFields).toHaveBeenCalledTimes(1);
+
+    const second = await h.propose('update_team', { ...args, shortDescription: 'Newer pitch' });
+    h.admins.clear();
+    expect(body(await h.confirm(second.proposal.proposalId))).toEqual(
+      expect.objectContaining({ statusCode: 403, code: 'ACTION_NOT_ALLOWED' })
+    );
+    expect(h.teams.updateTeamProfileFields).toHaveBeenCalledTimes(1);
   });
 
   it('rechecks the lead role at confirm time: the tool never runs and the proposal stays open', async () => {
