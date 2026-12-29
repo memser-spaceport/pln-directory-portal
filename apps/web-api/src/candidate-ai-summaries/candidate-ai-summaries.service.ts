@@ -16,7 +16,7 @@ import {
   SUMMARY_SWEEP_LIMIT,
 } from './candidate-ai-summaries.constants';
 import { checkSummary } from './summary-checks';
-import { generateCandidateSummary, GenerateSummaryResult } from './summary-generate';
+import { generateCandidateSummary, GenerateSummaryResult, RejectedSummary } from './summary-generate';
 import { buildSummaryInput, SummaryInput, SummaryMember, summaryMemberSelect } from './summary-input';
 import { logInfo } from './summary-log';
 import { letOthersRun } from './summary-read';
@@ -206,8 +206,8 @@ export class CandidateAiSummariesService {
   /**
    * One model call and its log line. `attempt` is the run as the row counts it (a run in which only the provider failed
    * is counted again), `ask` is 2 for the second question of a run. A quick retry has the `ask` of the call before it.
-   * The row keeps only the last run, so this line is the record of every answer; `input` is the start of its hash. No
-   * text of the candidate or the model.
+   * The row keeps only the last run, so this line is the record of every answer; `input` is the start of its hash. A
+   * rejected answer has all its codes and lengths. No text of the candidate or the model.
    */
   private async callModel(
     memberUid: string,
@@ -225,6 +225,7 @@ export class CandidateAiSummariesService {
       outputTokens: result.outputTokens,
       ms: Date.now() - start,
       outcome: result.ok ? 'READY' : result.errorCode,
+      ...(!result.ok && result.rejected && rejectionNumbers(result.rejected)),
       attempt,
       ask,
     };
@@ -395,6 +396,14 @@ export class CandidateAiSummariesService {
     // A member with no call left must not take one of the places of this sweep.
     return summaryState(member.aiSummary, input, now) === 'due' && hasCallLeft(member.aiSummaryCalls, now);
   }
+}
+
+/** Why an answer was rejected, in codes and lengths only: `match` and the texts are model output (LAB-3806). */
+function rejectionNumbers({ output, violations }: RejectedSummary) {
+  return {
+    codes: [...new Set(violations.map(({ code }) => code))],
+    ...(output && { briefLength: output.brief.length, pointLengths: output.points.map((point) => point.length) }),
+  };
 }
 
 function addTokens(a: number | null, b: number | null): number | null {

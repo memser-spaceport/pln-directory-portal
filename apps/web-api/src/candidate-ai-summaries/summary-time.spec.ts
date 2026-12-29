@@ -1,5 +1,6 @@
 import { MemberCvImportStatus } from '@prisma/client';
 import { CANDIDATE_SUMMARY_PROMPT_VERSION } from './candidate-ai-summaries.constants';
+import { DEV_ANSWERS } from './eval/dev-answers';
 import { checkSummary } from './summary-checks';
 import { buildSummaryInput, SummaryExperience, SummaryInput, SummaryMember } from './summary-input';
 import { buildSummaryPrompt } from './summary-prompt';
@@ -290,6 +291,24 @@ describe('a time in an answer', () => {
     'Backend engineer with 5 years of Go.',
     'Backend engineer with 5 years of experience in Go and Terraform.',
     'Backend engineer who uses Kafka since 2021.',
+    // The same time in other words (LAB-3806).
+    'Engineer at Cal.com for 1 year and 4 months.',
+    'Engineer at Cal.com for 1 year, 4 months on calendars.',
+    'Engineer at Cal.com, 1 year and 4 months.',
+    'Runs payments at Larkfield Payments since 2021, after 5 years at Quayside Hosting.',
+    'Joined Larkfield Payments after 1 year and 4 months at Cal.com.',
+    'After 5 years as an engineer at Quayside Hosting, runs payments at Larkfield Payments.',
+    'Runs payments at Larkfield Payments; formerly 5 years at Quayside Hosting.',
+    'Runs payments at Larkfield Payments, previously 5 years at Quayside Hosting.',
+    'Runs payments at Larkfield Payments since 2021, previously 5 years at Quayside Hosting and 2 years at Two Rivers.',
+    'Wrote Go services during a tenure of 5 years at Quayside Hosting.',
+    'Wrote Go services at Quayside Hosting, with a tenure of 5 years.',
+    'Runs payments at Larkfield Payments, after a tenure of 5 years at Quayside Hosting.',
+    'Former backend engineer (5 years) at Quayside Hosting, Go and Terraform.',
+    'Runs payments at Larkfield Payments, former engineer (1 year, 4 months) at Cal.com.',
+    'Worked as a backend engineer (5 years) at Quayside Hosting and as an engineer (2 years) at Two Rivers.',
+    'Uses Kafka since 2021, after 5 years of Go.',
+    'Used Go and Terraform (5 years) at Quayside Hosting.',
   ])('is allowed: %s', (text) => {
     expect(codesOf(text)).toEqual([[], []]);
   });
@@ -387,6 +406,45 @@ describe('a time in an answer', () => {
     'Has 5 years of Kafka at Quayside Hosting.',
     'Has 5 years of Go at Brightcart.',
     'Backend engineer for 5 years, uses Go.',
+    // The new words do not let a hedge, a changed number or two times through (LAB-3806).
+    'Engineer at Cal.com for over 1 year and 4 months.',
+    'Engineer at Cal.com for nearly 1 year and 4 months.',
+    'Engineer at Cal.com for more than 1 year, 4 months.',
+    'Engineer at Cal.com for 1 year and 5 months.',
+    'Engineer at Cal.com for 2 years, 4 months.',
+    'Engineer at Cal.com for 1 year and almost 4 months.',
+    'Engineer at Cal.com for 1 year or 4 months.',
+    'Engineer at Quayside Hosting for 1 year and 4 months.',
+    'Engineer at Two Rivers for 2 years, 8 months.',
+    'Runs payments at Larkfield Payments, after over 5 years at Quayside Hosting.',
+    'Runs payments at Larkfield Payments, after nearly 5 years at Quayside Hosting.',
+    'Runs payments at Larkfield Payments, after more than 5 years at Quayside Hosting.',
+    'Runs payments at Larkfield Payments, after 6 years at Quayside Hosting.',
+    'Runs payments at Larkfield Payments, formerly over 5 years at Quayside Hosting.',
+    'Runs payments at Larkfield Payments, formerly 4 years at Quayside Hosting.',
+    'Runs payments at Larkfield Payments, previously nearly 5 years at Quayside Hosting.',
+    'Runs payments at Larkfield Payments, previously 4 years at Quayside Hosting.',
+    'Wrote Go services during a tenure of over 5 years at Quayside Hosting.',
+    'Wrote Go services during a tenure of 4 years at Quayside Hosting.',
+    'Former backend engineer (over 5 years) at Quayside Hosting.',
+    'Former backend engineer (5+ years) at Quayside Hosting.',
+    'Former backend engineer (4 years) at Quayside Hosting.',
+    // The time of another employer in the sentence.
+    'Runs payments at Larkfield Payments since 2021, after 5 years at Two Rivers.',
+    'Worked at Quayside Hosting, formerly 5 years at Two Rivers.',
+    'Worked at Quayside Hosting, previously 5 years at Cal.com.',
+    'Worked at Quayside Hosting after a tenure of 5 years at Two Rivers.',
+    'Worked at Quayside Hosting, former engineer (5 years) at Two Rivers.',
+    'Worked as a backend engineer (2 years) at Quayside Hosting and as an engineer (5 years) at Two Rivers.',
+    // Before the job at Quayside Hosting, so not the time there.
+    'Joined Quayside Hosting after 5 years.',
+    'Joined Quayside Hosting after a tenure of 5 years.',
+    'Engineer at Quayside Hosting, formerly 5 years.',
+    'Engineer at Quayside Hosting, previously 5 years.',
+    // Of a skill that this job does not have.
+    'Used Kafka (5 years) at Quayside Hosting.',
+    'Used Go and Kafka (5 years) at Quayside Hosting.',
+    'Used Kafka and Go (5 years) at Quayside Hosting.',
   ])('is rejected: %s', (text) => {
     for (const codes of codesOf(text)) expect(codes).toContain('TIME_NOT_IN_DATA');
   });
@@ -515,6 +573,56 @@ describe('a time in an answer', () => {
   );
 });
 
+/** How Claude words a time (LAB-3806), about the invented people of the dev check. */
+describe('a time as Claude words it', () => {
+  const inputOf = (file: string): SummaryInput => {
+    const found = DEV_ANSWERS.find((answer) => answer.file === file);
+    if (!found) throw new Error(file);
+    return { source: 'CV', data: found.data, inputHash: 'hash', name: nameMatcher('') };
+  };
+  const codes = (file: string, text: string) => {
+    const [brief, points] = text.startsWith('brief: ')
+      ? [text.slice(7), ['Works with other teams on software.']]
+      : ['Engineer who works on software.', [text]];
+    return checkSummary({ brief, points }, inputOf(file)).violations.map(({ code }) => code);
+  };
+
+  it.each([
+    ['A1', 'Wrote map tiles in Python at Tidewater Maps for 2 years 10 months.'],
+    ['A1', 'Wrote map tiles in Python at Tidewater Maps for 2 years and 10 months.'],
+    ['A1', 'Wrote map tiles in Python at Tidewater Maps for 2 years, 10 months.'],
+    ['A1', 'Builds the payment ledger at Larkfield Payments since 2020, after 2 years 10 months at Tidewater Maps.'],
+    [
+      'A2',
+      'brief: Data engineer at Saltmarsh Analytics since 2021, Airflow; formerly 3 years 4 months at Brindlewood Freight.',
+    ],
+    ['A4', 'Former system administrator (4 years 1 month) at Oakmere Clinic, looked after the Linux servers.'],
+    ['A4', 'Looked after the Linux servers during a tenure of 4 years 1 month at Oakmere Clinic.'],
+    ['A1', 'Former junior developer at Tidewater Maps (2 years 10 months), wrote map tiles in Python.'],
+    ['A1', 'Spent 2 years 10 months at Tidewater Maps on map tiles in Python.'],
+    ['A1', 'Junior developer for 2 years 10 months at Tidewater Maps, wrote map tiles.'],
+    ['A1', 'Builds the payment ledger in Go, working at Larkfield Payments since 2020.'],
+    ['A4', 'Currently at Cinderpath Cloud, since 2023, runs the Kubernetes clusters.'],
+  ])('is allowed for %s: %s', (file, text) => {
+    expect(codes(file, text)).toEqual([]);
+  });
+
+  it.each([
+    ['A1', 'At Tidewater Maps, wrote map tiles in Python over 2 years 10 months.'],
+    ['A1', 'Wrote map tiles in Python at Tidewater Maps over the course of 2 years 10 months.'],
+    ['A1', 'Wrote map tiles in Python at Tidewater Maps. Held the role for 2 years 10 months.'],
+    ['A2', 'Wrote SQL reports during a 3-year 4-month role at Brindlewood Freight.'],
+    ['A1', 'Wrote map tiles in Python at Tidewater Maps for nearly 2 years and 10 months.'],
+    ['A1', 'Wrote map tiles in Python at Tidewater Maps for more than 2 years, 10 months.'],
+    ['A1', 'Wrote map tiles in Python at Tidewater Maps for 2 years and 11 months.'],
+    ['A2', 'Works at Saltmarsh Analytics, after 2 years 10 months at Brindlewood Freight.'],
+    ['A2', 'Works at Saltmarsh Analytics after 3 years 4 months.'],
+    ['A4', 'Former system administrator (4 years 1 month) at Cinderpath Cloud.'],
+  ])('is rejected for %s: %s', (file, text) => {
+    expect(codes(file, text)).toContain('TIME_NOT_IN_DATA');
+  });
+});
+
 describe('the prompt', () => {
   it.each(['CV', 'PROFILE'] as const)('allows only the times of the data, for a %s', (source) => {
     const { system, prompt } = buildSummaryPrompt({ source, data: inputWith(JOBS).data });
@@ -526,7 +634,7 @@ describe('the prompt', () => {
   });
 
   it('has a new version, so that every summary is made again', () => {
-    expect(CANDIDATE_SUMMARY_PROMPT_VERSION).toBe(4);
+    expect(CANDIDATE_SUMMARY_PROMPT_VERSION).toBe(5);
   });
 
   it('asks for the time in the brief of a CV', () => {

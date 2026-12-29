@@ -77,7 +77,8 @@ const TIME_WORD =
 const NO_LENGTH =
   /(?<![\w-])(?:(?:year|month)[- ]end|end[- ]of[- ](?:the )?year|once a year|(?:per|each) (?:year|month)|every month|(?<!\b(?:an?|one|two|three|four|five|six|half|full|whole|entire|past|last|\d+) )(?:fiscal|financial|academic) year)(?![\w-])/gi;
 /** What may stand before a length. A list of the forbidden words ("over", "upwards of") would never be complete. */
-const BEFORE_LENGTH = /(?:^|[,;:(–—]\s?|\s-\s|\b(?:for|spent|spending|with|and|worked|has|having|each)\s(?:the\s)?)$/i;
+const BEFORE_LENGTH =
+  /(?:^|[,;:(–—]\s?|\s-\s|\b(?:for|spent|spending|with|and|worked|has|having|each|after|formerly|previously|tenure of)\s(?:the\s)?)$/i;
 const NOT_BEFORE =
   /\b(?:years?|months?),? (?:and )?$|\b(?:almost|nearly|about|around|roughly|approximately|not|over|well|least|most) (?:\w+ )?$/i;
 const NOT_AFTER =
@@ -86,16 +87,24 @@ const NO_BREAK_SPACES = /[\u00a0\u2007\u2009\u202f]/g;
 
 type TimeInText = { start: number; end: number; value: string };
 
+/** "2 years 10 months" is also "2 years and 10 months" and "2 years, 10 months" (LAB-3806). */
+const JOINED_MONTHS = /(?<=years?)(?:,| and) (?=\d)/i;
+
 /** The times of the data that stand in `text`, spelled as they are there and with nothing that changes them. */
 function timesIn(text: string, jobs: SummaryExperience[]): TimeInText[] {
   const phrases = [...new Set(jobs.flatMap((job) => job.time ?? []))].sort((a, b) => b.length - a.length);
   if (phrases.length === 0) return [];
-  const pattern = new RegExp(`(?<![\\w.,/+-])(?:${phrases.join('|')})(?!\\w)`, 'gi');
+  const pattern = new RegExp(
+    `(?<![\\w.,/+-])(?:${phrases
+      .map((phrase) => phrase.replace(/(years?) (?=\d)/, '$1(?:,| and)? '))
+      .join('|')})(?!\\w)`,
+    'gi'
+  );
   return [...text.matchAll(pattern)].flatMap((match) => {
     const start = match.index ?? 0;
     const end = start + match[0].length;
     const before = text.slice(0, start);
-    const value = match[0].toLowerCase();
+    const value = match[0].toLowerCase().replace(JOINED_MONTHS, ' ');
     const isPlain = value.startsWith('since') || BEFORE_LENGTH.test(before);
     return isPlain && !NOT_BEFORE.test(before) && !NOT_AFTER.test(text.slice(end)) ? [{ start, end, value }] : [];
   });
@@ -165,6 +174,10 @@ function groupBy(entries: Array<[string, SummaryExperience[]]>): Map<string, Sum
 const JOINED = /^,? ?(?:and |& ?)?(?:(?:at|for|in|with) )?(?:the )?$/i;
 const RIGHT_BEFORE = /\b(?:at|with|for|within|inside|in|from|of|on|using) (?:the )?$/i;
 const RIGHT_AFTER = /^(?: \(| for (?:the )?| )$/i;
+/** "Joined A after 5 years at B": such a time is of what comes next, never of the employer before it. */
+const OF_NEXT = /\b(?:after|formerly|previously) (?:(?:an?|the) tenure of )?(?:the )?$/i;
+/** "Former engineer (5 years) at A": the time stands behind the title. */
+const AFTER_TITLE = /^\) at (?:the )?$/i;
 const OTHER_CLAUSE = /[,;:.()]|\b(?:and|then|before|after|while)\b/i;
 
 /**
@@ -220,6 +233,8 @@ function subjectsOf(
   if (toNext !== null && RIGHT_BEFORE.test(toNext) && !OTHER_CLAUSE.test(text.slice(afterSkills, next.start))) {
     return forwards();
   }
+  if (toNext !== null && AFTER_TITLE.test(toNext)) return forwards();
+  if (OF_NEXT.test(text.slice(0, time.start))) return [];
   // "At X, wrote Go for 5 years." and "Engineer at X, 5 years.", but not "At X, with 5 years in the industry".
   const endsClause = /^\s?(?:[.,;)]|$)/.test(text.slice(time.end));
   if (toPrevious !== null && (!OTHER_CLAUSE.test(toPrevious) || endsClause)) return backwards();
@@ -292,6 +307,16 @@ const USING = /^ (?:of|using|with|in)(?: (?:work|experience)(?: (?:in|with|of))?
 /** The skills that a time is said of, in a sentence that names an employer too. */
 function skillsAt(time: TimeInText, text: string, skills: Subject[]): Subject[] {
   const before = skills.filter((skill) => text.slice(skill.end, time.start) === ' for ');
+  if (/^\) at /i.test(text.slice(time.end))) {
+    // "Go and Kafka (5 years) at A" is about the skills, not about a title.
+    let from = time.start;
+    for (const skill of skills.filter((at) => at.end <= time.start).reverse()) {
+      const gap = text.slice(skill.end, from);
+      if (from === time.start ? gap !== ' (' : !JOINED.test(gap)) break;
+      before.push(skill);
+      from = skill.start;
+    }
+  }
   const after = skills.filter((skill) => skill.start >= time.end);
   if (after.length === 0 || !USING.test(text.slice(time.end, after[0].start))) return before;
   const group = [after[0]];
