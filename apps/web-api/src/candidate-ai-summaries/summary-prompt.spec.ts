@@ -68,8 +68,9 @@ describe('the summary prompt', () => {
     ['together with', 'with assistants', 'jointly', 'co-'].forEach((marker) => expect(rule).toContain(marker));
     expect(rule).toContain('or leave that work out');
     expect(rule).toContain('Never give shared work to the person alone');
-    // The prompt forbids numbers of people, so the others are named without one.
-    expect(rule).toContain('without a number');
+    // No check stops the name of another person that the CV has, and the prompt forbids numbers of people.
+    expect(rule).toContain('in role words only');
+    expect(rule).toContain('without a name or a number');
     expect(rule).toContain(
       '"Planned the exhibition jointly with the curator" must not become "Planned the exhibition"'
     );
