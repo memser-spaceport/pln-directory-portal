@@ -16,7 +16,8 @@ import { webUiBase } from '../job-openings/job-openings-url';
 
 /**
  * The Candidates launch email (LAB-3728, LAB-3725, Figma page "Agent launch email"): the picture of the page, the greeting,
- * one paragraph, the button and a small line that says why the reader gets it, all centred. Only the email's own rows:
+ * a headline, a list (LAB-3810), the button and a small line that says why the reader gets it, all centred but the list's
+ * text. Only the email's own rows:
  * `ActivationEmailService.send` wraps them in the shell (`phoneSwap` for the phone picture) with the activation footer
  * (`hideFooterReason`: the small line replaces the network one).
  */
@@ -56,14 +57,15 @@ export function candidatesLaunchUrl(teams: CandidatesLaunchTeam[], pool: string[
 const COPY = {
   subject: 'Find candidates for your roles',
   preheader: 'Job seekers from outside the PL network, open to hearing from network teams.',
-  /** The filter sentence follows. */
-  body:
-    'Introducing "Candidates" page. It shows job seekers from outside the PL network. Each person created a job profile ' +
-    'and is open to hearing from network teams.',
-  filter: 'Filter by your open roles, read their CVs and reach out with a short message.',
-  filterNoRoles: 'Filter by role, read their CVs and reach out with a short message.',
+  /** `strong` is the bold part; a full stop follows. */
+  headline: { start: 'Meet the', strong: 'Candidates page' },
+  list: [
+    'The page shows job seekers from outside the PL network.',
+    'Each person created a job profile and is open to messages from network teams.',
+    'Filter by role, read CVs, and send a short message.',
+  ],
   button: 'Browse candidates',
-  pictureAlt: 'The Candidates page: a list of people with their role, location and CV',
+  pictureAlt: 'The Candidates page: a list of people with their role, location, a short summary and CV',
 };
 
 /** Why the reader gets it. The linked "Job Board" and a full stop follow; `end` and they never wrap apart in the HTML. */
@@ -74,7 +76,7 @@ const REASONS: Record<CandidatesLaunchEmailVariant, { start: string; end: string
     end: 'on the',
   },
   'no-open-roles': {
-    start: 'You are getting this email because you are on a team in the PL Portfolio.',
+    start: 'You received this email because you are on a team in the PL Portfolio.',
     end: 'See the',
   },
 };
@@ -85,8 +87,8 @@ const unbroken = (text: string) => escapeHtml(text).replace(/ /g, '&nbsp;');
 
 /** The two drawings of the picture (frontend `public/images/email/`, 3x PNGs with the rounded corners in the file). */
 const PICTURES = {
-  desktop: { file: 'email-candidates-preview@3x.png', width: 520, height: 196 },
-  phone: { file: 'email-candidates-preview-mobile@3x.png', width: 327, height: 196 },
+  desktop: { file: 'email-candidates-summaries@3x.png', width: 520, height: 284 },
+  phone: { file: 'email-candidates-summaries-mobile@3x.png', width: 327, height: 316 },
 } as const;
 
 /** The picture as one link to the page. Without its image it shows the alt text. */
@@ -101,13 +103,28 @@ function picture(name: keyof typeof PICTURES, width: string, url: string): strin
   )}" /></a>`;
 }
 
+/** The list, 440px wide in the middle of the email and as wide as the text on a phone. A table: Outlook moves a `<ul>`. */
+function list(items: string[]): string {
+  const style = font({ size: 15, line: 24, color: COLORS.text });
+  const rows = items.map((item, index) => {
+    const gap = index ? 'padding-top: 8px;' : '';
+    return `<tr>
+    <td width="22" valign="top" style="width: 22px; ${gap} text-align: center; ${style}">&bull;</td>
+    <td align="left" valign="top" style="${gap} text-align: left; ${style}">${escapeHtml(item)}</td>
+  </tr>`;
+  });
+  return `<table class="email-fluid" role="presentation" width="440" align="center" cellpadding="0" cellspacing="0" border="0" style="width: 440px; max-width: 440px; margin: 0 auto;">
+  ${rows.join('\n  ')}
+</table>`;
+}
+
 /** Which sentence says why the reader gets the email. `teams`: every team that put them in the audience, each once. */
 export function candidatesLaunchVariant(teams: CandidatesLaunchTeam[]): CandidatesLaunchEmailVariant {
   if (!teams.some(({ openRoles }) => openRoles.length > 0)) return 'no-open-roles';
   return teams.length === 1 ? 'one-team' : 'several-teams';
 }
 
-const SMALL_TEXT = { size: 13, line: 16 } as const;
+const SMALL_TEXT = { size: 13, line: 20 } as const;
 
 export type CandidatesLaunchEmailContent = { subject: string; preheader: string; html: string; text: string };
 
@@ -126,14 +143,19 @@ export function candidatesLaunchEmail(member: {
   const jobBoardUrl = `${webUiBase()}/jobs`;
   const variant = candidatesLaunchVariant(member.teams);
   const why = REASONS[variant];
-  const body = `${COPY.body} ${variant === 'no-open-roles' ? COPY.filterNoRoles : COPY.filter}`;
+  const { headline } = COPY;
   const html = row(
     [
       swapOnPhone(picture('desktop', '520px', url), picture('phone', '100%', url)),
       spacer(24),
       rawText(escapeHtml(greeting), font({ size: 16, line: 24, weight: 500, color: COLORS.text, tracking: -0.3 })),
-      spacer(8),
-      rawText(escapeHtml(body), font({ size: 15, line: 24, color: COLORS.text })),
+      spacer(12),
+      rawText(
+        `${escapeHtml(headline.start)} <strong style="font-weight: 600;">${escapeHtml(headline.strong)}</strong>.`,
+        font({ size: 18, line: 26, color: COLORS.text })
+      ),
+      spacer(12),
+      list(COPY.list),
       spacer(24),
       // 165x40 with the 1px border, as drawn.
       button(url, COPY.button, { fullOnPhone: true, padding: '9px 19px', tracking: -0.2 }),
@@ -152,7 +174,9 @@ export function candidatesLaunchEmail(member: {
     text: [
       greeting,
       '',
-      body,
+      `${headline.start} ${headline.strong}.`,
+      '',
+      ...COPY.list.map((item) => `- ${item}`),
       '',
       `${COPY.button}: ${url}`,
       '',
