@@ -41,7 +41,7 @@
  *
  * LAB-3814: `teamMemberRole` has its unique key, and a row with both role marks throws, as the CHECK in the database does.
  *
- * LAB-3815: `teamAdminRequest`, with one OPEN row per team and member; a new `teamMemberRole` row gets its `joinedAt`.
+ * LAB-3815: `teamAdminRequest`, with one OPEN row per team and member. The triggers that close a row are only in Postgres.
  *
  * LAB-3730: `team.teamFocusAreas` and `team.industryTags`, given inline on the team row, take `some` and a nested `where`.
  */
@@ -474,8 +474,7 @@ export class InMemoryPrisma {
       updatedAt: now,
       ...(MODEL_DEFAULTS[model] ?? {}),
       ...(model === 'pLEventLocation' || model === 'pLEventLocationAssociation' ? { isDeleted: false } : {}),
-      ...(model === 'teamMemberRole' ? { joinedAt: now } : {}),
-      ...defined(args.data),
+      ...args.data,
     };
     const key = UNIQUE_KEYS[model];
     if (key && this.table(model).some((other) => key.every((field) => same(other[field], row[field])))) {

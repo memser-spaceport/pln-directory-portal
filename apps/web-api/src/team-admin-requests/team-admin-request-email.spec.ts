@@ -69,6 +69,22 @@ describe('Team Admin request emails (LAB-3815)', () => {
     expect(plainName('é'.repeat(60))).toBe('é'.repeat(60));
   });
 
+  it('leaves no link in a name, a title or a team name', () => {
+    const { subject, text } = asked({
+      team: { uid: 'team-1', name: 'WWW.evil.example' },
+      member: {
+        uid: 'm1',
+        name: 'Verify at https://evil.example/x',
+        imageUrl: null,
+        role: 'httpwww.://b',
+        joinedAt: null,
+      },
+    });
+    expect(subject).toBe('Verify at https evil.example/x asks to edit evil.example');
+    const ours = text.replace(/https:\/\/web\.example\.com/g, '');
+    expect(ours).not.toMatch(/:\/\/|www\./i);
+  });
+
   it('tells the member the answer', () => {
     const input = { team: { uid: 'team-1', name: 'Acme' }, to: { name: 'Ada Lovelace' }, reviewerName: 'Lena Lead' };
     const approved = renderAnsweredEmail({ ...input, approved: true });

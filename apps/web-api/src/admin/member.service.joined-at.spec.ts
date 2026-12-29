@@ -16,20 +16,29 @@ import { MemberService } from './member.service';
 
 /** LAB-3815: this edit writes the member's team rows again. */
 describe('MemberService.updateMemberByAdmin, joinedAt', () => {
-  it('keeps the date on a team that stays, unknown included; a new team gets the default', async () => {
-    const joinedAt = new Date('2026-01-02T00:00:00Z');
-    const roles = [
-      { teamUid: 'known', joinedAt },
+  it('reads the dates before the delete and puts them back after the write', async () => {
+    const steps: string[] = [];
+    const before = [
+      { teamUid: 'known', joinedAt: new Date('2026-01-02T00:00:00Z') },
       { teamUid: 'unknown', joinedAt: null },
-      { teamUid: 'left', joinedAt },
     ];
     const stop = new Error('stop after the write');
+    const restored: unknown[][] = [];
     const tx = {
-      member: { findUniqueOrThrow: jest.fn(async () => ({ uid: 'm1' })), update: jest.fn().mockRejectedValue(stop) },
-      teamMemberRole: {
-        findMany: jest.fn(async () => (tx.teamMemberRole.deleteMany.mock.calls.length ? [] : roles)),
-        deleteMany: jest.fn(),
+      member: {
+        findUniqueOrThrow: jest.fn(async () => ({ uid: 'm1' })),
+        update: jest.fn(async () => steps.push('write')),
       },
+      teamMemberRole: { deleteMany: jest.fn(async () => steps.push('delete')) },
+      $queryRaw: jest.fn(async () => {
+        steps.push('read');
+        return before;
+      }),
+      $executeRaw: jest.fn(async (_: unknown, ...values: unknown[]) => {
+        steps.push('restore');
+        restored.push(values);
+        if (restored.length === before.length) throw stop;
+      }),
     };
     const service: any = Object.create(MemberService.prototype);
     Object.assign(service, {
@@ -38,14 +47,9 @@ describe('MemberService.updateMemberByAdmin, joinedAt', () => {
       syncMemberApprovalFromPayload: jest.fn(),
     });
 
-    const teamMemberRoles = ['known', 'unknown', 'new'].map((teamUid) => ({ teamUid, role: 'Dev' }));
+    const teamMemberRoles = [{ teamUid: 'known', role: 'Dev' }];
     await expect(service.updateMemberByAdmin('m1', { teamMemberRoles } as any)).rejects.toBe(stop);
-
-    const created = tx.member.update.mock.calls[0][0].data.teamMemberRoles.create;
-    expect(created.map((row) => [row.team.connect.uid, row.joinedAt])).toEqual([
-      ['known', joinedAt],
-      ['unknown', null],
-      ['new', undefined],
-    ]);
+    expect(steps).toEqual(['read', 'delete', 'write', 'restore', 'restore']);
+    expect(restored).toEqual(before.map(({ teamUid, joinedAt }) => [joinedAt, 'm1', teamUid]));
   });
 });

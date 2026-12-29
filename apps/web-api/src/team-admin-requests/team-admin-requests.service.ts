@@ -18,10 +18,12 @@ import { directoryAdminMemberWhere } from '../members/member-directory-admin-whe
 import { PrismaService } from '../shared/prisma.service';
 import { teamStanding } from '../team-roles/team-rights';
 import { TeamRolesService } from '../team-roles/team-roles.service';
+import { joinedAtOnTeam } from './joined-at';
 import {
   applicantSelect,
   isApprovedMember,
   isLiveRequest,
+  RequestRow,
   requestSelect,
   statusOf,
   toRequestView,
@@ -73,7 +75,8 @@ export class TeamAdminRequestsService {
     return {
       canRequest: state.reason === null,
       reviewedBy: leadUids.length > 0 ? 'TEAM_LEADS' : 'DIRECTORY_ADMINS',
-      reviewers,
+      // Not for someone who is not on the team: they may not be allowed to open it.
+      reviewers: state.reason === 'NOT_ON_TEAM' ? [] : reviewers,
       ...state,
     };
   }
@@ -85,13 +88,9 @@ export class TeamAdminRequestsService {
       await this.teamRoles.lockTeam(tx, teamUid);
       // The limit over all teams: requests of one member wait for each other.
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`team-admin-request:${actor.uid}`}))::text`;
+      await this.lockApplicant(tx, teamUid, actor.uid);
       const { reason } = await this.askState(tx, teamUid, actor);
       if (reason) throw new HttpException({ message: REFUSALS[reason].message, reason }, REFUSALS[reason].status);
-      // What is still OPEN here no longer counts, or `reason` were ALREADY_ASKED.
-      await tx.teamAdminRequest.updateMany({
-        where: { teamUid, memberUid: actor.uid, status: 'OPEN' },
-        data: { status: 'CLOSED', decidedAt: new Date() },
-      });
       const { uid } = await tx.teamAdminRequest.create({
         data: { teamUid, memberUid: actor.uid },
         select: { uid: true },
@@ -113,7 +112,13 @@ export class TeamAdminRequestsService {
       select: requestSelect(teamUid),
       orderBy: { createdAt: 'asc' },
     });
-    const items = rows.filter((row) => isLiveRequest(row)).map(toRequestView);
+    const open = rows.filter((row) => isLiveRequest(row));
+    const joinedAt = await joinedAtOnTeam(
+      this.prisma,
+      teamUid,
+      open.map((row) => row.memberUid)
+    );
+    const items = open.map((row) => toRequestView(row, joinedAt.get(row.memberUid)));
     return { total: items.length, items };
   }
 
@@ -121,7 +126,7 @@ export class TeamAdminRequestsService {
   async one(teamUid: string, requestUid: string, email: string): Promise<TeamAdminRequestView> {
     await this.requireTeam(teamUid);
     await this.requireReviewer(this.prisma, teamUid, await this.actorOf(email));
-    return toRequestView(await this.request(this.prisma, teamUid, requestUid));
+    return this.view(this.prisma, teamUid, await this.request(this.prisma, teamUid, requestUid));
   }
 
   /** The first decision counts. Approving gives the role in the same transaction. */
@@ -138,9 +143,7 @@ export class TeamAdminRequestsService {
       await this.teamRoles.lockTeam(tx, teamUid);
       await this.requireReviewer(tx, teamUid, actor);
       const { memberUid } = await this.request(tx, teamUid, requestUid);
-      // A member leaves without the team lock. After this lock the row is there until the commit, or gone.
-      await tx.$queryRaw`SELECT "id" FROM "TeamMemberRole"
-        WHERE "memberUid" = ${memberUid} AND "teamUid" = ${teamUid} FOR UPDATE`;
+      await this.lockApplicant(tx, teamUid, memberUid);
       const row = await this.request(tx, teamUid, requestUid);
       const status = statusOf(row);
       if (status === 'CLOSED') {
@@ -163,7 +166,7 @@ export class TeamAdminRequestsService {
           decidedAt: new Date(),
         },
       });
-      return toRequestView(await this.request(tx, teamUid, requestUid));
+      return this.view(tx, teamUid, await this.request(tx, teamUid, requestUid));
     });
     void this.emails.answered(requestUid);
     return view;
@@ -216,6 +219,20 @@ export class TeamAdminRequestsService {
     };
   }
 
+  /**
+   * A member leaves, or loses approval, without the team lock. After this both are as they are until the commit, and the
+   * triggers that close a request run after it and see it.
+   */
+  private async lockApplicant(tx: Db, teamUid: string, memberUid: string): Promise<void> {
+    await tx.$queryRaw`SELECT "id" FROM "TeamMemberRole"
+      WHERE "memberUid" = ${memberUid} AND "teamUid" = ${teamUid} FOR UPDATE`;
+    await tx.$queryRaw`SELECT "uid" FROM "MemberApproval" WHERE "memberUid" = ${memberUid} FOR UPDATE`;
+  }
+
+  private async view(db: Db, teamUid: string, row: RequestRow): Promise<TeamAdminRequestView> {
+    return toRequestView(row, (await joinedAtOnTeam(db, teamUid, [row.memberUid])).get(row.memberUid));
+  }
+
   private async request(db: Db, teamUid: string, requestUid: string) {
     const row = await db.teamAdminRequest.findFirst({
       where: { uid: requestUid, teamUid },
@@ -247,9 +264,10 @@ export class TeamAdminRequestsService {
     return { uid: member.uid, isDirectoryAdmin: admins > 0 };
   }
 
+  /** The emails service leaves out a deleted member, whoever they are. */
   private async directoryAdminUids(): Promise<string[]> {
     const admins = await this.prisma.member.findMany({
-      where: { deletedAt: null, isServiceAccount: false, ...directoryAdminMemberWhere() },
+      where: { isServiceAccount: false, ...directoryAdminMemberWhere() },
       select: { uid: true },
     });
     return admins.map((admin) => admin.uid);

@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../shared/prisma.service';
 import { AwsService } from '../utils/aws/aws.service';
 import { defaultMemberServicesFrom } from '../utils/email/member-services-from';
+import { joinedAtOnTeam } from './joined-at';
 import { AskedEmailInput, renderAnsweredEmail, renderAskedEmail, RenderedEmail } from './team-admin-request-email';
 
 /** Off unless `true`, in any letter case and spacing: SSM may hold `True`. `IS_EMAIL_ENABLED` still applies. */
@@ -35,13 +36,14 @@ export class TeamAdminRequestEmailsService {
               uid: true,
               name: true,
               image: { select: { url: true } },
-              teamMemberRoles: { select: { teamUid: true, role: true, joinedAt: true } },
+              teamMemberRoles: { select: { teamUid: true, role: true } },
             },
           },
         },
       });
       if (!request) return;
       const role = request.member.teamMemberRoles.find((item) => item.teamUid === request.teamUid);
+      const joinedAt = await joinedAtOnTeam(this.prisma, request.teamUid, [request.member.uid]);
       const input: Omit<AskedEmailInput, 'to'> = {
         requestUid,
         team: request.team,
@@ -50,7 +52,7 @@ export class TeamAdminRequestEmailsService {
           name: request.member.name,
           imageUrl: request.member.image?.url ?? null,
           role: role?.role ?? null,
-          joinedAt: role?.joinedAt ?? null,
+          joinedAt: joinedAt.get(request.member.uid) ?? null,
         },
         toDirectoryAdmin,
       };

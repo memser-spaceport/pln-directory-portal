@@ -15,7 +15,7 @@ export function approvedMemberWhere(): Prisma.MemberWhereInput {
 export const applicantSelect = (teamUid: string) => ({
   deletedAt: true,
   memberApproval: { select: { state: true } },
-  teamMemberRoles: { where: { teamUid }, select: { ...TEAM_ROLE_ROW_SELECT, role: true, joinedAt: true } },
+  teamMemberRoles: { where: { teamUid }, select: { ...TEAM_ROLE_ROW_SELECT, role: true } },
 });
 
 type Applicant = {
@@ -26,7 +26,6 @@ type Applicant = {
     teamAdmin: boolean;
     endDate: Date | null;
     role: string | null;
-    joinedAt: Date | null;
   }[];
 };
 
@@ -55,17 +54,15 @@ export type RequestRow = {
 };
 
 /**
- * Whether an OPEN row still waits for a decision: its member is an approved, ordinary current member, and has not left
- * and joined again since. Many paths change these rows, so the state is worked out when a request is read, and the next
- * write stores CLOSED.
+ * Whether an OPEN row still waits for a decision: its member is an approved, ordinary current member. Triggers in the
+ * database store CLOSED when the member leaves, their role ends, they become a lead or lose approval, so that it stays
+ * closed when they come back. This check covers the rest: a deleted member and an end date that passes.
  */
 export function isLiveRequest(row: Pick<RequestRow, 'status' | 'createdAt' | 'member'>, now = new Date()): boolean {
-  const role = row.member.teamMemberRoles[0];
   return (
     row.status === 'OPEN' &&
     isApprovedMember(row.member) &&
-    teamStanding(role, now) === 'member' &&
-    !(role.joinedAt && role.joinedAt > row.createdAt)
+    teamStanding(row.member.teamMemberRoles[0], now) === 'member'
   );
 }
 
@@ -73,7 +70,7 @@ export function statusOf(row: RequestRow): TeamAdminRequestStatus {
   return row.status === 'OPEN' && !isLiveRequest(row) ? 'CLOSED' : row.status;
 }
 
-export function toRequestView(row: RequestRow): TeamAdminRequestView {
+export function toRequestView(row: RequestRow, joinedAt: Date | null | undefined): TeamAdminRequestView {
   const role = row.member.teamMemberRoles[0];
   return {
     uid: row.uid,
@@ -86,7 +83,7 @@ export function toRequestView(row: RequestRow): TeamAdminRequestView {
       name: row.member.name,
       imageUrl: row.member.image?.url ?? null,
       role: role?.role ?? null,
-      joinedAt: role?.joinedAt?.toISOString() ?? null,
+      joinedAt: joinedAt?.toISOString() ?? null,
     },
   };
 }

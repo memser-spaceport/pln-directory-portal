@@ -190,15 +190,47 @@ describe.each(DATABASES)('Team Admin requests, $name (LAB-3815)', ({ open }) => 
       await ask('member').expect(201);
     });
 
-    it('leaving and joining again does not skip the wait, and the old request is closed', async () => {
+    it('waits 24 hours from asking when the request was closed', async () => {
       const uid = await asked();
-      await setRole('member', { joinedAt: new Date(Date.now() + 5) });
-      await settle();
+      await run.prisma.teamAdminRequest.updateMany({ where: { uid }, data: { status: 'CLOSED' } });
       expect((await ask('member').expect(429)).body.reason).toBe('TOO_SOON');
-      expect((await get('member', '/mine')).body.request.status).toBe('CLOSED');
       await run.prisma.teamAdminRequest.updateMany({ data: { createdAt: ago(25) } });
       await ask('member').expect(201);
       expect((await row(uid)).status).toBe('CLOSED');
+    });
+
+    it.each([
+      ['new', []],
+      ['ended', []],
+      ['member', ['lead', 'lead2']],
+    ])('%s sees the reviewers %j', async (who, expected) => {
+      const { reviewers } = (await get(who, '/mine').expect(200)).body;
+      expect(reviewers.map(({ uid }) => uid)).toEqual(expected);
+    });
+
+    it('with no lead, mails only a Directory Admin who is a person and not deleted', async () => {
+      await noLeads();
+      const memory = !run.prisma.$executeRawUnsafe;
+      for (const [uid, extra] of [
+        ['gone', { deletedAt: ago(1) }],
+        ['robot', { isServiceAccount: true }],
+      ] as const) {
+        await run.prisma.member.create({
+          data: {
+            uid,
+            name: uid,
+            email: `${uid}@example.com`,
+            ...extra,
+            ...(memory
+              ? { memberPermissionsV2: [{ permission: { code: 'directory.admin.full' } }] }
+              : { memberRoles: { connect: { name: 'DIRECTORYADMIN' } } }),
+          },
+        });
+      }
+      const uid = (await ask('member').expect(201)).body.request.uid;
+      await settle();
+      expect(recipients()).toEqual(['staff@example.com']);
+      await decide('gone', uid).expect(403);
     });
   });
 
@@ -254,7 +286,13 @@ describe.each(DATABASES)('Team Admin requests, $name (LAB-3815)', ({ open }) => 
             createdAt: expect.any(String),
             decidedAt: null,
             decidedBy: null,
-            member: { uid: 'member', name: 'member', imageUrl: null, role: 'Engineer', joinedAt: expect.any(String) },
+            member: {
+              uid: 'member',
+              name: 'member',
+              imageUrl: null,
+              role: 'Engineer',
+              joinedAt: run.prisma.$executeRawUnsafe ? expect.any(String) : null,
+            },
           },
         ],
       });
@@ -285,7 +323,6 @@ describe.each(DATABASES)('Team Admin requests, $name (LAB-3815)', ({ open }) => 
       ['left the team', () => run.prisma.teamMemberRole.deleteMany({ where: { memberUid: 'member' } })],
       ['has an ended role', () => setRole('member', { endDate: ago(1) })],
       ['became a lead', () => setRole('member', { teamLead: true })],
-      ['joined again later', () => setRole('member', { joinedAt: new Date(Date.now() + HOUR) })],
       ['is deleted', () => run.prisma.member.updateMany({ where: { uid: 'member' }, data: { deletedAt: new Date() } })],
       [
         'lost approval',
@@ -340,7 +377,7 @@ describe.each(DATABASES)('Team Admin requests, $name (LAB-3815)', ({ open }) => 
 
     it('a request that no longer counts is not approved by it', async () => {
       const uid = await asked();
-      await setRole('member', { joinedAt: new Date(Date.now() + HOUR) });
+      await run.prisma.memberApproval.updateMany({ where: { memberUid: 'member' }, data: { state: 'REJECTED' } });
       await change('lead', { action: 'Update', memberUid: 'member', teamAdmin: true });
       expect(await row(uid)).toMatchObject({ status: 'CLOSED', decidedByUid: null });
       await settle();
@@ -386,6 +423,81 @@ describe.each(DATABASES)('Team Admin requests, $name (LAB-3815)', ({ open }) => 
     await decide('lead', uid, 'maybe').expect(400);
     await http.post(BASE).set('x-test-user', 'member2').send({ memberUid: 'member' }).expect(400);
     expect((await row(uid)).status).toBe('OPEN');
+  });
+});
+
+/** The triggers of the migrations: a request that was closed stays closed when the member comes back. */
+(testDatabaseUrl() ? describe : describe.skip).each(POSTGRES)('coming back, $name (LAB-3815)', ({ open }) => {
+  const { run, get, ask, decide, row, asked, recipients, setRole } = harness(open);
+  const memberRole = { memberUid: 'member', teamUid: 'team-1' };
+  const leave = (db: any) => db.teamMemberRole.deleteMany({ where: memberRole });
+  const join = (db: any) => db.teamMemberRole.create({ data: { ...memberRole, role: 'Engineer' } });
+  const approval = (state: string) =>
+    run.prisma.memberApproval.updateMany({ where: { memberUid: 'member' }, data: { state } });
+
+  it.each<[string, () => Promise<unknown>, () => Promise<unknown>]>([
+    ['left and joined again', () => leave(run.prisma), () => join(run.prisma)],
+    ['lost approval and got it back', () => approval('REJECTED'), () => approval('APPROVED')],
+    ['waited for approval again', () => approval('PENDING'), () => approval('VERIFIED')],
+    [
+      'had an end date for a while',
+      () => setRole('member', { endDate: ago(1) }),
+      () => setRole('member', { endDate: null }),
+    ],
+    [
+      'was a lead for a while',
+      () => setRole('member', { teamLead: true }),
+      () => setRole('member', { teamLead: false }),
+    ],
+  ])('a member who %s: closed for good', async (_, away, back) => {
+    const uid = await asked();
+    await away();
+    await back();
+    expect(await row(uid)).toMatchObject({ status: 'CLOSED', decidedByUid: null, decidedAt: expect.any(Date) });
+    expect(Math.abs(Date.now() - (await row(uid)).decidedAt.getTime())).toBeLessThan(60000);
+    expect((await get('lead')).body.items).toEqual([]);
+    expect((await decide('lead', uid).expect(409)).body.reason).toBe('REQUEST_CLOSED');
+    expect((await ask('member').expect(429)).body.reason).toBe('TOO_SOON');
+    await settle();
+    expect(recipients()).toEqual([]);
+  });
+
+  it('an end date that has passed closes the request when it is taken away', async () => {
+    await setRole('member', { endDate: new Date(Date.now() + 1500) });
+    const uid = await asked();
+    await new Promise((resolve) => setTimeout(resolve, 1600));
+    await setRole('member', { endDate: null });
+    expect((await row(uid)).status).toBe('CLOSED');
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ['approved to verified', () => approval('VERIFIED')],
+    ['an end date in the future', () => setRole('member', { endDate: new Date(Date.now() + HOUR) })],
+    ['a new title', () => setRole('member', { role: 'Designer' })],
+    [
+      'the row written again in one transaction',
+      () => run.prisma.$transaction(async (tx) => [await leave(tx), await join(tx)]),
+    ],
+    ['another member leaves', () => run.prisma.teamMemberRole.deleteMany({ where: { memberUid: 'member2' } })],
+  ])('%s leaves it open', async (_, change) => {
+    const uid = await asked();
+    await change();
+    expect((await row(uid)).status).toBe('OPEN');
+  });
+
+  it.each([
+    ['leaves', 'NOT_ON_TEAM'],
+    ['loses approval', 'NOT_APPROVED'],
+  ])('a request sent while the member %s is refused', async (how, reason) => {
+    let answer: Promise<any> | undefined;
+    await run.prisma.$transaction(async (tx: any) => {
+      if (how === 'leaves') await leave(tx);
+      else await tx.memberApproval.updateMany({ where: { memberUid: 'member' }, data: { state: 'REJECTED' } });
+      answer = ask('member').then((res) => res);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+    expect(await answer).toMatchObject({ status: 403, body: { reason } });
+    expect(await run.prisma.teamAdminRequest.count()).toBe(0);
   });
 });
 

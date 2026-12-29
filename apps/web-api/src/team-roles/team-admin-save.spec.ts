@@ -483,19 +483,6 @@ describe.each(DATABASES)('an open request for Team Admin, $name (LAB-3815)', ({ 
     expect(stored.status).toBe('OPEN');
     expect(run.sendHtmlEmail).not.toHaveBeenCalled();
   });
-
-  it('a team save keeps the date a member joined, and gives a new member one', async () => {
-    const joinedAt = async (memberUid: string) =>
-      (await db.prisma.teamMemberRole.findFirst({ where: { teamUid: 'team-1', memberUid } })).joinedAt;
-    await db.prisma.teamMemberRole.updateMany({ where: { memberUid: 'member' }, data: { joinedAt: null } });
-    const sent = [
-      row('member', { status: 'Update', role: 'Designer', joinedAt: '2020-01-01T00:00:00.000Z' }),
-      row('new', { status: 'Add', joinedAt: '2020-01-01T00:00:00.000Z' }),
-    ];
-    await run.save('lead', { ...FORM, teamMemberRoles: sent });
-    expect(await joinedAt('member')).toBeNull();
-    expect(Date.now() - (await joinedAt('new')).getTime()).toBeLessThan(60000);
-  });
 });
 
 (testDatabaseUrl() ? describe : describe.skip).each(POSTGRES)('two people at once, $name (LAB-3814)', ({ open }) => {

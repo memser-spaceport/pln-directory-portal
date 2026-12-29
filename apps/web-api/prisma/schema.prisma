@@ -548,8 +548,9 @@ model TeamMemberRole {
   investmentTeam Boolean   @default(false)
   startDate      DateTime?
   endDate        DateTime?
-  /// LAB-3815: when the member was added to the team in LabOS. Null for rows older than the column, and when not known.
-  joinedAt       DateTime? @default(now())
+  /// LAB-3815: when the member was added to the team in LabOS; null when not known. Ignored on purpose, so that no read
+  /// returns it: only `team-admin-requests/joined-at.ts` uses it. The database fills it.
+  joinedAt       DateTime? @default(dbgenerated("(now() AT TIME ZONE 'UTC'::text)")) @ignore
   role           String?
   member         Member    @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
   memberUid      String
@@ -2228,7 +2229,8 @@ enum TeamAdminRequestStatus {
 }
 
 /// LAB-3815: a member asks for Team Admin on a team. A partial unique index in the migration allows one OPEN row per
-/// team and member. An OPEN row counts only while `isLiveRequest` says so (`team-admin-requests/live-request.ts`).
+/// team and member, and two triggers close the row when the member leaves or loses approval. An OPEN row counts only
+/// while `isLiveRequest` says so (`team-admin-requests/live-request.ts`).
 model TeamAdminRequest {
   id           Int                    @id @default(autoincrement())
   uid          String                 @unique @default(cuid())

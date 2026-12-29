@@ -19,4 +19,4 @@ Not changed: what a role opens, who may give it by hand. Not here: requests for 
 ## Impact
 
 - `apps/web-api/src/team-admin-requests/` (new), `team-roles`, `teams`, `admin`
-- Migration: a table, and a nullable column whose default is set after it is added.
+- Five migrations, each locking one table that is in use: the nullable column and its default, the table, its two keys to `Member`, and two that add the triggers.

@@ -60,11 +60,16 @@ const COPY = {
 const NAME_LIMIT = 60;
 
 /**
- * A name as a member typed it, safe in a subject line: one line, no control or text-direction characters, at most
- * `NAME_LIMIT` characters.
+ * A name as a member typed it, safe in a subject line: one line, no control or text-direction characters, no `://` or
+ * `www.` (mail programs make such text a link), at most `NAME_LIMIT` characters.
  */
 export function plainName(value: string | null | undefined): string {
-  const name = oneLine((value ?? '').replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ').replace(/\p{Cf}/gu, ''));
+  const name = oneLine(
+    (value ?? '')
+      .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ')
+      .replace(/\p{Cf}/gu, '')
+      .replace(/:\/\/|www\./gi, ' ')
+  );
   const characters = [...name];
   return characters.length > NAME_LIMIT
     ? `${characters
