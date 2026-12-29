@@ -1000,7 +1000,7 @@ For that line and the role filter the selected teams where the person has the te
 
 ### Requirement: Candidates launch, the picture on a phone
 
-The email SHALL show `email-candidates-preview@3x.png` (520x196), and under 640px `email-candidates-preview-mobile@3x.png` (327x196) in its place. A mail app without media queries SHALL show only the first one. The CSS for it SHALL be in this email only (`emailShell`'s `phoneSwap`).
+The email SHALL show `email-candidates-summaries@3x.png` (520x284), and under 640px `email-candidates-summaries-mobile@3x.png` (327x316) in its place. A mail app without media queries SHALL show only the first one. The CSS for it SHALL be in this email only (`emailShell`'s `phoneSwap`).
 
 #### Scenario: Another email on the shared layout
 

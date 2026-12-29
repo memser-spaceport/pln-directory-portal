@@ -65,7 +65,7 @@ const COPY = {
     'Filter by role, read CVs, and send a short message.',
   ],
   button: 'Browse candidates',
-  pictureAlt: 'The Candidates page: a list of people with their role, location and CV',
+  pictureAlt: 'The Candidates page: a list of people with their role, location, a short summary and CV',
 };
 
 /** Why the reader gets it. The linked "Job Board" and a full stop follow; `end` and they never wrap apart in the HTML. */
@@ -87,8 +87,8 @@ const unbroken = (text: string) => escapeHtml(text).replace(/ /g, '&nbsp;');
 
 /** The two drawings of the picture (frontend `public/images/email/`, 3x PNGs with the rounded corners in the file). */
 const PICTURES = {
-  desktop: { file: 'email-candidates-preview@3x.png', width: 520, height: 196 },
-  phone: { file: 'email-candidates-preview-mobile@3x.png', width: 327, height: 196 },
+  desktop: { file: 'email-candidates-summaries@3x.png', width: 520, height: 284 },
+  phone: { file: 'email-candidates-summaries-mobile@3x.png', width: 327, height: 316 },
 } as const;
 
 /** The picture as one link to the page. Without its image it shows the alt text. */

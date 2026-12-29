@@ -75,8 +75,8 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
     const { html } = candidatesLaunchEmail({ name: 'Jordan', teams: [NO_ROLES], pool: [] });
     const images = byTag(html, 'img').map(({ attribs }) => [attribs.src, attribs.width, attribs.height]);
     expect(images).toEqual([
-      ['https://ui.example.com/images/email/email-candidates-preview@3x.png', '520', '196'],
-      ['https://ui.example.com/images/email/email-candidates-preview-mobile@3x.png', '327', '196'],
+      ['https://ui.example.com/images/email/email-candidates-summaries@3x.png', '520', '284'],
+      ['https://ui.example.com/images/email/email-candidates-summaries-mobile@3x.png', '327', '316'],
     ]);
     expect(byTag(html, 'img').every(({ attribs }) => attribs.alt.length > 20)).toBe(true);
     const wrappers = byTag(html, 'div').map(({ attribs }) => [attribs.class, attribs.style]);
@@ -97,7 +97,7 @@ describe('candidatesLaunchEmail (LAB-3728)', () => {
   it('goes in the order picture, greeting, headline, list, button, why the reader gets it, all centred', () => {
     const { html } = candidatesLaunchEmail({ name: 'Jordan', teams: [ACME], pool: [] });
     const at = [
-      'email-candidates-preview@3x.png',
+      'email-candidates-summaries@3x.png',
       'Hi Jordan,',
       'Meet the',
       ...LIST,
