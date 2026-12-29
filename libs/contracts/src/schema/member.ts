@@ -96,6 +96,22 @@ export const ResponseMemberWithRelationsSchema = ResponseMemberSchema.extend({
   jobSearchStatus: JobSearchStatusWireSchema.nullish(),
 });
 
+/** A member's role in a closed team. Signed-in viewers only. */
+export const InactiveTeamMemberRoleSchema = z.object({
+  teamUid: z.string(),
+  role: z.string().nullable(),
+  team: z.object({
+    uid: z.string(),
+    name: z.string(),
+    logo: z.object({ url: z.string() }).nullable(),
+  }),
+});
+
+// Separate from ResponseMemberWithRelationsSchema, whose keys become queryable Prisma fields.
+export const ResponseMemberDetailSchema = ResponseMemberWithRelationsSchema.extend({
+  inactiveTeamMemberRoles: InactiveTeamMemberRoleSchema.array().optional(),
+});
+
 export const SimpleMemberSchema = ResponseMemberSchema.pick({
   uid: true,
   name: true,

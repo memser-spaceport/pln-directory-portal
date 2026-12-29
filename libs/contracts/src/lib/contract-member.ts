@@ -4,6 +4,7 @@ import {
   MemberDetailQueryParams,
   MemberQueryParams,
   PreferenceSchema,
+  ResponseMemberDetailSchema,
   ResponseMemberWithRelationsSchema,
   SimpleMemberSchema,
   MembersByIdsRequestSchema,
@@ -77,7 +78,7 @@ export const apiMembers = contract.router({
     path: `${getAPIVersionAsPath('1')}/members/:uid`,
     query: MemberDetailQueryParams,
     responses: {
-      200: ResponseMemberWithRelationsSchema,
+      200: ResponseMemberDetailSchema,
     },
     summary: 'Get a member',
   },
