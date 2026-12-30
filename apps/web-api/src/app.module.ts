@@ -14,6 +14,7 @@ import { HealthModule } from './health/health.module';
 import { ImagesModule } from './images/images.module';
 import { IndustryTagsModule } from './industry-tags/industry-tags.module';
 import { MyCacheInterceptor } from './interceptors/cache.interceptor';
+import { ApplicationAddressInterceptor } from './teams/application-address.interceptor';
 import { ConcealEntityIDInterceptor } from './interceptors/conceal-entity-id.interceptor';
 import { LocationsModule } from './locations/locations.module';
 import { LinkedInVerificationModule } from './linkedin-verification/linkedin-verification.module';
@@ -254,6 +255,11 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     {
       provide: APP_INTERCEPTOR,
       useClass: LastSeenInterceptor,
+    },
+    // Before the cache interceptor too: it also has to see the answers that come from the cache (LAB-3818).
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: ApplicationAddressInterceptor,
     },
     {
       provide: APP_INTERCEPTOR,
