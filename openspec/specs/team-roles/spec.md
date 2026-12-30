@@ -117,7 +117,7 @@ A Team Admin SHALL be answered as an ordinary member by everything that opens wi
 
 ### Requirement: TR-7. Fields that only a Directory Admin sets
 
-`status`, `tier`, `priority`, `plnFriend` and `airtableRecId` SHALL change only with a Directory Admin's save on `PUT /v1/teams/:uid`. The save of a Team Lead or a Team Admin that has them SHALL pass, SHALL store its other fields and SHALL leave these as they are, because the team page sends `status` and `priority` back with every section.
+`status`, `tier`, `priority`, `plnFriend` and `airtableRecId` SHALL change only with a Directory Admin's save on `PUT /v1/teams/:uid`. The save of a Team Lead or a Team Admin that has them SHALL pass, SHALL store its other fields and SHALL leave these as they are, because the team page sends `status` and `priority` back with every section. A team that anyone else creates on `POST /v1/participants-request` SHALL get the default of each field.
 
 #### Scenario: A lead saves a section of the team page
 
@@ -129,3 +129,8 @@ A Team Admin SHALL be answered as an ordinary member by everything that opens wi
 
 - **WHEN** a Directory Admin saves the team with `status: "INACTIVE"`
 - **THEN** the team is inactive
+
+#### Scenario: A member creates a team
+
+- **WHEN** a member who is not a Directory Admin creates a team with `plnFriend: true`
+- **THEN** the team is created without the mark

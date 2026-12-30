@@ -28,7 +28,8 @@ const TEAM_RIGHTS: Record<TeamRight, readonly TeamStanding[]> = {
 
 /**
  * Team fields that only a Directory Admin sets (LAB-3818). A save by anyone else leaves them as they are, without an
- * error: the team page sends `status` and `priority` back with every section.
+ * error: the team page sends `status` and `priority` back with every section. A team created by anyone else gets the
+ * defaults.
  */
 export const DIRECTORY_ADMIN_TEAM_FIELDS = ['status', 'tier', 'priority', 'plnFriend', 'airtableRecId'] as const;
 

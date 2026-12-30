@@ -1960,7 +1960,7 @@ export class TeamsService {
       // Reuse existing team formatting logic so industryTags, technologies, etc. work as before
       const { team: formattedTeam, investorProfileData } = await this.formatTeam(
         null,
-        newData,
+        requesterUser?.isDirectoryAdmin ? newData : omit(newData, DIRECTORY_ADMIN_TEAM_FIELDS),
         tx,
         'Create', // keep the semantics consistent with existing code
         requesterUser
