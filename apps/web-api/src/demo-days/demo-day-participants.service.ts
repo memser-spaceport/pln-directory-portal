@@ -8,6 +8,7 @@ import { TeamEnrichmentService } from '../team-enrichment/team-enrichment.servic
 import { applyDemoDayParticipantPolicyAssignments } from './demo-day-investor-policy.util';
 import { InvestorBulkProvisionService } from '../investors/investor-bulk-provision.service';
 import { InvestorBulkRowResult, InvestorBulkSummary } from '../investors/investor-bulk.types';
+import { LEAD_MARKS } from '../team-roles/team-rights';
 
 @Injectable()
 export class DemoDayParticipantsService {
@@ -137,9 +138,7 @@ export class DemoDayParticipantsService {
               teamUid: teamUid,
             },
           },
-          data: {
-            teamLead: true,
-          },
+          data: LEAD_MARKS,
         });
 
         // Create teamFundraisingProfile if it doesn't exist

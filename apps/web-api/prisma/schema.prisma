@@ -71,6 +71,7 @@ model Team {
   lastModifiedBy               String?
   lastModifier                 Member?                       @relation("LastModification", fields: [lastModifiedBy], references: [uid])
   teamMemberRoles              TeamMemberRole[]
+  teamAdminRequests            TeamAdminRequest[]
   /// Activation-email signals (LAB-3506), kept off Team so no team read returns them.
   activity                     TeamActivity?
   industryTags                 IndustryTag[]
@@ -242,6 +243,8 @@ model Member {
   subscriptions                      MemberSubscription[]
   closedAsks                         Ask[]
   introRequests                      IntroRequest[]
+  teamAdminRequests                  TeamAdminRequest[]                @relation("TeamAdminRequestMember")
+  decidedTeamAdminRequests           TeamAdminRequest[]                @relation("TeamAdminRequestDecidedBy")
   sentTimeRequests                   TimeRequest[]                     @relation("TimeRequestRequester")
   receivedTimeRequests               TimeRequest[]                     @relation("TimeRequestTarget")
   experiences                        MemberExperience[]
@@ -538,9 +541,14 @@ model TeamMemberRole {
   id             Int       @id @default(autoincrement())
   mainTeam       Boolean   @default(false)
   teamLead       Boolean   @default(false)
+  /// LAB-3814: edits the team without being its lead. Never true together with teamLead (CHECK in the migration).
+  teamAdmin      Boolean   @default(false)
   investmentTeam Boolean   @default(false)
   startDate      DateTime?
   endDate        DateTime?
+  /// LAB-3815: when the member was added to the team in LabOS; null when not known. Ignored on purpose, so that no read
+  /// returns it: only `team-admin-requests/joined-at.ts` uses it. The database fills it.
+  joinedAt       DateTime? @default(dbgenerated("(now() AT TIME ZONE 'UTC'::text)")) @ignore
   role           String?
   member         Member    @relation(fields: [memberUid], references: [uid], onDelete: Cascade)
   memberUid      String
@@ -2209,6 +2217,34 @@ model IntroRequest {
   createdAt         DateTime         @default(now())
 
   @@index([telegramMessageId, createdAt])
+}
+
+enum TeamAdminRequestStatus {
+  OPEN
+  APPROVED
+  DECLINED
+  CLOSED
+}
+
+/// LAB-3815: a member asks for Team Admin on a team. A partial unique index in the migration allows one OPEN row per
+/// team and member, and two triggers close the row when the member leaves or loses approval. An OPEN row counts only
+/// while `isLiveRequest` says so (`team-admin-requests/live-request.ts`).
+model TeamAdminRequest {
+  id           Int                    @id @default(autoincrement())
+  uid          String                 @unique @default(cuid())
+  team         Team                   @relation(fields: [teamUid], references: [uid], onDelete: Cascade)
+  teamUid      String
+  member       Member                 @relation("TeamAdminRequestMember", fields: [memberUid], references: [uid], onDelete: Cascade)
+  memberUid    String
+  status       TeamAdminRequestStatus @default(OPEN)
+  decidedBy    Member?                @relation("TeamAdminRequestDecidedBy", fields: [decidedByUid], references: [uid], onDelete: SetNull)
+  decidedByUid String?
+  /// When it was approved, declined or closed.
+  decidedAt    DateTime?
+  createdAt    DateTime               @default(now())
+
+  @@index([teamUid, status])
+  @@index([memberUid, createdAt])
 }
 
 model TimeRequest {

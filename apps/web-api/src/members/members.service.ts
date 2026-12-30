@@ -52,6 +52,7 @@ import { memberCrawlIndexWhere, toMemberCrawlIndex } from './member-crawl-index'
 import { searchRelevanceScore } from './member-search-relevance';
 import { VISIBLE_PL_EVENT_WHERE } from '../pl-events/pl-event-visibility';
 import { findClosedTeamRoles, rolesOpenToProfileSave } from './member-inactive-teams';
+import { adminTeamUids } from '../team-roles/team-rights';
 
 /**
  * Interface for member search match result (used by entity association)
@@ -864,6 +865,7 @@ export class MembersService {
         isDirectoryAdmin: memberIsDirectoryAdmin,
         roleNames,
         leadingTeams: foundMember.teamMemberRoles.filter((role) => role.teamLead).map((role) => role.teamUid),
+        adminTeams: adminTeamUids(foundMember.teamMemberRoles),
       };
     } catch (error) {
       return this.handleErrors(error);
@@ -946,7 +948,7 @@ export class MembersService {
    *
    * @param memberInfo - The member object from the database.
    * @returns A structured user information object containing fields like
-   *          isFirstTimeLogin, name, email, profileImageUrl, uid, roles, and leadingTeams.
+   *          isFirstTimeLogin, name, email, profileImageUrl, uid, roles, leadingTeams and adminTeams.
    */
   private memberToUserInfo(memberInfo) {
     return {
@@ -957,6 +959,7 @@ export class MembersService {
       uid: memberInfo.uid,
       roles: memberInfo.memberRoles?.map((r) => r.name) ?? [],
       leadingTeams: memberInfo.teamMemberRoles?.filter((role) => role.teamLead).map((role) => role.teamUid) ?? [],
+      adminTeams: adminTeamUids(memberInfo.teamMemberRoles),
       memberState: memberInfo.memberApproval?.state ?? 'PENDING',
     };
   }

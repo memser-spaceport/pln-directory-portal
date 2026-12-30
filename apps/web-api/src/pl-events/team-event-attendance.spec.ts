@@ -12,6 +12,7 @@ jest.mock('./push/irl-gathering-push-candidates.service', () => ({ IrlGatheringP
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { InMemoryPrisma, InMemoryTables } from './fixtures/in-memory-prisma';
 import { diffTeamEventAttendance } from './team-event-attendance-diff';
+import { opensTeamRight, TeamRight, teamStanding } from '../team-roles/team-rights';
 import { TeamEventAttendanceService } from './team-event-attendance.service';
 import type { TeamEventAttendanceRequester } from './team-event-attendance.types';
 
@@ -88,8 +89,11 @@ function tables(extra: Partial<InMemoryTables> = {}): InMemoryTables {
 function setup(data: InMemoryTables = tables()) {
   const db = new InMemoryPrisma(data);
   const teams = {
-    isMemberTeamLead: jest.fn(async (teamUid: string, memberUid: string) =>
-      (data.teamMemberRole ?? []).some((row) => row.teamUid === teamUid && row.memberUid === memberUid && row.teamLead)
+    hasTeamRight: jest.fn(async (teamUid: string, memberUid: string, right: TeamRight) =>
+      opensTeamRight(
+        teamStanding((data.teamMemberRole ?? []).find((row) => row.teamUid === teamUid && row.memberUid === memberUid)),
+        right
+      )
     ),
   };
   const locations = { subscribeLocationByUid: jest.fn(async () => null) };
@@ -135,6 +139,18 @@ describe('TeamEventAttendanceService (LAB-3488)', () => {
       await expect(read(service, { requester: OTHER_LEAD })).rejects.toBeInstanceOf(ForbiddenException);
       await expect(save(service, ['m1'], { requester: OTHER_LEAD })).rejects.toBeInstanceOf(ForbiddenException);
       expect(db.all('pLEventGuest')).toHaveLength(0);
+    });
+
+    it('LAB-3814: lets an admin of the team read and save, until the role ends', async () => {
+      const data = tables();
+      const own = data.teamMemberRole!.find((row) => row.memberUid === 'm1')!;
+      own.teamAdmin = true;
+      const { service, db } = setup(data);
+      await expect(read(service, { requester: MEMBER })).resolves.toBeDefined();
+      await save(service, ['m2'], { requester: MEMBER });
+      expect(rowsOf(db)).toEqual(['m2:ev']);
+      own.endDate = at(-1);
+      await expect(save(service, [], { requester: MEMBER })).rejects.toBeInstanceOf(ForbiddenException);
     });
 
     it('lets a directory admin who is not on the team save', async () => {

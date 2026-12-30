@@ -8,6 +8,7 @@ import { ProjectsService } from '../projects/projects.service';
 import { canSetCommunityAffiliations } from '../teams/team-affiliation-write';
 import { TeamEnrichmentService } from '../team-enrichment/team-enrichment.service';
 import { TeamsService } from '../teams/teams.service';
+import { TeamRight } from '../team-roles/team-rights';
 import { McpActorContext, McpToolDef } from './mcp-tools';
 import { refuseUnknown, requiredUid } from './mcp-write-tools';
 
@@ -15,10 +16,10 @@ function isAdmin(ctx: McpActorContext): boolean {
   return ctx.permissions.has(ADMIN_PERMISSIONS.DIRECTORY_FULL);
 }
 
-async function assertTeamLead(teams: TeamsService, ctx: McpActorContext, teamUid: string) {
+async function assertTeamRight(teams: TeamsService, ctx: McpActorContext, teamUid: string, right: TeamRight) {
   if (isAdmin(ctx)) return;
-  if (!(await teams.isMemberTeamLead(teamUid, ctx.memberUid))) {
-    throw new ForbiddenException('Only a team lead can do that');
+  if (!(await teams.hasTeamRight(teamUid, ctx.memberUid, right))) {
+    throw new ForbiddenException('Only a team lead or a team admin can do that');
   }
 }
 
@@ -52,9 +53,9 @@ export function directoryCoverageTools(deps: {
     {
       name: 'update_team_fund_profile',
       description:
-        'Mark a team you lead as a fund and edit its investor profile: investment focus, startup stages, fund types, ' +
+        'Mark a team you lead or administer as a fund and edit its investor profile: investment focus, startup stages, fund types, ' +
         'and typical check size. Saving investor fields also sets the team as a fund. A member who is not a lead ' +
-        'or a directory admin is refused.',
+        'or an admin of the team, or a directory admin, is refused.',
       visibility: 'always',
       keepUnknownArgs: true,
       inputSchema: {
@@ -86,7 +87,7 @@ export function directoryCoverageTools(deps: {
           throw new BadRequestException('Nothing to update');
         }
         if (!ctx.email) throw new ForbiddenException('Your LabOS account has no email on file.');
-        await assertTeamLead(teams, ctx, teamUid);
+        await assertTeamRight(teams, ctx, teamUid, 'editTeam');
         const team = await prisma.team.findUnique({
           where: { uid: teamUid },
           include: { investorProfile: true },
@@ -168,8 +169,9 @@ export function directoryCoverageTools(deps: {
     {
       name: 'update_team_roster',
       description:
-        'Add or remove a member on a team you lead, set their role, or set or clear team lead. You cannot remove ' +
-        'the member record itself.',
+        'Add or remove a member on a team you lead or administer, set their role title, or set or clear team lead or ' +
+        'team admin. Only a team lead or a directory admin can set or clear those two, or change or remove a member ' +
+        'who has one. You cannot remove the member record itself.',
       visibility: 'always',
       keepUnknownArgs: true,
       inputSchema: {
@@ -178,32 +180,29 @@ export function directoryCoverageTools(deps: {
         action: z.enum(['add', 'remove', 'update']),
         role: z.string().optional(),
         teamLead: z.boolean().optional(),
+        teamAdmin: z.boolean().optional().describe('Edits the team, without the applicants and the lead emails'),
       },
       execute: async (ctx, args = {}) => {
-        refuseUnknown(args, ['teamUid', 'memberUid', 'action', 'role', 'teamLead']);
+        refuseUnknown(args, ['teamUid', 'memberUid', 'action', 'role', 'teamLead', 'teamAdmin']);
         const teamUid = requiredUid(args, 'teamUid');
         const memberUid = requiredUid(args, 'memberUid');
         const action = args.action;
         if (action !== 'add' && action !== 'remove' && action !== 'update') {
           throw new BadRequestException('action must be add, remove, or update');
         }
-        await assertTeamLead(teams, ctx, teamUid);
+        await assertTeamRight(teams, ctx, teamUid, 'manageMembers');
         const member = await prisma.member.findUnique({ where: { uid: memberUid }, select: { uid: true } });
         if (!member) throw new NotFoundException(`Member not found: ${memberUid}`);
-        if (action === 'remove') {
-          await prisma.teamMemberRole.deleteMany({ where: { teamUid, memberUid } });
-          return { teamUid, memberUid, action };
-        }
         const role = typeof args.role === 'string' ? args.role.trim() : undefined;
-        const teamLead = typeof args.teamLead === 'boolean' ? args.teamLead : undefined;
-        await prisma.teamMemberRole.upsert({
-          where: { memberUid_teamUid: { memberUid, teamUid } },
-          create: { memberUid, teamUid, role: role ?? null, teamLead: teamLead ?? false, roleTags: role ? [role] : [] },
-          update: {
+        await teams.changeTeamRoles(teamUid, { uid: ctx.memberUid, isDirectoryAdmin: isAdmin(ctx) }, [
+          {
+            action: action === 'remove' ? 'Delete' : 'Upsert',
+            memberUid,
             ...(role !== undefined ? { role, roleTags: role ? [role] : [] } : {}),
-            ...(teamLead !== undefined ? { teamLead } : {}),
+            teamLead: typeof args.teamLead === 'boolean' ? args.teamLead : undefined,
+            teamAdmin: typeof args.teamAdmin === 'boolean' ? args.teamAdmin : undefined,
           },
-        });
+        ]);
         return { teamUid, memberUid, action };
       },
     },
@@ -241,7 +240,7 @@ export function directoryCoverageTools(deps: {
     },
     {
       name: 'review_team_enrichment',
-      description: 'Mark a team you lead as having its generated profile reviewed or approved.',
+      description: 'Mark a team you lead or administer as having its generated profile reviewed or approved.',
       visibility: 'always',
       keepUnknownArgs: true,
       inputSchema: { teamUid: z.string(), status: z.enum(['Reviewed', 'Approved']) },
@@ -251,8 +250,8 @@ export function directoryCoverageTools(deps: {
         if (args.status !== 'Reviewed' && args.status !== 'Approved') {
           throw new BadRequestException('status must be Reviewed or Approved');
         }
-        if (!(await teams.isMemberTeamLead(teamUid, ctx.memberUid))) {
-          throw new ForbiddenException('Only team leads can review enrichment');
+        if (!(await teams.hasTeamRight(teamUid, ctx.memberUid, 'editTeam'))) {
+          throw new ForbiddenException('Only team leads and team admins can review enrichment');
         }
         if (!ctx.email) throw new ForbiddenException('Your LabOS account has no email on file.');
         await enrichment.reviewEnrichment(teamUid, args.status, ctx.email);

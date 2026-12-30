@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { PrismaService } from '../shared/prisma.service';
 import { AirtableMemberSchema } from '../utils/airtable/schema/airtable-member.schema';
 import { AirtableTeamSchema } from '../utils/airtable/schema/airtable-team.schema';
+import { forgetJoinedAtOfThisTransaction } from '../team-admin-requests/joined-at';
+import { LEAD_MARKS } from '../team-roles/team-rights';
 
 @Injectable()
 export class TeamMemberRolesService {
@@ -15,8 +17,8 @@ export class TeamMemberRolesService {
     const teams = await this.prisma.team.findMany();
     const members = await this.prisma.member.findMany();
 
-    return this.prisma.$transaction(
-      airtableMembers
+    return this.prisma.$transaction([
+      ...airtableMembers
         .filter((airtableMember) => !!airtableMember.fields?.Teams)
         .map((airtableMember) => {
           const memberUid = members.find(
@@ -68,7 +70,7 @@ export class TeamMemberRolesService {
                 ...(airtableMember.fields?.['Role']?.split(', ')[index] && {
                   role: airtableMember.fields['Role'].split(', ')[index].trim(),
                 }),
-                teamLead: airtableMember.fields['Team lead'] || false,
+                ...(airtableMember.fields['Team lead'] ? LEAD_MARKS : { teamLead: false }),
                 ...(airtableMember.fields?.['PLN Start Date'] && {
                   startDate: new Date(airtableMember.fields['PLN Start Date']),
                 }),
@@ -102,7 +104,9 @@ export class TeamMemberRolesService {
             })
           );
         })
-        .reduce((upserts, listOfUpserts) => [...upserts, ...listOfUpserts])
-    );
+        .reduce((upserts, listOfUpserts) => [...upserts, ...listOfUpserts]),
+      // Airtable does not say when a member was added to the team (LAB-3815).
+      forgetJoinedAtOfThisTransaction(this.prisma),
+    ]);
   }
 }

@@ -1,0 +1,529 @@
+// The `ai` / `@ai-sdk/*` packages ship untranspiled ESM that this jest config can't parse; stub the module boundary.
+jest.mock('ai', () => ({ generateText: jest.fn() }));
+jest.mock('@ai-sdk/openai', () => ({
+  openai: Object.assign(jest.fn(), { responses: jest.fn(), tools: { webSearchPreview: jest.fn() } }),
+}));
+jest.mock('@ai-sdk/google', () => ({ google: jest.fn() }));
+jest.mock('@ai-sdk/anthropic', () => ({ anthropic: jest.fn(), createAnthropic: jest.fn() }));
+// cheerio and open-graph-scraper load undici, which needs web globals the jest node environment lacks.
+jest.mock('cheerio', () => ({}));
+jest.mock('open-graph-scraper', () => jest.fn());
+jest.mock('p-limit', () => ({ __esModule: true, default: () => (fn: () => unknown) => fn() }));
+
+// Members first: the contract schemas import each other in a cycle.
+import '../members/members.service';
+import { directoryCoverageTools } from '../mcp/mcp-directory-coverage-tools';
+import { ParticipantsReqValidationPipe } from '../pipes/participant-request-validation.pipe';
+import { TeamsController } from '../teams/teams.controller';
+import { TeamsService } from '../teams/teams.service';
+import {
+  DATABASES,
+  findMemberByEmail,
+  POSTGRES,
+  rolesOf,
+  rolesService,
+  seed,
+  STORED_ROLES,
+  STORED_TEAM,
+  testDatabaseUrl,
+} from './fixtures/team-roles-harness';
+
+type Row = Record<string, unknown>;
+
+/** The real controller, validation pipe, team service and roles service over one database. */
+function app(prisma: any, sendHtmlEmail = jest.fn()) {
+  const teams: any = Object.create(TeamsService.prototype);
+  const hooks = { postUpdateActions: jest.fn() };
+  Object.assign(teams, {
+    prisma,
+    logger: { info: jest.fn(), error: jest.fn() },
+    membersService: { findMemberByEmail: (email: string) => findMemberByEmail(prisma, email) },
+    teamEnrichmentService: { handleUserFieldChange: jest.fn() },
+    teamsHooksService: hooks,
+    notificationService: { notifyForTeamEditApproval: jest.fn() },
+    teamRoles: rolesService(prisma, sendHtmlEmail).roles,
+  });
+  const controller: any = Object.create(TeamsController.prototype);
+  Object.assign(controller, { teamsService: teams, profileActivity: { teamEdited: jest.fn() } });
+  const save = (who: string, newData: Row, teamUid = 'team-1') => {
+    const body = { participantType: 'TEAM', referenceUid: teamUid, uniqueIdentifier: 'Acme', newData };
+    const sent = new ParticipantsReqValidationPipe().transform(JSON.parse(JSON.stringify(body)), { type: 'body' });
+    return controller.updateOne(teamUid, sent, { userEmail: `${who}@example.com` });
+  };
+  const enrichment = { reviewEnrichment: jest.fn() };
+  const tools = directoryCoverageTools({ teams, prisma, enrichment } as any);
+  const callTool = async (name: string, who: string, args: Row) =>
+    tools
+      .find((tool) => tool.name === name)!
+      .execute(
+        {
+          memberUid: who,
+          email: `${who}@example.com`,
+          permissions: new Set(who === 'staff' ? ['directory.admin.full'] : []),
+        } as any,
+        { teamUid: 'team-1', ...args }
+      );
+  const agent = (who: string, args: Row) => callTool('update_team_roster', who, args);
+  return { teams, controller, save, agent, callTool, enrichment, hooks, sendHtmlEmail };
+}
+
+/** The whole team as every team form of the frontend sends it. */
+const FORM = {
+  name: 'Acme',
+  shortDescription: 'New pitch',
+  website: 'https://example.com',
+  contactMethod: 'team@example.com',
+  longDescription: '<p>Long</p>',
+  jobReferEmail: STORED_TEAM.jobReferEmail,
+};
+/** A row as `TeamMembersEditMember.tsx` and `TeamMembersAdd.tsx` send it: no `teamAdmin`. */
+const row = (memberUid: string, extra: Row = {}) => ({
+  teamUid: 'team-1',
+  memberUid,
+  role: 'Engineer',
+  teamLead: false,
+  mainTeam: false,
+  ...extra,
+});
+
+/** What a person can do to a member of the team, and the roles after it. */
+const ACTIONS: Record<string, { row: Row; agent: Row; after: Record<string, string | undefined> }> = {
+  'add a member': {
+    row: row('new', { status: 'Add' }),
+    agent: { action: 'add', memberUid: 'new' },
+    after: { new: 'member' },
+  },
+  'add a lead': {
+    row: row('new', { status: 'Add', teamLead: true }),
+    agent: { action: 'add', memberUid: 'new', teamLead: true },
+    after: { new: 'lead' },
+  },
+  'add a team admin': {
+    row: row('new', { status: 'Add', teamAdmin: true }),
+    agent: { action: 'add', memberUid: 'new', teamAdmin: true },
+    after: { new: 'admin' },
+  },
+  "edit a member's title": {
+    row: row('member', { status: 'Update', role: 'Designer' }),
+    agent: { action: 'update', memberUid: 'member', role: 'Designer' },
+    after: {},
+  },
+  'remove a member': {
+    row: row('member', { status: 'Delete' }),
+    agent: { action: 'remove', memberUid: 'member' },
+    after: { member: undefined },
+  },
+  'make a member a lead': {
+    row: row('member', { status: 'Update', teamLead: true }),
+    agent: { action: 'update', memberUid: 'member', teamLead: true },
+    after: { member: 'lead' },
+  },
+  'make a member a team admin': {
+    row: row('member', { status: 'Update', teamAdmin: true }),
+    agent: { action: 'update', memberUid: 'member', teamAdmin: true },
+    after: { member: 'admin' },
+  },
+  "edit a lead's title": {
+    row: row('lead2', { status: 'Update', teamLead: true, role: 'CEO' }),
+    agent: { action: 'update', memberUid: 'lead2', role: 'CEO' },
+    after: {},
+  },
+  'lower a lead': {
+    row: row('lead2', { status: 'Update' }),
+    agent: { action: 'update', memberUid: 'lead2', teamLead: false },
+    after: { lead2: 'member' },
+  },
+  'remove a lead': {
+    row: row('lead2', { status: 'Delete', teamLead: true }),
+    agent: { action: 'remove', memberUid: 'lead2' },
+    after: { lead2: undefined },
+  },
+  "edit another team admin's title": {
+    row: row('admin2', { status: 'Update', role: 'COO' }),
+    agent: { action: 'update', memberUid: 'admin2', role: 'COO' },
+    after: {},
+  },
+  'lower another team admin': {
+    row: row('admin2', { status: 'Update', teamAdmin: false }),
+    agent: { action: 'update', memberUid: 'admin2', teamAdmin: false },
+    after: { admin2: 'member' },
+  },
+  'remove another team admin': {
+    row: row('admin2', { status: 'Delete' }),
+    agent: { action: 'remove', memberUid: 'admin2' },
+    after: { admin2: undefined },
+  },
+  'make a team admin a lead': {
+    row: row('admin', { status: 'Update', teamLead: true }),
+    agent: { action: 'update', memberUid: 'admin', teamLead: true },
+    after: { admin: 'lead' },
+  },
+  'make a lead a team admin': {
+    row: row('lead2', { status: 'Update', teamAdmin: true }),
+    agent: { action: 'update', memberUid: 'lead2', teamAdmin: true },
+    after: { lead2: 'admin' },
+  },
+};
+const OPEN_TO_TEAM_ADMIN = ['add a member', "edit a member's title", 'remove a member'];
+const ALL = Object.keys(ACTIONS);
+const actorTable = ['staff', 'lead', 'admin', 'member', 'ended', 'other-lead', 'new'].flatMap((actor) =>
+  ALL.map((action): [string, string, boolean] => [
+    actor,
+    action,
+    actor === 'staff' || actor === 'lead' || (actor === 'admin' && OPEN_TO_TEAM_ADMIN.includes(action)),
+  ])
+);
+
+const status = (promise: Promise<unknown>): Promise<number> =>
+  promise.then(
+    () => 200,
+    (error) => error.getStatus?.() ?? Promise.reject(error)
+  );
+
+const after = (changes: Record<string, string | undefined>) =>
+  Object.fromEntries(Object.entries({ ...STORED_ROLES, ...changes }).filter(([, role]) => role !== undefined));
+
+describe.each(DATABASES)('Team Admin on a team save, $name (LAB-3814)', ({ open }) => {
+  let db: ReturnType<typeof open>;
+  let prisma: any;
+  let run: ReturnType<typeof app>;
+
+  beforeAll(() => {
+    db = open();
+  });
+  beforeEach(async () => {
+    prisma = db.prisma;
+    await seed(prisma);
+    run = app(prisma);
+  });
+  afterAll(() => db.close());
+
+  const team = () => prisma.team.findUnique({ where: { uid: 'team-1' } });
+
+  describe('who may change whom', () => {
+    it.each(actorTable)('PUT team: %s, %s: %s', async (actor, action, allowed) => {
+      const { row: sent, after: changes } = ACTIONS[action];
+      expect(await status(run.save(actor, { ...FORM, teamMemberRoles: [sent] }))).toBe(allowed ? 200 : 403);
+      expect(await rolesOf(prisma)).toEqual(allowed ? after(changes) : STORED_ROLES);
+      // A refused save changes nothing, not only the roles.
+      expect((await team()).shortDescription).toBe(allowed ? 'New pitch' : 'Old pitch');
+      expect(run.hooks.postUpdateActions).toHaveBeenCalledTimes(allowed ? 1 : 0);
+    });
+
+    it.each(actorTable)('MCP update_team_roster: %s, %s: %s', async (actor, action, allowed) => {
+      const { agent, after: changes } = ACTIONS[action];
+      expect(await status(run.agent(actor, agent))).toBe(allowed ? 200 : 403);
+      expect(await rolesOf(prisma)).toEqual(allowed ? after(changes) : STORED_ROLES);
+    });
+
+    it.each([
+      ['their title', { role: 'Boss' }],
+      ['a lead mark', { teamLead: true }],
+      ['no admin mark', { teamAdmin: false }],
+    ])('a team admin cannot send %s for themselves', async (_label, extra) => {
+      const own = row('admin', { status: 'Update', ...extra });
+      expect(await status(run.save('admin', { ...FORM, teamMemberRoles: [own] }))).toBe(403);
+      expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
+    });
+
+    it('one refused row stops the allowed ones and the rest of the save', async () => {
+      const rows = [row('new', { status: 'Add' }), row('member', { status: 'Update', teamLead: true })];
+      expect(await status(run.save('admin', { ...FORM, teamMemberRoles: rows }))).toBe(403);
+      expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
+      expect((await team()).shortDescription).toBe('Old pitch');
+    });
+
+    it('decides by the stored marks, not by the sent ones', async () => {
+      const lie = row('lead2', { status: 'Delete', teamLead: false, teamAdmin: false });
+      expect(await status(run.save('admin', { ...FORM, teamMemberRoles: [lie] }))).toBe(403);
+      expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
+    });
+  });
+
+  describe('the frontend that knows only the lead mark', () => {
+    /** Every member of the team; a status only on the changed row. */
+    const everyone = (changed: Row) =>
+      Object.entries(STORED_ROLES).map(([uid, role]) =>
+        uid === changed.memberUid ? row(uid, changed) : row(uid, { teamLead: role === 'lead' })
+      );
+
+    it("keeps a team admin when a lead edits that person's title", async () => {
+      const rows = everyone({ memberUid: 'admin', role: 'COO', status: 'Update' });
+      await run.save('lead', { ...FORM, teamMemberRoles: rows });
+      expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
+      const [saved] = await prisma.teamMemberRole.findMany({ where: { teamUid: 'team-1', memberUid: 'admin' } });
+      expect(saved.role).toBe('COO');
+    });
+
+    it('makes a team admin a lead without the second mark', async () => {
+      const rows = everyone({ memberUid: 'admin', teamLead: true, status: 'Update' });
+      await run.save('lead', { ...FORM, teamMemberRoles: rows });
+      expect(await rolesOf(prisma)).toEqual(after({ admin: 'lead' }));
+    });
+
+    it('lets a team admin add a member while every other row goes along', async () => {
+      const rows = [...everyone({}), row('new', { status: 'Add' })];
+      await run.save('admin', { ...FORM, teamMemberRoles: rows });
+      expect(await rolesOf(prisma)).toEqual(after({ new: 'member' }));
+    });
+
+    it('lets a team admin save a form without member rows', async () => {
+      await run.save('admin', FORM);
+      expect((await team()).shortDescription).toBe('New pitch');
+    });
+  });
+
+  describe('rows that are out of date', () => {
+    const CHANGED = "The team's members have changed. Reload the page and try again.";
+
+    it.each<[string, Row]>([
+      ['an edit of someone who left', row('new', { status: 'Update' })],
+      ['an add of someone already on the team', row('member', { status: 'Add' })],
+    ])('answers 409 for %s, and stores nothing', async (_label, stale) => {
+      for (const who of ['staff', 'lead', 'admin']) {
+        const rows = [row('member2', { status: 'Delete' }), stale];
+        const error = await run.save(who, { ...FORM, teamMemberRoles: rows }).catch((e: unknown) => e);
+        expect([error.getStatus?.(), error.message]).toEqual([409, CHANGED]);
+        expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
+        expect((await team()).shortDescription).toBe('Old pitch');
+      }
+    });
+
+    it('a person who may not send the row still gets 403', async () => {
+      const stale = row('new', { status: 'Update', teamLead: true });
+      expect(await status(run.save('admin', { ...FORM, teamMemberRoles: [stale] }))).toBe(403);
+      expect(await status(run.save('member', { ...FORM, teamMemberRoles: [row('new', { status: 'Update' })] }))).toBe(
+        403
+      );
+    });
+
+    it('a removal of someone already gone passes', async () => {
+      const gone = row('new', { status: 'Delete' });
+      expect(await status(run.save('lead', { ...FORM, teamMemberRoles: [gone] }))).toBe(200);
+      expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
+      expect((await team()).shortDescription).toBe('New pitch');
+    });
+  });
+
+  describe('malformed rows', () => {
+    it.each<[string, Row[]]>([
+      ['both marks', [row('member', { status: 'Update', teamLead: true, teamAdmin: true })]],
+      ['a member twice', [row('member', { status: 'Update' }), row('member', { status: 'Delete' })]],
+      ['a mark that is not a boolean', [row('member', { status: 'Update', teamAdmin: 'yes' })]],
+      ['no member', [row('', { status: 'Update' })]],
+    ])('answers 400 for %s', async (_label, rows) => {
+      expect(await status(run.save('lead', { ...FORM, teamMemberRoles: rows }))).toBe(400);
+      expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
+      expect((await team()).shortDescription).toBe('Old pitch');
+    });
+
+    it('writes only the known fields of a row', async () => {
+      const sent = row('member', { status: 'Update', id: 999, endDate: '2020-01-01T00:00:00.000Z', role: 'Designer' });
+      await run.save('lead', { ...FORM, teamMemberRoles: [sent] });
+      const [saved] = await prisma.teamMemberRole.findMany({ where: { teamUid: 'team-1', memberUid: 'member' } });
+      expect(saved).toMatchObject({ role: 'Designer', endDate: null });
+      expect(saved.id).not.toBe(999);
+    });
+  });
+
+  describe('what a team admin cannot change on the team', () => {
+    it.each<[string, Row]>([
+      ['another address', { jobReferEmail: 'me@example.com' }],
+      ['no address', { jobReferEmail: '' }],
+      ['another copy address', { jobReferCcEmails: ['a@example.com', 'me@example.com'] }],
+      ['one more copy address', { jobReferCcEmails: ['a@example.com', 'b@example.com', 'me@example.com'] }],
+      ['no copy addresses', { jobReferCcEmails: [] }],
+    ])('refuses %s for the applications, and lets a lead save it', async (_label, change) => {
+      expect(await status(run.save('admin', { ...FORM, ...change }))).toBe(403);
+      expect(await team()).toMatchObject(STORED_TEAM);
+      expect(await status(run.save('lead', { ...FORM, ...change }))).toBe(200);
+      expect(await team()).not.toMatchObject(STORED_TEAM);
+    });
+
+    it.each<[string, Row]>([
+      ['the stored values', { jobReferCcEmails: STORED_TEAM.jobReferCcEmails }],
+      [
+        'another letter case and spaces',
+        { jobReferEmail: ' Jobs@Example.com ', jobReferCcEmails: ['A@example.com', 'B@example.com'] },
+      ],
+      ['another order and a repeat', { jobReferCcEmails: ['b@example.com', 'a@example.com', 'B@example.com'] }],
+      ['nothing', { jobReferEmail: undefined }],
+    ])('saves the team when the addresses are %s', async (_label, same) => {
+      expect(await status(run.save('admin', { ...FORM, ...same }))).toBe(200);
+      expect(await team()).toMatchObject({ ...STORED_TEAM, shortDescription: 'New pitch' });
+    });
+
+    it.each<[string, Row]>([
+      ['null', { jobReferEmail: null, jobReferCcEmails: null }],
+      ['empty', { jobReferEmail: '', jobReferCcEmails: [] }],
+    ])('takes %s as no change when the team has no addresses', async (_label, none) => {
+      await prisma.team.update({ where: { uid: 'team-1' }, data: { jobReferEmail: null, jobReferCcEmails: [] } });
+      expect(await status(run.save('admin', { ...FORM, ...none }))).toBe(200);
+      expect((await team()).shortDescription).toBe('New pitch');
+    });
+
+    it('leaves the status, tier, priority and PL friend mark as they are', async () => {
+      await run.save('admin', { ...FORM, status: 'INACTIVE', tier: 4, priority: 1, plnFriend: true });
+      expect(await team()).toMatchObject({ ...STORED_TEAM, shortDescription: 'New pitch' });
+    });
+  });
+
+  describe('PATCH profile-update', () => {
+    const patch = (who: string, body: Row) =>
+      run.controller.memberSelfUpdate('team-1', body, { userEmail: `${who}@example.com` });
+
+    it.each([
+      ['lead', true],
+      ['admin', true],
+      ['staff', true],
+      ['member', false],
+      ['ended', false],
+      ['other-lead', false],
+    ])('%s sets the website: %s', async (who, allowed) => {
+      await patch(who, { website: 'https://new.example.com' });
+      expect((await team()).website ?? null).toBe(allowed ? 'https://new.example.com' : null);
+    });
+
+    it.each(['member', 'admin', 'lead'])(
+      'marks in the body do nothing for %s, and a title keeps the role',
+      async (who) => {
+        await patch(who, { role: 'Designer', teamLead: true, teamAdmin: true });
+        expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
+      }
+    );
+
+    it('joining a team this way gives an ordinary member', async () => {
+      await patch('new', { role: 'Designer', teamLead: true, teamAdmin: true });
+      expect(await rolesOf(prisma)).toEqual(after({ new: 'member' }));
+    });
+  });
+
+  it.each([
+    ['lead', 200],
+    ['admin', 200],
+    ['member', 403],
+    ['ended', 403],
+    ['staff', 403],
+  ])('PATCH enrichment-review by %s: %s', async (who, expected) => {
+    const enrichment = { reviewEnrichment: jest.fn() };
+    Object.assign(run.controller, {
+      membersService: run.teams.membersService,
+      teamEnrichmentService: enrichment,
+    });
+    const request = { userEmail: `${who}@example.com` };
+    expect(await status(run.controller.reviewEnrichment('team-1', { status: 'Reviewed' }, request))).toBe(expected);
+    expect(enrichment.reviewEnrichment).toHaveBeenCalledTimes(expected === 200 ? 1 : 0);
+  });
+
+  const EDITORS: [string, number][] = [
+    ['lead', 200],
+    ['admin', 200],
+    ['member', 403],
+    ['ended', 403],
+    ['other-admin', 403],
+    ['new', 403],
+  ];
+  /** `other-admin` is `new` as a Team Admin of team-2. */
+  const caller = async (who: string) => {
+    if (who !== 'other-admin') return who;
+    await prisma.teamMemberRole.create({ data: { memberUid: 'new', teamUid: 'team-2', teamAdmin: true } });
+    return 'new';
+  };
+
+  it.each(EDITORS)('MCP update_team_fund_profile by %s: %s', async (who, expected) => {
+    const args = { teamUid: 'team-1', isFund: true };
+    expect(await status(run.callTool('update_team_fund_profile', await caller(who), args))).toBe(expected);
+    expect(!!(await team()).isFund).toBe(expected === 200);
+  });
+
+  it.each(EDITORS)('MCP review_team_enrichment by %s: %s', async (who, expected) => {
+    const args = { teamUid: 'team-1', status: 'Reviewed' };
+    expect(await status(run.callTool('review_team_enrichment', await caller(who), args))).toBe(expected);
+    expect(run.enrichment.reviewEnrichment).toHaveBeenCalledTimes(expected === 200 ? 1 : 0);
+  });
+});
+
+describe.each(DATABASES)('an open request for Team Admin, $name (LAB-3815)', ({ open }) => {
+  let db: ReturnType<typeof open>;
+  let run: ReturnType<typeof app>;
+  let requestUid: string;
+
+  beforeAll(() => {
+    db = open();
+  });
+  beforeEach(async () => {
+    process.env.TEAM_ADMIN_REQUEST_EMAILS_ENABLED = 'true';
+    process.env.WEB_UI_BASE_URL = 'https://web.example.com';
+    await seed(db.prisma);
+    run = app(db.prisma);
+    requestUid = (await db.prisma.teamAdminRequest.create({ data: { teamUid: 'team-1', memberUid: 'member' } })).uid;
+  });
+  afterAll(async () => {
+    delete process.env.TEAM_ADMIN_REQUEST_EMAILS_ENABLED;
+    await db.close();
+  });
+
+  const give = ACTIONS['make a member a team admin'];
+  const paths = (['lead', 'staff'] as const).flatMap((who): [string, string, () => Promise<unknown>][] => [
+    ['a team save', who, () => run.save(who, { ...FORM, teamMemberRoles: [give.row] })],
+    ['the roster tool', who, () => run.agent(who, give.agent)],
+  ]);
+
+  it.each(paths)('%s of %s approves it, with one email', async (_, who, act) => {
+    await act();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const stored = await db.prisma.teamAdminRequest.findUnique({ where: { uid: requestUid } });
+    expect(stored).toMatchObject({ status: 'APPROVED', decidedByUid: who });
+    expect(run.sendHtmlEmail.mock.calls.map(([email]) => email.to)).toEqual([['member@example.com']]);
+  });
+
+  it('a refused save leaves it open', async () => {
+    expect(await status(run.save('admin', { ...FORM, teamMemberRoles: [give.row] }))).toBe(403);
+    const stored = await db.prisma.teamAdminRequest.findUnique({ where: { uid: requestUid } });
+    expect(stored.status).toBe('OPEN');
+    expect(run.sendHtmlEmail).not.toHaveBeenCalled();
+  });
+});
+
+(testDatabaseUrl() ? describe : describe.skip).each(POSTGRES)('two people at once, $name (LAB-3814)', ({ open }) => {
+  let db: ReturnType<typeof open>;
+  let run: ReturnType<typeof app>;
+
+  beforeAll(() => {
+    db = open();
+  });
+  beforeEach(async () => {
+    await seed(db.prisma);
+    run = app(db.prisma);
+  });
+  afterAll(() => db.close());
+
+  it('a team admin who is lowered while their save waits is refused', async () => {
+    const roles = rolesService(db.prisma).roles;
+    let waiting: Promise<number> | undefined;
+    await db.prisma.$transaction(async (tx: any) => {
+      await roles.lockTeam(tx, 'team-1');
+      waiting = status(run.save('admin', { ...FORM, teamMemberRoles: [row('member', { status: 'Delete' })] }));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await tx.teamMemberRole.updateMany({ where: { memberUid: 'admin' }, data: { teamAdmin: false } });
+    });
+    expect(await waiting).toBe(403);
+    expect(await rolesOf(db.prisma)).toEqual(after({ admin: 'member' }));
+  });
+
+  it('team saves, roster changes and profile updates of one team never deadlock', async () => {
+    // Everyone writes the role row of lead2 and the team row.
+    const jobs = Array.from({ length: 12 }, (_, index) => index).flatMap((index) => {
+      const sent = row('lead2', { status: 'Update', teamLead: true, role: `A${index}` });
+      const own = { role: `C${index}`, website: `https://${index}.example.com` };
+      return [
+        run.save('lead', { ...FORM, teamMemberRoles: [sent] }),
+        run.agent('lead', { action: 'update', memberUid: 'lead2', role: `B${index}` }),
+        run.controller.memberSelfUpdate('team-1', own, { userEmail: 'lead2@example.com' }),
+        run.save('admin', FORM),
+      ];
+    });
+    const failed = (await Promise.allSettled(jobs)).filter((result) => result.status === 'rejected');
+    expect(failed).toEqual([]);
+  });
+});
