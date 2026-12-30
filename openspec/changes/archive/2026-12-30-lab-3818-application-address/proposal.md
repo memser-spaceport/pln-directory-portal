@@ -6,7 +6,7 @@
 
 ## What Changes
 
-- One response step for all routes leaves the two fields out when nobody is signed in.
+- One response step for all routes leaves the two fields out when nobody is signed in. The routes behind the internal token keep them.
 - The job board gives `jobReferEmail: null` then. `inAppApplyAvailable` stays the same.
 - Lists cannot be filtered, ordered or made distinct by the two fields.
 

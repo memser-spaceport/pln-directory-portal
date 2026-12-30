@@ -66,6 +66,8 @@ export class InternalAuthGuard implements CanActivate {
       const token = this.authService.checkIfTokenAttached(request);
 
       if (token && token === process.env.INTERNAL_AUTH_TOKEN) {
+        // For the steps after the guard, such as `ApplicationAddressInterceptor`. Set it nowhere else.
+        request.isInternalService = true;
         return true;
       } else {
         throw new UnauthorizedException(`Invalid Token ${token}`);

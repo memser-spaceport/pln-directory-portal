@@ -97,6 +97,18 @@ describe('application addresses in a response (LAB-3818)', () => {
     expect(await get('/open', 'member')).toEqual({ ask: { team: { uid: 'team-1', name: 'Acme' } } });
   });
 
+  it('are left out when a caller only sends the internal token or the mark to a public route', async () => {
+    process.env.INTERNAL_AUTH_TOKEN = 'internal-test-token';
+    for (const path of ['/team', '/open']) {
+      const response = await request(server)
+        .get(`${path}?isInternalService=true`)
+        .set({ authorization: 'Bearer internal-test-token', isInternalService: 'true' })
+        .expect(200);
+      expect(response.text).not.toContain('example.com');
+    }
+    delete process.env.INTERNAL_AUTH_TOKEN;
+  });
+
   it('an empty value and the other fields stay as they are', async () => {
     expect(await get('/empty')).toEqual({
       team: { uid: 'team-1', jobReferEmail: null, jobReferCcEmails: [], createdAt: '1970-01-01T00:00:00.000Z' },
