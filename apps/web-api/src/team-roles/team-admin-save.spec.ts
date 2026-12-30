@@ -445,10 +445,42 @@ describe.each(DATABASES)('Team Admin on a team save, $name (LAB-3814)', ({ open 
       expect((await stored('member')).endDate).toEqual(new Date('2026-01-01'));
     });
 
-    it('a new title does not bring them back', async () => {
-      const sent = row('ended-lead', { status: 'Update', role: 'Advisor', teamLead: true });
-      expect(await status(run.save('staff', { ...FORM, teamMemberRoles: [sent] }))).toBe(200);
-      expect((await stored('ended-lead')).endDate).toEqual(new Date('2026-01-01'));
+    const update = (memberUid: string, marks: Row = {}) => ({ ...add(memberUid, marks), status: 'Update' });
+
+    it.each([
+      ['staff', 'ended-lead', { teamLead: true }, 'lead'],
+      ['lead', 'ended-lead', { teamLead: true }, 'lead'],
+      ['lead', 'ended', { teamLead: true }, 'lead'],
+      ['lead', 'ended', { teamAdmin: true }, 'admin'],
+      ['lead', 'ended-lead', { teamLead: false, teamAdmin: true }, 'admin'],
+    ])('an edit by %s that gives %s a mark %j brings them back', async (actor, memberUid, marks, role) => {
+      const teamMemberRoles = [update(memberUid, marks)];
+      expect(await status(run.save(actor, { ...FORM, teamMemberRoles }))).toBe(200);
+      expect(await rolesOf(prisma)).toEqual(after({ [memberUid]: role }));
+      expect(await stored(memberUid)).toMatchObject({ role: 'Advisor', endDate: null });
+      expect(await status(run.save(memberUid, { ...FORM, shortDescription: 'By them' }))).toBe(200);
+    });
+
+    it.each([{}, { teamLead: false, teamAdmin: false }])('an edit with no mark %j does not', async (marks) => {
+      const teamMemberRoles = [update('ended-lead', marks), update('ended', marks)];
+      expect(await status(run.save('staff', { ...FORM, teamMemberRoles }))).toBe(200);
+      for (const memberUid of ['ended-lead', 'ended']) {
+        expect(await stored(memberUid)).toMatchObject({ role: 'Advisor', endDate: new Date('2026-01-01') });
+      }
+    });
+
+    it('a team admin does not bring them back with an edit', async () => {
+      const teamMemberRoles = [update('ended', { teamAdmin: true })];
+      expect(await status(run.save('admin', { ...FORM, teamMemberRoles }))).toBe(403);
+      expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
+    });
+
+    it('a mark for someone whose role ends later keeps that date', async () => {
+      const endDate = new Date('2099-01-01');
+      const where = { memberUid_teamUid: { memberUid: 'member', teamUid: 'team-1' } };
+      await prisma.teamMemberRole.update({ where, data: { endDate } });
+      await run.save('lead', { ...FORM, teamMemberRoles: [update('member', { teamLead: true })] });
+      expect(await stored('member')).toMatchObject({ teamLead: true, endDate });
     });
 
     it('someone who is on the team is still a 409', async () => {

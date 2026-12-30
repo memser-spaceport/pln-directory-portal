@@ -115,7 +115,7 @@ export class TeamRolesService {
    * Checks every row of a save against the stored marks and gives back the writes. It throws before the first of them:
    * 400 for a malformed row, 403 for a row the actor may not write, 409 for an edit of someone who left or an add of
    * someone who is on the team. Removing someone who is gone passes. Who may change roles may add someone whose role
-   * has ended (LAB-3818).
+   * has ended, or give them a mark, which clears the end date (LAB-3818).
    */
   async planRoleChanges({ tx, teamUid, actor, changes: sent }: PlanInput): Promise<RolePlan> {
     const changes = sent.map(parseChange);
@@ -141,9 +141,11 @@ export class TeamRolesService {
       }
     }
 
-    /** An add of someone whose role has ended. */
-    const isReturn = ({ action, memberUid }: RoleChange) =>
-      (action === 'Add' || action === 'Upsert') && stored.has(memberUid) && !teamStanding(stored.get(memberUid));
+    /** An add of someone whose role has ended, or an edit that gives them a mark: it would count for nothing. */
+    const isReturn = ({ action, memberUid, teamLead, teamAdmin }: RoleChange) =>
+      (action === 'Add' || action === 'Upsert' || (action === 'Update' && !!(teamLead || teamAdmin))) &&
+      stored.has(memberUid) &&
+      !teamStanding(stored.get(memberUid));
     const isStale = (change: RoleChange) => {
       if (isReturn(change)) return !changesRoles;
       const isStored = stored.has(change.memberUid);

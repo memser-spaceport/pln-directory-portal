@@ -44,6 +44,11 @@ export function teamStanding(row: TeamRoleMarks | null | undefined, now = new Da
   return row.teamAdmin ? 'admin' : 'member';
 }
 
+/** What to write to make a stored row a lead's. A role that has ended starts again; an end date to come stays. */
+export function leadMarksFor(row: TeamRoleMarks) {
+  return teamStanding(row) ? LEAD_MARKS : { ...LEAD_MARKS, endDate: null };
+}
+
 export function opensTeamRight(standing: TeamStanding | null, right: TeamRight): boolean {
   return standing !== null && TEAM_RIGHTS[right].includes(standing);
 }

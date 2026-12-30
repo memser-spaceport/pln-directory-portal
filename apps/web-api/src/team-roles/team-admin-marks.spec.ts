@@ -54,13 +54,12 @@ describe('the marks of a team role (LAB-3814)', () => {
       expect(own()).toMatchObject({ teamLead: true, teamAdmin: false });
     });
 
-    it('a founder added to a demo day', async () => {
-      const { prisma, own } = setup();
+    const addFounder = async (prisma: any, role: object) => {
       const stop = new Error('the rest of the route is not under test');
       const member = {
         uid: 'ada',
         memberApproval: { state: 'APPROVED' },
-        teamMemberRoles: [{ mainTeam: true, team: { uid: 'team-1' } }],
+        teamMemberRoles: [{ ...role, team: { uid: 'team-1' } }],
       };
       const service = make(DemoDayParticipantsService, {
         prisma: {
@@ -76,18 +75,15 @@ describe('the marks of a team role (LAB-3814)', () => {
         ensureTeamFundraisingProfile: async () => Promise.reject(stop),
       });
       await expect(service.addParticipant('dd', { memberUid: 'ada', type: 'FOUNDER' }, 'staff')).rejects.toBe(stop);
-      expect(own()).toMatchObject({ teamLead: true, teamAdmin: false });
-    });
-
-    it('an investor upload', async () => {
-      const { prisma, own } = setup();
+    };
+    const uploadInvestor = async (prisma: any, row: object = {}) => {
       const tx = {
         ...prisma,
         member: { findFirst: jest.fn(), update: jest.fn() },
         investorProfile: { findUnique: async () => ({ uid: 'profile' }), update: jest.fn() },
         team: { findFirst: async () => ({ uid: 'team-1', name: 'Acme', contactMethod: 'a@b.c' }), update: jest.fn() },
       };
-      await new InvestorBulkProvisionService().provisionInvestorFromBulkRow(
+      const { summaryDelta } = await new InvestorBulkProvisionService().provisionInvestorFromBulkRow(
         tx as never,
         {
           email: 'ada@example.com',
@@ -95,11 +91,62 @@ describe('the marks of a team role (LAB-3814)', () => {
           organization: 'Acme',
           investmentType: 'FUND',
           role: 'Lead',
+          ...row,
         } as never,
         { uid: 'ada', email: 'ada@example.com', investorProfile: null, teamMemberRoles: [] } as never,
         { teamCache: new Map(), telegramOwnerCache: new Map() }
       );
+      return summaryDelta;
+    };
+
+    it('a founder added to a demo day', async () => {
+      const { prisma, own } = setup();
+      await addFounder(prisma, own());
       expect(own()).toMatchObject({ teamLead: true, teamAdmin: false });
+    });
+
+    it('an investor upload', async () => {
+      const { prisma, own } = setup();
+      await uploadInvestor(prisma);
+      expect(own()).toMatchObject({ teamLead: true, teamAdmin: false });
+    });
+
+    // LAB-3818: a mark on a role that has ended counts for nothing, so who gives it clears the end date.
+    describe.each([
+      ['a member', { teamLead: false, teamAdmin: false }],
+      ['a team admin', { teamLead: false, teamAdmin: true }],
+      ['a lead', { teamLead: true, teamAdmin: false }],
+    ])('%s whose role on the team has an end date', (_who, marks) => {
+      const past = new Date('2026-01-01');
+      const later = new Date('2099-01-01');
+
+      it.each([
+        ['past', past, null],
+        ['later', later, later],
+      ])('a founder added to a demo day: %s', async (_when, endDate, expected) => {
+        const { prisma, own } = setup();
+        Object.assign(own(), marks, { endDate });
+        await addFounder(prisma, { ...own() });
+        expect(own()).toMatchObject({ teamLead: true, teamAdmin: false, endDate: expected });
+      });
+
+      it.each([
+        ['past', past, null],
+        ['later', later, later],
+      ])('an investor upload: %s', async (when, endDate, expected) => {
+        const { prisma, own } = setup();
+        Object.assign(own(), marks, { endDate });
+        const summary = await uploadInvestor(prisma);
+        expect(own()).toMatchObject({ teamLead: true, teamAdmin: false, endDate: expected });
+        expect(summary.promotedToLead).toBe(marks.teamLead && when === 'later' ? 0 : 1);
+      });
+
+      it('an investor upload that gives no mark does not bring them back', async () => {
+        const { prisma, own } = setup();
+        Object.assign(own(), marks, { endDate: past });
+        await uploadInvestor(prisma, { role: 'Contributor', makeTeamLead: false });
+        expect(own().endDate).toEqual(past);
+      });
     });
   });
 

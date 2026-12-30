@@ -74,3 +74,15 @@ A member MAY leave a team, or change their own title, from their own profile, wh
 - **GIVEN** a former lead of team T whose role has ended
 - **WHEN** a lead adds them to T with a title and no mark
 - **THEN** they are an ordinary member of T with that title and no `endDate`
+
+#### Scenario: Someone whose role has ended gets a mark
+
+- **GIVEN** a member of team T whose role has ended
+- **WHEN** a lead or a Directory Admin edits their row on T with `teamLead: true` or `teamAdmin: true`, or they are made a lead as a demo day founder or by an investor upload
+- **THEN** the `endDate` is cleared and they have the rights of that role
+- **AND** an edit with no mark leaves the `endDate` as it is
+
+#### Scenario: A lead whose role ends later
+
+- **WHEN** a member with an `endDate` to come is made a lead
+- **THEN** they are a lead until that `endDate`
