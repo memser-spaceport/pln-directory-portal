@@ -7,7 +7,7 @@ A member who wants to edit the team page asks for the Team Admin role. A Team Ad
 ## What Changes
 
 - Team Admins review the requests of their team beside the leads. Directory Admins review only while the team has neither.
-- A Team Admin can make an ordinary member, or a new person, a Team Admin by hand. Every other change of a role stays with the leads and Directory Admins.
+- A Team Admin can make an ordinary member, or a new person, a Team Admin by hand, when both of them are approved. Every other change of a role stays with the leads and Directory Admins.
 - `reviewers` in `GET /v1/teams/:uid/admin-requests/mine` has a `role`, `lead` or `admin`.
 - The end of the email about a new request says why each reviewer gets it.
 

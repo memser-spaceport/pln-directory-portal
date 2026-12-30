@@ -479,6 +479,76 @@ describe.each(DATABASES)('Team Admin on a team save, $name (LAB-3814)', ({ open 
     });
   });
 
+  describe('a team admin who gives the role by hand', () => {
+    const give = (memberUid: string, extra: Row = {}) =>
+      row(memberUid, { status: memberUid === 'new' ? 'Add' : 'Update', teamAdmin: true, ...extra });
+    const save = (who: string, ...teamMemberRoles: Row[]) => run.save(who, { ...FORM, teamMemberRoles });
+    const refused = (promise: Promise<unknown>) =>
+      promise.then(
+        () => [200],
+        (error) => [error.getStatus?.(), error.message]
+      );
+    const approval = (memberUid: string, state: string) =>
+      prisma.memberApproval.updateMany({ where: { memberUid }, data: { state } });
+    const NOT_APPROVED = 'Only an approved team admin can make a member a team admin, and only an approved member';
+    const CHANGED = "The team's members have changed. Reload the page and try again.";
+
+    it.each([
+      ['PENDING', 'admin', 'member'],
+      ['REJECTED', 'admin', 'member'],
+      ['PENDING', 'member', 'member'],
+      ['REJECTED', 'member', 'member'],
+      ['PENDING', 'new', 'new'],
+    ])('is refused while the approval is %s for %s, and %s keeps their role', async (state, who, memberUid) => {
+      await approval(who, state);
+      expect(await refused(save('admin', give(memberUid)))).toEqual([403, NOT_APPROVED]);
+      const action = memberUid === 'new' ? 'add' : 'update';
+      expect(await refused(run.agent('admin', { action, memberUid, teamAdmin: true }))).toEqual([403, NOT_APPROVED]);
+      expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
+      expect((await team()).shortDescription).toBe('Old pitch');
+      // The rest of what they may do stays.
+      const ordinary = row(memberUid, { status: memberUid === 'new' ? 'Add' : 'Update', role: 'Designer' });
+      expect(await status(save('admin', ordinary))).toBe(200);
+    });
+
+    it('is refused for a deleted member', async () => {
+      await prisma.member.update({ where: { uid: 'member' }, data: { deletedAt: new Date() } });
+      expect(await refused(save('admin', give('member')))).toEqual([403, NOT_APPROVED]);
+    });
+
+    it.each(['lead', 'staff'])('%s gives it without that check', async (who) => {
+      for (const uid of [who, 'member']) await approval(uid, 'PENDING');
+      expect(await status(save(who, give('member')))).toBe(200);
+      expect(await rolesOf(prisma)).toEqual(after({ member: 'admin' }));
+    });
+
+    it('answers 409 when the member has the role already, and stores nothing', async () => {
+      for (const sent of [give('admin2'), give('admin2', { status: 'Add' }), give('admin2', { teamLead: false })]) {
+        expect(await refused(save('admin', sent))).toEqual([409, CHANGED]);
+      }
+      expect(await refused(run.agent('admin', { action: 'update', memberUid: 'admin2', teamAdmin: true }))).toEqual([
+        409,
+        CHANGED,
+      ]);
+      expect((await team()).shortDescription).toBe('Old pitch');
+      expect(await status(save('lead', give('admin2')))).toBe(200);
+      expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
+    });
+
+    it.each<[string, Row[]]>([
+      ['their own row', [give('admin')]],
+      ['a lead', [give('lead2')]],
+      ['a refused row beside it', [give('admin2'), row('lead2', { status: 'Delete' })]],
+      ['someone whose role has ended', [give('ended')]],
+    ])('still answers 403 for %s', async (_label, rows) => {
+      expect(await refused(save('admin', ...rows))).toEqual([
+        403,
+        'Only a team lead or a directory admin can change roles',
+      ]);
+      expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
+    });
+  });
+
   describe('someone whose role on the team has ended (LAB-3818)', () => {
     const stored = (memberUid: string) =>
       prisma.teamMemberRole.findUnique({ where: { memberUid_teamUid: { memberUid, teamUid: 'team-1' } } });
@@ -653,6 +723,14 @@ describe.each(DATABASES)('an open request for Team Admin, $name (LAB-3815)', ({ 
     expect(run.sendHtmlEmail.mock.calls.map(([email]) => email.to)).toEqual([['member@example.com']]);
   });
 
+  it.each(['admin', 'member'])('a team admin gives the role while %s is not approved: not answered', async (uid) => {
+    await db.prisma.memberApproval.updateMany({ where: { memberUid: uid }, data: { state: 'REJECTED' } });
+    expect(await status(run.save('admin', { ...FORM, teamMemberRoles: [give.row] }))).toBe(403);
+    const { status: stored } = await db.prisma.teamAdminRequest.findUnique({ where: { uid: requestUid } });
+    expect(stored).not.toBe('APPROVED');
+    expect(run.sendHtmlEmail).not.toHaveBeenCalled();
+  });
+
   it('a refused save leaves it open', async () => {
     expect(await status(run.save('member2', { ...FORM, teamMemberRoles: [give.row] }))).toBe(403);
     const stored = await db.prisma.teamAdminRequest.findUnique({ where: { uid: requestUid } });
@@ -688,6 +766,20 @@ describe.each(DATABASES)('an open request for Team Admin, $name (LAB-3815)', ({ 
     });
     expect(await waiting).toBe(403);
     expect(await rolesOf(db.prisma)).toEqual(after({ admin: 'member' }));
+  });
+
+  it('two team admins who give one member the role: the second gets 409', async () => {
+    const roles = rolesService(db.prisma).roles;
+    const give = { ...FORM, teamMemberRoles: [row('member', { status: 'Update', teamAdmin: true })] };
+    let saves: Promise<number>[] = [];
+    // Both wait for the team and go on one after the other.
+    await db.prisma.$transaction(async (tx: any) => {
+      await roles.lockTeam(tx, 'team-1');
+      saves = ['admin', 'admin2'].map((who) => status(run.save(who, give)));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect((await Promise.all(saves)).sort()).toEqual([200, 409]);
+    expect(await rolesOf(db.prisma)).toEqual(after({ member: 'admin' }));
   });
 
   it('team saves, roster changes and profile updates of one team never deadlock', async () => {

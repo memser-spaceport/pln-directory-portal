@@ -54,6 +54,7 @@ export type TeamReviewer = { uid: string; name: string; role: 'lead' | 'admin' }
 export type MakeTeamAdminResult = 'made-admin' | 'already-admin' | 'already-lead';
 
 export const ROLE_CHANGE_REFUSED = 'Only a team lead or a directory admin can change roles';
+export const NOT_APPROVED = 'Only an approved team admin can make a member a team admin, and only an approved member';
 export const MEMBERS_CHANGED = "The team's members have changed. Reload the page and try again.";
 
 /**
@@ -119,8 +120,8 @@ export class TeamRolesService {
 
   /**
    * Checks every row of a save against the stored marks and gives back the writes. It throws before the first of them:
-   * 400 for a malformed row, 403 for a row the actor may not write, 409 for an edit of someone who left or an add of
-   * someone who is on the team. Removing someone who is gone passes. Who may change roles may add someone whose role
+   * 400 for a malformed row, 403 for a row the actor may not write, 409 for an edit of someone who left, an add of
+   * someone who is on the team, or a Team Admin who gives the role to someone who has it. Removing someone who is gone passes. Who may change roles may add someone whose role
    * has ended, or give them a mark, which clears the end date (LAB-3818).
    */
   async planRoleChanges({ tx, teamUid, actor, changes: sent }: PlanInput): Promise<RolePlan> {
@@ -143,9 +144,18 @@ export class TeamRolesService {
         throw new ForbiddenException('Requestor does not have permission to update this team');
       }
       const makesAdmins = opensTeamRight(standing, 'makeTeamAdmin');
-      if (changes.some((change) => touchesRole(change, stored.get(change.memberUid), makesAdmins))) {
+      /** Someone else gave the member this role after the page was opened. */
+      const isGiven = ({ action, memberUid, teamAdmin }: RoleChange) =>
+        action !== 'Delete' &&
+        !!teamAdmin &&
+        memberUid !== actor.uid &&
+        teamStanding(stored.get(memberUid)) === 'admin';
+      const rest = changes.filter((change) => !isGiven(change));
+      if (rest.some((change) => touchesRole(change, stored.get(change.memberUid), makesAdmins))) {
         throw new ForbiddenException(ROLE_CHANGE_REFUSED);
       }
+      if (rest.length < changes.length) throw new ConflictException(MEMBERS_CHANGED);
+      await this.requireApproved(tx, actor.uid, changes);
     }
 
     /** An add of someone whose role has ended, or an edit that gives them a mark: it would count for nothing. */
@@ -173,6 +183,15 @@ export class TeamRolesService {
       } else plan.updates.push({ memberUid, data: fieldsOf(change) });
     }
     return plan;
+  }
+
+  /** A Team Admin gives the role by hand under the rule of the requests: they and the member are approved. */
+  private async requireApproved(tx: Prisma.TransactionClient, actorUid: string | undefined, changes: RoleChange[]) {
+    const given = changes.filter(({ action, teamAdmin }) => action !== 'Delete' && teamAdmin);
+    if (given.length === 0 || !actorUid) return;
+    const uids = [actorUid, ...given.map(({ memberUid }) => memberUid)];
+    const approved = await tx.member.count({ where: { uid: { in: uids }, ...approvedMemberWhere() } });
+    if (approved < uids.length) throw new ForbiddenException(NOT_APPROVED);
   }
 
   /**
