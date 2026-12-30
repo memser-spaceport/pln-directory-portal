@@ -40,12 +40,17 @@ export type TeamRoleMarks = { teamLead?: boolean | null; teamAdmin?: boolean | n
 
 export const TEAM_ROLE_ROW_SELECT = { teamLead: true, teamAdmin: true, endDate: true } as const;
 
-/** The role a stored row gives, or null for none. The admin mark counts only while the member is on the team. */
+/** The role a stored row gives, or null for none. A mark counts only while the member is on the team. */
 export function teamStanding(row: TeamRoleMarks | null | undefined, now = new Date()): TeamStanding | null {
   if (!row) return null;
-  if (row.teamLead) return 'lead';
   if (row.endDate && row.endDate <= now) return null;
+  if (row.teamLead) return 'lead';
   return row.teamAdmin ? 'admin' : 'member';
+}
+
+/** What to write to make a stored row a lead's. A role that has ended starts again; an end date to come stays. */
+export function leadMarksFor(row: TeamRoleMarks) {
+  return teamStanding(row) ? LEAD_MARKS : { ...LEAD_MARKS, endDate: null };
 }
 
 export function opensTeamRight(standing: TeamStanding | null, right: TeamRight): boolean {
@@ -55,6 +60,11 @@ export function opensTeamRight(standing: TeamStanding | null, right: TeamRight):
 /** The teams where these rows make the member a Team Admin: `adminTeams` in the user info, next to `leadingTeams`. */
 export function adminTeamUids(rows: (TeamRoleMarks & { teamUid: string })[] | null | undefined): string[] {
   return (rows ?? []).filter((row) => teamStanding(row) === 'admin').map((row) => row.teamUid);
+}
+
+/** The teams these rows make the member a Team Lead of: `leadingTeams` in the user info. */
+export function leadingTeamUids(rows: (TeamRoleMarks & { teamUid: string })[] | null | undefined): string[] {
+  return (rows ?? []).filter((row) => teamStanding(row) === 'lead').map((row) => row.teamUid);
 }
 
 type TeamUser = { isDirectoryAdmin?: boolean; leadingTeams?: string[]; adminTeams?: string[] } | null | undefined;

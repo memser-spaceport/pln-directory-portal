@@ -132,6 +132,23 @@ describe('AiAppsService getMemberContext', () => {
     });
   });
 
+  it.each([
+    ['has passed', new Date('2026-01-01'), false],
+    ['is later', new Date('2099-01-01'), true],
+    ['is not set', null, true],
+  ])('a lead whose end date %s: teamLead', async (_when, endDate, teamLead) => {
+    const { service, prisma } = buildService();
+    const teamMemberRoles = MEMBER.teamMemberRoles.map((role) => ({ ...role, endDate }));
+    prisma.member.findUnique.mockResolvedValue({ ...MEMBER, teamMemberRoles });
+    const { member } = await service.getMemberContext('member-1');
+    expect(member.teams).toEqual([
+      { uid: 'team-1', name: 'Protocol Labs', role: 'Engineer', mainTeam: true, teamLead: false },
+      { uid: 'team-2', name: 'Side Project', role: null, mainTeam: false, teamLead },
+    ]);
+    const { select } = prisma.member.findUnique.mock.calls[0][0];
+    expect(select.teamMemberRoles.select).toMatchObject({ teamLead: true, endDate: true });
+  });
+
   it('gives empty role and permission lists to a member who has none', async () => {
     const { service, accessControl } = buildService();
     accessControl.getMemberAccess.mockResolvedValue({ ...ACCESS, policies: [], effectivePermissions: [] });

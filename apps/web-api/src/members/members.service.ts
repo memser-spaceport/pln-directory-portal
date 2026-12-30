@@ -52,7 +52,7 @@ import { memberCrawlIndexWhere, toMemberCrawlIndex } from './member-crawl-index'
 import { searchRelevanceScore } from './member-search-relevance';
 import { VISIBLE_PL_EVENT_WHERE } from '../pl-events/pl-event-visibility';
 import { findClosedTeamRoles, rolesOpenToProfileSave } from './member-inactive-teams';
-import { adminTeamUids } from '../team-roles/team-rights';
+import { adminTeamUids, leadingTeamUids } from '../team-roles/team-rights';
 
 /**
  * Interface for member search match result (used by entity association)
@@ -864,7 +864,7 @@ export class MembersService {
         ...enrichedMember,
         isDirectoryAdmin: memberIsDirectoryAdmin,
         roleNames,
-        leadingTeams: foundMember.teamMemberRoles.filter((role) => role.teamLead).map((role) => role.teamUid),
+        leadingTeams: leadingTeamUids(foundMember.teamMemberRoles),
         adminTeams: adminTeamUids(foundMember.teamMemberRoles),
       };
     } catch (error) {
@@ -958,7 +958,7 @@ export class MembersService {
       profileImageUrl: memberInfo.image?.url ?? null,
       uid: memberInfo.uid,
       roles: memberInfo.memberRoles?.map((r) => r.name) ?? [],
-      leadingTeams: memberInfo.teamMemberRoles?.filter((role) => role.teamLead).map((role) => role.teamUid) ?? [],
+      leadingTeams: leadingTeamUids(memberInfo.teamMemberRoles),
       adminTeams: adminTeamUids(memberInfo.teamMemberRoles),
       memberState: memberInfo.memberApproval?.state ?? 'PENDING',
     };

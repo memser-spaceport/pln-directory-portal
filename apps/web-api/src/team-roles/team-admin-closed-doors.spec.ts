@@ -12,6 +12,7 @@ jest.mock('p-limit', () => ({ __esModule: true, default: () => (fn: () => unknow
 
 // Members first: the contract schemas import each other in a cycle.
 import { MembersService } from '../members/members.service';
+import { AuthService } from '../auth/auth.service';
 import { ArticleCommentsService } from '../articles/article-comments.service';
 import { candidatesPageRoleWhere } from '../candidate-pool/candidates-launch-audience';
 import { JobMatchService } from '../job-match/job-match.service';
@@ -24,16 +25,20 @@ import { ProjectsService } from '../projects/projects.service';
 import { TeamHiringService } from '../team-hiring/team-hiring.service';
 import { currentTeamLeadRoleWhere } from '../team-viewers/team-lead-where';
 import { TeamsService } from '../teams/teams.service';
-import { adminTeamUids } from './team-rights';
+import { adminTeamUids, leadingTeamUids } from './team-rights';
+import { TeamRolesService } from './team-roles.service';
 
 /**
  * LAB-3814: what stays closed to a Team Admin. Each rule runs on one team with a lead, a Team Admin and an ordinary
- * member; the lead shows that the door opens at all.
+ * member; the lead shows that the door opens at all. LAB-3818: a lead whose role has ended is not a lead, one whose
+ * role ends later still is.
  */
 const MARKS: Record<string, object> = {
   lead: { teamLead: true, teamAdmin: false },
   admin: { teamLead: false, teamAdmin: true },
   member: { teamLead: false, teamAdmin: false },
+  leaving: { teamLead: true, teamAdmin: false, endDate: new Date('2099-01-01') },
+  former: { teamLead: true, teamAdmin: false, endDate: new Date('2020-01-01') },
 };
 const WHO = Object.keys(MARKS);
 
@@ -70,7 +75,7 @@ function setup() {
       uid,
       memberRoles: [],
       isDirectoryAdmin: false,
-      leadingTeams: rows.filter((row) => row.teamLead).map((row) => row.teamUid),
+      leadingTeams: leadingTeamUids(rows),
       adminTeams: adminTeamUids(rows),
       teamMemberRoles: rows,
     };
@@ -80,7 +85,12 @@ function setup() {
     findMemberByEmail: async (email: string) => user(email.split('@')[0]),
     checkIfAdminUser: () => false,
   });
-  return { prisma, members, user, teams: make(TeamsService, { prisma }) };
+  return {
+    prisma,
+    members,
+    user,
+    teams: make(TeamsService, { prisma, teamRoles: make(TeamRolesService, { prisma }) }),
+  };
 }
 
 const opened = (promise: Promise<unknown>) =>
@@ -91,7 +101,22 @@ const opened = (promise: Promise<unknown>) =>
 
 type Setup = ReturnType<typeof setup>;
 
+const leads = (info: { leadingTeams: string[] }) => info.leadingTeams.includes('team-1');
+
 const DOORS: [string, (s: Setup, who: string) => Promise<boolean>][] = [
+  ['leadingTeams of the member info', async ({ members, user }, who) => leads(members.memberToUserInfo(user(who)))],
+  [
+    'leadingTeams at sign-in',
+    async ({ user }, who) => leads(make(AuthService, {}).memberToUserInfo({ ...user(who), externalId: 'x' })),
+  ],
+  [
+    'leadingTeams of the signed-in member',
+    async ({ user }, who) => {
+      const stored = { ...user(who), roleAssignments: [], policyAssignmentsV2: [], memberPermissionsV2: [] };
+      const prisma = { member: { findUnique: async () => stored } };
+      return leads(await make(MembersService, { prisma }).findMemberByEmail(`${who}@example.com`));
+    },
+  ],
   [
     'the applicants of the team',
     ({ prisma, members, teams }, who) =>
@@ -184,9 +209,9 @@ const DOORS: [string, (s: Setup, who: string) => Promise<boolean>][] = [
 ];
 
 describe('what stays closed to a Team Admin (LAB-3814)', () => {
-  it.each(DOORS)('%s: the lead only', async (_label, door) => {
+  it.each(DOORS)('%s: a current lead only', async (_label, door) => {
     const s = setup();
     const result = Object.fromEntries(await Promise.all(WHO.map(async (who) => [who, await door(s, who)])));
-    expect(result).toEqual({ lead: true, admin: false, member: false });
+    expect(result).toEqual({ lead: true, admin: false, member: false, leaving: true, former: false });
   });
 });

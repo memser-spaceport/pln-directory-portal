@@ -161,11 +161,7 @@ export class TeamsService {
    * @returns The updated team
    */
   async isMemberTeamLead(teamUid: string, memberUid: string): Promise<boolean> {
-    const role = await this.prisma.teamMemberRole.findUnique({
-      where: { memberUid_teamUid: { memberUid, teamUid } },
-      select: { teamLead: true },
-    });
-    return role?.teamLead === true;
+    return (await this.teamRoles.standingOf(teamUid, memberUid)) === 'lead';
   }
 
   /** Whether the member's role on the team opens the right (LAB-3814). It does not look at directory admins. */

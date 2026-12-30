@@ -166,7 +166,7 @@ const ACTIONS: Record<string, { row: Row; agent: Row; after: Record<string, stri
 };
 const OPEN_TO_TEAM_ADMIN = ['add a member', "edit a member's title", 'remove a member'];
 const ALL = Object.keys(ACTIONS);
-const actorTable = ['staff', 'lead', 'admin', 'member', 'ended', 'other-lead', 'new'].flatMap((actor) =>
+const actorTable = ['staff', 'lead', 'admin', 'member', 'ended', 'ended-lead', 'other-lead', 'new'].flatMap((actor) =>
   ALL.map((action): [string, string, boolean] => [
     actor,
     action,
@@ -429,6 +429,7 @@ describe.each(DATABASES)('Team Admin on a team save, $name (LAB-3814)', ({ open 
       ['staff', true],
       ['member', false],
       ['ended', false],
+      ['ended-lead', false],
       ['other-lead', false],
     ])('%s sets the website: %s', async (who, allowed) => {
       await patch(who, { website: 'https://new.example.com' });
@@ -449,11 +450,101 @@ describe.each(DATABASES)('Team Admin on a team save, $name (LAB-3814)', ({ open 
     });
   });
 
+  describe('someone whose role on the team has ended (LAB-3818)', () => {
+    const stored = (memberUid: string) =>
+      prisma.teamMemberRole.findUnique({ where: { memberUid_teamUid: { memberUid, teamUid: 'team-1' } } });
+    const add = (memberUid: string, marks: Row = {}) => row(memberUid, { status: 'Add', role: 'Advisor', ...marks });
+
+    it.each(['staff', 'lead'])('%s adds them again, with the role that was sent', async (actor) => {
+      const teamMemberRoles = [add('ended'), add('ended-lead', { teamLead: true })];
+      expect(await status(run.save(actor, { ...FORM, teamMemberRoles }))).toBe(200);
+      expect(await rolesOf(prisma)).toEqual(after({ ended: 'member', 'ended-lead': 'lead' }));
+      expect(await stored('ended')).toMatchObject({ role: 'Advisor', endDate: null, teamAdmin: false });
+      expect(await status(run.save('ended-lead', { ...FORM, shortDescription: 'By the lead' }))).toBe(200);
+    });
+
+    it('a mark that was not sent does not come back', async () => {
+      await run.save('lead', { ...FORM, teamMemberRoles: [add('ended-lead')] });
+      expect(await rolesOf(prisma)).toEqual(after({ 'ended-lead': 'member' }));
+    });
+
+    it('they can come back as a Team Admin', async () => {
+      const teamMemberRoles = [add('ended-lead', { teamAdmin: true })];
+      expect(await status(run.save('lead', { ...FORM, teamMemberRoles }))).toBe(200);
+      expect(await rolesOf(prisma)).toEqual(after({ 'ended-lead': 'admin' }));
+    });
+
+    it('MCP update_team_roster adds them again', async () => {
+      await run.agent('lead', { action: 'add', memberUid: 'ended-lead', teamLead: true });
+      expect(await rolesOf(prisma)).toEqual(after({ 'ended-lead': 'lead' }));
+    });
+
+    it.each([
+      ['ended-lead', 403],
+      ['ended', 403],
+    ])('a team admin does not add %s again: %s', async (memberUid, expected) => {
+      expect(await status(run.save('admin', { ...FORM, teamMemberRoles: [add(memberUid)] }))).toBe(expected);
+      expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
+    });
+
+    it('a team admin does not add a former ordinary member again', async () => {
+      const where = { memberUid_teamUid: { memberUid: 'member', teamUid: 'team-1' } };
+      await prisma.teamMemberRole.update({ where, data: { endDate: new Date('2026-01-01') } });
+      const sent = { ...FORM, teamMemberRoles: [add('member')] };
+      expect(await status(run.save('admin', sent))).toBe(409);
+      expect(await status(run.agent('admin', { action: 'add', memberUid: 'member' }))).toBe(409);
+      expect((await stored('member')).endDate).toEqual(new Date('2026-01-01'));
+    });
+
+    const update = (memberUid: string, marks: Row = {}) => ({ ...add(memberUid, marks), status: 'Update' });
+
+    it.each([
+      ['staff', 'ended-lead', { teamLead: true }, 'lead'],
+      ['lead', 'ended-lead', { teamLead: true }, 'lead'],
+      ['lead', 'ended', { teamLead: true }, 'lead'],
+      ['lead', 'ended', { teamAdmin: true }, 'admin'],
+      ['lead', 'ended-lead', { teamLead: false, teamAdmin: true }, 'admin'],
+    ])('an edit by %s that gives %s a mark %j brings them back', async (actor, memberUid, marks, role) => {
+      const teamMemberRoles = [update(memberUid, marks)];
+      expect(await status(run.save(actor, { ...FORM, teamMemberRoles }))).toBe(200);
+      expect(await rolesOf(prisma)).toEqual(after({ [memberUid]: role }));
+      expect(await stored(memberUid)).toMatchObject({ role: 'Advisor', endDate: null });
+      expect(await status(run.save(memberUid, { ...FORM, shortDescription: 'By them' }))).toBe(200);
+    });
+
+    it.each([{}, { teamLead: false, teamAdmin: false }])('an edit with no mark %j does not', async (marks) => {
+      const teamMemberRoles = [update('ended-lead', marks), update('ended', marks)];
+      expect(await status(run.save('staff', { ...FORM, teamMemberRoles }))).toBe(200);
+      for (const memberUid of ['ended-lead', 'ended']) {
+        expect(await stored(memberUid)).toMatchObject({ role: 'Advisor', endDate: new Date('2026-01-01') });
+      }
+    });
+
+    it('a team admin does not bring them back with an edit', async () => {
+      const teamMemberRoles = [update('ended', { teamAdmin: true })];
+      expect(await status(run.save('admin', { ...FORM, teamMemberRoles }))).toBe(403);
+      expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
+    });
+
+    it('a mark for someone whose role ends later keeps that date', async () => {
+      const endDate = new Date('2099-01-01');
+      const where = { memberUid_teamUid: { memberUid: 'member', teamUid: 'team-1' } };
+      await prisma.teamMemberRole.update({ where, data: { endDate } });
+      await run.save('lead', { ...FORM, teamMemberRoles: [update('member', { teamLead: true })] });
+      expect(await stored('member')).toMatchObject({ teamLead: true, endDate });
+    });
+
+    it('someone who is on the team is still a 409', async () => {
+      expect(await status(run.save('lead', { ...FORM, teamMemberRoles: [add('member')] }))).toBe(409);
+    });
+  });
+
   it.each([
     ['lead', 200],
     ['admin', 200],
     ['member', 403],
     ['ended', 403],
+    ['ended-lead', 403],
     ['staff', 403],
   ])('PATCH enrichment-review by %s: %s', async (who, expected) => {
     const enrichment = { reviewEnrichment: jest.fn() };
@@ -471,6 +562,7 @@ describe.each(DATABASES)('Team Admin on a team save, $name (LAB-3814)', ({ open 
     ['admin', 200],
     ['member', 403],
     ['ended', 403],
+    ['ended-lead', 403],
     ['other-admin', 403],
     ['new', 403],
   ];

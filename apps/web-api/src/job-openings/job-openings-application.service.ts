@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import type { CreateJobApplicationInput } from 'libs/contracts/src/schema/job-application';
 import { PrismaService } from '../shared/prisma.service';
 import { NotificationServiceClient } from '../notifications/notification-service.client';
+import { currentTeamLeadRoleWhere } from '../team-viewers/team-lead-where';
 import { AtsPushService } from '../integration-keys/ats-push.service';
 import { AnalyticsService } from '../analytics/service/analytics.service';
 import { trackJobApplicationRecorded } from './job-openings-analytics';
@@ -343,7 +344,7 @@ export class JobOpeningsApplicationService {
     const roles = await this.prisma.teamMemberRole.findMany({
       where: {
         teamUid,
-        teamLead: true,
+        ...currentTeamLeadRoleWhere(new Date()),
         member: { deletedAt: null, email: { not: null }, hasInactiveEmail: false },
       },
       select: {
