@@ -14,7 +14,7 @@ import {
 import { memberProfileUrl, webUiBase } from '../job-openings/job-openings-url';
 
 export type RenderedEmail = { subject: string; html: string; text: string };
-type Names = { name: string; first: string; team: string };
+type Names = { name: string; team: string };
 type Answer = { reviewer: string; reviewerFirst: string; team: string };
 
 /** Every text of the three emails (LAB-3815). */
@@ -22,13 +22,10 @@ const COPY = {
   asked: {
     subject: ({ name, team }: Names) => `${name} asks to edit ${team}`,
     preview: 'Approve or decline on the team page.',
-    body: ({ name, first, team }: Names) => [
-      `${name} is on the ${team} team and asks for edit access.`,
-      `If you approve, ${first} becomes a team admin and can edit the team and its members, events and job listings.`,
-      `Anyone can add themselves to a team. Approve only if you know ${first} works with you.`,
-    ],
+    /** Goes into the HTML as it is, with the names as links: no `&`, `<` or `>` in the words between them. */
+    body: ({ name, team }: Names) =>
+      `${name} is a member of the ${team} team and is requesting access to edit the team profile page.`,
     since: (date: string) => `On the team since ${date}`,
-    profile: 'View profile',
     button: 'Review request',
     reasonLead: (team: string) => `You received this email because you are a team lead of ${team}.`,
     reasonDirectoryAdmin: (team: string) =>
@@ -95,17 +92,20 @@ export type AskedEmailInput = {
 /** To one reviewer. The button only opens the page: an approve link could be opened by a mail scanner. */
 export function renderAskedEmail(input: AskedEmailInput): RenderedEmail {
   const name = plainName(input.member.name);
-  const names = { name, first: firstName(name), team: plainName(input.team.name) };
+  const names = { name, team: plainName(input.team.name) };
   const since = input.member.joinedAt ? COPY.asked.since(day(input.member.joinedAt)) : null;
   const role = [plainName(input.member.role), names.team].filter(Boolean).join(' · ');
   const profileUrl = memberProfileUrl(input.member.uid);
+  const teamUrl = teamPageUrl(input.team.uid);
+  const rawLink = (url: string, text: string) => link(url, escapeHtml(text), { size: 15, line: 24 });
   return render({
     subject: COPY.asked.subject(names),
     preview: COPY.asked.preview,
     to: input.to.name,
-    rawCard: personCard({ name, imageUrl: input.member.imageUrl, lines: [role, since], profileUrl }),
-    cardText: [name, role, since, `${COPY.asked.profile}: ${profileUrl}`],
-    body: COPY.asked.body(names),
+    rawCard: personCard({ name, imageUrl: input.member.imageUrl, lines: [role, since] }),
+    cardText: [name, role, since],
+    body: [COPY.asked.body(names), `${name}: ${profileUrl}\n${names.team}: ${teamUrl}`],
+    rawBody: [COPY.asked.body({ name: rawLink(profileUrl, name), team: rawLink(teamUrl, names.team) })],
     button: { text: COPY.asked.button, url: teamPageUrl(input.team.uid, input.requestUid) },
     reason: input.toDirectoryAdmin ? COPY.asked.reasonDirectoryAdmin(names.team) : COPY.asked.reasonLead(names.team),
   });
@@ -140,6 +140,8 @@ type Parts = {
   rawCard?: string;
   cardText?: (string | null)[];
   body: string[];
+  /** The paragraphs of the HTML, already escaped, when they differ from `body` (they have links). */
+  rawBody?: string[];
   button: { text: string; url: string };
   reason: string;
 };
@@ -151,7 +153,7 @@ function render(parts: Parts): RenderedEmail {
   const content = [
     rawText(escapeHtml(greeting), font({ size: 16, line: 24, weight: 500, color: COLORS.text, tracking: -0.3 })),
     ...(parts.rawCard ? [spacer(16), parts.rawCard, spacer(8)] : []),
-    ...parts.body.map((paragraph) => rawText(escapeHtml(paragraph), body, 'margin: 8px 0 0 0;')),
+    ...(parts.rawBody ?? parts.body.map(escapeHtml)).map((raw) => rawText(raw, body, 'margin: 8px 0 0 0;')),
     spacer(24),
     button(parts.button.url, parts.button.text, { fullOnPhone: true }),
   ];
@@ -182,12 +184,7 @@ function day(date: Date): string {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 }
 
-function personCard(args: {
-  name: string;
-  imageUrl: string | null;
-  lines: (string | null)[];
-  profileUrl: string;
-}): string {
+function personCard(args: { name: string; imageUrl: string | null; lines: (string | null)[] }): string {
   const meta = font({ size: 14, line: 22, color: COLORS.meta, tracking: -0.2 });
   const initials = args.name
     .split(' ')
@@ -221,8 +218,6 @@ function personCard(args: {
           )}${lines.join('')}</td>
         </tr>
       </table>
-      ${spacer(10)}
-      ${link(args.profileUrl, COPY.asked.profile, { weight: 500, decoration: 'rule' })}
     </td>
   </tr>
 </table>`;

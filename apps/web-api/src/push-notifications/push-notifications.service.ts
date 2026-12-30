@@ -5,6 +5,7 @@ import { Prisma, PrismaPromise, PushNotificationCategory } from '@prisma/client'
 import { NotificationServiceClient } from '../notifications/notification-service.client';
 import { PLEventGuestsService } from '../pl-events/pl-event-guests.service';
 import { AccessControlV2Service } from '../access-control-v2/services/access-control-v2.service';
+import type { ReadNotificationsResponse } from 'libs/contracts/src/schema/push-notification-read';
 import { VISIBLE_PL_EVENT_WHERE } from '../pl-events/pl-event-visibility';
 
 export interface CreatePushNotificationDto {
@@ -923,6 +924,67 @@ export class PushNotificationsService {
     });
 
     return notification;
+  }
+
+  /**
+   * Mark a list of notifications as read for a member (LAB-3834), all or none. The answer has the ones that belong to
+   * the member and are read now, also those that were read before. A notification for people with a permission belongs
+   * to a member who holds it, as in `markAllAsRead`.
+   */
+  async markManyAsRead(uids: string[], memberUid: string): Promise<ReadNotificationsResponse> {
+    const found = await this.prisma.pushNotification.findMany({
+      where: {
+        uid: { in: [...new Set(uids)] },
+        OR: [
+          { recipientUid: memberUid },
+          { isPublic: true },
+          { requiredPermissions: { isEmpty: false }, accessLevels: { isEmpty: true }, recipientUid: null },
+        ],
+      },
+      select: {
+        id: true,
+        uid: true,
+        isPublic: true,
+        isRead: true,
+        recipientUid: true,
+        requiredPermissions: true,
+        readStatuses: { where: { memberUid }, select: { id: true } },
+      },
+    });
+    const isShared = (n: typeof found[number]) => n.isPublic || !n.recipientUid;
+    const needsPermission = (n: typeof found[number]) => !n.isPublic && !n.recipientUid;
+
+    // Before the transaction: `hasPermission` is a service call, not a query.
+    const grantedByCode = await this.resolvePermissionCodes(
+      memberUid,
+      found.filter(needsPermission).flatMap((n) => n.requiredPermissions)
+    );
+    const own = found.filter(
+      (n) => !needsPermission(n) || n.requiredPermissions.some((code) => grantedByCode.get(code))
+    );
+    const unread = own.filter((n) => (isShared(n) ? n.readStatuses.length === 0 : !n.isRead));
+    const unreadShared = unread.filter(isShared);
+    const unreadPrivate = unread.filter((n) => !isShared(n));
+
+    if (unread.length > 0) {
+      await this.prisma.$transaction(async (tx) => {
+        if (unreadPrivate.length > 0) {
+          await tx.pushNotification.updateMany({
+            where: { id: { in: unreadPrivate.map((n) => n.id) } },
+            data: { isRead: true },
+          });
+        }
+        if (unreadShared.length > 0) {
+          await tx.pushNotificationReadStatus.createMany({
+            data: unreadShared.map((n) => ({ notificationId: n.id, memberUid })),
+            skipDuplicates: true,
+          });
+        }
+      });
+      await this.webSocketService.notifyUpdate(memberUid, { ids: unread.map((n) => n.uid), status: 'read' });
+    }
+
+    return { uids: own.map((n) => n.uid) };
   }
 
   /**

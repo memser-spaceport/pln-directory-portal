@@ -15,10 +15,10 @@ export interface NotificationPayload {
   createdAt: string;
 }
 
-export interface NotificationUpdatePayload {
-  id: string;
-  status: 'read' | 'deleted';
-}
+export type NotificationUpdatePayload =
+  | { id: string; status: 'read' | 'deleted' }
+  /** One message for a list that was marked as read in one request (LAB-3834). */
+  | { ids: string[]; status: 'read' };
 
 export interface NotificationCountPayload {
   unreadCount: number;

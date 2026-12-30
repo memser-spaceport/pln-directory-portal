@@ -43,6 +43,8 @@
  *
  * LAB-3815: `teamAdminRequest`, with one OPEN row per team and member. The triggers that close a row are only in Postgres.
  *
+ * LAB-3834: `pushNotification` with its `readStatuses`, and `isEmpty` on a list column.
+ *
  * LAB-3730: `team.teamFocusAreas` and `team.industryTags`, given inline on the team row, take `some` and a nested `where`.
  */
 
@@ -91,9 +93,14 @@ export type InMemoryTables = {
   memberAiSummary?: Row[];
   memberAiSummaryCall?: Row[];
   teamAdminRequest?: Row[];
+  pushNotification?: Row[];
+  pushNotificationReadStatus?: Row[];
 };
 
 const RELATIONS: Record<string, Record<string, Relation>> = {
+  pushNotification: {
+    readStatuses: { model: 'pushNotificationReadStatus', local: 'id', foreign: 'notificationId', many: true },
+  },
   pLEventGuest: {
     member: { model: 'member', local: 'memberUid', foreign: 'uid' },
     event: { model: 'pLEvent', local: 'eventUid', foreign: 'uid' },
@@ -182,6 +189,7 @@ const OPERATORS = [
   'path',
   'has',
   'hasSome',
+  'isEmpty',
 ];
 
 const EVENT_DEFAULTS = { status: 'APPROVED', isDeleted: false };
@@ -217,6 +225,7 @@ const UNIQUE_KEYS: Record<string, string[]> = {
   pLEventCalendarEmail: ['memberUid', 'sendKey'],
   pLEventCalendarEmailSetting: ['memberUid', 'calendarKind', 'calendarValue'],
   memberAiSummary: ['memberUid'],
+  pushNotificationReadStatus: ['notificationId', 'memberUid'],
   memberAiSummaryCall: ['memberUid', 'slot'],
 };
 
@@ -336,6 +345,8 @@ export class InMemoryPrisma {
           return Array.isArray(value) && value.includes(arg);
         case 'hasSome':
           return Array.isArray(value) && (arg as unknown[]).some((item) => value.includes(item));
+        case 'isEmpty':
+          return Array.isArray(value) && (value.length === 0) === arg;
         case 'not':
           return !this.matchesValue(value, arg);
         case 'in':
@@ -604,6 +615,8 @@ export class InMemoryPrisma {
   private delegates() {
     return {
       member: this.delegate('member'),
+      pushNotification: this.delegate('pushNotification'),
+      pushNotificationReadStatus: this.delegate('pushNotificationReadStatus'),
       location: this.delegate('location'),
       team: this.delegate('team'),
       image: this.delegate('image'),

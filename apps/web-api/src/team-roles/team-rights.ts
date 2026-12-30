@@ -26,8 +26,12 @@ const TEAM_RIGHTS: Record<TeamRight, readonly TeamStanding[]> = {
   setApplicantEmail: ['lead'],
 };
 
-/** Fields of a team save that a Team Admin's save leaves as they are. */
-export const FIELDS_KEPT_FROM_TEAM_ADMIN = ['status', 'tier', 'priority', 'plnFriend', 'airtableRecId'] as const;
+/**
+ * Team fields that only a Directory Admin sets (LAB-3818). A save by anyone else leaves them as they are, without an
+ * error: the team page sends `status` and `priority` back with every section. A team created by anyone else gets the
+ * defaults.
+ */
+export const DIRECTORY_ADMIN_TEAM_FIELDS = ['status', 'tier', 'priority', 'plnFriend', 'airtableRecId'] as const;
 
 /** The marks of a Team Lead. A write that raises an existing row to lead uses both: a row never has the two marks. */
 export const LEAD_MARKS = { teamLead: true, teamAdmin: false } as const;
@@ -36,12 +40,17 @@ export type TeamRoleMarks = { teamLead?: boolean | null; teamAdmin?: boolean | n
 
 export const TEAM_ROLE_ROW_SELECT = { teamLead: true, teamAdmin: true, endDate: true } as const;
 
-/** The role a stored row gives, or null for none. The admin mark counts only while the member is on the team. */
+/** The role a stored row gives, or null for none. A mark counts only while the member is on the team. */
 export function teamStanding(row: TeamRoleMarks | null | undefined, now = new Date()): TeamStanding | null {
   if (!row) return null;
-  if (row.teamLead) return 'lead';
   if (row.endDate && row.endDate <= now) return null;
+  if (row.teamLead) return 'lead';
   return row.teamAdmin ? 'admin' : 'member';
+}
+
+/** What to write to make a stored row a lead's. A role that has ended starts again; an end date to come stays. */
+export function leadMarksFor(row: TeamRoleMarks) {
+  return teamStanding(row) ? LEAD_MARKS : { ...LEAD_MARKS, endDate: null };
 }
 
 export function opensTeamRight(standing: TeamStanding | null, right: TeamRight): boolean {
@@ -51,6 +60,11 @@ export function opensTeamRight(standing: TeamStanding | null, right: TeamRight):
 /** The teams where these rows make the member a Team Admin: `adminTeams` in the user info, next to `leadingTeams`. */
 export function adminTeamUids(rows: (TeamRoleMarks & { teamUid: string })[] | null | undefined): string[] {
   return (rows ?? []).filter((row) => teamStanding(row) === 'admin').map((row) => row.teamUid);
+}
+
+/** The teams these rows make the member a Team Lead of: `leadingTeams` in the user info. */
+export function leadingTeamUids(rows: (TeamRoleMarks & { teamUid: string })[] | null | undefined): string[] {
+  return (rows ?? []).filter((row) => teamStanding(row) === 'lead').map((row) => row.teamUid);
 }
 
 type TeamUser = { isDirectoryAdmin?: boolean; leadingTeams?: string[]; adminTeams?: string[] } | null | undefined;

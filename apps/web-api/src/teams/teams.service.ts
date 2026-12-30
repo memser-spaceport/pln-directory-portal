@@ -47,7 +47,7 @@ import { teamSearchStats } from './team-search-stats';
 import { recentTeamWhere } from './team-recent-where';
 import { teamTierWhere } from './team-tier-where';
 import { teamPriorityWhere } from './team-priority-where';
-import { FIELDS_KEPT_FROM_TEAM_ADMIN, opensTeamRight, TeamRight, userHasTeamRight } from '../team-roles/team-rights';
+import { DIRECTORY_ADMIN_TEAM_FIELDS, opensTeamRight, TeamRight, userHasTeamRight } from '../team-roles/team-rights';
 import { RoleChange, TeamRolesService } from '../team-roles/team-roles.service';
 
 /**
@@ -161,11 +161,7 @@ export class TeamsService {
    * @returns The updated team
    */
   async isMemberTeamLead(teamUid: string, memberUid: string): Promise<boolean> {
-    const role = await this.prisma.teamMemberRole.findUnique({
-      where: { memberUid_teamUid: { memberUid, teamUid } },
-      select: { teamLead: true },
-    });
-    return role?.teamLead === true;
+    return (await this.teamRoles.standingOf(teamUid, memberUid)) === 'lead';
   }
 
   /** Whether the member's role on the team opens the right (LAB-3814). It does not look at directory admins. */
@@ -507,7 +503,7 @@ export class TeamsService {
     this.logger.info(`Going to update information about the '${teamUid}' team`);
     const requestor = await this.membersService.findMemberByEmail(requestorEmail);
     await this.prisma.$transaction(async (tx) => {
-      const teamData = await this.withoutLeadOnlyFields(teamUid, updatedTeam, requestor, tx);
+      const teamData = await this.fieldsOpenTo(teamUid, updatedTeam, requestor, tx);
       const { team, investorProfileData } = await this.formatTeam(teamUid, teamData, tx, 'Update', requestor);
       // Checked here, next to the update that locks the team row anyway: the locks keep their order, and a refused save
       // fires none of the update's hooks.
@@ -564,11 +560,13 @@ export class TeamsService {
   }
 
   /**
-   * LAB-3814: the team data a Team Admin may save. The addresses that get the applications are the lead's: a new value
-   * is refused, the stored one passes, so a form that sends the whole team still saves.
+   * The team data this member may save: a Directory Admin all of it, anyone else without `DIRECTORY_ADMIN_TEAM_FIELDS`
+   * (LAB-3818). For a Team Admin (LAB-3814) the addresses that get the applications are closed too: a new value is
+   * refused, the stored one passes, so a form that sends the whole team still saves.
    */
-  private async withoutLeadOnlyFields(teamUid: string, teamData: any, requestor: any, tx: Prisma.TransactionClient) {
-    if (userHasTeamRight(requestor, teamUid, 'setApplicantEmail')) return teamData;
+  private async fieldsOpenTo(teamUid: string, teamData: any, requestor: any, tx: Prisma.TransactionClient) {
+    if (requestor?.isDirectoryAdmin) return teamData;
+    if (userHasTeamRight(requestor, teamUid, 'setApplicantEmail')) return omit(teamData, DIRECTORY_ADMIN_TEAM_FIELDS);
     const { jobReferEmail, jobReferCcEmails } = teamData;
     if (jobReferEmail !== undefined || jobReferCcEmails !== undefined) {
       const stored = await tx.team.findUnique({
@@ -582,7 +580,7 @@ export class TeamsService {
         throw new ForbiddenException('Only a team lead or a directory admin can change where job applications go');
       }
     }
-    return omit(teamData, [...FIELDS_KEPT_FROM_TEAM_ADMIN, 'jobReferEmail', 'jobReferCcEmails']);
+    return omit(teamData, [...DIRECTORY_ADMIN_TEAM_FIELDS, 'jobReferEmail', 'jobReferCcEmails']);
   }
 
   /**
@@ -1958,7 +1956,7 @@ export class TeamsService {
       // Reuse existing team formatting logic so industryTags, technologies, etc. work as before
       const { team: formattedTeam, investorProfileData } = await this.formatTeam(
         null,
-        newData,
+        requesterUser?.isDirectoryAdmin ? newData : omit(newData, DIRECTORY_ADMIN_TEAM_FIELDS),
         tx,
         'Create', // keep the semantics consistent with existing code
         requesterUser

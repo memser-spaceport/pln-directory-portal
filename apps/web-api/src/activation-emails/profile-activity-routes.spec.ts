@@ -204,7 +204,7 @@ describe('team edit routes stamp TeamActivity.profileUpdatedAt', () => {
 
   it('PUT v1/teams/:uid', async () => {
     const { controller, stamps } = teams();
-    await controller.updateOne('t1', {}, req);
+    await controller.updateOne('t1', { participantType: 'TEAM' }, req);
     expect(stamps.teamEdited).toHaveBeenCalledWith('t1', 'ada@example.com');
   });
 
@@ -217,7 +217,9 @@ describe('team edit routes stamp TeamActivity.profileUpdatedAt', () => {
   it('a refused team edit stamps nothing', async () => {
     const { controller, stamps, teamsService } = teams();
     teamsService.validateRequestor.mockRejectedValue(new ForbiddenException());
-    await expect(controller.updateOne('t1', {}, req)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(controller.updateOne('t1', { participantType: 'TEAM' }, req)).rejects.toBeInstanceOf(
+      ForbiddenException
+    );
     expect(stamps.teamEdited).not.toHaveBeenCalled();
   });
 
