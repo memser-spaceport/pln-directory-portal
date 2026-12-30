@@ -33,6 +33,7 @@ import {
   JOB_ASPIRANT_POLICY_CODE,
   MEMBER_PERMISSIONS,
 } from '../access-control-v2/access-control-v2.constants';
+import { joinedAtOfMember, keepJoinedAt } from '../team-admin-requests/joined-at';
 import { TeamsService } from '../teams/teams.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { MEMBER_APPROVED } from '../member-approvals/member-approvals.events';
@@ -766,7 +767,6 @@ export class MemberService {
       const memberData: any = (memberParticipantsRequest as any)?.newData ?? memberParticipantsRequest;
       if (!isDirectoryAdmin) {
         delete memberData.isServiceAccount;
-        delete memberData.canViewCandidates;
       }
       const existingMember = await this.findMemberByUid(memberUid, tx);
       existingMemberBeforeUpdate = existingMember;
@@ -911,7 +911,6 @@ export class MemberService {
       'isVerified',
       'hasInactiveEmail',
       'isServiceAccount',
-      'canViewCandidates',
       'signUpSource',
       'signUpMedium',
       'signUpCampaign',
@@ -1909,7 +1908,6 @@ export class MemberService {
         currentCompany: memberData.currentCompany ?? null,
         jobSearchStatus: toPrismaJobSearchStatus(memberData.jobSearchStatus),
         isServiceAccount: memberData.isServiceAccount === true,
-        canViewCandidates: memberData.canViewCandidates === true,
       };
 
       createdMember = await this.createMember(newMember, tx);
@@ -1981,6 +1979,7 @@ export class MemberService {
 
     await this.prisma.$transaction(async (tx) => {
       this.logger.info(`Admin updateMemberByAdmin - init, uid -> ${uid}`);
+      let joinedBefore: Awaited<ReturnType<typeof joinedAtOfMember>> = [];
 
       // get existing member (for comparing email and externalId)
       existingMember = await tx.member.findUniqueOrThrow({ where: { uid } });
@@ -2024,6 +2023,8 @@ export class MemberService {
       }
 
       if (teamMemberRoles) {
+        // The rows are written again, so a team that stays keeps its date (LAB-3815).
+        joinedBefore = await joinedAtOfMember(tx, uid);
         await tx.teamMemberRole.deleteMany({
           where: {
             memberUid: uid,
@@ -2107,6 +2108,8 @@ export class MemberService {
         where: { uid },
         data,
       });
+
+      await keepJoinedAt(tx, uid, joinedBefore);
 
       this.logger.info(
         `Admin updateMemberByAdmin - updated, uid -> ${updatedMember.uid}, isEmailChanged -> ${isEmailChanged}`

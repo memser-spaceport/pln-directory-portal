@@ -82,6 +82,7 @@ function setup() {
     teamEnrichmentService: { handleUserFieldChange: jest.fn() },
     teamsHooksService: { postUpdateActions: jest.fn() },
     notificationService: { notifyForTeamEditApproval: jest.fn() },
+    teamRoles: { announceApproved: jest.fn() },
   });
   const controller: any = Object.create(TeamsController.prototype);
   Object.assign(controller, { teamsService, profileActivity: { teamEdited: jest.fn() } });

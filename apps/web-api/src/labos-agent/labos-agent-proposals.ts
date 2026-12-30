@@ -14,6 +14,7 @@ import type { JobOpeningSubmissionsService } from '../job-openings/job-opening-s
 import { McpActorContext, McpToolDef } from '../mcp/mcp-tools';
 import { checkEventSubmission } from '../mcp/mcp-event-submit-tool';
 import { PrismaService } from '../shared/prisma.service';
+import { opensTeamRight, TEAM_ROLE_ROW_SELECT, teamStanding } from '../team-roles/team-rights';
 import { keyPrefix } from './labos-agent-key-prefix';
 
 /** A proposal is open for 15 minutes (contract section 4). */
@@ -117,14 +118,14 @@ export class LabosAgentProposalStore {
   }
 }
 
-/** True when the member leads the team, or is a directory admin (the same rule as `update_team`). */
+/** True when the member may edit the team, or is a directory admin (the same rule as `update_team`). */
 export async function canChangeTeam(prisma: PrismaService, ctx: McpActorContext, teamUid: string): Promise<boolean> {
   if (ctx.permissions.has(ADMIN_PERMISSIONS.DIRECTORY_FULL)) return true;
   const role = await prisma.teamMemberRole.findFirst({
-    where: { memberUid: ctx.memberUid, teamUid, teamLead: true },
-    select: { teamUid: true },
+    where: { memberUid: ctx.memberUid, teamUid },
+    select: TEAM_ROLE_ROW_SELECT,
   });
-  return role !== null;
+  return opensTeamRight(teamStanding(role), 'editTeam');
 }
 
 const LABELS: Record<string, string> = {

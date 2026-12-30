@@ -26,6 +26,7 @@ import { ParticipantsReqValidationPipe } from '../pipes/participant-request-vali
 import { PL_PORTFOLIO_COMMUNITY_AFFILIATION } from './team-affiliation.constants';
 import { TeamsController } from './teams.controller';
 import { TeamsService } from './teams.service';
+import { TeamRolesService } from '../team-roles/team-roles.service';
 
 // The controller's decorator metadata names the global `Request`, which the jest node environment lacks.
 (global as any).Request = (global as any).Request ?? class {};
@@ -121,6 +122,7 @@ function setup() {
       ),
     },
     $transaction: jest.fn((run) => run(prisma)),
+    $queryRaw: jest.fn(async () => []),
   };
   const membersService: any = {
     findMemberByEmail: jest.fn(async (email: string) => MEMBERS[email] ?? null),
@@ -137,6 +139,7 @@ function setup() {
     teamEnrichmentService: enrichment,
     teamsHooksService: { postCreateActions: jest.fn(), postUpdateActions: jest.fn() },
     notificationService: { notifyForTeamEditApproval: jest.fn() },
+    teamRoles: new TeamRolesService(prisma, { answered: jest.fn() } as any),
     updateTeamWithFocusAreas: jest.fn().mockResolvedValue(undefined),
     findTeamByName: jest.fn().mockResolvedValue(null),
     isMemberTeamLead: jest.fn(async (teamUid, memberUid) =>

@@ -35,6 +35,7 @@ export const teamMemberRoles = async () => {
           role: faker.name.jobTitle(),
           mainTeam: isMainTeam,
           teamLead: faker.datatype.boolean(),
+          teamAdmin: false,
           startDate: faker.date.past(),
           endDate: faker.date.recent(),
           investmentTeam: false,

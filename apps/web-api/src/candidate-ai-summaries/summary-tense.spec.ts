@@ -57,6 +57,63 @@ describe('an ended job in the present tense', () => {
   });
 });
 
+describe('an ended job with "has" and a participle', () => {
+  const TWO_ENDED = [...JOBS, job('Tidewater Maps', false)];
+
+  it.each([
+    'Has written map tiles at Tidewater Maps for 2 years 10 months.',
+    'Has worked at Tidewater Maps for 2 years 10 months.',
+    'Has kept the build scripts at Tidewater Maps.',
+    'Has run the nightly jobs at Tidewater Maps.',
+    'Has used Python at Tidewater Maps.',
+    'Has spent 2 years 10 months at Tidewater Maps.',
+    'Has been working at Tidewater Maps for 2 years 10 months.',
+    'Has been an analyst at Tidewater Maps.',
+    'Has also mainly written map tiles at Tidewater Maps.',
+    'At Tidewater Maps, has written map tiles.',
+    'Analyst who has worked at Tidewater Maps.',
+    'Wrote map tiles and has kept the build scripts at Tidewater Maps.',
+    'Analysts who have worked at Tidewater Maps.',
+    'Has worked at Tidewater Maps and Brindlewood Freight.',
+    'Has worked at Tidewater Maps after Brindlewood Freight.',
+  ])('rejects: %s', (point) => {
+    expect(codeOf(point, TWO_ENDED)).toBe('ENDED_JOB_IN_PRESENT');
+  });
+
+  it.each([
+    'Has previously worked at Tidewater Maps on map tiles.',
+    'Has formerly kept the build scripts at Tidewater Maps.',
+    'Worked at Tidewater Maps for 2 years 10 months.',
+    'Has worked at Saltmarsh since 2021.',
+    'Has kept the pipelines at Saltmarsh since 2021.',
+    'Has been working at Saltmarsh since 2021.',
+    // A point with both kinds of employer is not read.
+    'Has worked at Saltmarsh since 2021 and wrote map tiles at Tidewater Maps.',
+    'Keeps the pipelines at Saltmarsh and has written map tiles at Tidewater Maps.',
+    // Not about the person, or no participle.
+    'Wrote build scripts that have replaced the manual steps at Tidewater Maps.',
+    'Wrote a tool that runs at night and has replaced the manual steps at Tidewater Maps.',
+    'Has advanced SQL training from the time at Tidewater Maps.',
+    'Has written integrations with the Tidewater Maps API.',
+  ])('passes: %s', (point) => {
+    expect(codeOf(point, TWO_ENDED)).toBeUndefined();
+  });
+
+  it('is a reason to reject a point, not a brief', () => {
+    const input = {
+      source: 'CV' as const,
+      inputHash: 'hash',
+      name: nameMatcher(''),
+      data: { role: 'Analyst', skills: [], experiences: TWO_ENDED },
+    };
+    const text = 'Analyst who has worked at Tidewater Maps and Brindlewood Freight.';
+    const codes = (brief: string, point: string) =>
+      checkSummary({ brief, points: [point] }, input).violations.map(({ code }) => code);
+    expect(codes('Analyst at Saltmarsh.', text)).toEqual(['ENDED_JOB_IN_PRESENT']);
+    expect(codes(text, 'Works as an analyst at Saltmarsh.')).toEqual([]);
+  });
+});
+
 describe('a current job in the past tense', () => {
   it.each([
     'Worked at Saltmarsh as an analyst.',

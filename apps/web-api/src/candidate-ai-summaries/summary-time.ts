@@ -77,7 +77,8 @@ const TIME_WORD =
 const NO_LENGTH =
   /(?<![\w-])(?:(?:year|month)[- ]end|end[- ]of[- ](?:the )?year|once a year|(?:per|each) (?:year|month)|every month|(?<!\b(?:an?|one|two|three|four|five|six|half|full|whole|entire|past|last|\d+) )(?:fiscal|financial|academic) year)(?![\w-])/gi;
 /** What may stand before a length. A list of the forbidden words ("over", "upwards of") would never be complete. */
-const BEFORE_LENGTH = /(?:^|[,;:(–—]\s?|\s-\s|\b(?:for|spent|spending|with|and|worked|has|having|each)\s(?:the\s)?)$/i;
+const BEFORE_LENGTH =
+  /(?:^|[,;:(–—]\s?|\s-\s|\b(?:for|spent|spending|with|and|worked|has|having|each|after|formerly|previously|tenure of)\s(?:the\s)?)$/i;
 const NOT_BEFORE =
   /\b(?:years?|months?),? (?:and )?$|\b(?:almost|nearly|about|around|roughly|approximately|not|over|well|least|most) (?:\w+ )?$/i;
 const NOT_AFTER =
@@ -86,16 +87,24 @@ const NO_BREAK_SPACES = /[\u00a0\u2007\u2009\u202f]/g;
 
 type TimeInText = { start: number; end: number; value: string };
 
+/** "2 years 10 months" is also "2 years and 10 months" and "2 years, 10 months" (LAB-3806). */
+const JOINED_MONTHS = /(?<=years?)(?:,| and) (?=\d)/i;
+
 /** The times of the data that stand in `text`, spelled as they are there and with nothing that changes them. */
 function timesIn(text: string, jobs: SummaryExperience[]): TimeInText[] {
   const phrases = [...new Set(jobs.flatMap((job) => job.time ?? []))].sort((a, b) => b.length - a.length);
   if (phrases.length === 0) return [];
-  const pattern = new RegExp(`(?<![\\w.,/+-])(?:${phrases.join('|')})(?!\\w)`, 'gi');
+  const pattern = new RegExp(
+    `(?<![\\w.,/+-])(?:${phrases
+      .map((phrase) => phrase.replace(/(years?) (?=\d)/, '$1(?:,| and)? '))
+      .join('|')})(?!\\w)`,
+    'gi'
+  );
   return [...text.matchAll(pattern)].flatMap((match) => {
     const start = match.index ?? 0;
     const end = start + match[0].length;
     const before = text.slice(0, start);
-    const value = match[0].toLowerCase();
+    const value = match[0].toLowerCase().replace(JOINED_MONTHS, ' ');
     const isPlain = value.startsWith('since') || BEFORE_LENGTH.test(before);
     return isPlain && !NOT_BEFORE.test(before) && !NOT_AFTER.test(text.slice(end)) ? [{ start, end, value }] : [];
   });
@@ -165,6 +174,10 @@ function groupBy(entries: Array<[string, SummaryExperience[]]>): Map<string, Sum
 const JOINED = /^,? ?(?:and |& ?)?(?:(?:at|for|in|with) )?(?:the )?$/i;
 const RIGHT_BEFORE = /\b(?:at|with|for|within|inside|in|from|of|on|using) (?:the )?$/i;
 const RIGHT_AFTER = /^(?: \(| for (?:the )?| )$/i;
+/** "Joined A after 5 years at B": such a time is of what comes next, never of the employer before it. */
+const OF_NEXT = /\b(?:after|formerly|previously) (?:(?:an?|the) tenure of )?(?:the )?$/i;
+/** "Former engineer (5 years) at A": the time stands behind the title. */
+const AFTER_TITLE = /^\) at (?:the )?$/i;
 const OTHER_CLAUSE = /[,;:.()]|\b(?:and|then|before|after|while)\b/i;
 
 /**
@@ -220,6 +233,8 @@ function subjectsOf(
   if (toNext !== null && RIGHT_BEFORE.test(toNext) && !OTHER_CLAUSE.test(text.slice(afterSkills, next.start))) {
     return forwards();
   }
+  if (toNext !== null && AFTER_TITLE.test(toNext)) return forwards();
+  if (OF_NEXT.test(text.slice(0, time.start))) return [];
   // "At X, wrote Go for 5 years." and "Engineer at X, 5 years.", but not "At X, with 5 years in the industry".
   const endsClause = /^\s?(?:[.,;)]|$)/.test(text.slice(time.end));
   if (toPrevious !== null && (!OTHER_CLAUSE.test(toPrevious) || endsClause)) return backwards();
@@ -228,12 +243,33 @@ function subjectsOf(
   return toNext !== null && isOpening ? forwards() : [];
 }
 
+/**
+ * Why a time was refused, for the log only (LAB-3806): fixed words, so nothing of the answer gets there.
+ * - `no-employer`: a time of the data, in a sentence with no employer of the data as the checks know its name;
+ * - `unclear`: the employer is there, but the sentence does not tie the time to it;
+ * - `other-value`: the time is that of another job, or the job does not name the skill beside it;
+ * - `not-a-known-time`: no job has this time, or a word such as "over" changes it.
+ */
+export type TimeCause = 'no-employer' | 'unclear' | 'other-value' | 'not-a-known-time';
+/** `employerStart`: the sentence has the first two words of an employer, so "no-employer" may be a shortened name. */
+export type TimeMiss = { cause: TimeCause; employerStart: boolean };
+
 export type TimeCheck = {
   /** The times that the data has, with the "of" after them. Other checks must not read them as a metric. */
   allowed: Range[];
   /** The first time that the data does not have for that employer or skill. */
   wrong: string | null;
+  /** Set when `wrong` is. It explains the decision and is no part of it. */
+  miss?: TimeMiss;
 };
+
+/** "The Copper Ladle Restaurant" -> "Copper Ladle", "Harrow & Pell Ltd" -> "Harrow & Pell". */
+const FIRST_TWO_WORDS = /^(?:the\s+)?([\p{L}\p{N}]\S*(?:\s+[^\p{L}\p{N}\s]+)*\s+[\p{L}\p{N}]\S*)/iu;
+
+function hasEmployerStart(sentence: string, jobs: SummaryExperience[]): boolean {
+  const starts = jobs.flatMap((job) => FIRST_TWO_WORDS.exec(job.company)?.[1].replace(/[^\p{L}\p{N}]+$/u, '') ?? []);
+  return employersIn(sentence, jobs).length > 0 || anyCaseRanges(sentence, starts).length > 0;
+}
 
 /**
  * Every time in `text` must be one that the code put in the data for the employer in that sentence or, in a sentence
@@ -249,24 +285,34 @@ export function checkTimes(raw: string, data: SummaryData, names: Range[]): Time
     (match): Range => [match.index ?? 0, (match.index ?? 0) + match[0].length]
   );
   const times = timesIn(text, jobs).filter(({ start, end }) => !isInName(start, end));
-  for (const match of text.matchAll(TIME_WORD)) {
-    const start = match.index ?? 0;
-    const end = start + match[0].length;
-    const isKnown = times.some((time) => time.start <= start && end <= time.end);
-    const isPhrase = noLength.some(([from, to]) => from <= start && end <= to);
-    if (!isKnown && !isPhrase && !isInName(start, end)) return { allowed: [], wrong: match[0] };
-  }
-  const skills = 'bio' in data ? [] : skillsIn(text, data.skills, jobs);
 
   // A full stop inside an employer ("Cal.com, Inc. ") ends no sentence.
   const ends = [...text.matchAll(/[.!?;](?=\s)/g)]
     .map((match) => match.index ?? 0)
     .filter((at) => !employers.some(({ start, end }) => start <= at && at < end));
+  const sentenceOf = (start: number, end: number): Range => [
+    Math.max(0, ...ends.filter((at) => at < start).map((at) => at + 1)),
+    ends.find((at) => at >= end) ?? text.length,
+  ];
+  const missOf = (cause: TimeCause, start: number, end: number): TimeMiss => ({
+    cause,
+    employerStart: hasEmployerStart(text.slice(...sentenceOf(start, end)), jobs),
+  });
+
+  for (const match of text.matchAll(TIME_WORD)) {
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    const isKnown = times.some((time) => time.start <= start && end <= time.end);
+    const isPhrase = noLength.some(([from, to]) => from <= start && end <= to);
+    if (!isKnown && !isPhrase && !isInName(start, end)) {
+      return { allowed: [], wrong: match[0], miss: missOf('not-a-known-time', start, end) };
+    }
+  }
+  const skills = 'bio' in data ? [] : skillsIn(text, data.skills, jobs);
 
   const allowed: Range[] = [];
   for (const time of times) {
-    const from = Math.max(0, ...ends.filter((at) => at < time.start).map((at) => at + 1));
-    const to = ends.find((at) => at >= time.end) ?? text.length;
+    const [from, to] = sentenceOf(time.start, time.end);
     const inSentence = <T extends { start: number; end: number }>(all: T[]) =>
       all.filter(({ start, end }) => from <= start && end <= to);
     const own = inSentence(employers);
@@ -280,7 +326,10 @@ export function checkTimes(raw: string, data: SummaryData, names: Range[]): Time
         ({ values, jobs: at }) =>
           values.has(time.value) && used.every((skill) => at.some((job) => skill.jobs.includes(job)))
       );
-    if (!isRight) return { allowed, wrong: text.slice(time.start, time.end) };
+    if (!isRight) {
+      const cause = own.length === 0 ? 'no-employer' : about.length === 0 ? 'unclear' : 'other-value';
+      return { allowed, wrong: text.slice(time.start, time.end), miss: missOf(cause, time.start, time.end) };
+    }
     const of = /^ of\b/.exec(text.slice(time.end))?.[0].length ?? 0;
     allowed.push([time.start, time.end + of]);
   }
@@ -292,6 +341,16 @@ const USING = /^ (?:of|using|with|in)(?: (?:work|experience)(?: (?:in|with|of))?
 /** The skills that a time is said of, in a sentence that names an employer too. */
 function skillsAt(time: TimeInText, text: string, skills: Subject[]): Subject[] {
   const before = skills.filter((skill) => text.slice(skill.end, time.start) === ' for ');
+  if (/^\) at /i.test(text.slice(time.end))) {
+    // "Go and Kafka (5 years) at A" is about the skills, not about a title.
+    let from = time.start;
+    for (const skill of skills.filter((at) => at.end <= time.start).reverse()) {
+      const gap = text.slice(skill.end, from);
+      if (from === time.start ? gap !== ' (' : !JOINED.test(gap)) break;
+      before.push(skill);
+      from = skill.start;
+    }
+  }
   const after = skills.filter((skill) => skill.start >= time.end);
   if (after.length === 0 || !USING.test(text.slice(time.end, after[0].start))) return before;
   const group = [after[0]];

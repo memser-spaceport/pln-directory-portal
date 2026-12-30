@@ -196,9 +196,9 @@ Before its past event items, the team's past list SHALL hold its Demo Days, newe
 - **WHEN** T's events are requested
 - **THEN** no Demo Day item is listed
 
-### Requirement: A team lead or an admin sets who from the team is going to an event
+### Requirement: A team lead, a team admin or a directory admin sets who from the team is going to an event
 
-The system SHALL serve `GET /v1/teams/:uid/events/:eventUid/attendance` and `PUT /v1/teams/:uid/events/:eventUid/attendance` (LAB-3488) with a user token, without caching. Only a member with a `teamLead` role on the team or a directory admin MAY use them; anyone else SHALL get 403, a request without a token 401, and an unknown team or event 404. A current team member has a role on the team with no end date or one in the future and is not deleted.
+The system SHALL serve `GET /v1/teams/:uid/events/:eventUid/attendance` and `PUT /v1/teams/:uid/events/:eventUid/attendance` (LAB-3488) with a user token, without caching. Only a team lead, a team admin (`team-roles`) or a directory admin MAY use them; anyone else SHALL get 403, a request without a token 401, and an unknown team or event 404. A current team member has a role on the team with no end date or one in the future and is not deleted.
 
 `GET` SHALL return `{ members, memberUids, lockedUids }`: `members` is the current team members `{ uid, name, imageUrl }` sorted by name (`imageUrl` null without an image); `memberUids` the current members with a guest row for the event, whatever their `showOnProfile`; `lockedUids` those of them whose row for the event has a host, speaker or sponsor role or an `associationUid`.
 
@@ -237,6 +237,6 @@ The system SHALL serve `GET /v1/teams/:uid/events/:eventUid/attendance` and `PUT
 
 #### Scenario: A lead of another team
 
-- **GIVEN** a lead of team U who is not a lead of T and not an admin
+- **GIVEN** a lead or a team admin of team U who has no such role on T and is not a directory admin
 - **WHEN** they request or save T's attendance for E
 - **THEN** the response is 403

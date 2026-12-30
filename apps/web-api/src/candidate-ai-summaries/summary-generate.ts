@@ -10,6 +10,9 @@ import { buildSummaryPrompt, CvSummaryOutputSchema, ProfileSummaryOutputSchema }
 
 export type SummaryErrorCode = SummaryCheckCode | 'MODEL_TIMEOUT' | 'MODEL_ERROR';
 
+/** Model output that a check rejected. Only its codes and lengths may be logged, and nothing of it stored. */
+export type RejectedSummary = { output: SummaryOutput | null; violations: SummaryViolation[] };
+
 type CallInfo = { model: string; inputTokens: number | null; outputTokens: number | null };
 
 export type GenerateSummaryResult =
@@ -19,8 +22,7 @@ export type GenerateSummaryResult =
       errorCode: SummaryErrorCode;
       /** The provider was busy or could not be reached (429, 5xx, a lost connection): the same call may work soon. */
       isRetryable?: boolean;
-      /** Model output that a check rejected, for the eval report only. Never log or store it. */
-      rejected?: { output: SummaryOutput | null; violations: SummaryViolation[] };
+      rejected?: RejectedSummary;
     } & CallInfo);
 
 /**

@@ -79,6 +79,13 @@ export const NEURO_ATLAS_PERMISSIONS = {
  */
 export const NEURO_ATLAS_READER_POLICY_CODE = 'neuro_atlas_reader';
 
+// ── Candidates (LAB-3812) ─────────────────────────────────────────────────
+
+export const CANDIDATES_PERMISSIONS = {
+  /** View the Candidates page, its list, reach-out, pool CVs and the candidate agent */
+  VIEW: 'candidates.view',
+} as const;
+
 // ── LabOS agent (LAB-3344, D1 option A) ───────────────────────────────────
 
 export const LABOS_AGENT_PERMISSIONS = {
@@ -294,6 +301,9 @@ export const ALL_PERMISSION_CODES = [
   // ATS
   ATS_PERMISSIONS.USER,
   NEURO_ATLAS_PERMISSIONS.COMMENT,
+
+  // Candidates
+  CANDIDATES_PERMISSIONS.VIEW,
 
   // LabOS agent
   LABOS_AGENT_PERMISSIONS.USE,

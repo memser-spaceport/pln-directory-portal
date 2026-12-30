@@ -59,7 +59,6 @@ export class CandidatesLaunchAudienceService {
       select: {
         uid: true,
         name: true,
-        canViewCandidates: true,
         policyAssignmentsV2: { where: JOB_ASPIRANT_ASSIGNMENT_WHERE, select: { uid: true }, take: 1 },
         teamMemberRoles: {
           where: candidatesLaunchTeamRoleWhere(now),
@@ -70,7 +69,7 @@ export class CandidatesLaunchAudienceService {
     });
     return members.map((member) => {
       const teams = member.teamMemberRoles
-        .filter(({ teamLead }) => member.canViewCandidates || teamLead)
+        .filter(({ teamLead }) => teamLead)
         .map(({ teamLead, role, team }) => ({
           uid: team.uid,
           name: team.name,

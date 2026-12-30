@@ -16,6 +16,7 @@ import '../members/members.service';
 import { ParticipantsReqValidationPipe } from '../pipes/participant-request-validation.pipe';
 import { TeamsController } from './teams.controller';
 import { TeamsService } from './teams.service';
+import { TeamRolesService } from '../team-roles/team-roles.service';
 
 const AREA = { uid: 'fa-1', title: 'Digital Human Rights' };
 const SUB_AREA = { uid: 'fa-2', title: 'Identity' };
@@ -59,7 +60,17 @@ function setup() {
           : []
       ),
     },
-    teamMemberRole: { update: jest.fn(), createMany: jest.fn(), deleteMany: jest.fn() },
+    teamMemberRole: {
+      findMany: jest.fn(async () => [
+        { memberUid: 'lead', teamLead: true, teamAdmin: false, endDate: null },
+        { memberUid: 'colleague', teamLead: false, teamAdmin: false, endDate: null },
+      ]),
+      update: jest.fn(),
+      createMany: jest.fn(),
+      deleteMany: jest.fn(),
+    },
+    teamAdminRequest: { findMany: jest.fn(async () => []) },
+    $queryRaw: jest.fn(async () => []),
     $transaction: jest.fn((run) => run(prisma)),
   };
   const teamsService: any = Object.create(TeamsService.prototype);
@@ -72,6 +83,7 @@ function setup() {
     teamEnrichmentService: { handleUserFieldChange: jest.fn() },
     teamsHooksService: { postUpdateActions: jest.fn() },
     notificationService: { notifyForTeamEditApproval: jest.fn() },
+    teamRoles: new TeamRolesService(prisma, { answered: jest.fn() } as any),
   });
   const controller: any = Object.create(TeamsController.prototype);
   Object.assign(controller, { teamsService, profileActivity: { teamEdited: jest.fn() } });
@@ -122,7 +134,7 @@ const TEAM_PAGE_FORMS: [string, object][] = [
   ['Contact details', { website: 'https://example.com', contactMethod: 'team@example.com', telegramHandler: '' }],
   // TeamMembers: TeamMembersAdd.tsx and TeamMembersEditMember.tsx
   ['Add member', { teamMemberRoles: [{ ...role, status: 'Add' }] }],
-  ['Edit member', { teamMemberRoles: [{ ...role, status: 'Update' }] }],
+  ['Edit member', { teamMemberRoles: [{ ...role, memberUid: 'colleague', status: 'Update' }] }],
   ['Remove member', { teamMemberRoles: [{ ...role, status: 'Delete' }] }],
   // TeamsTagsListSection/components/TeamsTagsListSectionEdit/TeamsTagsListSectionEdit.tsx
   ['Community affiliations', { communityAffiliations: [] }],

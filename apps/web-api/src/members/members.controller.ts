@@ -23,6 +23,7 @@ import { z } from 'zod';
 import {
   MemberDetailQueryParams,
   MemberQueryParams,
+  ResponseMemberDetailSchema,
   ResponseMemberWithRelationsSchema,
   ChangeEmailRequestDto,
   SendEmailOtpRequestDto,
@@ -273,7 +274,7 @@ export class MemberController {
   @Api(server.route.getMember)
   @ApiParam({ name: 'uid', type: 'string' })
   @ApiNotFoundResponse(NOT_FOUND_GLOBAL_RESPONSE_SCHEMA)
-  @ApiOkResponseFromZod(ResponseMemberWithRelationsSchema)
+  @ApiOkResponseFromZod(ResponseMemberDetailSchema)
   @ApiQueryFromZod(MemberDetailQueryParams)
   @UseGuards(OptionalUserTokenCheckGuard)
   @NoCache()
@@ -288,11 +289,16 @@ export class MemberController {
       throw new NotFoundException('Member not found');
     }
 
-    return this.withViewerGatedFields(
-      sanitizeMemberContactsForViewer(member, isRequestAuthenticated(request as any)),
+    const isAuthenticated = isRequestAuthenticated(request as any);
+    const visible = await this.withViewerGatedFields(
+      sanitizeMemberContactsForViewer(member, isAuthenticated),
       request as Request & { userEmail?: string },
       uid
     );
+    if (!isAuthenticated) {
+      return visible;
+    }
+    return { ...visible, inactiveTeamMemberRoles: await this.membersService.listClosedTeamRoles(uid) };
   }
 
   /**

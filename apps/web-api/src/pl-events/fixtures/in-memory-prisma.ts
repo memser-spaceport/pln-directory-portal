@@ -13,7 +13,7 @@
  * Deleting a `pLEventAssociation` removes the guest rows that point at it, as the database cascade does.
  *
  * `pLEvent` rows get the column defaults (`status: 'APPROVED'`, `isDeleted: false`) when a spec leaves them out, and
- * `member` rows get `isServiceAccount: false` (LAB-3718) and `canViewCandidates: false`.
+ * `member` rows get `isServiceAccount: false` (LAB-3718).
  *
  * LAB-3637: the member relations `directoryVisibleMemberWhere()` reads (`memberApproval`, `policyAssignmentsV2` down to
  * `permission`, `memberPermissionsV2`), `member.image` and `team.logo` can come from their tables, and
@@ -38,6 +38,10 @@
  * LAB-3755: a JSON column filter with `path` (`{ path: ['showEmail'], equals: true }`); a missing key matches nothing.
  *
  * LAB-3751: the calendar notice tables; an `updatedAt` that is given wins over the time of the write, as in Prisma.
+ *
+ * LAB-3814: `teamMemberRole` has its unique key, and a row with both role marks throws, as the CHECK in the database does.
+ *
+ * LAB-3815: `teamAdminRequest`, with one OPEN row per team and member. The triggers that close a row are only in Postgres.
  *
  * LAB-3730: `team.teamFocusAreas` and `team.industryTags`, given inline on the team row, take `some` and a nested `where`.
  */
@@ -86,6 +90,7 @@ export type InMemoryTables = {
   memberCvImport?: Row[];
   memberAiSummary?: Row[];
   memberAiSummaryCall?: Row[];
+  teamAdminRequest?: Row[];
 };
 
 const RELATIONS: Record<string, Record<string, Relation>> = {
@@ -140,6 +145,11 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     member: { model: 'member', local: 'memberUid', foreign: 'uid' },
     team: { model: 'team', local: 'teamUid', foreign: 'uid' },
   },
+  teamAdminRequest: {
+    team: { model: 'team', local: 'teamUid', foreign: 'uid' },
+    member: { model: 'member', local: 'memberUid', foreign: 'uid' },
+    decidedBy: { model: 'member', local: 'decidedByUid', foreign: 'uid' },
+  },
   demoDay: { participants: { model: 'demoDayParticipant', local: 'uid', foreign: 'demoDayUid', many: true } },
   pLEventCalendar: { owner: { model: 'member', local: 'ownerUid', foreign: 'uid' } },
   follow: { member: { model: 'member', local: 'memberUid', foreign: 'uid' } },
@@ -149,6 +159,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
 
 /** Compound unique keys a `where` may name, with their fields. */
 const COMPOUND_KEYS: Record<string, Record<string, string[]>> = {
+  teamMemberRole: { memberUid_teamUid: ['memberUid', 'teamUid'] },
   follow: { memberUid_entityType_entityUid: ['memberUid', 'entityType', 'entityUid'] },
   pLEventCalendarNotice: { memberUid_dedupeKey: ['memberUid', 'dedupeKey'] },
   pLEventCalendarEmailSetting: {
@@ -177,7 +188,7 @@ const EVENT_DEFAULTS = { status: 'APPROVED', isDeleted: false };
 
 /** Column defaults a spec row or a `create` may leave out. */
 const MODEL_DEFAULTS: Record<string, Row> = {
-  member: { isServiceAccount: false, canViewCandidates: false },
+  member: { isServiceAccount: false },
   pLEvent: EVENT_DEFAULTS,
   pLEventAssociation: { fromHostName: false },
   pLEventCalendar: { ownerNotified: true },
@@ -191,11 +202,13 @@ const MODEL_DEFAULTS: Record<string, Row> = {
   },
   pLEventCalendarWeeklyItem: { closedAt: null },
   memberAiSummary: { attempts: 0, providerFailures: 0 },
+  teamAdminRequest: { status: 'OPEN', decidedByUid: null, decidedAt: null },
 };
 
 /** The compound unique keys `createMany({ skipDuplicates: true })` checks. */
 const UNIQUE_KEYS: Record<string, string[]> = {
   pLEventGuestOptOut: ['eventUid', 'memberUid'],
+  teamMemberRole: ['memberUid', 'teamUid'],
   follow: ['memberUid', 'entityType', 'entityUid'],
   pLEventCalendarSnapshot: ['eventUid'],
   pLEventCalendarNotice: ['memberUid', 'dedupeKey'],
@@ -245,6 +258,13 @@ function ilike(value: string, pattern: string): boolean {
     }
   }
   return new RegExp(`^${source}$`, 'i').test(value);
+}
+
+/** The CHECK `TeamMemberRole_one_mark_check` (LAB-3814). */
+function assertRowAllowed(model: string, row: Row): void {
+  if (model === 'teamMemberRole' && row.teamLead && row.teamAdmin) {
+    throw new Error('new row for relation "TeamMemberRole" violates check constraint "TeamMemberRole_one_mark_check"');
+  }
 }
 
 function escapeRegExp(text: string): string {
@@ -460,6 +480,12 @@ export class InMemoryPrisma {
     if (key && this.table(model).some((other) => key.every((field) => same(other[field], row[field])))) {
       throw Object.assign(new Error(`Unique constraint failed on the fields: (${key.join(', ')})`), { code: 'P2002' });
     }
+    const isOpenTwice = (other: Row) =>
+      other.status === 'OPEN' && other.teamUid === row.teamUid && other.memberUid === row.memberUid;
+    if (model === 'teamAdminRequest' && row.status === 'OPEN' && this.table(model).some(isOpenTwice)) {
+      throw Object.assign(new Error('Unique constraint failed: TeamAdminRequest_open_key'), { code: 'P2002' });
+    }
+    assertRowAllowed(model, row);
     this.table(model).push(row);
     return this.project(model, row, args.select) as Row;
   }
@@ -467,6 +493,7 @@ export class InMemoryPrisma {
   update(model: string, args: Row): Row {
     const row = this.table(model).find((item) => this.matches(model, item, args.where));
     if (!row) throw new Error(`InMemoryPrisma: no ${model} to update for ${JSON.stringify(args.where)}`);
+    assertRowAllowed(model, { ...row, ...defined(args.data) });
     Object.assign(row, { updatedAt: new Date() }, defined(args.data));
     return this.project(model, row, args.select) as Row;
   }
@@ -608,6 +635,7 @@ export class InMemoryPrisma {
       memberCvImport: this.delegate('memberCvImport'),
       memberAiSummary: this.delegate('memberAiSummary'),
       memberAiSummaryCall: this.delegate('memberAiSummaryCall'),
+      teamAdminRequest: this.delegate('teamAdminRequest'),
     };
   }
 }

@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import * as path from 'path';
 import { z } from 'zod';
-import { isEmpty } from 'lodash';
+import { omit } from 'lodash';
 import { Member, Prisma, Team, TeamStatus } from '@prisma/client';
 import { PrismaService } from '../shared/prisma.service';
 import { AirtableTeamSchema } from '../utils/airtable/schema/airtable-team.schema';
@@ -47,6 +47,8 @@ import { teamSearchStats } from './team-search-stats';
 import { recentTeamWhere } from './team-recent-where';
 import { teamTierWhere } from './team-tier-where';
 import { teamPriorityWhere } from './team-priority-where';
+import { FIELDS_KEPT_FROM_TEAM_ADMIN, opensTeamRight, TeamRight, userHasTeamRight } from '../team-roles/team-rights';
+import { RoleChange, TeamRolesService } from '../team-roles/team-roles.service';
 
 /**
  * Interface for team search match result (used by entity association)
@@ -56,6 +58,19 @@ export interface TeamSearchMatch {
   name: string;
   score: number;
   logo: string | null;
+}
+
+/** Whether two values of an address field are the same: empty is empty, and order and letter case do not count. */
+function sameAddresses(a: unknown, b: unknown): boolean {
+  const key = (value: unknown) => {
+    const addresses = [value ?? []].flat().map((item) =>
+      String(item ?? '')
+        .trim()
+        .toLowerCase()
+    );
+    return [...new Set(addresses)].filter(Boolean).sort().join(' ');
+  };
+  return key(a) === key(b);
 }
 
 @Injectable()
@@ -73,7 +88,8 @@ export class TeamsService {
     private teamsHooksService: TeamsHooksService,
     private openSearchService: OpenSearchService,
     @Inject(forwardRef(() => TeamEnrichmentService))
-    private teamEnrichmentService: TeamEnrichmentService
+    private teamEnrichmentService: TeamEnrichmentService,
+    private teamRoles: TeamRolesService
   ) {}
 
   /**
@@ -150,6 +166,11 @@ export class TeamsService {
       select: { teamLead: true },
     });
     return role?.teamLead === true;
+  }
+
+  /** Whether the member's role on the team opens the right (LAB-3814). It does not look at directory admins. */
+  hasTeamRight(teamUid: string, memberUid: string, right: TeamRight): Promise<boolean> {
+    return this.teamRoles.hasTeamRight(teamUid, memberUid, right);
   }
 
   async updateTeamAccessLevel(teamUid: string, tx?: Prisma.TransactionClient, accessLevel?: string): Promise<Team> {
@@ -474,18 +495,31 @@ export class TeamsService {
     requestorEmail: string
   ): Promise<Team> {
     const updatedTeam: any = teamParticipantRequest.newData;
-    // Only rows the loop below acts on matter; untouched rows (no status) are ignored there.
-    const actedStatuses = ['Add', 'Update', 'Delete'];
-    if (
-      updatedTeam?.teamMemberRoles?.some((role) => actedStatuses.includes(role?.status) && role?.teamUid !== teamUid)
-    ) {
+    // The forms send every member of the team. Only a row with one of these statuses is a change.
+    const actedRows = (updatedTeam?.teamMemberRoles ?? []).filter((role) =>
+      ['Add', 'Update', 'Delete'].includes(role?.status)
+    );
+    if (actedRows.some((role) => role.teamUid !== teamUid)) {
       throw new ForbiddenException('teamMemberRoles must belong to the team being updated');
     }
     let result;
+    let approvedRequests: string[] = [];
     this.logger.info(`Going to update information about the '${teamUid}' team`);
     const requestor = await this.membersService.findMemberByEmail(requestorEmail);
     await this.prisma.$transaction(async (tx) => {
-      const { team, investorProfileData } = await this.formatTeam(teamUid, updatedTeam, tx, 'Update', requestor);
+      const teamData = await this.withoutLeadOnlyFields(teamUid, updatedTeam, requestor, tx);
+      const { team, investorProfileData } = await this.formatTeam(teamUid, teamData, tx, 'Update', requestor);
+      // Checked here, next to the update that locks the team row anyway: the locks keep their order, and a refused save
+      // fires none of the update's hooks.
+      const rolePlan =
+        actedRows.length > 0
+          ? await this.teamRoles.planRoleChanges({
+              tx,
+              teamUid,
+              actor: requestor ?? {},
+              changes: actedRows.map((row) => ({ ...row, action: row.status })),
+            })
+          : null;
       result = await this.updateTeamByUid(teamUid, team, tx, requestorEmail);
 
       // Track user changes to AI-enriched fields
@@ -499,38 +533,7 @@ export class TeamsService {
         await this.teamEnrichmentService.handleUserFieldChange(teamUid, changedEnrichableFieldValues, tx);
       }
 
-      const toAdd: any[] = [];
-      const toDelete: { teamUid: string; memberUid: string }[] = [];
-      this.logger.info(`Team data roles to update: ${JSON.stringify(updatedTeam.teamMemberRoles)}`);
-      if (updatedTeam?.teamMemberRoles?.length > 0) {
-        for (const teamMemberRole of updatedTeam.teamMemberRoles) {
-          const updatedRole = { ...teamMemberRole };
-          delete updatedRole.status;
-          switch (teamMemberRole?.status) {
-            case 'Update':
-              await this.updateTeamMemberRoleEntry(updatedRole, tx);
-              break;
-
-            case 'Delete':
-              toDelete.push(updatedRole);
-              break;
-
-            case 'Add':
-              toAdd.push(updatedRole);
-              break;
-
-            default:
-              break;
-          }
-        }
-      }
-      if (!isEmpty(toAdd)) {
-        await this.addNewTeamMemberRoleEntry(toAdd, tx);
-      }
-      if (!isEmpty(toDelete)) {
-        this.logger.info(`Going to delete members ${toDelete.map((r) => r.memberUid).join(', ')} from the ${teamUid}`);
-        await this.deleteTeamMemberRoleEntry(toDelete, tx);
-      }
+      if (rolePlan) approvedRequests = await this.teamRoles.applyRoleChanges(tx, rolePlan);
 
       // Team forms echo the stored investorProfile. A lead without investor-manage must still save the other fields.
       if (investorProfileData) {
@@ -542,56 +545,44 @@ export class TeamsService {
         }
       }
     });
+    this.teamRoles.announceApproved(approvedRequests);
     await this.notificationService.notifyForTeamEditApproval(updatedTeam.name, teamUid, requestorEmail);
     return result;
   }
 
-  /**
-   * Updates multiple team member roles in the database.
-   *
-   * @param teamAndRoles - Array of objects containing `memberUid` and `teamUid` as identifiers, along with update data.
-   * @param tx - Prisma transaction client for atomic execution.
-   */
-  private async updateTeamMemberRoleEntry(teamAndRole: any, tx: Prisma.TransactionClient) {
-    await tx.teamMemberRole.update({
-      where: {
-        memberUid_teamUid: { memberUid: teamAndRole?.memberUid, teamUid: teamAndRole?.teamUid },
-      },
-      data: teamAndRole,
+  /** Adds, changes or removes members of a team, by the rule of `TeamRolesService.planRoleChanges`. */
+  async changeTeamRoles(
+    teamUid: string,
+    actor: { uid: string; isDirectoryAdmin: boolean },
+    changes: RoleChange[]
+  ): Promise<void> {
+    const approvedRequests = await this.prisma.$transaction(async (tx) => {
+      const plan = await this.teamRoles.planRoleChanges({ tx, teamUid, actor, changes });
+      return this.teamRoles.applyRoleChanges(tx, plan);
     });
+    this.teamRoles.announceApproved(approvedRequests);
   }
 
   /**
-   * Deletes multiple team member roles in a single query using `deleteMany`.
-   * Ensures deletion only occurs when both `memberUid` and `teamUid` match.
-   *
-   * @param teamAndRoles - Array of objects containing `memberUid` and `teamUid` pairs to delete.
-   * @param tx - Prisma transaction client for atomic execution.
+   * LAB-3814: the team data a Team Admin may save. The addresses that get the applications are the lead's: a new value
+   * is refused, the stored one passes, so a form that sends the whole team still saves.
    */
-  private async deleteTeamMemberRoleEntry(
-    teamAndRoles: { teamUid: string; memberUid: string }[],
-    tx: Prisma.TransactionClient
-  ) {
-    await tx.teamMemberRole.deleteMany({
-      where: {
-        OR: teamAndRoles.map((role) => ({
-          teamUid: role.teamUid,
-          memberUid: role.memberUid,
-        })),
-      },
-    });
-  }
-
-  /**
-   * Inserts multiple new team member roles in a single batch operation using `createMany`.
-   *
-   * @param teamAndRoles - Array of new team member role objects to be added.
-   * @param tx - Prisma transaction client for atomic execution.
-   */
-  private async addNewTeamMemberRoleEntry(teamAndRoles: any[], tx: Prisma.TransactionClient) {
-    await tx.teamMemberRole.createMany({
-      data: teamAndRoles,
-    });
+  private async withoutLeadOnlyFields(teamUid: string, teamData: any, requestor: any, tx: Prisma.TransactionClient) {
+    if (userHasTeamRight(requestor, teamUid, 'setApplicantEmail')) return teamData;
+    const { jobReferEmail, jobReferCcEmails } = teamData;
+    if (jobReferEmail !== undefined || jobReferCcEmails !== undefined) {
+      const stored = await tx.team.findUnique({
+        where: { uid: teamUid },
+        select: { jobReferEmail: true, jobReferCcEmails: true },
+      });
+      if (
+        (jobReferEmail !== undefined && !sameAddresses(jobReferEmail, stored?.jobReferEmail)) ||
+        (jobReferCcEmails !== undefined && !sameAddresses(jobReferCcEmails, stored?.jobReferCcEmails))
+      ) {
+        throw new ForbiddenException('Only a team lead or a directory admin can change where job applications go');
+      }
+    }
+    return omit(teamData, [...FIELDS_KEPT_FROM_TEAM_ADMIN, 'jobReferEmail', 'jobReferCcEmails']);
   }
 
   /**
@@ -832,7 +823,7 @@ export class TeamsService {
   }
 
   /**
-   * Validates the permissions of the requestor. The requestor must either be an admin or the leader of the team.
+   * Validates the permissions of the requestor. The requestor must be a directory admin, or a lead or an admin of the team.
    *
    * @param requestorEmail - The email of the person requesting the update
    * @param teamUid - The unique identifier of the team being updated
@@ -848,7 +839,7 @@ export class TeamsService {
 
   async validateRequestor(requestorEmail: string, teamUid: string): Promise<Member> {
     const requestor = await this.membersService.findMemberByEmail(requestorEmail);
-    if (!requestor.isDirectoryAdmin && !requestor.leadingTeams.includes(teamUid)) {
+    if (!userHasTeamRight(requestor, teamUid, 'editTeam')) {
       throw new ForbiddenException('Requestor does not have permission to update this team');
     }
     return requestor;
@@ -1600,9 +1591,9 @@ export class TeamsService {
 
   /*
      Creates/updates member's TeamMemberRole for the given team,
-     and (if caller is team lead) updates team.isFund and investor profile.
+     and (if caller is team lead or team admin) updates team.isFund and investor profile.
      - Any user: can set role/investmentTeam (upsert their TeamMemberRole)
-     - Team lead only: can set team.isFund and team.investorProfile (create if missing)
+     - Team lead or team admin: can set team.isFund and team.investorProfile (create if missing)
    */
   async updateTeamMemberRoleAndInvestorProfile(teamUid: string, body: SelfUpdatePayload, requestorEmail: string) {
     // Resolve the calling member by email
@@ -1631,6 +1622,8 @@ export class TeamsService {
       if (!teamExists) {
         throw new NotFoundException('Team not found');
       }
+      // The team first, then the role row, as the role changes do: the other order can deadlock with them.
+      await this.teamRoles.lockTeam(tx, teamUid);
 
       await tx.teamMemberRole.updateMany({
         where: { memberUid: member.uid, teamUid: { not: teamUid } },
@@ -1656,17 +1649,14 @@ export class TeamsService {
         });
       }
 
-      // 2) Privileged fields require team lead
+      // 2) Privileged fields need the right to edit the team
       const wantsPrivileged =
         isFund !== undefined || (investorProfile && Object.keys(investorProfile).length > 0) || website !== undefined;
 
       if (wantsPrivileged) {
-        // Check caller's role in this team: must be teamLead === true
-        const myRole = await tx.teamMemberRole.findUnique({
-          where: { memberUid_teamUid: { memberUid: requestorMember.uid, teamUid } },
-          select: { teamLead: true },
-        });
-        const hasAccess = requestorMember.isDirectoryAdmin || myRole?.teamLead;
+        const hasAccess =
+          requestorMember.isDirectoryAdmin ||
+          opensTeamRight(await this.teamRoles.standingOf(teamUid, requestorMember.uid, tx), 'editTeam');
 
         if (hasAccess) {
           // Update team.isFund if requested
@@ -1674,7 +1664,7 @@ export class TeamsService {
             await tx.team.update({ where: { uid: teamUid }, data: { isFund } });
           }
 
-          // Create/update investor profile (no global ACLs here; team lead is enough)
+          // Create/update investor profile (no global ACLs here; the right to edit the team is enough)
           if (investorProfile) {
             await this.upsertInvestorProfileAsTeamLead(tx, teamUid, investorProfile);
           }
@@ -1706,7 +1696,7 @@ export class TeamsService {
   }
 
   /* Creates or updates team's investor profile.
-     PRECONDITION: caller is already verified as a team lead for this team.
+     PRECONDITION: caller is already verified as a lead or an admin of this team.
      - If investorProfile exists -> update it
      - If not -> create it and link to the team
    */

@@ -22,6 +22,7 @@ import { TeamEnrichmentService } from '../team-enrichment/team-enrichment.servic
 import { newsRow } from './mcp-news-tools';
 import { McpActorContext, McpToolDef } from './mcp-tools';
 import { VISIBLE_PL_EVENT_WHERE } from '../pl-events/pl-event-visibility';
+import { opensTeamRight, TeamRoleMarks, teamStanding } from '../team-roles/team-rights';
 
 /** Profile fields an agent may change (LAB-3020). Anything else is rejected, never passed to Prisma. */
 const PROFILE_TEXT_FIELDS = [
@@ -478,21 +479,26 @@ export function directoryWriteTools(
   enrichment?: Pick<TeamEnrichmentService, 'handleUserFieldChange'>
 ): McpToolDef[] {
   const isAdmin = (ctx: McpActorContext) => ctx.permissions.has(ADMIN_PERMISSIONS.DIRECTORY_FULL);
-  const roles = async (ctx: McpActorContext): Promise<Array<{ teamUid: string; teamLead?: boolean | null }>> =>
+  const roles = async (ctx: McpActorContext): Promise<Array<TeamRoleMarks & { teamUid: string }>> =>
     (await members.findMemberByUid(ctx.memberUid)).teamMemberRoles ?? [];
+
+  const canEditTeam = (rows: Array<TeamRoleMarks & { teamUid: string }>, teamUid: string) =>
+    rows.some((row) => row.teamUid === teamUid && opensTeamRight(teamStanding(row), 'editTeam'));
 
   return [
     {
       name: 'update_team',
       description:
-        `Update a team you lead in LabOS. Text fields: ${TEAM_FIELDS.join(', ')}. Also name, dateFounded (a year), ` +
+        `Update a team you lead or administer in LabOS. Text fields: ${TEAM_FIELDS.join(
+          ', '
+        )}. Also name, dateFounded (a year), ` +
         'teamSize, location, locations, fundingStage and industryTags (existing titles). Directory admins may set ' +
         'status to ACTIVE or INACTIVE. Logo, focus areas, members and membership sources stay on their own tools. ' +
         'Send only the fields to change; an empty string clears a text field.',
       visibility: 'always',
       keepUnknownArgs: true,
       inputSchema: {
-        teamUid: z.string().describe('Team uid from search_teams; you must lead the team'),
+        teamUid: z.string().describe('Team uid from search_teams; you must be its team lead or team admin'),
         ...Object.fromEntries(TEAM_FIELDS.map((field) => [field, z.string().optional()])),
         name: z.string().optional(),
         dateFounded: z.number().int().nullable().optional(),
@@ -535,8 +541,8 @@ export function directoryWriteTools(
           data.status = args.status;
         }
         const admin = isAdmin(ctx);
-        if (!admin && !(await roles(ctx)).some((role) => role.teamUid === teamUid && role.teamLead)) {
-          throw new ForbiddenException('Only team leads can update a team');
+        if (!admin && !canEditTeam(await roles(ctx), teamUid)) {
+          throw new ForbiddenException('Only team leads and team admins can update a team');
         }
         const team = await prisma.team.findFirst({ where: { uid: teamUid }, select: { uid: true } });
         if (!team) throw new NotFoundException(`Team not found: ${teamUid}`);

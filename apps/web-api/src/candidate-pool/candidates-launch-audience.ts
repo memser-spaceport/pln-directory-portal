@@ -4,11 +4,10 @@ import { portfolioTeamRoleWhere } from '../intro-requests/intro-requester-where'
 import { M1_APPROVED_STATES } from '../member-viewers/member-viewers.constants';
 
 /**
- * Who the Candidates page and its launch announcement are for: live, approved members who are not Job Aspirants
- * (`announcedMemberWhere`) and have a qualifying role (`candidatesRoleWhere`) or the admin Candidates flag
- * (`canViewCandidates`). The page (`CandidatePoolService`), the launch email (LAB-3728) and the in-app modal
- * (LAB-3729) all use that rule, so nobody gets an email to a page that refuses them. The page also opens to every
- * Directory Admin.
+ * Who the Candidates launch announcement is for: live, approved members who are not Job Aspirants
+ * (`announcedMemberWhere`) and have a qualifying role (`candidatesRoleWhere`). The launch email (LAB-3728) and the
+ * in-app modal (LAB-3729) use that rule. The Candidates page (`CandidatePoolService`) uses the same member rule and
+ * role rule, and also opens to a Directory Admin or a member with `candidates.view`.
  *
  * Reasons that only stop an email (no address, opted out, already sent) are not here: `ActivationEmailService` checks
  * them, and an opted-out person still sees the modal. A leaf file.
@@ -75,24 +74,17 @@ export function announcedMemberWhere(): Prisma.MemberWhereInput {
   return { ...approvedMemberWhere(), policyAssignmentsV2: { none: JOB_ASPIRANT_ASSIGNMENT_WHERE } };
 }
 
-/** An admin-granted Candidates flag, with the same member rules as a lead. */
-export function candidatesFlagMemberWhere(memberUid: string): Prisma.MemberWhereInput {
-  return { uid: memberUid, canViewCandidates: true, ...announcedMemberWhere() };
-}
-
-/** A lead role, or the admin Candidates flag. `AND` keeps the access-level `OR` of the member rule. */
+/** A lead role. `AND` keeps the access-level `OR` of the member rule. */
 export function candidatesLaunchAudienceWhere(now: Date): Prisma.MemberWhereInput {
-  return {
-    OR: [{ teamMemberRoles: { some: candidatesRoleWhere(now) } }, { canViewCandidates: true }],
-  };
+  return { teamMemberRoles: { some: candidatesRoleWhere(now) } };
 }
 
-/** Who gets the email and the modal, and, with the Directory Admins, who opens the page. */
+/** Who gets the email and the modal. */
 export function candidatesLaunchRecipientWhere(now: Date): Prisma.MemberWhereInput {
   return { AND: [announcedMemberWhere(), candidatesLaunchAudienceWhere(now)] };
 }
 
-/** The dry-run list: the people who get it, and the Job Aspirants with a qualifying role or the flag. */
+/** The dry-run list: the people who get it, and the Job Aspirants with a qualifying role. */
 export function candidatesLaunchMemberWhere(now: Date): Prisma.MemberWhereInput {
   return { AND: [approvedMemberWhere(), candidatesLaunchAudienceWhere(now)] };
 }
