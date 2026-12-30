@@ -252,6 +252,26 @@ describe('community affiliations — creating a team', () => {
   });
 });
 
+describe('fields only a Directory Admin sets — creating a team (LAB-3818)', () => {
+  const FIELDS = { status: 'INACTIVE', plnFriend: true, airtableRecId: 'rec1' };
+
+  it.each(['member@example.com', 'nobody@example.com'])('%s creates the team without them', async (email) => {
+    const { create, teams } = setup();
+    await create(email, { ...FIELDS, tier: 4, priority: 1, jobReferEmail: 'jobs@example.com' });
+    const created = teams['team-new'];
+    expect([created.status, created.plnFriend, created.airtableRecId]).toEqual([undefined, undefined, undefined]);
+    // Every new team starts without a priority.
+    expect(created).toMatchObject({ tier: -1, priority: 99, name: 'New team', shortDescription: 'Short' });
+    expect(created.jobReferEmail).toBe('jobs@example.com');
+  });
+
+  it('a Directory Admin creates it with them', async () => {
+    const { create, teams } = setup();
+    await create('admin@example.com', FIELDS);
+    expect(teams['team-new']).toMatchObject(FIELDS);
+  });
+});
+
 describe('community affiliations — editing a team', () => {
   it.each([
     ['other affiliations', { communityAffiliations: [PORTFOLIO] }],

@@ -25,7 +25,7 @@ import { NotificationServiceClient } from '../notifications/notification-service
 import { applyDemoDayParticipantPolicyAssignments } from '../demo-days/demo-day-investor-policy.util';
 import { LOGIN_TOKEN_TTL_SECONDS } from './auth.constants';
 import { AuthClientTokenCache } from './auth-client-token-cache';
-import { adminTeamUids } from '../team-roles/team-rights';
+import { adminTeamUids, leadingTeamUids } from '../team-roles/team-rights';
 
 /** A hung auth node must fail the call. It must not hold the request open. */
 const AUTH_HTTP_TIMEOUT_MS = 3000;
@@ -529,7 +529,7 @@ export class AuthService implements OnModuleInit {
       profileImageUrl: memberInfo.image?.url,
       uid: memberInfo.uid,
       roles: memberInfo.memberRoles?.map((r) => r.name),
-      leadingTeams: memberInfo.teamMemberRoles?.filter((role) => role.teamLead).map((role) => role.teamUid),
+      leadingTeams: leadingTeamUids(memberInfo.teamMemberRoles),
       adminTeams: adminTeamUids(memberInfo.teamMemberRoles),
       mainTeamName: team?.name,
       memberState: memberInfo.memberApproval?.state ?? 'PENDING',

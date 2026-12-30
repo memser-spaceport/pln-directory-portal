@@ -1,4 +1,22 @@
-import { Controller, Get, Post, Patch, Delete, Param, Query, UseGuards, Req } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  MAX_NOTIFICATIONS_PER_READ,
+  ReadNotificationsBodySchema,
+  ReadNotificationsResponse,
+} from 'libs/contracts/src/schema/push-notification-read';
 import { PushNotificationsService } from './push-notifications.service';
 import { MembersService } from '../members/members.service';
 import { UserTokenValidation } from '../guards/user-token-validation.guard';
@@ -93,6 +111,26 @@ export class PushNotificationsController {
 
     const notification = await this.pushNotificationsService.markAsRead(uid, member.uid);
     return { success: !!notification, notification };
+  }
+
+  /**
+   * Mark a list of notifications as read (LAB-3834). Ids of other people and unknown ids are left out of the answer.
+   *
+   * POST /v1/push-notifications/read
+   */
+  @Post('read')
+  @HttpCode(200)
+  async markManyAsRead(@Req() req, @Body() body: unknown): Promise<ReadNotificationsResponse> {
+    const parsed = ReadNotificationsBodySchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(`Send { uids }: 1 to ${MAX_NOTIFICATIONS_PER_READ} notification ids`);
+    }
+    const member = await this.membersService.findMemberByEmail(req.userEmail);
+    if (!member) {
+      return { uids: [] };
+    }
+
+    return this.pushNotificationsService.markManyAsRead(parsed.data.uids, member.uid);
   }
 
   /**

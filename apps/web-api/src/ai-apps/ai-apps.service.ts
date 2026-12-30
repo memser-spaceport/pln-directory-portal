@@ -37,6 +37,7 @@ import { AI_APPS_PERMISSIONS } from '../access-control-v2/access-control-v2.cons
 import { AccessControlV2Service } from '../access-control-v2/services/access-control-v2.service';
 import { PushNotificationsService } from '../push-notifications/push-notifications.service';
 import { AnalyticsService } from '../analytics/service/analytics.service';
+import { teamStanding } from '../team-roles/team-rights';
 import { DeployAppDto } from './dto/deploy-app.dto';
 import { RegisterDraftDto } from './dto/register-draft.dto';
 import { UpdateAppMetadataDto } from './dto/update-app-metadata.dto';
@@ -471,6 +472,7 @@ export class AiAppsService {
             role: true,
             mainTeam: true,
             teamLead: true,
+            endDate: true,
             team: { select: { uid: true, name: true } },
           },
           orderBy: { mainTeam: 'desc' },
@@ -510,7 +512,7 @@ export class AiAppsService {
           name: tmr.team.name,
           role: tmr.role,
           mainTeam: tmr.mainTeam,
-          teamLead: tmr.teamLead,
+          teamLead: teamStanding(tmr) === 'lead',
         })),
         roles: access.policies.map((policy) => ({
           uid: policyByCode.get(policy.code)?.uid ?? null,

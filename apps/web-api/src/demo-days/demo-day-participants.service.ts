@@ -8,7 +8,7 @@ import { TeamEnrichmentService } from '../team-enrichment/team-enrichment.servic
 import { applyDemoDayParticipantPolicyAssignments } from './demo-day-investor-policy.util';
 import { InvestorBulkProvisionService } from '../investors/investor-bulk-provision.service';
 import { InvestorBulkRowResult, InvestorBulkSummary } from '../investors/investor-bulk.types';
-import { LEAD_MARKS } from '../team-roles/team-rights';
+import { leadMarksFor } from '../team-roles/team-rights';
 
 @Injectable()
 export class DemoDayParticipantsService {
@@ -127,7 +127,8 @@ export class DemoDayParticipantsService {
     // Determine team for founder type
     let teamUid: string | null = null;
     if (data.type === 'FOUNDER' && member.teamMemberRoles.length > 0) {
-      teamUid = member.teamMemberRoles.find((role) => role.mainTeam)?.team.uid || member.teamMemberRoles[0].team.uid;
+      const founderRole = member.teamMemberRoles.find((role) => role.mainTeam) ?? member.teamMemberRoles[0];
+      teamUid = founderRole.team.uid;
 
       // Auto-assign Founder as Team Lead of their main team
       if (teamUid) {
@@ -138,7 +139,7 @@ export class DemoDayParticipantsService {
               teamUid: teamUid,
             },
           },
-          data: LEAD_MARKS,
+          data: leadMarksFor(founderRole),
         });
 
         // Create teamFundraisingProfile if it doesn't exist

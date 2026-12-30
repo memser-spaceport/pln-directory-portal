@@ -6,7 +6,7 @@ import {
   InvestorBulkProvisionOptions,
   InvestorBulkProvisionResult,
 } from './investor-bulk.types';
-import { LEAD_MARKS } from '../team-roles/team-rights';
+import { leadMarksFor, teamStanding } from '../team-roles/team-rights';
 
 type TransactionClient = Omit<
   Prisma.TransactionClient,
@@ -285,11 +285,12 @@ export class InvestorBulkProvisionService {
       });
 
       if (existingRole) {
+        const isLead = teamStanding(existingRole) === 'lead';
         const shouldBeTeamLead = willBeTeamLead || participantData.role === 'Lead';
         const shouldUpdateRole =
           participantData.role && participantData.role !== (existingRole.teamLead ? 'Lead' : 'Contributor');
 
-        if ((shouldBeTeamLead && !existingRole.teamLead) || shouldUpdateRole) {
+        if ((shouldBeTeamLead && !isLead) || shouldUpdateRole) {
           const newRole = participantData.role || (shouldBeTeamLead ? 'Lead' : 'Contributor');
           const newTeamLead = shouldBeTeamLead || participantData.role === 'Lead';
 
@@ -298,14 +299,14 @@ export class InvestorBulkProvisionService {
               memberUid_teamUid: { memberUid, teamUid: orgTeamUid },
             },
             data: {
-              ...(newTeamLead ? LEAD_MARKS : { teamLead: false }),
+              ...(newTeamLead ? leadMarksFor(existingRole) : { teamLead: false }),
               role: newRole,
               investmentTeam:
                 !!isTeamInvestorProfile && !existingMember?.teamMemberRoles?.find((r) => r.investmentTeam),
             },
           });
 
-          if (!existingRole.teamLead && newTeamLead) {
+          if (!isLead && newTeamLead) {
             summaryDelta.promotedToLead++;
           }
         }

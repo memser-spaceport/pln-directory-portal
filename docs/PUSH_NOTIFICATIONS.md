@@ -71,7 +71,7 @@ socket.on('connection:error', (data) => {
 | Event | Payload | Description |
 |-------|---------|-------------|
 | `notification:new` | `NotificationPayload` | New notification received |
-| `notification:update` | `NotificationUpdatePayload` | Notification status changed (read/deleted) |
+| `notification:update` | `NotificationUpdatePayload` | Notification status changed (read/deleted). `{ id, status }` for one notification, `{ ids, status: 'read' }` for a list that was marked as read in one request |
 | `notification:count` | `NotificationCountPayload` | Unread count updated |
 | `connection:success` | `{ memberUid: string }` | Successfully authenticated |
 | `connection:error` | `{ message: string }` | Authentication/connection failed |
@@ -98,10 +98,9 @@ interface NotificationPayload {
   createdAt: string;
 }
 
-interface NotificationUpdatePayload {
-  id: string;
-  status: 'read' | 'deleted';
-}
+type NotificationUpdatePayload =
+  | { id: string; status: 'read' | 'deleted' }
+  | { ids: string[]; status: 'read' };
 
 interface NotificationCountPayload {
   unreadCount: number;
@@ -158,6 +157,34 @@ PATCH /v1/push-notifications/:uid/read
   "notification": {...}
 }
 ```
+
+### Mark a List as Read
+
+```
+POST /v1/push-notifications/read
+```
+
+Marks 1 to 200 notifications in one request (LAB-3834). Use it instead of one `PATCH` per notification: the API takes 10 requests a second per route and address.
+
+**Body:**
+```json
+{
+  "uids": ["cm1...", "cm2..."]
+}
+```
+
+**Response (200):**
+```json
+{
+  "uids": ["cm1...", "cm2..."]
+}
+```
+
+- The answer has the ids that belong to the member and are read now, also those that were read before, each once and in no fixed order. Unknown ids and ids of other people are left out, without an error.
+- A notification with `requiredPermissions` and no recipient belongs to a member who holds one of the permissions.
+- All or nothing: an error means that nothing of the request was stored.
+- Any other body is a 400.
+- The member's tabs get one `notification:update` with `{ ids, status: 'read' }`, only for the ids that were unread. There is no message when nothing changed.
 
 ### Mark All as Read
 
