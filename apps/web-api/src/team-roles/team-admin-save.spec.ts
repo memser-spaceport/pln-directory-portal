@@ -368,6 +368,47 @@ describe.each(DATABASES)('Team Admin on a team save, $name (LAB-3814)', ({ open 
     });
   });
 
+  describe('what only a directory admin changes on the team', () => {
+    const ADMIN_FIELDS = { status: 'INACTIVE', tier: 4, priority: 1, plnFriend: true, airtableRecId: 'rec1' };
+    const { status, tier, priority, plnFriend } = STORED_TEAM;
+    const kept = { status, tier, priority, plnFriend };
+
+    it('a lead saves the rest of the form, and these fields stay', async () => {
+      await run.save('lead', { ...FORM, ...ADMIN_FIELDS, jobReferEmail: 'new@example.com' });
+      const saved = await team();
+      expect(saved).toMatchObject({ ...kept, shortDescription: 'New pitch', jobReferEmail: 'new@example.com' });
+      expect(saved).toMatchObject({ website: FORM.website, contactMethod: FORM.contactMethod });
+      expect(saved.airtableRecId ?? null).toBeNull();
+    });
+
+    it.each<Row>([{ status: 'INACTIVE' }, { tier: 4 }, { priority: 1 }, { plnFriend: true }])(
+      'a lead sends %j',
+      async (field) => {
+        await run.save('lead', { ...FORM, ...field });
+        expect(await team()).toMatchObject({ ...kept, shortDescription: 'New pitch' });
+      }
+    );
+
+    // Settings > Teams sends false when the form does not show the switch.
+    it('a form without the friend switch does not take the mark away', async () => {
+      await run.save('staff', { ...FORM, plnFriend: true });
+      await run.save('lead', { ...FORM, plnFriend: false });
+      expect((await team()).plnFriend).toBe(true);
+    });
+
+    // A section of the team page sends the whole loaded team: an old copy must not undo what an admin set meanwhile.
+    it('a lead whose page is older than the change of an admin', async () => {
+      await run.save('staff', { ...FORM, status: 'INACTIVE', priority: 1 });
+      await run.save('lead', { ...FORM, shortDescription: 'By the lead', status: 'ACTIVE', priority: 3 });
+      expect(await team()).toMatchObject({ status: 'INACTIVE', priority: 1, shortDescription: 'By the lead' });
+    });
+
+    it('a directory admin sets them all', async () => {
+      await run.save('staff', { ...FORM, ...ADMIN_FIELDS });
+      expect(await team()).toMatchObject(ADMIN_FIELDS);
+    });
+  });
+
   describe('PATCH profile-update', () => {
     const patch = (who: string, body: Row) =>
       run.controller.memberSelfUpdate('team-1', body, { userEmail: `${who}@example.com` });
