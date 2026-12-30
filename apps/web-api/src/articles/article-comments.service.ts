@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../shared/prisma.service';
 import { CreateArticleCommentDto, UpdateArticleCommentDto } from './article-comments.dto';
+import { currentTeamLeadRoleWhere } from '../team-viewers/team-lead-where';
 import { ArticlesService } from './articles.service';
 import { PushNotificationsService } from '../push-notifications/push-notifications.service';
 
@@ -487,7 +488,7 @@ export class ArticleCommentsService {
     const teamLeadRoles = await this.prisma.teamMemberRole.findMany({
       where: {
         teamUid,
-        teamLead: true,
+        ...currentTeamLeadRoleWhere(new Date()),
         memberUid: { not: excludeUid },
       },
       select: { memberUid: true },

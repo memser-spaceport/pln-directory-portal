@@ -42,12 +42,12 @@ describe.each(DATABASES)('TeamRolesService, $name (LAB-3814)', ({ open }) => {
     expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
   });
 
-  it.each(['admin', 'member', 'other-lead', 'new'])('refuses %s', async (actor) => {
+  it.each(['admin', 'member', 'ended-lead', 'other-lead', 'new'])('refuses %s', async (actor) => {
     await expect(make(actor, 'member')).rejects.toBeInstanceOf(ForbiddenException);
     expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
   });
 
-  it.each(['new', 'ended'])('answers 409 for %s, who is not on the team', async (memberUid) => {
+  it.each(['new', 'ended', 'ended-lead'])('answers 409 for %s, who is not on the team', async (memberUid) => {
     await expect(make('lead', memberUid)).rejects.toBeInstanceOf(ConflictException);
   });
 

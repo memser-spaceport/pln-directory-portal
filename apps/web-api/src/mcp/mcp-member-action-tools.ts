@@ -18,6 +18,7 @@ import { NotificationSettingsService } from '../notification-settings/notificati
 import { SuggestedCandidatesEmailPreferenceService } from '../notification-settings/suggested-candidates-email-preference.service';
 import { NotificationServiceClient } from '../notifications/notification-service.client';
 import { PrismaService } from '../shared/prisma.service';
+import { currentTeamLeadRoleWhere } from '../team-viewers/team-lead-where';
 import { McpActorContext, McpToolDef } from './mcp-tools';
 import { refuseUnknown, requiredUid } from './mcp-write-tools';
 
@@ -400,7 +401,9 @@ export function emailPreferenceTools(
   const canInvest = (ctx: McpActorContext) => ctx.permissions.has(MEMBER_PERMISSIONS.INVESTOR_MANAGE) || isAdmin(ctx);
   const canReadForum = (ctx: McpActorContext) => ctx.permissions.has(FORUM_PERMISSIONS.READ);
   const isTeamLead = async (ctx: McpActorContext) =>
-    (await prisma.teamMemberRole.count({ where: { memberUid: ctx.memberUid, teamLead: true } })) > 0;
+    (await prisma.teamMemberRole.count({
+      where: { memberUid: ctx.memberUid, ...currentTeamLeadRoleWhere(new Date()) },
+    })) > 0;
 
   const read = async (ctx: McpActorContext) => {
     const [stored, member, lead] = await Promise.all([
