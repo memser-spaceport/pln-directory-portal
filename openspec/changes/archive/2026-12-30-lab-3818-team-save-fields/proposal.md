@@ -6,6 +6,7 @@ The team save follows one list of fields for each role (LAB-3818).
 
 - `status`, `tier`, `priority`, `plnFriend` and `airtableRecId` change only with a Directory Admin's save. A lead's save keeps them, without an error.
 - Creating a team follows the same list.
+- `PUT /v1/teams/:uid` takes only `participantType: "TEAM"`.
 
 Not changed: the other fields a lead saves, the application addresses, the MCP tools.
 
@@ -13,7 +14,7 @@ Not changed: the other fields a lead saves, the application addresses, the MCP t
 
 ### Modified Capabilities
 
-- `team-roles`: TR-7 is new.
+- `team-roles`: TR-7 and TR-8 are new.
 
 ## Impact
 

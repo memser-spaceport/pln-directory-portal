@@ -409,6 +409,16 @@ describe.each(DATABASES)('Team Admin on a team save, $name (LAB-3814)', ({ open 
     });
   });
 
+  it.each(['lead', 'staff'])('a team save by %s with another participantType is a 400', async (who) => {
+    const newData = { ...FORM, email: 'team@example.com', dateFounded: 5 };
+    const body = { participantType: 'MEMBER', referenceUid: 'team-1', uniqueIdentifier: 'Acme', newData };
+    const sent = new ParticipantsReqValidationPipe().transform(body, { type: 'body' } as any);
+    const refused = run.controller.updateOne('team-1', sent, { userEmail: `${who}@example.com` });
+    await expect(refused).rejects.toMatchObject({ status: 400, message: 'participantType must be TEAM' });
+    expect(await team()).toMatchObject(STORED_TEAM);
+    expect(run.hooks.postUpdateActions).not.toHaveBeenCalled();
+  });
+
   describe('PATCH profile-update', () => {
     const patch = (who: string, body: Row) =>
       run.controller.memberSelfUpdate('team-1', body, { userEmail: `${who}@example.com` });

@@ -134,3 +134,12 @@ A Team Admin SHALL be answered as an ordinary member by everything that opens wi
 
 - **WHEN** a member who is not a Directory Admin creates a team with `plnFriend: true`
 - **THEN** the team is created without the mark
+
+### Requirement: TR-8. A team save has the team type
+
+`PUT /v1/teams/:uid` SHALL be 400 with `participantType must be TEAM` for any other `participantType`, and nothing SHALL be stored.
+
+#### Scenario: Another type
+
+- **WHEN** a lead saves a team with `participantType: "MEMBER"`
+- **THEN** the response is 400 and the team stays as it was
