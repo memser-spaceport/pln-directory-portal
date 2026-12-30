@@ -244,6 +244,10 @@ export class TeamsController {
   @UseGuards(UserTokenValidation)
   @UsePipes(new ParticipantsReqValidationPipe())
   async updateOne(@Param('uid') teamUid, @Body() body, @Req() req) {
+    // The pipe checks a body by its own `participantType`: with another type it is not checked as a team.
+    if (body?.participantType !== 'TEAM') {
+      throw new BadRequestException('participantType must be TEAM');
+    }
     await this.teamsService.validateRequestor(req.userEmail, teamUid);
     const updated = await this.teamsService.updateTeamFromParticipantsRequest(teamUid, body, req.userEmail);
     // LAB-3506: a signed-in member edited the team through the app.
