@@ -5,6 +5,7 @@ import { directoryAdminMemberWhere } from '../members/member-directory-admin-whe
 import { PrismaService } from '../shared/prisma.service';
 import { approvedMemberWhere, isLiveRequest, requestSelect } from '../team-admin-requests/live-request';
 import { TeamAdminRequestEmailsService } from '../team-admin-requests/team-admin-request-emails.service';
+import { currentTeamLeadRoleWhere } from '../team-viewers/team-lead-where';
 import {
   LEAD_MARKS,
   opensTeamRight,
@@ -15,7 +16,10 @@ import {
   teamStanding,
 } from './team-rights';
 
-/** One row of a save. `Upsert` updates the member's row, or adds it when they are not on the team. */
+/**
+ * One row of a save. `Upsert` updates the member's row, or adds it when they are not on the team. Someone whose role has
+ * ended is not on the team: an add gives their old row a role again.
+ */
 const RoleChangeSchema = z.object({
   action: z.enum(['Add', 'Update', 'Upsert', 'Delete']),
   memberUid: z.string().min(1),
@@ -30,7 +34,7 @@ const RoleChangeSchema = z.object({
 export type RoleChange = z.infer<typeof RoleChangeSchema>;
 
 type Marks = { teamLead?: boolean; teamAdmin?: boolean };
-type RoleFields = Marks & Pick<RoleChange, 'role' | 'roleTags' | 'mainTeam' | 'investmentTeam'>;
+type RoleFields = Marks & { endDate?: null } & Pick<RoleChange, 'role' | 'roleTags' | 'mainTeam' | 'investmentTeam'>;
 
 /** Role writes that passed the check. Only `planRoleChanges` makes one. */
 export type RolePlan = {
@@ -81,8 +85,7 @@ export class TeamRolesService {
     const rows = await db.teamMemberRole.findMany({
       where: {
         teamUid,
-        teamLead: true,
-        OR: [{ endDate: null }, { endDate: { gt: new Date() } }],
+        ...currentTeamLeadRoleWhere(new Date()),
         member: approvedMemberWhere(),
       },
       select: { memberUid: true },
@@ -111,7 +114,8 @@ export class TeamRolesService {
   /**
    * Checks every row of a save against the stored marks and gives back the writes. It throws before the first of them:
    * 400 for a malformed row, 403 for a row the actor may not write, 409 for an edit of someone who left or an add of
-   * someone who is on the team. Removing someone who is gone passes.
+   * someone who is on the team. Removing someone who is gone passes. Who may change roles may add someone whose role
+   * has ended, or give them a mark, which clears the end date (LAB-3818).
    */
   async planRoleChanges({ tx, teamUid, actor, changes: sent }: PlanInput): Promise<RolePlan> {
     const changes = sent.map(parseChange);
@@ -127,7 +131,8 @@ export class TeamRolesService {
     const stored = new Map<string, TeamRoleMarks>(rows.map((row) => [row.memberUid, row]));
     const standing = teamStanding(actor.uid ? stored.get(actor.uid) : null);
 
-    if (!actor.isDirectoryAdmin && !opensTeamRight(standing, 'changeRoles')) {
+    const changesRoles = !!actor.isDirectoryAdmin || opensTeamRight(standing, 'changeRoles');
+    if (!changesRoles) {
       if (!opensTeamRight(standing, 'manageMembers')) {
         throw new ForbiddenException('Requestor does not have permission to update this team');
       }
@@ -136,15 +141,27 @@ export class TeamRolesService {
       }
     }
 
-    const isStale = ({ action, memberUid }: RoleChange) =>
-      (action === 'Update' && !stored.has(memberUid)) || (action === 'Add' && stored.has(memberUid));
+    /** An add of someone whose role has ended, or an edit that gives them a mark: it would count for nothing. */
+    const isReturn = ({ action, memberUid, teamLead, teamAdmin }: RoleChange) =>
+      (action === 'Add' || action === 'Upsert' || (action === 'Update' && !!(teamLead || teamAdmin))) &&
+      stored.has(memberUid) &&
+      !teamStanding(stored.get(memberUid));
+    const isStale = (change: RoleChange) => {
+      if (isReturn(change)) return !changesRoles;
+      const isStored = stored.has(change.memberUid);
+      return (change.action === 'Update' && !isStored) || (change.action === 'Add' && isStored);
+    };
     if (changes.some(isStale)) throw new ConflictException(MEMBERS_CHANGED);
 
     const plan: RolePlan = { teamUid, actorUid: actor.uid, adds: [], updates: [], removals: [] };
     for (const change of changes) {
       const { action, memberUid } = change;
       if (action === 'Delete') plan.removals.push(memberUid);
-      else if (action === 'Add' || (action === 'Upsert' && !stored.has(memberUid))) {
+      else if (isReturn(change)) {
+        // The old marks do not come back by themselves.
+        const marks = { teamLead: !!change.teamLead, teamAdmin: !!change.teamAdmin };
+        plan.updates.push({ memberUid, data: { ...fieldsOf(change), ...marks, endDate: null } });
+      } else if (action === 'Add' || (action === 'Upsert' && !stored.has(memberUid))) {
         plan.adds.push({ memberUid, ...fieldsOf(change), roleTags: change.roleTags ?? [] });
       } else plan.updates.push({ memberUid, data: fieldsOf(change) });
     }

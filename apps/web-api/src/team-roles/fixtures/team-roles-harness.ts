@@ -1,7 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import { InMemoryPrisma } from '../../pl-events/fixtures/in-memory-prisma';
 import { TeamAdminRequestEmailsService } from '../../team-admin-requests/team-admin-request-emails.service';
-import { adminTeamUids } from '../team-rights';
+import { adminTeamUids, leadingTeamUids } from '../team-rights';
 import { TeamRolesService } from '../team-roles.service';
 
 /**
@@ -36,8 +36,11 @@ export const DATABASES: RolesDatabase[] = [
   ...(testDatabaseUrl() ? POSTGRES : []),
 ];
 
-/** Everyone on `team-1`, a lead of `team-2`, and a directory admin on no team. `ended` was a Team Admin of `team-1`. */
-export const PEOPLE = ['lead', 'lead2', 'admin', 'admin2', 'member', 'member2', 'ended', 'other-lead', 'new', 'staff'];
+/** People whose role on `team-1` has ended: a Team Admin and a Team Lead. */
+export const ENDED = ['ended', 'ended-lead'];
+
+/** Everyone on `team-1`, a lead of `team-2`, and a directory admin on no team. */
+export const PEOPLE = ['lead', 'lead2', 'admin', 'admin2', 'member', 'member2', ...ENDED, 'other-lead', 'new', 'staff'];
 
 const ROLES = [
   { memberUid: 'lead', teamUid: 'team-1', teamLead: true, teamAdmin: false, endDate: null },
@@ -47,6 +50,7 @@ const ROLES = [
   { memberUid: 'member', teamUid: 'team-1', teamLead: false, teamAdmin: false, endDate: null },
   { memberUid: 'member2', teamUid: 'team-1', teamLead: false, teamAdmin: false, endDate: null },
   { memberUid: 'ended', teamUid: 'team-1', teamLead: false, teamAdmin: true, endDate: new Date('2026-01-01') },
+  { memberUid: 'ended-lead', teamUid: 'team-1', teamLead: true, teamAdmin: false, endDate: new Date('2026-01-01') },
   { memberUid: 'other-lead', teamUid: 'team-2', teamLead: true, teamAdmin: false, endDate: null },
 ];
 
@@ -103,17 +107,18 @@ export async function findMemberByEmail(prisma: any, email: string) {
     uid,
     email,
     isDirectoryAdmin: uid === 'staff',
-    leadingTeams: rows.filter((row) => row.teamLead).map((row) => row.teamUid),
+    leadingTeams: leadingTeamUids(rows),
     adminTeams: adminTeamUids(rows),
     teamMemberRoles: rows,
   };
 }
 
-/** Who holds what on `team-1`: `{ lead: 'lead', member: 'member' }`. The ended role is left out. */
+/** Who holds what on `team-1`: `{ lead: 'lead', member: 'member' }`. A role that has ended is left out. */
 export async function rolesOf(prisma: any, teamUid = 'team-1'): Promise<Record<string, string>> {
-  const rows = await prisma.teamMemberRole.findMany({ where: { teamUid, memberUid: { not: 'ended' } } });
+  const rows = await prisma.teamMemberRole.findMany({ where: { teamUid } });
   return Object.fromEntries(
     rows
+      .filter((row) => !row.endDate || row.endDate > new Date())
       .map((row) => [row.memberUid, row.teamLead ? 'lead' : row.teamAdmin ? 'admin' : 'member'])
       .sort(([a], [b]) => a.localeCompare(b))
   );

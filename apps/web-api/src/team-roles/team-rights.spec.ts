@@ -1,4 +1,11 @@
-import { adminTeamUids, opensTeamRight, TeamRight, teamStanding, userHasTeamRight } from './team-rights';
+import {
+  adminTeamUids,
+  leadingTeamUids,
+  opensTeamRight,
+  TeamRight,
+  teamStanding,
+  userHasTeamRight,
+} from './team-rights';
 
 const FUTURE = new Date('2099-01-01');
 const PAST = new Date('2020-01-01');
@@ -29,6 +36,8 @@ describe('team rights (LAB-3814)', () => {
   it.each([
     ['no row', null, null],
     ['a lead', { teamLead: true }, 'lead'],
+    ['a lead whose role ends later', { teamLead: true, endDate: FUTURE }, 'lead'],
+    ['a lead whose role ended', { teamLead: true, endDate: PAST }, null],
     ['a team admin', { teamLead: false, teamAdmin: true }, 'admin'],
     ['a team admin whose role ends later', { teamAdmin: true, endDate: FUTURE }, 'admin'],
     ['a team admin whose role ended', { teamAdmin: true, endDate: PAST }, null],
@@ -36,6 +45,17 @@ describe('team rights (LAB-3814)', () => {
     ['a former member', { endDate: PAST }, null],
   ])('reads the role of %s', (_label, row, expected) => {
     expect(teamStanding(row)).toBe(expected);
+  });
+
+  it('lists the teams a member leads now', () => {
+    const rows = [
+      { teamUid: 'led', teamLead: true, endDate: null },
+      { teamUid: 'led-until-later', teamLead: true, endDate: FUTURE },
+      { teamUid: 'led-before', teamLead: true, endDate: PAST },
+      { teamUid: 'administered', teamAdmin: true },
+    ];
+    expect(leadingTeamUids(rows)).toEqual(['led', 'led-until-later']);
+    expect(leadingTeamUids(undefined)).toEqual([]);
   });
 
   it('lists the teams a member administers, without the ones they lead or left', () => {
