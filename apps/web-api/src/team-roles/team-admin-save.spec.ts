@@ -164,7 +164,13 @@ const ACTIONS: Record<string, { row: Row; agent: Row; after: Record<string, stri
     after: { lead2: 'admin' },
   },
 };
-const OPEN_TO_TEAM_ADMIN = ['add a member', "edit a member's title", 'remove a member'];
+const OPEN_TO_TEAM_ADMIN = [
+  'add a member',
+  'add a team admin',
+  "edit a member's title",
+  'remove a member',
+  'make a member a team admin',
+];
 const ALL = Object.keys(ACTIONS);
 const actorTable = ['staff', 'lead', 'admin', 'member', 'ended', 'ended-lead', 'other-lead', 'new'].flatMap((actor) =>
   ALL.map((action): [string, string, boolean] => [
@@ -238,6 +244,17 @@ describe.each(DATABASES)('Team Admin on a team save, $name (LAB-3814)', ({ open 
       expect(await status(run.save('admin', { ...FORM, teamMemberRoles: [lie] }))).toBe(403);
       expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
     });
+
+    it('a team admin made by a team admin can make the next one, and nobody but a lead can undo it', async () => {
+      const give = (memberUid: string) => row(memberUid, { status: 'Update', teamAdmin: true });
+      const take = row('member', { status: 'Update', teamLead: false, teamAdmin: false });
+      expect(await status(run.save('admin', { ...FORM, teamMemberRoles: [give('member')] }))).toBe(200);
+      expect(await status(run.save('member', { ...FORM, teamMemberRoles: [give('member2')] }))).toBe(200);
+      expect(await status(run.save('admin', { ...FORM, teamMemberRoles: [take] }))).toBe(403);
+      expect(await rolesOf(prisma)).toEqual(after({ member: 'admin', member2: 'admin' }));
+      expect(await status(run.save('lead', { ...FORM, teamMemberRoles: [take] }))).toBe(200);
+      expect(await rolesOf(prisma)).toEqual(after({ member2: 'admin' }));
+    });
   });
 
   describe('the frontend that knows only the lead mark', () => {
@@ -265,6 +282,18 @@ describe.each(DATABASES)('Team Admin on a team save, $name (LAB-3814)', ({ open 
       const rows = [...everyone({}), row('new', { status: 'Add' })];
       await run.save('admin', { ...FORM, teamMemberRoles: rows });
       expect(await rolesOf(prisma)).toEqual(after({ new: 'member' }));
+    });
+
+    // The rows of LAB-3742 as the web form sends them: both marks on the changed row, none for a team admin elsewhere.
+    it.each<[string, Row, Record<string, string>]>([
+      ['a member', { memberUid: 'member', status: 'Update', teamLead: false, teamAdmin: true }, { member: 'admin' }],
+      ['a new person', { memberUid: 'new', status: 'Add', teamLead: false, teamAdmin: true }, { new: 'admin' }],
+      ['nobody', { memberUid: 'member', status: 'Update', teamLead: false, teamAdmin: false }, {}],
+    ])('lets a team admin make %s a team admin while every other row goes along', async (_label, sent, changes) => {
+      const rows = everyone(sent);
+      if (sent.memberUid === 'new') rows.push(row('new', sent));
+      expect(await status(run.save('admin', { ...FORM, teamMemberRoles: rows }))).toBe(200);
+      expect(await rolesOf(prisma)).toEqual(after(changes));
     });
 
     it('lets a team admin save a form without member rows', async () => {
@@ -493,6 +522,10 @@ describe.each(DATABASES)('Team Admin on a team save, $name (LAB-3814)', ({ open 
       const sent = { ...FORM, teamMemberRoles: [add('member')] };
       expect(await status(run.save('admin', sent))).toBe(409);
       expect(await status(run.agent('admin', { action: 'add', memberUid: 'member' }))).toBe(409);
+      for (const action of ['Add', 'Update']) {
+        const teamMemberRoles = [{ ...add('member', { teamAdmin: true }), status: action }];
+        expect(await status(run.save('admin', { ...FORM, teamMemberRoles }))).toBe(409);
+      }
       expect((await stored('member')).endDate).toEqual(new Date('2026-01-01'));
     });
 
@@ -607,7 +640,7 @@ describe.each(DATABASES)('an open request for Team Admin, $name (LAB-3815)', ({ 
   });
 
   const give = ACTIONS['make a member a team admin'];
-  const paths = (['lead', 'staff'] as const).flatMap((who): [string, string, () => Promise<unknown>][] => [
+  const paths = (['lead', 'admin', 'staff'] as const).flatMap((who): [string, string, () => Promise<unknown>][] => [
     ['a team save', who, () => run.save(who, { ...FORM, teamMemberRoles: [give.row] })],
     ['the roster tool', who, () => run.agent(who, give.agent)],
   ]);
@@ -621,7 +654,7 @@ describe.each(DATABASES)('an open request for Team Admin, $name (LAB-3815)', ({ 
   });
 
   it('a refused save leaves it open', async () => {
-    expect(await status(run.save('admin', { ...FORM, teamMemberRoles: [give.row] }))).toBe(403);
+    expect(await status(run.save('member2', { ...FORM, teamMemberRoles: [give.row] }))).toBe(403);
     const stored = await db.prisma.teamAdminRequest.findUnique({ where: { uid: requestUid } });
     expect(stored.status).toBe('OPEN');
     expect(run.sendHtmlEmail).not.toHaveBeenCalled();
@@ -641,12 +674,15 @@ describe.each(DATABASES)('an open request for Team Admin, $name (LAB-3815)', ({ 
   });
   afterAll(() => db.close());
 
-  it('a team admin who is lowered while their save waits is refused', async () => {
+  it.each<[string, Row]>([
+    ['remove a member', row('member', { status: 'Delete' })],
+    ['make a member a team admin', row('member', { status: 'Update', teamAdmin: true })],
+  ])('a team admin who is lowered while their save waits is refused: %s', async (_label, sent) => {
     const roles = rolesService(db.prisma).roles;
     let waiting: Promise<number> | undefined;
     await db.prisma.$transaction(async (tx: any) => {
       await roles.lockTeam(tx, 'team-1');
-      waiting = status(run.save('admin', { ...FORM, teamMemberRoles: [row('member', { status: 'Delete' })] }));
+      waiting = status(run.save('admin', { ...FORM, teamMemberRoles: [sent] }));
       await new Promise((resolve) => setTimeout(resolve, 300));
       await tx.teamMemberRole.updateMany({ where: { memberUid: 'admin' }, data: { teamAdmin: false } });
     });

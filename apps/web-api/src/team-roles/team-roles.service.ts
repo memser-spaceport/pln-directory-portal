@@ -5,7 +5,6 @@ import { directoryAdminMemberWhere } from '../members/member-directory-admin-whe
 import { PrismaService } from '../shared/prisma.service';
 import { approvedMemberWhere, isLiveRequest, requestSelect } from '../team-admin-requests/live-request';
 import { TeamAdminRequestEmailsService } from '../team-admin-requests/team-admin-request-emails.service';
-import { currentTeamLeadRoleWhere } from '../team-viewers/team-lead-where';
 import {
   LEAD_MARKS,
   opensTeamRight,
@@ -49,6 +48,9 @@ type Actor = { uid?: string; isDirectoryAdmin?: boolean };
 type PlanInput = { tx: Prisma.TransactionClient; teamUid: string; actor: Actor; changes: unknown[] };
 type MakeTeamAdminInput = { tx: Prisma.TransactionClient; teamUid: string; memberUid: string; actorUid: string };
 
+/** Someone of the team who reviews the requests for Team Admin. */
+export type TeamReviewer = { uid: string; name: string; role: 'lead' | 'admin' };
+
 export type MakeTeamAdminResult = 'made-admin' | 'already-admin' | 'already-lead';
 
 export const ROLE_CHANGE_REFUSED = 'Only a team lead or a directory admin can change roles';
@@ -80,26 +82,30 @@ export class TeamRolesService {
     return opensTeamRight(await this.standingOf(teamUid, memberUid), right);
   }
 
-  /** The leads who are on the team now, approved and not deleted: they review the requests for Team Admin. */
-  async currentLeadUids(teamUid: string, db: Prisma.TransactionClient = this.prisma): Promise<string[]> {
+  /**
+   * Who reviews the requests for Team Admin: the leads and the Team Admins who are on the team now, approved and not
+   * deleted. Leads first, then by name.
+   */
+  async currentReviewers(teamUid: string, db: Prisma.TransactionClient = this.prisma): Promise<TeamReviewer[]> {
     const rows = await db.teamMemberRole.findMany({
-      where: {
-        teamUid,
-        ...currentTeamLeadRoleWhere(new Date()),
-        member: approvedMemberWhere(),
-      },
-      select: { memberUid: true },
+      where: { teamUid, OR: [{ teamLead: true }, { teamAdmin: true }], member: approvedMemberWhere() },
+      select: { memberUid: true, ...TEAM_ROLE_ROW_SELECT, member: { select: { name: true } } },
+      orderBy: [{ teamLead: 'desc' }, { member: { name: 'asc' } }],
     });
-    return rows.map((row) => row.memberUid);
+    return rows.flatMap((row) => {
+      const role = teamStanding(row);
+      if (role !== 'lead' && role !== 'admin') return [];
+      return opensTeamRight(role, 'makeTeamAdmin') ? [{ uid: row.memberUid, name: row.member.name, role }] : [];
+    });
   }
 
-  /** Whether the member may give and take away roles on the team: a lead of it, or a directory admin. */
-  async mayChangeRoles(
+  /** Whether the member may make an ordinary member a Team Admin: by their role on the team, or as a directory admin. */
+  private async mayMakeTeamAdmin(
     teamUid: string,
     actorUid: string,
     db: Prisma.TransactionClient = this.prisma
   ): Promise<boolean> {
-    if (opensTeamRight(await this.standingOf(teamUid, actorUid, db), 'changeRoles')) return true;
+    if (opensTeamRight(await this.standingOf(teamUid, actorUid, db), 'makeTeamAdmin')) return true;
     return (await db.member.count({ where: { uid: actorUid, ...directoryAdminMemberWhere() } })) > 0;
   }
 
@@ -136,7 +142,8 @@ export class TeamRolesService {
       if (!opensTeamRight(standing, 'manageMembers')) {
         throw new ForbiddenException('Requestor does not have permission to update this team');
       }
-      if (changes.some((change) => touchesRole(change, stored.get(change.memberUid)))) {
+      const makesAdmins = opensTeamRight(standing, 'makeTeamAdmin');
+      if (changes.some((change) => touchesRole(change, stored.get(change.memberUid), makesAdmins))) {
         throw new ForbiddenException(ROLE_CHANGE_REFUSED);
       }
     }
@@ -219,12 +226,12 @@ export class TeamRolesService {
   }
 
   /**
-   * Makes a current member a Team Admin, in the caller's transaction: 403 when the actor may not change roles, 409 when
+   * Makes a current member a Team Admin, in the caller's transaction: 403 when the actor may not do that, 409 when
    * the member is not on the team any more. A lead stays a lead.
    */
   async makeTeamAdmin({ tx, teamUid, memberUid, actorUid }: MakeTeamAdminInput): Promise<MakeTeamAdminResult> {
     await this.lockTeam(tx, teamUid);
-    if (!(await this.mayChangeRoles(teamUid, actorUid, tx))) {
+    if (!(await this.mayMakeTeamAdmin(teamUid, actorUid, tx))) {
       throw new ForbiddenException(ROLE_CHANGE_REFUSED);
     }
     const standing = await this.standingOf(teamUid, memberUid, tx);
@@ -255,10 +262,13 @@ function parseChange(sent: unknown): RoleChange {
   return parsed.data;
 }
 
-/** True when the row belongs to a lead or a Team Admin, or would make the member one. */
-function touchesRole(change: RoleChange, stored: TeamRoleMarks | undefined): boolean {
+/**
+ * True when the row belongs to a lead or a Team Admin, or would make the member one. With `makesAdmins` an ordinary or a
+ * new member may become a Team Admin.
+ */
+function touchesRole(change: RoleChange, stored: TeamRoleMarks | undefined, makesAdmins: boolean): boolean {
   if (stored?.teamLead || stored?.teamAdmin) return true;
-  return change.action !== 'Delete' && !!(change.teamLead || change.teamAdmin);
+  return change.action !== 'Delete' && !!(change.teamLead || (change.teamAdmin && !makesAdmins));
 }
 
 /** The marks to store. A mark the caller did not send stays, unless the other one replaces it. */

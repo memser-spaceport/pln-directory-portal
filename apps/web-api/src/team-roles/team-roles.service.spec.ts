@@ -29,7 +29,7 @@ describe.each(DATABASES)('TeamRolesService, $name (LAB-3814)', ({ open }) => {
   const make = (actorUid: string, memberUid: string) =>
     prisma.$transaction((tx: any) => roles.makeTeamAdmin({ tx, teamUid: 'team-1', memberUid, actorUid }));
 
-  it.each(['lead', 'staff'])('%s makes a member a team admin', async (actor) => {
+  it.each(['lead', 'admin', 'staff'])('%s makes a member a team admin', async (actor) => {
     await expect(make(actor, 'member')).resolves.toBe('made-admin');
     expect(await rolesOf(prisma)).toEqual({ ...STORED_ROLES, member: 'admin' });
   });
@@ -42,7 +42,7 @@ describe.each(DATABASES)('TeamRolesService, $name (LAB-3814)', ({ open }) => {
     expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
   });
 
-  it.each(['admin', 'member', 'ended-lead', 'other-lead', 'new'])('refuses %s', async (actor) => {
+  it.each(['member', 'ended', 'ended-lead', 'other-lead', 'new'])('refuses %s', async (actor) => {
     await expect(make(actor, 'member')).rejects.toBeInstanceOf(ForbiddenException);
     expect(await rolesOf(prisma)).toEqual(STORED_ROLES);
   });
@@ -72,12 +72,19 @@ describe.each(DATABASES)('TeamRolesService, $name (LAB-3814)', ({ open }) => {
     ]);
   });
 
-  it('lists the current leads only', async () => {
-    await prisma.teamMemberRole.update({
-      where: { memberUid_teamUid: { memberUid: 'lead2', teamUid: 'team-1' } },
-      data: { endDate: new Date('2026-01-01') },
-    });
-    expect(await roles.currentLeadUids('team-1')).toEqual(['lead']);
+  it('lists the current reviewers: leads first, then by name', async () => {
+    const role = (memberUid: string, data: object) =>
+      prisma.teamMemberRole.update({ where: { memberUid_teamUid: { memberUid, teamUid: 'team-1' } }, data });
+    const review = async () => (await roles.currentReviewers('team-1')).map(({ uid, role }) => `${uid}:${role}`);
+    // `aaron` has the first name of all and is an admin.
+    await prisma.member.update({ where: { uid: 'admin2' }, data: { name: 'aaron' } });
+    expect(await review()).toEqual(['lead:lead', 'lead2:lead', 'admin2:admin', 'admin:admin']);
+    await role('lead2', { endDate: new Date('2026-01-01') });
+    await role('admin2', { endDate: new Date('2099-01-01') });
+    await prisma.memberApproval.updateMany({ where: { memberUid: 'admin' }, data: { state: 'REJECTED' } });
+    expect(await review()).toEqual(['lead:lead', 'admin2:admin']);
+    await prisma.member.update({ where: { uid: 'lead' }, data: { deletedAt: new Date() } });
+    expect(await review()).toEqual(['admin2:admin']);
   });
 });
 

@@ -13,15 +13,19 @@ export type TeamRight =
   | 'manageAttendance'
   | 'manageJobs'
   | 'changeRoles'
+  | 'makeTeamAdmin'
   | 'setApplicantEmail';
 
 const TEAM_RIGHTS: Record<TeamRight, readonly TeamStanding[]> = {
   editTeam: ['lead', 'admin'],
-  // A Team Admin adds, edits and removes ordinary members only: see `TeamRolesService.planRoleChanges`.
+  // A Team Admin edits and removes ordinary members only: see `TeamRolesService.planRoleChanges`.
   manageMembers: ['lead', 'admin'],
   manageAttendance: ['lead', 'admin'],
   manageJobs: ['lead', 'admin'],
+  // Every other change of a role: a lead mark, and any change to a lead or to a Team Admin.
   changeRoles: ['lead'],
+  // Makes an ordinary member a Team Admin, by hand or by answering their request.
+  makeTeamAdmin: ['lead', 'admin'],
   // Applications go to these addresses, so who sets them decides who reads the applicants.
   setApplicantEmail: ['lead'],
 };

@@ -29,7 +29,7 @@ import {
   statusOf,
   toRequestView,
 } from './live-request';
-import { TeamAdminRequestEmailsService } from './team-admin-request-emails.service';
+import { RequestMailTo, TeamAdminRequestEmailsService } from './team-admin-request-emails.service';
 
 type Db = Prisma.TransactionClient;
 type Actor = { uid: string; isDirectoryAdmin: boolean };
@@ -54,8 +54,8 @@ const REFUSALS: Record<TeamAdminRequestRefusal, { status: HttpStatus; message: s
 };
 
 /**
- * Requests for the Team Admin role (LAB-3815). The leads of the team review; Directory Admins only while the team has no
- * current lead. Every write takes the team lock of `TeamRolesService` first, as the role changes do.
+ * Requests for the Team Admin role (LAB-3815). The leads and the Team Admins of the team review (`currentReviewers`);
+ * Directory Admins only while it has neither. Every write takes the team lock of `TeamRolesService` first, as the role changes do.
  */
 @Injectable()
 export class TeamAdminRequestsService {
@@ -68,18 +68,13 @@ export class TeamAdminRequestsService {
   async mine(teamUid: string, email: string): Promise<MyTeamAdminRequest> {
     await this.requireTeam(teamUid);
     const actor = await this.actorOf(email);
-    const [state, leadUids] = await Promise.all([
+    const [state, reviewers] = await Promise.all([
       this.askState(this.prisma, teamUid, actor),
-      this.teamRoles.currentLeadUids(teamUid),
+      this.teamRoles.currentReviewers(teamUid),
     ]);
-    const reviewers = await this.prisma.member.findMany({
-      where: { uid: { in: leadUids } },
-      select: { uid: true, name: true },
-      orderBy: { name: 'asc' },
-    });
     return {
       canRequest: state.reason === null,
-      reviewedBy: leadUids.length > 0 ? 'TEAM_LEADS' : 'DIRECTORY_ADMINS',
+      reviewedBy: reviewers.length > 0 ? 'TEAM_LEADS' : 'DIRECTORY_ADMINS',
       // Not for someone who is not on the team: they may not be allowed to open it.
       reviewers: state.reason === 'NOT_ON_TEAM' ? [] : reviewers,
       ...state,
@@ -90,9 +85,8 @@ export class TeamAdminRequestsService {
     await this.requireTeam(teamUid);
     const actor = await this.actorOf(email);
     const requestUid = await this.whenFree((tx) => this.store(tx, teamUid, actor));
-    const leadUids = await this.teamRoles.currentLeadUids(teamUid);
-    const reviewerUids = leadUids.length > 0 ? leadUids : await this.directoryAdminUids();
-    void this.emails.asked(requestUid, reviewerUids, leadUids.length === 0);
+    const reviewers = await this.teamRoles.currentReviewers(teamUid);
+    void this.emails.asked(requestUid, reviewers.length > 0 ? reviewers : await this.directoryAdmins());
     return this.mine(teamUid, email);
   }
 
@@ -271,8 +265,8 @@ export class TeamAdminRequestsService {
   }
 
   private async requireReviewer(db: Db, teamUid: string, actor: Actor): Promise<void> {
-    const leadUids = await this.teamRoles.currentLeadUids(teamUid, db);
-    if (leadUids.length > 0 ? !leadUids.includes(actor.uid) : !actor.isDirectoryAdmin) {
+    const reviewers = await this.teamRoles.currentReviewers(teamUid, db);
+    if (reviewers.length > 0 ? !reviewers.some(({ uid }) => uid === actor.uid) : !actor.isDirectoryAdmin) {
       throw new ForbiddenException('You cannot review requests of this team');
     }
   }
@@ -288,11 +282,11 @@ export class TeamAdminRequestsService {
   }
 
   /** The emails service leaves out a deleted member, whoever they are. */
-  private async directoryAdminUids(): Promise<string[]> {
+  private async directoryAdmins(): Promise<RequestMailTo[]> {
     const admins = await this.prisma.member.findMany({
       where: { isServiceAccount: false, ...directoryAdminMemberWhere() },
       select: { uid: true },
     });
-    return admins.map((admin) => admin.uid);
+    return admins.map(({ uid }) => ({ uid, role: 'directory-admin' }));
   }
 }

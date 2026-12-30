@@ -3,12 +3,21 @@ import { PrismaService } from '../shared/prisma.service';
 import { AwsService } from '../utils/aws/aws.service';
 import { defaultMemberServicesFrom } from '../utils/email/member-services-from';
 import { joinedAtOnTeam } from './joined-at';
-import { AskedEmailInput, renderAnsweredEmail, renderAskedEmail, RenderedEmail } from './team-admin-request-email';
+import {
+  AskedEmailInput,
+  renderAnsweredEmail,
+  renderAskedEmail,
+  RenderedEmail,
+  ReviewerRole,
+} from './team-admin-request-email';
 
 /** Off unless `true`, in any letter case and spacing: SSM may hold `True`. `IS_EMAIL_ENABLED` still applies. */
 export function areTeamAdminRequestEmailsEnabled(): boolean {
   return process.env.TEAM_ADMIN_REQUEST_EMAILS_ENABLED?.trim().toLowerCase() === 'true';
 }
+
+/** A reviewer to mail, and why they are one. */
+export type RequestMailTo = { uid: string; role: ReviewerRole };
 
 const ADDRESS_SELECT = { uid: true, name: true, email: true, hasInactiveEmail: true, deletedAt: true } as const;
 type Recipient = { uid: string; name: string; email: string | null; hasInactiveEmail: boolean; deletedAt: Date | null };
@@ -24,7 +33,7 @@ export class TeamAdminRequestEmailsService {
   constructor(private readonly prisma: PrismaService, private readonly aws: AwsService) {}
 
   /** One email to each reviewer, so nobody sees the other addresses. */
-  async asked(requestUid: string, reviewerUids: string[], toDirectoryAdmin: boolean): Promise<void> {
+  async asked(requestUid: string, reviewers: RequestMailTo[]): Promise<void> {
     await this.guarded(requestUid, async () => {
       const request = await this.prisma.teamAdminRequest.findUnique({
         where: { uid: requestUid },
@@ -44,7 +53,7 @@ export class TeamAdminRequestEmailsService {
       if (!request) return;
       const role = request.member.teamMemberRoles.find((item) => item.teamUid === request.teamUid);
       const joinedAt = await joinedAtOnTeam(this.prisma, request.teamUid, [request.member.uid]);
-      const input: Omit<AskedEmailInput, 'to'> = {
+      const input: Omit<AskedEmailInput, 'to' | 'reviewer'> = {
         requestUid,
         team: request.team,
         member: {
@@ -54,13 +63,16 @@ export class TeamAdminRequestEmailsService {
           role: role?.role ?? null,
           joinedAt: joinedAt.get(request.member.uid) ?? null,
         },
-        toDirectoryAdmin,
       };
-      const reviewers = await this.prisma.member.findMany({
-        where: { uid: { in: reviewerUids } },
+      const roles = new Map(reviewers.map(({ uid, role }) => [uid, role]));
+      const people = await this.prisma.member.findMany({
+        where: { uid: { in: [...roles.keys()] } },
         select: ADDRESS_SELECT,
       });
-      for (const to of reviewers) await this.send(requestUid, to, renderAskedEmail({ ...input, to }));
+      for (const to of people) {
+        const reviewer = roles.get(to.uid);
+        if (reviewer) await this.send(requestUid, to, renderAskedEmail({ ...input, to, reviewer }));
+      }
     });
   }
 

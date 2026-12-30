@@ -47,7 +47,7 @@ A save by a Team Admin SHALL leave `status`, `tier`, `priority`, `plnFriend` and
 
 ### Requirement: TR-3. Who gives and takes away a role
 
-Only a Team Lead of that team or a Directory Admin SHALL give or take away Team Admin and Team Lead. A Team Admin SHALL NOT change or remove a Team Lead or another Team Admin, and SHALL NOT change their own mark or their own row by a team save. The stored row decides, not the marks in the request. The rule SHALL be the same for `PUT /v1/teams/:uid`, the MCP tool `update_team_roster` and the LabOS agent. A refused change SHALL be 403 with `Only a team lead or a directory admin can change roles`, and nothing of that save SHALL be stored, the other fields of the team included.
+A Team Lead of that team or a Directory Admin SHALL give and take away Team Admin and Team Lead. A Team Admin SHALL be allowed one of these changes: to make an ordinary member, or a new person they add, a Team Admin. They SHALL NOT make anyone a Team Lead, SHALL NOT change or remove a Team Lead or another Team Admin, those they made included, and SHALL NOT change their own mark or their own row by a team save. The stored row decides, not the marks in the request. The rule SHALL be the same for `PUT /v1/teams/:uid`, the MCP tool `update_team_roster` and the LabOS agent. A refused change SHALL be 403 with `Only a team lead or a directory admin can change roles`, and nothing of that save SHALL be stored, the other fields of the team included.
 
 A row in `teamMemberRoles` with no `status` SHALL change nothing. A request with no `teamAdmin` SHALL keep the stored mark, unless it makes the member a lead. A request that names a member twice, or gives one member both marks, SHALL be 400. An edit of someone who is no longer on the team, or an add of someone who already is, SHALL be 409 with `The team's members have changed. Reload the page and try again.`, and nothing SHALL be stored. Removing someone who is already gone SHALL pass.
 
@@ -60,9 +60,21 @@ A member MAY leave a team, or change their own title, from their own profile, wh
 #### Scenario: A Team Admin makes someone a lead
 
 - **GIVEN** a Team Admin of team T
-- **WHEN** they save T with a new description and with a member, or themselves, as `teamLead: true` or `teamAdmin: true`
+- **WHEN** they save T with a new description and with a member, or themselves, as `teamLead: true`
 - **THEN** the response is 403
 - **AND** the description and the roles are as before
+
+#### Scenario: A Team Admin makes a Team Admin
+
+- **GIVEN** a Team Admin of team T and an ordinary member of T
+- **WHEN** the Team Admin saves T with that member, or with a new person, as `teamAdmin: true`
+- **THEN** that person is a Team Admin of T
+- **AND** when the same Team Admin then takes the mark away, the response is 403
+
+#### Scenario: The form sends every row
+
+- **WHEN** a Team Admin saves T with one changed row, and the rows of the leads and the other Team Admins with no `status`
+- **THEN** only the changed row is checked and stored
 
 #### Scenario: A Team Admin removes a lead
 

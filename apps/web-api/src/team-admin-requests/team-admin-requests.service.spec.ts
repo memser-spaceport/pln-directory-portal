@@ -90,8 +90,13 @@ function harness(open: () => { prisma: any; close: () => Promise<void> }) {
     return uid;
   };
   const recipients = () => run.sent.mock.calls.flatMap(([email]) => email.to).sort();
-  const noLeads = () =>
-    run.prisma.teamMemberRole.updateMany({ where: { teamUid: 'team-1' }, data: { teamLead: false } });
+  /** Takes marks from everyone on the team: the leads', the Team Admins', or both. */
+  const without = (...marks: ('teamLead' | 'teamAdmin')[]) =>
+    run.prisma.teamMemberRole.updateMany({
+      where: { teamUid: 'team-1' },
+      data: Object.fromEntries(marks.map((mark) => [mark, false])),
+    });
+  const noReviewers = () => without('teamLead', 'teamAdmin');
   const setRole = (memberUid: string, data: Record<string, unknown>) =>
     run.prisma.teamMemberRole.updateMany({ where: { teamUid: 'team-1', memberUid }, data });
   const change = async (actor: string, sent: Record<string, unknown>) => {
@@ -108,14 +113,14 @@ function harness(open: () => { prisma: any; close: () => Promise<void> }) {
     );
     run.roles.announceApproved(approved);
   };
-  return { run, get, ask, decide, row, asked, recipients, noLeads, setRole, change };
+  return { run, get, ask, decide, row, asked, recipients, without, noReviewers, setRole, change };
 }
 
 describe.each(DATABASES)('Team Admin requests, $name (LAB-3815)', ({ open }) => {
-  const { run, get, ask, decide, row, asked, recipients, noLeads, setRole, change } = harness(open);
+  const { run, get, ask, decide, row, asked, recipients, without, noReviewers, setRole, change } = harness(open);
 
   describe('asking', () => {
-    it('stores one open request, changes no role and emails each lead', async () => {
+    it('stores one open request, changes no role and emails each lead and Team Admin', async () => {
       const { body } = await ask('member').expect(201);
       expect(body).toMatchObject({
         canRequest: false,
@@ -123,15 +128,25 @@ describe.each(DATABASES)('Team Admin requests, $name (LAB-3815)', ({ open }) => 
         nextRequestAt: null,
         reviewedBy: 'TEAM_LEADS',
         reviewers: [
-          { uid: 'lead', name: 'lead' },
-          { uid: 'lead2', name: 'lead2' },
+          { uid: 'lead', name: 'lead', role: 'lead' },
+          { uid: 'lead2', name: 'lead2', role: 'lead' },
+          { uid: 'admin', name: 'admin', role: 'admin' },
+          { uid: 'admin2', name: 'admin2', role: 'admin' },
         ],
         request: { status: 'OPEN', decidedAt: null },
       });
       await settle();
       expect((await rolesOf(run.prisma)).member).toBe('member');
-      expect(recipients()).toEqual(['lead2@example.com', 'lead@example.com']);
-      expect(run.sent.mock.calls.every(([email]) => email.to.length === 1)).toBe(true);
+      const reasons = Object.fromEntries(
+        run.sent.mock.calls.map(([{ to, text }]) => [to.join(), text.match(/because you are (.*)\./)?.[1]])
+      );
+      expect(reasons).toEqual({
+        'lead@example.com': 'a team lead of Acme',
+        'lead2@example.com': 'a team lead of Acme',
+        'admin@example.com': 'a team admin of Acme',
+        'admin2@example.com': 'a team admin of Acme',
+      });
+      expect(run.sent).toHaveBeenCalledTimes(4);
       expect(run.sent.mock.calls[0][0].text).toContain(`/teams/team-1?accessRequest=${body.request.uid}`);
     });
 
@@ -202,14 +217,14 @@ describe.each(DATABASES)('Team Admin requests, $name (LAB-3815)', ({ open }) => 
     it.each([
       ['new', []],
       ['ended', []],
-      ['member', ['lead', 'lead2']],
+      ['member', ['lead', 'lead2', 'admin', 'admin2']],
     ])('%s sees the reviewers %j', async (who, expected) => {
       const { reviewers } = (await get(who, '/mine').expect(200)).body;
       expect(reviewers.map(({ uid }) => uid)).toEqual(expected);
     });
 
-    it('with no lead, mails only a Directory Admin who is a person and not deleted', async () => {
-      await noLeads();
+    it('with no lead and no Team Admin, mails only a Directory Admin who is a person and not deleted', async () => {
+      await noReviewers();
       const memory = !run.prisma.$executeRawUnsafe;
       for (const [uid, extra] of [
         ['gone', { deletedAt: ago(1) }],
@@ -235,9 +250,9 @@ describe.each(DATABASES)('Team Admin requests, $name (LAB-3815)', ({ open }) => 
   });
 
   describe('reviewing', () => {
-    it.each(PEOPLE)('%s: only a lead of the team sees and decides', async (who) => {
+    it.each(PEOPLE)('%s: only a lead or a Team Admin of the team sees and decides', async (who) => {
       const uid = await asked();
-      const status = ['lead', 'lead2'].includes(who) ? 200 : 403;
+      const status = ['lead', 'lead2', 'admin', 'admin2'].includes(who) ? 200 : 403;
       expect((await get(who)).status).toBe(status);
       expect((await get(who, `/${uid}`)).status).toBe(status);
       expect((await decide(who, uid)).status).toBe(status);
@@ -247,31 +262,51 @@ describe.each(DATABASES)('Team Admin requests, $name (LAB-3815)', ({ open }) => 
       expect(recipients()).toEqual(status === 200 ? ['member@example.com'] : []);
     });
 
-    it.each(PEOPLE)('%s: with no current lead only a Directory Admin sees and decides', async (who) => {
+    it.each(PEOPLE)('%s: with no lead, only a Team Admin sees and decides', async (who) => {
+      await without('teamLead');
+      const { body } = await ask('member').expect(201);
+      expect(body).toMatchObject({ reviewedBy: 'TEAM_LEADS', reviewers: [{ role: 'admin' }, { role: 'admin' }] });
+      await settle();
+      expect(recipients()).toEqual(['admin2@example.com', 'admin@example.com']);
+      const status = ['admin', 'admin2'].includes(who) ? 200 : 403;
+      expect((await get(who)).status).toBe(status);
+      expect((await decide(who, body.request.uid)).status).toBe(status);
+      expect((await rolesOf(run.prisma)).member).toBe(status === 200 ? 'admin' : 'member');
+    });
+
+    it.each(PEOPLE)('%s: with no lead and no Team Admin only a Directory Admin sees and decides', async (who) => {
       const uid = await asked();
-      await noLeads();
+      await noReviewers();
       const status = who === 'staff' ? 200 : 403;
       expect((await get(who)).status).toBe(status);
       expect((await decide(who, uid)).status).toBe(status);
       expect((await rolesOf(run.prisma)).member).toBe(status === 200 ? 'admin' : 'member');
     });
 
-    it.each([
-      ['left', () => setRole('lead', { endDate: ago(1) })],
-      ['is deleted', () => run.prisma.member.updateMany({ where: { uid: 'lead' }, data: { deletedAt: ago(1) } })],
-      [
-        'is not approved',
-        () => run.prisma.memberApproval.updateMany({ where: { memberUid: 'lead' }, data: { state: 'REJECTED' } }),
-      ],
-    ])('a lead who %s does not review and gets no email; Directory Admins do', async (_, end) => {
-      await setRole('lead2', { teamLead: false });
+    it.each(
+      ['lead', 'admin'].flatMap((who): [string, string, () => Promise<unknown>][] => [
+        [who, 'left', () => setRole(who, { endDate: ago(1) })],
+        [who, 'is deleted', () => run.prisma.member.updateMany({ where: { uid: who }, data: { deletedAt: ago(1) } })],
+        [
+          who,
+          'is not approved',
+          () => run.prisma.memberApproval.updateMany({ where: { memberUid: who }, data: { state: 'REJECTED' } }),
+        ],
+      ])
+    )('the only reviewer, a %s who %s, does not review and gets no email; Directory Admins do', async (who, _, end) => {
+      await run.prisma.teamMemberRole.updateMany({
+        where: { teamUid: 'team-1', memberUid: { not: who } },
+        data: { teamLead: false, teamAdmin: false },
+      });
       await end();
       const { body } = await ask('member').expect(201);
       expect(body).toMatchObject({ reviewedBy: 'DIRECTORY_ADMINS', reviewers: [] });
       await settle();
       expect(recipients()).toEqual(['staff@example.com']);
-      expect(run.sent.mock.calls[0][0].text).toContain('you are a directory admin and Acme has no team lead');
-      await decide('lead', body.request.uid).expect(403);
+      expect(run.sent.mock.calls[0][0].text).toContain(
+        'you are a directory admin and Acme has no team lead or team admin.'
+      );
+      await decide(who, body.request.uid).expect(403);
     });
 
     it('shows who asks, without the address', async () => {
@@ -349,7 +384,7 @@ describe.each(DATABASES)('Team Admin requests, $name (LAB-3815)', ({ open }) => 
   });
 
   describe('a role given by hand', () => {
-    it.each(['lead', 'staff'])('%s makes the member a Team Admin: approved, with one email', async (actor) => {
+    it.each(['lead', 'admin', 'staff'])('%s makes the member a Team Admin: approved, with one email', async (actor) => {
       const uid = await asked();
       await change(actor, { action: 'Update', memberUid: 'member', teamAdmin: true });
       expect(await row(uid)).toMatchObject({ status: 'APPROVED', decidedByUid: actor });
@@ -396,6 +431,7 @@ describe.each(DATABASES)('Team Admin requests, $name (LAB-3815)', ({ open }) => 
     });
 
     it('do not go to an inactive address', async () => {
+      await without('teamAdmin');
       await run.prisma.member.updateMany({ where: { uid: 'lead' }, data: { hasInactiveEmail: true } });
       await ask('member').expect(201);
       await settle();
@@ -406,7 +442,7 @@ describe.each(DATABASES)('Team Admin requests, $name (LAB-3815)', ({ open }) => 
       run.sent.mockRejectedValue(new Error('SES refused lead@example.com'));
       const uid = (await ask('member').expect(201)).body.request.uid;
       await settle();
-      expect(run.sent).toHaveBeenCalledTimes(2);
+      expect(run.sent).toHaveBeenCalledTimes(4);
       await decide('lead', uid).expect(200);
       expect((await rolesOf(run.prisma)).member).toBe('admin');
     });
@@ -511,7 +547,7 @@ describe.each(DATABASES)('Team Admin requests, $name (LAB-3815)', ({ open }) => 
     expect(result).toEqual([201, ...Array(7).fill(409)]);
     expect(await run.prisma.teamAdminRequest.count()).toBe(1);
     await settle();
-    expect(recipients()).toHaveLength(2);
+    expect(recipients()).toHaveLength(4);
   });
 
   it('the daily limit holds over two teams', async () => {
@@ -532,7 +568,7 @@ describe.each(DATABASES)('Team Admin requests, $name (LAB-3815)', ({ open }) => 
     for (let round = 0; round < 5; round++) {
       await seed(run.prisma);
       const uid = await asked();
-      const jobs = [decide('lead', uid), decide('lead2', uid, 'decline')].map((job) => job.then((res) => res));
+      const jobs = [decide('lead', uid), decide('admin', uid, 'decline')].map((job) => job.then((res) => res));
       expect(await statuses(jobs)).toEqual([200, 409]);
       const { status } = await row(uid);
       expect((await rolesOf(run.prisma)).member).toBe(status === 'APPROVED' ? 'admin' : 'member');
@@ -547,7 +583,7 @@ describe.each(DATABASES)('Team Admin requests, $name (LAB-3815)', ({ open }) => 
       const uid = await asked();
       const [decision] = await Promise.all([
         decide('lead', uid).then((res) => res.status),
-        change('lead2', { action: 'Update', memberUid: 'member', teamAdmin: true }),
+        change('admin', { action: 'Update', memberUid: 'member', teamAdmin: true }),
       ]);
       expect([200, 409]).toContain(decision);
       expect(await row(uid)).toMatchObject({ status: 'APPROVED' });
@@ -625,17 +661,29 @@ describe.each(DATABASES)('Team Admin requests, $name (LAB-3815)', ({ open }) => 
     expect((await rolesOf(run.prisma)).member).toBe('member');
   });
 
-  it('a lead who is lowered while their decision waits is refused', async () => {
+  it.each([
+    ['lead', 'decline'],
+    ['admin', 'approve'],
+  ])('a reviewer (%s) who is lowered while their %s waits is refused', async (who, answer) => {
     const uid = await asked();
     let decision: Promise<number> | undefined;
     await run.prisma.$transaction(async (tx: any) => {
       await run.roles.lockTeam(tx, 'team-1');
-      decision = decide('lead', uid, 'decline').then((res) => res.status);
+      decision = decide(who, uid, answer).then((res) => res.status);
       await new Promise((resolve) => setTimeout(resolve, 500));
-      await tx.teamMemberRole.updateMany({ where: { memberUid: 'lead' }, data: { teamLead: false } });
+      await tx.teamMemberRole.updateMany({ where: { memberUid: who }, data: { teamLead: false, teamAdmin: false } });
     });
     expect(await decision).toBe(403);
     expect((await row(uid)).status).toBe('OPEN');
+    expect((await rolesOf(run.prisma)).member).toBe('member');
+  });
+
+  it('the approval of a Team Admin who loses the role right after it stays', async () => {
+    const uid = await asked();
+    await decide('admin', uid).expect(200);
+    await change('lead', { action: 'Update', memberUid: 'admin', teamLead: false, teamAdmin: false });
+    expect(await rolesOf(run.prisma)).toMatchObject({ member: 'admin', admin: 'member' });
+    expect(await row(uid)).toMatchObject({ status: 'APPROVED', decidedByUid: 'admin' });
   });
 
   it('a request sent while the role is being given is refused', async () => {
