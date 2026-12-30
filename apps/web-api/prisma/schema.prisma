@@ -115,6 +115,10 @@ model Team {
   jobEnrichment  TeamJobEnrichment?
   newsItems      TeamNewsItem[]
   newsEnrichment TeamNewsEnrichment?
+  fundingRounds  TeamFundingRound[]
+  fundInvestments FundInvestment[] @relation("FundInvestments")
+  backedInvestments FundInvestment[] @relation("BackedTeamInvestments")
+  fundingEnrichment TeamFundingEnrichment?
 
   portfolioOverlaps     InvestorPortfolioOverlap[]
   portfolioMeta         PlPortfolioTeamMeta?
@@ -3333,6 +3337,7 @@ model TeamNewsItem {
   networkOverviews       NetworkOverview[]
   labosDigestSendStories LabosDigestSendStory[]
   labosDigestChoices     LabosDigestChoice[]
+  fundingRounds          TeamFundingRound[]
 
   @@index([teamUid])
   @@index([eventDate])
@@ -5882,6 +5887,82 @@ model MemberProfileAnonViewDay {
   @@id([profileUid, visitorHash, day])
   @@index([profileUid, day])
   @@index([day])
+}
+
+enum TeamFundingRoundStatus {
+  OPEN
+  CLOSED
+}
+
+enum TeamFundingEnrichmentOutcome {
+  OK
+  NO_SOURCES
+  EXTRACT_FAILED
+  SKIPPED
+}
+
+/// Public fundraising round for a directory team (LAB-3764). Open/recent are derived on read.
+model TeamFundingRound {
+  id            Int                     @id @default(autoincrement())
+  uid           String                  @unique @default(cuid())
+  teamUid       String
+  team          Team                    @relation(fields: [teamUid], references: [uid], onDelete: Cascade)
+  status        TeamFundingRoundStatus
+  stage         String?
+  announcedAt   DateTime?
+  amountUsd     Decimal?                @db.Decimal(20, 2)
+  sourceUrl     String
+  sourceName    String
+  newsItemUid   String?
+  newsItem      TeamNewsItem?           @relation(fields: [newsItemUid], references: [uid], onDelete: SetNull)
+  investorNames String[]                @default([])
+  lastCheckedAt DateTime
+  createdAt     DateTime                @default(now())
+  updatedAt     DateTime                @updatedAt
+  investments   FundInvestment[]
+
+  @@unique([teamUid, sourceUrl, status, announcedAt])
+  @@index([teamUid])
+  @@index([status])
+  @@index([announcedAt])
+}
+
+/// Public investment by a fund team into a backed company (LAB-3764).
+model FundInvestment {
+  id             Int               @id @default(autoincrement())
+  uid            String            @unique @default(cuid())
+  fundTeamUid    String
+  fundTeam       Team              @relation("FundInvestments", fields: [fundTeamUid], references: [uid], onDelete: Cascade)
+  backedTeamUid  String?
+  backedTeam     Team?             @relation("BackedTeamInvestments", fields: [backedTeamUid], references: [uid], onDelete: SetNull)
+  backedTeamName String
+  roundUid       String?
+  round          TeamFundingRound? @relation(fields: [roundUid], references: [uid], onDelete: SetNull)
+  announcedAt    DateTime?
+  amountUsd      Decimal?          @db.Decimal(20, 2)
+  sourceUrl      String
+  sourceName     String
+  lastCheckedAt  DateTime
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  @@unique([fundTeamUid, sourceUrl, backedTeamName])
+  @@index([fundTeamUid])
+  @@index([backedTeamUid])
+}
+
+/// Last team-funding enrichment run for one team (LAB-3764).
+model TeamFundingEnrichment {
+  id          Int                            @id @default(autoincrement())
+  teamUid     String                         @unique
+  team        Team                           @relation(fields: [teamUid], references: [uid], onDelete: Cascade)
+  lastRunAt   DateTime?
+  lastOutcome TeamFundingEnrichmentOutcome?
+  lastError   String?
+  createdAt   DateTime                       @default(now())
+  updatedAt   DateTime                       @updatedAt
+
+  @@index([lastRunAt])
 }
 
 /// LAB-3554: the same for team profile pages (F1). See `MemberProfileAnonViewDay`.

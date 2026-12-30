@@ -60,6 +60,7 @@ export * from './team-job-enrichment';
 export * from './team-hiring';
 export * from './candidate-pool';
 export * from './team-news';
+export * from './team-funding';
 export * from './network-overview';
 export * from './roadmap';
 export * from './follow';
