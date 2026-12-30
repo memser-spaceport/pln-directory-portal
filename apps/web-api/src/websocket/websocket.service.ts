@@ -43,7 +43,9 @@ export class WebSocketService {
 
     const roomName = getRoomName(memberUid);
     this.gateway.server.to(roomName).emit(WebSocketEvent.NOTIFICATION_UPDATE, payload);
-    this.logger.debug(`Update sent to user ${memberUid}: ${payload.id} -> ${payload.status}`);
+    this.logger.debug(
+      `Update sent to user ${memberUid}: ${'ids' in payload ? payload.ids.join(', ') : payload.id} -> ${payload.status}`
+    );
   }
 
   /**
