@@ -28,12 +28,38 @@ describe('Team Admin request emails (LAB-3815)', () => {
       expect(part).toContain('Hi Lena,');
       expect(part).toContain('Engineer · Acme');
       expect(part).toContain('On the team since Dec 29, 2026');
-      expect(part).toContain('Approve only if you know Ada works with you.');
       expect(part).toContain('/teams/team-1?accessRequest=req-1');
       expect(part).toContain('/members/m1');
       expect(part).toContain('because you are a team lead of Acme.');
     }
     expect(html).toContain('src="https://cdn.example.com/a.png"');
+  });
+
+  it('asks in one sentence, with the name linked to the profile and the team to its page', () => {
+    const { html, text } = asked();
+    const sentence =
+      'Ada Lovelace is a member of the Acme team and is requesting access to edit the team profile page.';
+    const paragraph = html.match(/<p[^>]*>(?:(?!<\/p>).)*is requesting access.*?<\/p>/s)?.[0] ?? '';
+    expect(paragraph.replace(/<[^>]+>/g, '')).toBe(sentence);
+    expect(
+      [...paragraph.matchAll(/<a href="([^"]+)"[^>]*>([^<]*)<\/a>/g)].map(([, href, label]) => [label, href])
+    ).toEqual([
+      ['Ada Lovelace', 'https://web.example.com/members/m1'],
+      ['Acme', 'https://web.example.com/teams/team-1'],
+    ]);
+    expect(text).toContain(
+      [
+        sentence,
+        '',
+        'Ada Lovelace: https://web.example.com/members/m1',
+        'Acme: https://web.example.com/teams/team-1',
+        '',
+        'Review request: https://web.example.com/teams/team-1?accessRequest=req-1',
+      ].join('\n')
+    );
+    for (const part of [html, text]) {
+      expect(part).not.toMatch(/View profile|If you approve|Anyone can add/);
+    }
   });
 
   it('has no link that decides', () => {
@@ -61,6 +87,7 @@ describe('Team Admin request emails (LAB-3815)', () => {
     expect(html).not.toContain('<b>Acme');
     expect(html).not.toContain('<script>1');
     expect(html).not.toContain('javascript:');
+    expect(html).toContain('>&lt;b&gt;Acme&lt;/b&gt; Inc</a>');
   });
 
   it('removes characters that turn or hide the text of a name', () => {
