@@ -87,7 +87,7 @@ The system SHALL run the closure review on a configurable schedule, weekly by de
 
 ### Requirement: Admins list closure candidates
 
-The system SHALL let a directory admin list closure candidates. Each candidate has its team (uid, name, logo, status), evidence, source, score (when it came from the scorecard) and whether it was auto-confirmed. The list SHALL be filterable by state (open by default, confirmed, dismissed, reactivated) and by source, searchable by part of the team name, sortable by detection time (newest first, the default) or by score (highest first, candidates without a score last), and paginated. A caller who is not a directory admin SHALL be refused.
+The system SHALL let a directory admin list closure candidates. Each candidate has its team (uid, name, logo, status), evidence, source, score (when it came from the scorecard) and whether it was auto-confirmed. The list SHALL be filterable by state (open by default, confirmed, dismissed, reactivated) and by source, searchable by part of the team name, sortable by detection time (newest first, the default), by score (highest first, candidates without a score last), or by team priority (priority 1 first, then score, then newest), and paginated. A caller who is not a directory admin SHALL be refused.
 
 #### Scenario: An admin lists open candidates
 
@@ -203,7 +203,7 @@ While auto-confirm is enabled, the system SHALL set a team `INACTIVE` without ad
 
 ### Requirement: A very high score with strong evidence closes the team without approval
 
-While auto-confirm is enabled, the system SHALL set a team `INACTIVE` without admin approval when its activity score is above the auto-confirm threshold (95 by default, strictly above) and the score has at least one strong evidence item with a source URL. It SHALL record a confirmed, auto-confirmed candidate with source `ACTIVITY_SCORECARD` and the score.
+While auto-confirm is enabled, the system SHALL set a team `INACTIVE` without admin approval when its activity score is above the auto-confirm threshold (95 by default, strictly above), the score has at least one strong evidence item with a source URL, and the team's priority is not 1, 2 or 3. It SHALL record a confirmed, auto-confirmed candidate with source `ACTIVITY_SCORECARD` and the score.
 
 #### Scenario: A 96% score with an official shutdown post
 

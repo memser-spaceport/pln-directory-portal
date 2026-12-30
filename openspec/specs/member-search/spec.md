@@ -108,7 +108,7 @@ The system SHALL serve `GET /v1/members-search/stats` with the same query params
 - `members`: the number of those members; it SHALL equal the list's `total` for the same params.
 - `teams`: distinct teams that are the main team (`TeamMemberRole.mainTeam`) of at least one of those members, counting only teams a visitor can open (access level not `L0`, or none) that are not deleted (status not `INACTIVE`).
 - `officeHoursHeld`: the sum of `scheduleMeetingCount` over those members, 0 when there are none.
-- `projects`: distinct projects that are not deleted (`isDeleted` false) and that at least one of those members contributes to (`ProjectContribution`).
+- `projects`: distinct projects that are not deleted (`isDeleted` false), with status `ACTIVE`, and that at least one of those members contributes to (`ProjectContribution`).
 
 #### Scenario: Founders
 

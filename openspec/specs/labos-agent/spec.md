@@ -962,7 +962,7 @@ C1 SHALL take an optional `surface`: `page` (the full agent page, `/ai-search`) 
 
 ### Requirement: Candidate turns: who may ask
 
-A C1 turn with `context` `{ "page": "candidate", "memberUid": "<uid>" }` is a candidate turn (LAB-3783). The client sends the uid only. On every candidate turn, before the message is counted and before any model call, the system SHALL check that the caller may open the Candidates page (CP-1 in `candidate-pool`: a role that opens it, or a Directory Admin), that the person is in the pool (CP-2), and that the switch lets the person's data out (next requirement). A check of an earlier turn SHALL NOT be reused. The caller SHALL be checked first, and the list of the switch only after it, so that the time of a refusal does not tell a caller without the Candidates page who is on the list.
+A C1 turn with `context` `{ "page": "candidate", "memberUid": "<uid>" }` is a candidate turn (LAB-3783). The client sends the uid only. On every candidate turn, before the message is counted and before any model call, the system SHALL check that the caller may open the Candidates page (CP-1 in `candidate-pool`: a role that opens it, the admin Candidates flag, or a Directory Admin), that the person is in the pool (CP-2), and that the switch lets the person's data out (next requirement). A check of an earlier turn SHALL NOT be reused. The caller SHALL be checked first, and the list of the switch only after it, so that the time of a refusal does not tell a caller without the Candidates page who is on the list.
 
 #### Scenario: A lead asks about a candidate
 
