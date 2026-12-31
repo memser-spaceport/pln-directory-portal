@@ -211,7 +211,12 @@ export class TeamRolesService {
       select: requestSelect(teamUid),
     });
     for (const { memberUid, data } of updates) {
-      await tx.teamMemberRole.update({ where: { memberUid_teamUid: { memberUid, teamUid } }, data });
+      // updateMany, not update: if the member left the team between the plan and
+      // this write (they removed themselves from their own profile), the row is
+      // gone and update would throw P2025 -> 500. A count of 0 means the page is
+      // stale, so answer the same clean 409 the decision road gives.
+      const { count } = await tx.teamMemberRole.updateMany({ where: { teamUid, memberUid }, data });
+      if (count === 0) throw new ConflictException(MEMBERS_CHANGED);
     }
     if (adds.length > 0) {
       await tx.teamMemberRole.createMany({ data: adds.map((add) => ({ ...add, teamUid })) });

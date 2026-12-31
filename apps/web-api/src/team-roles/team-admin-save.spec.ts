@@ -12,6 +12,7 @@ jest.mock('p-limit', () => ({ __esModule: true, default: () => (fn: () => unknow
 
 // Members first: the contract schemas import each other in a cycle.
 import '../members/members.service';
+import { ConflictException } from '@nestjs/common';
 import { directoryCoverageTools } from '../mcp/mcp-directory-coverage-tools';
 import { ParticipantsReqValidationPipe } from '../pipes/participant-request-validation.pipe';
 import { TeamsController } from '../teams/teams.controller';
@@ -796,5 +797,37 @@ describe.each(DATABASES)('an open request for Team Admin, $name (LAB-3815)', ({ 
     });
     const failed = (await Promise.allSettled(jobs)).filter((result) => result.status === 'rejected');
     expect(failed).toEqual([]);
+  });
+});
+
+describe.each(DATABASES)('a member who leaves between the plan and the write, $name (LAB-3815)', ({ open }) => {
+  let db: ReturnType<typeof open>;
+
+  beforeAll(() => {
+    db = open();
+  });
+  beforeEach(() => seed(db.prisma));
+  afterAll(() => db.close());
+
+  it('answers a clean 409 and writes nothing, not a 500', async () => {
+    const roles = rolesService(db.prisma).roles;
+    const actor = { uid: 'lead', isDirectoryAdmin: false };
+    // The lead gives both members the admin mark in one save.
+    const changes = [
+      { ...row('member2', { teamAdmin: true }), action: 'Update' },
+      { ...row('member', { teamAdmin: true }), action: 'Update' },
+    ];
+    // Plan reads while both members are on the team.
+    const plan = await db.prisma.$transaction((tx: any) =>
+      roles.planRoleChanges({ tx, teamUid: 'team-1', actor, changes })
+    );
+    // The member removes themselves from their own profile before the write lands.
+    await db.prisma.teamMemberRole.deleteMany({ where: { teamUid: 'team-1', memberUid: 'member' } });
+    // Writing the plan now finds the row gone: a clean 409, as the decision road gives.
+    await expect(db.prisma.$transaction((tx: any) => roles.applyRoleChanges(tx, plan))).rejects.toBeInstanceOf(
+      ConflictException
+    );
+    // The save was atomic: member2 was not quietly promoted.
+    expect(await rolesOf(db.prisma)).toEqual(after({ member: undefined }));
   });
 });
