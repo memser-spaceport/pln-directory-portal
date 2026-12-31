@@ -12,7 +12,7 @@ const asked = (extra: Partial<AskedEmailInput> = {}) =>
       joinedAt: new Date('2026-12-29T23:30:00Z'),
     },
     to: { name: 'Lena Lead' },
-    toDirectoryAdmin: false,
+    reviewer: 'lead',
     ...extra,
   });
 
@@ -69,10 +69,15 @@ describe('Team Admin request emails (LAB-3815)', () => {
 
   it('leaves out a date and a photo that are not known', () => {
     const member = { uid: 'm1', name: 'Ada Lovelace', imageUrl: null, role: null, joinedAt: null };
-    const { html, text } = asked({ member, toDirectoryAdmin: true });
+    const { html, text } = asked({ member, reviewer: 'directory-admin' });
     expect(text).not.toContain('since');
     expect(html).toContain('>AL<');
-    expect(text).toContain('because you are a directory admin and Acme has no team lead.');
+    expect(text).toContain('because you are a directory admin and Acme has no team lead or team admin.');
+  });
+
+  it('tells a Team Admin why they get it', () => {
+    const { html, text } = asked({ reviewer: 'admin' });
+    for (const part of [html, text]) expect(part).toContain('because you are a team admin of Acme.');
   });
 
   it('escapes names and keeps the subject on one short line', () => {

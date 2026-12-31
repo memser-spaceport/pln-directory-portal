@@ -14,6 +14,8 @@ import {
 import { memberProfileUrl, webUiBase } from '../job-openings/job-openings-url';
 
 export type RenderedEmail = { subject: string; html: string; text: string };
+/** Why someone gets the email about a new request. */
+export type ReviewerRole = 'lead' | 'admin' | 'directory-admin';
 type Names = { name: string; team: string };
 type Answer = { reviewer: string; reviewerFirst: string; team: string };
 
@@ -27,9 +29,12 @@ const COPY = {
       `${name} is a member of the ${team} team and is requesting access to edit the team profile page.`,
     since: (date: string) => `On the team since ${date}`,
     button: 'Review request',
-    reasonLead: (team: string) => `You received this email because you are a team lead of ${team}.`,
-    reasonDirectoryAdmin: (team: string) =>
-      `You received this email because you are a directory admin and ${team} has no team lead.`,
+    reason: {
+      lead: (team: string) => `You received this email because you are a team lead of ${team}.`,
+      admin: (team: string) => `You received this email because you are a team admin of ${team}.`,
+      'directory-admin': (team: string) =>
+        `You received this email because you are a directory admin and ${team} has no team lead or team admin.`,
+    },
   },
   approved: {
     subject: ({ team }: Answer) => `You can now edit ${team}`,
@@ -86,7 +91,7 @@ export type AskedEmailInput = {
   team: { uid: string; name: string };
   member: { uid: string; name: string; imageUrl: string | null; role: string | null; joinedAt: Date | null };
   to: { name: string };
-  toDirectoryAdmin: boolean;
+  reviewer: ReviewerRole;
 };
 
 /** To one reviewer. The button only opens the page: an approve link could be opened by a mail scanner. */
@@ -107,7 +112,7 @@ export function renderAskedEmail(input: AskedEmailInput): RenderedEmail {
     body: [COPY.asked.body(names), `${name}: ${profileUrl}\n${names.team}: ${teamUrl}`],
     rawBody: [COPY.asked.body({ name: rawLink(profileUrl, name), team: rawLink(teamUrl, names.team) })],
     button: { text: COPY.asked.button, url: teamPageUrl(input.team.uid, input.requestUid) },
-    reason: input.toDirectoryAdmin ? COPY.asked.reasonDirectoryAdmin(names.team) : COPY.asked.reasonLead(names.team),
+    reason: COPY.asked.reason[input.reviewer](names.team),
   });
 }
 

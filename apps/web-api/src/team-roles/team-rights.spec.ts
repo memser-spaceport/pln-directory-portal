@@ -18,6 +18,7 @@ describe('team rights (LAB-3814)', () => {
     ['manageAttendance', true, true, false],
     ['manageJobs', true, true, false],
     ['changeRoles', true, false, false],
+    ['makeTeamAdmin', true, true, false],
     ['setApplicantEmail', true, false, false],
   ])('%s: lead %s, team admin %s, member %s', (right, lead, admin, member) => {
     expect([opensTeamRight('lead', right), opensTeamRight('admin', right), opensTeamRight('member', right)]).toEqual([
