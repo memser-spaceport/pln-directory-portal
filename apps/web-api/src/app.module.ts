@@ -85,6 +85,7 @@ import { CandidatePoolModule } from './candidate-pool/candidate-pool.module';
 import { CandidatesLaunchEmailModule } from './candidates-launch-email/candidates-launch-email.module';
 import { JobAlertsModule } from './job-alerts/job-alerts.module';
 import { TeamNewsModule } from './team-news/team-news.module';
+import { TeamFundingModule } from './team-funding/team-funding.module';
 import { NetworkOverviewModule } from './network-overview/network-overview.module';
 import { PlInfraMembersModule } from './pl-infra-members/pl-infra-members.module';
 import { FeedModule } from './feed/feed.module';
@@ -210,6 +211,7 @@ import { LastSeenInterceptor } from './activation-emails/last-seen.interceptor';
     CandidateAiSummariesModule,
     JobAlertsModule,
     TeamNewsModule,
+    TeamFundingModule,
     NetworkOverviewModule,
     PlInfraMembersModule,
     FeedModule,

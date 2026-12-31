@@ -24,9 +24,13 @@ export const MyTeamAdminRequestSchema = z.object({
   reason: TeamAdminRequestRefusalSchema.nullable(),
   /** Only with `TOO_SOON`: when the member may ask again. */
   nextRequestAt: z.string().nullable(),
+  /**
+   * `TEAM_LEADS`: people of the team, its leads and Team Admins. The value has its old name because a page that does not
+   * know a value says "directory admin".
+   */
   reviewedBy: z.enum(['TEAM_LEADS', 'DIRECTORY_ADMINS']),
-  /** The leads who review. Empty when Directory Admins do. */
-  reviewers: z.array(z.object({ uid: z.string(), name: z.string() })),
+  /** Leads first, then by name. Empty when Directory Admins review, and for someone who is not on the team. */
+  reviewers: z.array(z.object({ uid: z.string(), name: z.string(), role: z.enum(['lead', 'admin']) })),
   /** The member's latest request for this team. */
   request: z
     .object({

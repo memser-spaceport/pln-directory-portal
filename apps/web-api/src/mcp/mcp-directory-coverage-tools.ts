@@ -170,8 +170,8 @@ export function directoryCoverageTools(deps: {
       name: 'update_team_roster',
       description:
         'Add or remove a member on a team you lead or administer, set their role title, or set or clear team lead or ' +
-        'team admin. Only a team lead or a directory admin can set or clear those two, or change or remove a member ' +
-        'who has one. You cannot remove the member record itself.',
+        'team admin. A team admin can make an ordinary or a new member a team admin; any other change of those two, and ' +
+        'a change to a member who has one, needs a team lead or a directory admin. You cannot remove the member record itself.',
       visibility: 'always',
       keepUnknownArgs: true,
       inputSchema: {

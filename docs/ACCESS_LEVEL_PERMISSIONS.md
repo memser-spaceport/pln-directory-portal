@@ -86,7 +86,8 @@ Legend: ✅ Allowed | ❌ Denied | 🔑 Conditional | `--` Not applicable
 | View team details | Everyone | Public |
 | Edit team details (all sections) | Team Lead, Team Admin, Directory Admin | Backend: `editTeam` in `apps/web-api/src/team-roles/team-rights.ts`. Frontend, until it knows Team Admins: `isTeamLeaderOrAdmin(userInfo, teamId)` = `isAdminUser()` OR `leadingTeams.includes(teamId)` |
 | Manage team members | Team Lead, Team Admin (ordinary members only), Directory Admin | Backend: `TeamRolesService.planRoleChanges` |
-| Give or take away Team Lead and Team Admin | Team Lead of that team, Directory Admin | Same as above |
+| Give or take away Team Lead and Team Admin | Team Lead of that team, Directory Admin | `changeRoles` in `team-rights.ts` |
+| Make an ordinary or a new member a Team Admin, answer requests for it | Team Lead or Team Admin of that team; a Directory Admin gives the role, and answers requests only while the team has neither | `makeTeamAdmin` in `team-rights.ts` |
 | Change where job applications are sent (`jobReferEmail`, `jobReferCcEmails`) | Team Lead, Directory Admin | `setApplicantEmail` in `team-rights.ts` |
 | Delete team (soft delete) | Directory Admin only | `isAdminUser(userInfo)` |
 | Review team enrichment | Team Lead, Team Admin | `hasTeamRight(teamUid, memberUid, 'editTeam')` (backend) |
