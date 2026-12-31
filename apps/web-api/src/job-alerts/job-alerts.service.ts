@@ -11,7 +11,7 @@ import type { JobAlertFilterState } from 'libs/contracts/src/schema/job-alert';
 import { JobOpeningsQueryService } from '../job-openings/job-openings-query.service';
 import { PrismaService } from '../shared/prisma.service';
 import { JobAlertsDispatchService } from './job-alerts-dispatch.service';
-import { canonicalizeFilterState, generateAutoName, hashFilterState } from './job-alerts.utils';
+import { canonicalizeFilterState, generateAutoName, hashFilterState, readFilterState } from './job-alerts.utils';
 import { verifyJobAlertToken } from './job-alerts-token.util';
 
 @Injectable()
@@ -102,7 +102,7 @@ export class JobAlertsService {
     });
     if (!alert?.member?.email) return;
 
-    const filterState = alert.filterState as unknown as JobAlertFilterState;
+    const filterState = readFilterState(alert.filterState);
     const matches = await this.jobOpeningsQueryService.findNewMatchesSince(
       // `saved` is a board-only scope; a confirmation preview matches on the alert's filters alone.
       { ...filterState, page: 1, limit: 50, sort: 'newest', saved: false },
@@ -197,7 +197,7 @@ export class JobAlertsService {
   }
 
   private toResponseShape(alert: JobAlert) {
-    const filterState = alert.filterState as unknown as JobAlertFilterState;
+    const filterState = readFilterState(alert.filterState);
     return {
       uid: alert.uid,
       name: alert.name,

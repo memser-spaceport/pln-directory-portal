@@ -10,17 +10,6 @@ import { hashFileName } from '../utils/hashing';
 export class ImagesService {
   constructor(private prisma: PrismaService, private readonly fileUploadService: FileUploadService) {}
 
-  findAll() {
-    return this.prisma.image.findMany();
-  }
-
-  findOne(uid: string, queryOptions: Omit<Prisma.ImageFindUniqueArgsBase, 'where'> = {}) {
-    return this.prisma.image.findUniqueOrThrow({
-      where: { uid },
-      ...queryOptions,
-    });
-  }
-
   async bulkCreate(originalData: Prisma.ImageCreateInput, thumbnails?: Prisma.ImageCreateManyInput[]) {
     const image = await this.prisma.image.create({
       data: {

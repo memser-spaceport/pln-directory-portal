@@ -34,7 +34,9 @@ export const MatchSchema = z.object({
  * Single search result item across any index.
  * - `index` is the logical section name (events/projects/teams/members/forumThreads)
  * - `kind` distinguishes special result shapes (here: forum threads)
- * - `source` holds the raw OpenSearch document (optional pass-through)
+ * - `source` in the full search holds only what a result shows and the item itself lacks (LAB-3835): `eventUrl` for an
+ *   event; `tid`, `cid`, `rootPost` and the matching `replies` (author name and image, time) for a forum thread. Other
+ *   results have none. In autocomplete it is still the whole index document.
  * - `cid` is provided for forum threads (topic category id), when available
  */
 export const SearchResultItemSchema = z.object({
