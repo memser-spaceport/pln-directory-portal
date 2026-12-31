@@ -832,12 +832,22 @@ export class PushNotificationsService {
     // Combine all links
     const allLinks = [...privateLinks, ...publicLinks, ...filteredAccessLevelLinks, ...filteredPermissionBasedLinks];
 
+    // Resolve the member's effective permissions ONCE instead of per notification.
+    // The previous loop called userHasAnyPermission for every gated link, and each
+    // call recomputed the full member access set (uncached, several joined queries),
+    // so a page with hundreds of unread gated notifications fired hundreds of such
+    // reads serially. Fetching the set once and intersecting keeps the exact same
+    // ANY-of semantics (a link is kept when the member holds any required permission).
+    const hasGatedLink = allLinks.some((n) => n.requiredPermissions && n.requiredPermissions.length > 0);
+    const effectivePermissions = hasGatedLink
+      ? new Set((await this.accessControlV2Service.getMemberAccess(memberUid)).effectivePermissions ?? [])
+      : new Set<string>();
+
     // Filter by requiredPermissions
     const result: Array<{ uid: string; link: string }> = [];
     for (const notification of allLinks) {
       if (notification.requiredPermissions && notification.requiredPermissions.length > 0) {
-        const hasPermission = await this.userHasAnyPermission(memberUid, notification.requiredPermissions);
-        if (hasPermission) {
+        if (notification.requiredPermissions.some((code) => effectivePermissions.has(code))) {
           result.push({ uid: notification.uid, link: notification.link as string });
         }
       } else {
