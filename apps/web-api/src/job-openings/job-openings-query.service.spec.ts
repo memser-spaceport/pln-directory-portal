@@ -651,6 +651,19 @@ describe('JobOpeningsQueryService.listJobOpenings team type (LAB-3514)', () => {
     expect(detail.team).not.toHaveProperty('teamType');
   });
 
+  it.each([
+    ['ada@example.com', 'jobs@example.com'],
+    [undefined, null],
+  ])('jobReferEmail for the viewer %s is %s, in-app apply is the same (LAB-3818)', async (viewer, expected) => {
+    // The one team whose in-app apply depends on the address.
+    const labs = { ...team('a', true), name: 'Protocol Labs', jobReferEmail: 'jobs@example.com' };
+    teamFindMany.mockResolvedValue([labs]);
+    const { groups } = await service.listJobOpenings(JobsListQueryParams.parse({}), viewer);
+    expect(groups[0].team).toMatchObject({ jobReferEmail: expected, inAppApplyAvailable: true });
+    const detail = await service.getJobOpening('a-job', viewer);
+    expect(detail.team).toMatchObject({ jobReferEmail: expected, inAppApplyAvailable: true });
+  });
+
   it('applies the same team type and pay where to the counts, the paging and the roles', async () => {
     await service.listJobOpenings(
       JobsListQueryParams.parse({ teamType: 'network', payMin: '180000', payCurrency: 'USD', payPeriod: 'year' })

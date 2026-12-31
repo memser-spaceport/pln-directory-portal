@@ -496,7 +496,8 @@ export class JobOpeningsQueryService {
             boardGroup: group.boardGroup,
             focusAreas: isBoardGroup ? [] : focusAreas,
             subFocusAreas: isBoardGroup ? [] : subFocusAreas,
-            jobReferEmail: team.jobReferEmail?.trim() || null,
+            // For signed-in people only (LAB-3818). The contract needs the key.
+            jobReferEmail: (viewerEmail && team.jobReferEmail?.trim()) || null,
             inAppApplyAvailable:
               !isBoardGroup &&
               isInAppApplyAvailable({
