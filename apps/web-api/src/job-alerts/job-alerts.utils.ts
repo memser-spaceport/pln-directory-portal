@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import type { JobAlertFilterState } from 'libs/contracts/src/schema/job-alert';
+import { seniorityLabel, seniorityValue } from '../job-openings/seniority-level';
 
 const trimAndDedupe = (values: string[]): string[] => {
   const seen = new Set<string>();
@@ -19,12 +20,19 @@ export const canonicalizeFilterState = (input: JobAlertFilterState): JobAlertFil
   return {
     q: input.q?.trim() || undefined,
     roleCategory: trimAndDedupe(input.roleCategory ?? []),
-    seniority: trimAndDedupe(input.seniority ?? []),
+    seniority: trimAndDedupe(trimAndDedupe(input.seniority ?? []).map(seniorityValue)),
     focus: trimAndDedupe(input.focus ?? []),
     location: trimAndDedupe(input.location ?? []),
     workMode: trimAndDedupe(input.workMode ?? []),
   };
 };
+
+/**
+ * The one way to read a stored alert (LAB-3838): short seniority labels come out as the board's values. The row keeps
+ * its text and its hash until the member saves the alert again.
+ */
+export const readFilterState = (stored: unknown): JobAlertFilterState =>
+  canonicalizeFilterState((stored ?? {}) as JobAlertFilterState);
 
 export const hashFilterState = (canonical: JobAlertFilterState): string => {
   const stable = JSON.stringify(
@@ -40,16 +48,6 @@ export const hashFilterState = (canonical: JobAlertFilterState): string => {
   );
   return createHash('sha256').update(stable).digest('hex');
 };
-
-export const SENIORITY_DISPLAY: Record<string, string> = {
-  'Junior (L1-L2)': 'Junior',
-  'Mid (L3)': 'Mid',
-  'Senior (L4)': 'Senior',
-  'Lead (L5)': 'Lead',
-  'Principal+ (L6-L7)': 'Principal+',
-};
-
-export const seniorityLabel = (raw: string): string => SENIORITY_DISPLAY[raw] ?? raw;
 
 export const generateAutoName = (canonical: JobAlertFilterState, maxLen = 60): string => {
   const parts: string[] = [];

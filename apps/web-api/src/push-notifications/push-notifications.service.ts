@@ -5,8 +5,10 @@ import { Prisma, PrismaPromise, PushNotificationCategory } from '@prisma/client'
 import { NotificationServiceClient } from '../notifications/notification-service.client';
 import { PLEventGuestsService } from '../pl-events/pl-event-guests.service';
 import { AccessControlV2Service } from '../access-control-v2/services/access-control-v2.service';
+import type { AppliedNotificationFilters } from 'libs/contracts/src/schema/push-notification-list';
 import type { ReadNotificationsResponse } from 'libs/contracts/src/schema/push-notification-read';
 import { VISIBLE_PL_EVENT_WHERE } from '../pl-events/pl-event-visibility';
+import { notificationMatcher } from './notification-search';
 
 export interface CreatePushNotificationDto {
   category: PushNotificationCategory;
@@ -42,6 +44,12 @@ export interface GuideCommentNotificationDto {
   commentContent: string;
   link: string;
   eventType: 'guide_comment' | 'guide_reply' | 'guide_mention';
+}
+
+type NotificationFilters = { unreadOnly?: boolean; readOnly?: boolean; search?: string };
+
+export function appliedFilters({ unreadOnly, readOnly, search }: NotificationFilters): AppliedNotificationFilters {
+  return { view: unreadOnly ? 'unread' : readOnly ? 'read' : 'all', search: search ?? '' };
 }
 
 interface NotificationWithReadStatus {
@@ -211,6 +219,17 @@ export class PushNotificationsService {
     return false;
   }
 
+  /** `userHasAnyPermission` for a whole list: one check per set of permissions, not one per notification. */
+  private permissionChecker(memberUid: string): (permissionCodes: string[]) => Promise<boolean> {
+    const checked = new Map<string, Promise<boolean>>();
+    return (permissionCodes) => {
+      const key = JSON.stringify(permissionCodes);
+      const known = checked.get(key) ?? this.userHasAnyPermission(memberUid, permissionCodes);
+      checked.set(key, known);
+      return known;
+    };
+  }
+
   /**
    * Create and send a push notification.
    * 1. Stores in database
@@ -339,15 +358,9 @@ export class PushNotificationsService {
    * - Permission-based notifications: check if user has ANY of the requiredPermissions
    *   (notifications with requiredPermissions set, but no accessLevels and no specific recipient)
    */
-  async getForUser(
-    memberUid: string,
-    options?: {
-      limit?: number;
-      offset?: number;
-      unreadOnly?: boolean;
-    }
-  ) {
-    const { limit = 50, offset = 0, unreadOnly = false } = options || {};
+  async getForUser(memberUid: string, options?: { limit?: number; offset?: number } & NotificationFilters) {
+    const { limit = 50, offset = 0, unreadOnly = false, readOnly = false, search = '' } = options || {};
+    const isInView = (isRead: boolean) => (isRead ? !unreadOnly : !readOnly);
 
     // Get member creation date for notification visibility window
     const member = await this.prisma.member.findFirst({
@@ -362,7 +375,7 @@ export class PushNotificationsService {
       where: {
         recipientUid: memberUid,
         isPublic: false,
-        ...(unreadOnly ? { isRead: false } : {}),
+        ...(unreadOnly ? { isRead: false } : readOnly ? { isRead: true } : {}),
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -444,7 +457,7 @@ export class PushNotificationsService {
         createdAt: n.createdAt,
       })),
       ...publicNotifications
-        .filter((n) => !unreadOnly || n.readStatuses.length === 0)
+        .filter((n) => isInView(n.readStatuses.length > 0))
         .map((n) => ({
           uid: n.uid,
           category: n.category,
@@ -462,7 +475,7 @@ export class PushNotificationsService {
           createdAt: n.createdAt,
         })),
       ...accessLevelNotifications
-        .filter((n) => !unreadOnly || n.readStatuses.length === 0)
+        .filter((n) => isInView(n.readStatuses.length > 0))
         .map((n) => ({
           uid: n.uid,
           category: n.category,
@@ -480,7 +493,7 @@ export class PushNotificationsService {
           createdAt: n.createdAt,
         })),
       ...permissionBasedNotifications
-        .filter((n) => !unreadOnly || n.readStatuses.length === 0)
+        .filter((n) => isInView(n.readStatuses.length > 0))
         .map((n) => ({
           uid: n.uid,
           category: n.category,
@@ -500,10 +513,11 @@ export class PushNotificationsService {
     ].filter((n) => !this.isSelfAuthoredBroadcast(n, memberUid));
 
     // Filter notifications by requiredPermissions (user must have ANY of the required permissions)
-    const notifications: NotificationWithReadStatus[] = [];
+    let notifications: NotificationWithReadStatus[] = [];
+    const hasAnyPermission = this.permissionChecker(memberUid);
     for (const notification of allNotifications) {
       if (notification.requiredPermissions && notification.requiredPermissions.length > 0) {
-        const hasPermission = await this.userHasAnyPermission(memberUid, notification.requiredPermissions);
+        const hasPermission = await hasAnyPermission(notification.requiredPermissions);
         if (hasPermission) {
           notifications.push(notification);
         }
@@ -511,6 +525,12 @@ export class PushNotificationsService {
         // No required permissions = visible to all
         notifications.push(notification);
       }
+    }
+
+    if (search) {
+      // The search reads the copy that this member sees.
+      await this.personalizeTeamNewsCopy(memberUid, notifications);
+      notifications = notifications.filter(notificationMatcher(search));
     }
 
     // Sort: unread first, then by createdAt desc
@@ -580,12 +600,13 @@ export class PushNotificationsService {
     }
 
     // ---- TEAM_NEWS: personalize the copy to name the teams THIS member follows ----
-    await this.personalizeTeamNewsCopy(memberUid, paginatedNotifications);
+    if (!search) await this.personalizeTeamNewsCopy(memberUid, paginatedNotifications);
 
     return {
       notifications: paginatedNotifications,
       total: notifications.length,
-      unreadCount: await this.getUnreadCount(memberUid),
+      unreadCount: await this.getUnreadCount(memberUid, hasAnyPermission),
+      applied: appliedFilters({ unreadOnly, readOnly, search }),
     };
   }
 
@@ -659,7 +680,7 @@ export class PushNotificationsService {
    * - Public: count where no read status exists for this user
    * - Permission-based: filter by requiredPermissions (user must have ANY of the required permissions)
    */
-  async getUnreadCount(memberUid: string): Promise<number> {
+  async getUnreadCount(memberUid: string, hasAnyPermission = this.permissionChecker(memberUid)): Promise<number> {
     // Get member creation date for notification visibility window
     const member = await this.prisma.member.findFirst({
       where: { uid: memberUid },
@@ -681,7 +702,7 @@ export class PushNotificationsService {
     let privateUnread = 0;
     for (const notification of privateNotifications) {
       if (notification.requiredPermissions && notification.requiredPermissions.length > 0) {
-        const hasPermission = await this.userHasAnyPermission(memberUid, notification.requiredPermissions);
+        const hasPermission = await hasAnyPermission(notification.requiredPermissions);
         if (hasPermission) {
           privateUnread++;
         }
@@ -706,7 +727,7 @@ export class PushNotificationsService {
     let publicUnread = 0;
     for (const notification of publicNotifications) {
       if (notification.requiredPermissions && notification.requiredPermissions.length > 0) {
-        const hasPermission = await this.userHasAnyPermission(memberUid, notification.requiredPermissions);
+        const hasPermission = await hasAnyPermission(notification.requiredPermissions);
         if (hasPermission) {
           publicUnread++;
         }
@@ -739,7 +760,7 @@ export class PushNotificationsService {
         continue;
       }
 
-      const hasPermission = await this.userHasAnyPermission(memberUid, notification.requiredPermissions);
+      const hasPermission = await hasAnyPermission(notification.requiredPermissions);
       if (hasPermission) {
         permissionBasedUnread++;
       }

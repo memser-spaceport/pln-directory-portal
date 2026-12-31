@@ -324,7 +324,7 @@ describe('JobOpeningsQueryService.buildWhere team type and pay (LAB-3514)', () =
     const payDropped = buildWhere(raw, { dropPay: true }).AND;
     expect(payDropped).not.toContainEqual(PAY_180K_USD_YEAR);
     expect(payDropped).toContainEqual(PORTFOLIO);
-    expect(payDropped).toContainEqual({ seniority: { in: ['Senior'] } });
+    expect(payDropped).toContainEqual({ seniority: { in: ['Senior (L4)', 'Senior'] } });
   });
 
   it('combines pay, team type and windowDays with the other filters, the team scope and the date', () => {
@@ -533,7 +533,7 @@ describe('JobOpeningsQueryService.getFilters team type and pay facets (LAB-3514)
     expect(network).not.toContainEqual(PORTFOLIO);
     for (const and of [portfolio, network]) {
       expect(and).toContainEqual(PAY);
-      expect(and).toContainEqual({ seniority: { in: ['Senior'] } });
+      expect(and).toContainEqual({ seniority: { in: ['Senior (L4)', 'Senior'] } });
     }
   });
 
@@ -555,7 +555,7 @@ describe('JobOpeningsQueryService.getFilters team type and pay facets (LAB-3514)
     const [args] = payCalls;
     expect(args.where.AND).not.toContainEqual(PAY);
     expect(args.where.AND).toContainEqual(PORTFOLIO);
-    expect(args.where.AND).toContainEqual({ seniority: { in: ['Senior'] } });
+    expect(args.where.AND).toContainEqual({ seniority: { in: ['Senior (L4)', 'Senior'] } });
     // The same four parts toPublicPay needs before it shows a range.
     expect(args.where).toMatchObject({
       payMin: { not: null },
@@ -571,7 +571,7 @@ describe('JobOpeningsQueryService.getFilters team type and pay facets (LAB-3514)
     const seniority = callFor('seniority');
     expect(seniority.where.AND).toContainEqual(PORTFOLIO);
     expect(seniority.where.AND).toContainEqual(PAY);
-    expect(seniority.where.AND).not.toContainEqual({ seniority: { in: ['Senior'] } });
+    expect(seniority.where.AND).not.toContainEqual({ seniority: { in: ['Senior (L4)', 'Senior'] } });
   });
 });
 

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../shared/prisma.service';
+import { optionTeamWhere } from '../teams/listed-team-where';
 import { TeamsService } from '../teams/teams.service';
 import { ProjectsService } from '../projects/projects.service';
 import { PROJECT, TEAM } from '../utils/constants';
@@ -62,22 +63,10 @@ export class FocusAreasService {
 
   buildAncestorFocusAreasFilterByType(type, query): any {
     if (type?.toLowerCase() === TEAM.toLowerCase()) {
-      const { plnFriend } = query;
-      const teamWhereClause: any = {
-        accessLevel: {
-          not: 'L0',
-        },
-      };
-
-      // Add plnFriend filter only if explicitly specified
-      if (plnFriend !== undefined) {
-        teamWhereClause.plnFriend = plnFriend === 'true';
-      }
-
       return {
         teamAncestorFocusAreas: {
           where: {
-            team: teamWhereClause,
+            team: optionTeamWhere(query),
           },
           select: {
             team: {
