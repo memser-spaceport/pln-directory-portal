@@ -15,6 +15,7 @@ import { PL_PORTFOLIO_COMMUNITY_AFFILIATION } from '../teams/team-affiliation.co
 import { buildJobOpeningDateWhere } from './job-opening-date.where';
 import { toPublicPay } from './job-openings-public-role';
 import { isInAppApplyAvailable, pinProtocolLabsThenPage } from './pin-protocol-labs-team';
+import { seniorityForms, seniorityValue } from './seniority-level';
 
 const TOP_LEVEL_FOCUS_AREAS = [
   'Digital Human Rights',
@@ -133,7 +134,7 @@ export class JobOpeningsQueryService {
     }
 
     if (!overrides.dropSeniority && query.seniority.length > 0) {
-      and.push({ seniority: { in: query.seniority } });
+      and.push({ seniority: { in: seniorityForms(query.seniority) } });
     }
 
     if (!overrides.dropLocation && query.location.length > 0) {
@@ -637,7 +638,7 @@ export class JobOpeningsQueryService {
       payFacets,
     ] = await Promise.all([
       this.countByField('roleCategory', functionWhere),
-      this.countByField('seniority', seniorityWhere, (value) => value !== 'Unknown'),
+      this.countSeniority(seniorityWhere),
       this.countByField('location', locationWhere),
       this.countByField('workMode', workModeWhere),
       this.buildFocusTree(focusWhere),
@@ -726,6 +727,16 @@ export class JobOpeningsQueryService {
       throw new UnauthorizedException('Authenticated member required for the saved scope');
     }
     return memberUid;
+  }
+
+  /** One option per level: its count has the roles with the short label too, as the filter does. */
+  private async countSeniority(where: Prisma.JobOpeningWhereInput) {
+    const counts = new Map<string, number>();
+    for (const row of await this.countByField('seniority', where, (value) => value !== 'Unknown')) {
+      const value = seniorityValue(row.value);
+      counts.set(value, (counts.get(value) ?? 0) + row.count);
+    }
+    return [...counts].map(([value, count]) => ({ value, count })).sort((a, b) => a.value.localeCompare(b.value));
   }
 
   private async countByField(

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../shared/prisma.service';
+import { optionTeamWhere } from '../teams/listed-team-where';
 import { TEAM } from '../utils/constants';
 
 @Injectable()
@@ -23,21 +24,9 @@ export class CommunityAffiliationsService {
 
   private buildTeamsFilterByType(type: any, query: any): any {
     if (type?.toLowerCase() === TEAM.toLowerCase()) {
-      const { plnFriend } = query;
-      const whereClause: any = {
-        accessLevel: {
-          not: 'L0',
-        },
-      };
-
-      // Add plnFriend filter only if explicitly specified
-      if (plnFriend !== undefined) {
-        whereClause.plnFriend = plnFriend === 'true';
-      }
-
       return {
         teams: {
-          where: whereClause,
+          where: optionTeamWhere(query),
           select: {
             uid: true,
             name: true,

@@ -121,15 +121,20 @@ GET /v1/push-notifications
 - `limit` (number, default: 50) - Number of notifications to return
 - `offset` (number, default: 0) - Pagination offset
 - `unreadOnly` (boolean, default: false) - Only return unread notifications
+- `readOnly` (boolean, default: false) - Only return read notifications. Together with `unreadOnly` it is a 400
+- `search` (string, up to 200 characters) - Only return notifications with this text in the title, the description or the category label. It looks through all notifications of the member, ignores case, and takes `%` and `_` as plain characters
 
 **Response:**
 ```json
 {
   "notifications": [...],
   "total": 100,
-  "unreadCount": 5
+  "unreadCount": 5,
+  "applied": { "view": "all", "search": "" }
 }
 ```
+
+`total` counts what matches the view and the search. `unreadCount` counts all unread notifications. `applied.view` is `all`, `unread` or `read`.
 
 ### Get Unread Count
 

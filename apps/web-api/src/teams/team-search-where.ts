@@ -1,7 +1,8 @@
-import { Prisma, TeamStatus } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../shared/prisma.service';
 import { LogService } from '../shared/log.service';
 import { TeamSearchFilters, TeamSearchOptions } from './team-search-filters';
+import { listedTeamWhere } from './listed-team-where';
 import { recentTeamWhere } from './team-recent-where';
 import { teamTierWhere } from './team-tier-where';
 import { teamPriorityWhere } from './team-priority-where';
@@ -36,10 +37,7 @@ function memberCollectionTeamWhere(source: string | undefined): Prisma.TeamWhere
 export async function teamSearchWhere(input: Input): Promise<Prisma.TeamWhereInput> {
   const { prisma, logger, filters, options } = input;
   const conditions = [
-    memberCollectionTeamWhere(filters.memberCollection) ?? {
-      accessLevel: { not: 'L0' },
-      ...statusWhere(options?.statusFilter),
-    },
+    memberCollectionTeamWhere(filters.memberCollection) ?? listedTeamWhere(options?.statusFilter),
     filters.isFund !== undefined ? { isFund: isTrue(filters.isFund) } : undefined,
     filters.plnFriend !== undefined ? { plnFriend: filters.plnFriend === 'true' } : undefined,
     nameWhere(filters.searchBy),
@@ -59,16 +57,6 @@ export async function teamSearchWhere(input: Input): Promise<Prisma.TeamWhereInp
 
 function isTrue(value: unknown) {
   return value === true || value === 'true';
-}
-
-function statusWhere(statusFilter: TeamSearchOptions['statusFilter'] = 'ACTIVE'): Prisma.TeamWhereInput {
-  if (statusFilter === 'ALL') {
-    return {};
-  }
-  if (statusFilter === 'INACTIVE') {
-    return { status: TeamStatus.INACTIVE };
-  }
-  return { status: { not: TeamStatus.INACTIVE } };
 }
 
 function nameWhere(searchBy?: string): Prisma.TeamWhereInput | undefined {

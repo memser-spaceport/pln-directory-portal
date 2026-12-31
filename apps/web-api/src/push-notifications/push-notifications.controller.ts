@@ -13,11 +13,15 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
+  ListNotificationsQuerySchema,
+  MAX_NOTIFICATION_SEARCH_LENGTH,
+} from 'libs/contracts/src/schema/push-notification-list';
+import {
   MAX_NOTIFICATIONS_PER_READ,
   ReadNotificationsBodySchema,
   ReadNotificationsResponse,
 } from 'libs/contracts/src/schema/push-notification-read';
-import { PushNotificationsService } from './push-notifications.service';
+import { appliedFilters, PushNotificationsService } from './push-notifications.service';
 import { MembersService } from '../members/members.service';
 import { UserTokenValidation } from '../guards/user-token-validation.guard';
 import { NoCache } from '../decorators/no-cache.decorator';
@@ -42,6 +46,8 @@ export class PushNotificationsController {
    *   - limit: number (default 50)
    *   - offset: number (default 0)
    *   - unreadOnly: boolean (default false)
+   *   - readOnly: boolean (default false), not together with unreadOnly
+   *   - search: text in the title, the description or the category label, over all updates of the member
    */
   @Get()
   @NoCache()
@@ -49,17 +55,25 @@ export class PushNotificationsController {
     @Req() req,
     @Query('limit') limit?: string,
     @Query('offset') offset?: string,
-    @Query('unreadOnly') unreadOnly?: string
+    @Query('unreadOnly') unreadOnly?: string,
+    @Query('readOnly') readOnly?: string,
+    @Query('search') search?: string
   ) {
+    const filters = ListNotificationsQuerySchema.safeParse({ unreadOnly, readOnly, search });
+    if (!filters.success) {
+      throw new BadRequestException(
+        `Send unreadOnly or readOnly, not both, and one search of up to ${MAX_NOTIFICATION_SEARCH_LENGTH} characters`
+      );
+    }
     const member = await this.membersService.findMemberByEmail(req.userEmail);
     if (!member) {
-      return { notifications: [], total: 0, unreadCount: 0 };
+      return { notifications: [], total: 0, unreadCount: 0, applied: appliedFilters(filters.data) };
     }
 
     return this.pushNotificationsService.getForUser(member.uid, {
       limit: limit ? parseInt(limit, 10) : undefined,
       offset: offset ? parseInt(offset, 10) : undefined,
-      unreadOnly: unreadOnly === 'true',
+      ...filters.data,
     });
   }
 

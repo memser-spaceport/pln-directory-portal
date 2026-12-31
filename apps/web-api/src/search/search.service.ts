@@ -45,6 +45,32 @@ const strictLabel = (v?: boolean) => String(!!v); // "true" | "false"
  */
 export const SEARCH_ONLY_FIELDS = new Set(['additionalInfo']);
 
+/** A forum post as a result shows it: who wrote it and when. The text of a match is in `matches`. */
+const shownPost = (post: any) => ({
+  timestamp: post.timestamp,
+  author: post.author && { name: post.author.name, image: post.author.image },
+});
+
+/**
+ * The part of an index document that a full search result needs beside the item's own fields (LAB-3835). The header
+ * search reads nothing else, and the documents are most of the answer. Teams, projects and members need nothing.
+ */
+function shownSource(item: SearchResultItem, doc: any): Record<string, unknown> | undefined {
+  if (item.index === 'events') return { eventUrl: doc.eventUrl };
+  if (item.index !== 'forumThreads') return undefined;
+
+  const matchedPids = new Set(item.matches.filter((m) => m.field === 'replies.content').map((m) => m.pid));
+  const replies: any[] = Array.isArray(doc.replies) ? doc.replies : [];
+  return {
+    tid: doc.tid,
+    cid: doc.cid,
+    ...(doc.rootPost && { rootPost: shownPost(doc.rootPost) }),
+    replies: replies
+      .filter(({ pid }) => matchedPids.has(pid))
+      .map((reply) => ({ pid: reply.pid, ...shownPost(reply) })),
+  };
+}
+
 @Injectable()
 export class SearchService {
   constructor(private readonly openSearchService: OpenSearchService, private readonly prisma: PrismaService) {}
@@ -89,14 +115,6 @@ export class SearchService {
         image,
         index: 'members',
         matches: [],
-        source: {
-          uid: member.uid,
-          name: member.name,
-          image,
-          scheduleMeetingCount: member.scheduleMeetingCount,
-          officeHoursUrl,
-          availableToConnect: Boolean(officeHoursUrl),
-        },
       };
       if (typeof member.scheduleMeetingCount === 'number') item.scheduleMeetingCount = member.scheduleMeetingCount;
       if (officeHoursUrl) item.officeHoursUrl = officeHoursUrl;
@@ -453,7 +471,6 @@ export class SearchService {
             image: src?.image ?? '',
             index: key as SearchResultItem['index'],
             matches,
-            source: src,
           };
 
           // Extra context for members
@@ -568,6 +585,10 @@ export class SearchService {
             item.replyCount = typeof src?.replyCount === 'number' ? src.replyCount : undefined;
             item.lastReplyAt = src?.lastReplyAt ?? undefined;
           }
+
+          // After the forum matches have their post ids: they decide which replies stay.
+          const shown = shownSource(item, src);
+          if (shown) item.source = shown;
 
           (result as any)[key].push(item);
           allHits.push({ ...item, score: typeof hit._score === 'number' ? hit._score : 0 });
