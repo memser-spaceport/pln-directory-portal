@@ -22,15 +22,16 @@ const MAX_ROLES_IN_EMAIL = 10;
 const BATCH_SIZE = 50;
 const EMAIL_CONCURRENCY = 5;
 /**
- * An alert with a seniority looks back this many days at most. Since LAB-3838 it also gets the roles stored with the
- * other form of the level, and its first email must not have all of those since the alert was saved.
+ * Since LAB-3838 an alert also gets the roles stored with the other form of its level ("Senior", "Senior (L4)"). Those
+ * are sent only if they are not older than this, or the first email would have all of them since the alert was saved.
  */
-const SENIORITY_WINDOW_DAYS = 14;
+const OTHER_FORM_WINDOW_DAYS = 14;
 
-function matchesSince(alert: { lastSentAt: Date | null; createdAt: Date }, filterState: JobAlertFilterState): Date {
-  const since = alert.lastSentAt ?? alert.createdAt;
-  if (filterState.seniority.length === 0) return since;
-  return new Date(Math.max(since.getTime(), Date.now() - SENIORITY_WINDOW_DAYS * DAY_IN_MS));
+/** Whether a matching role goes into the digest. A role with a value that is stored in the alert always does. */
+function isForDigest(stored: unknown, role: { seniority: string | null; publishedAt: Date | null }): boolean {
+  const seniority = (stored as Partial<JobAlertFilterState> | null)?.seniority ?? [];
+  if (seniority.length === 0 || (role.seniority && seniority.includes(role.seniority))) return true;
+  return (role.publishedAt?.getTime() ?? 0) > Date.now() - OTHER_FORM_WINDOW_DAYS * DAY_IN_MS;
 }
 
 const buildAppUrl = (pathname: string) => {
@@ -145,15 +146,15 @@ export class JobAlertsDispatchService {
 
     const tasks = alerts.map((alert) =>
       limit(async () => {
-        const filterState = readFilterState(alert.filterState);
-        const sinceTs = matchesSince(alert, filterState);
-
         try {
-          const matches = await this.jobOpeningsQueryService.findNewMatchesSince(
+          const filterState = readFilterState(alert.filterState);
+          const sinceTs = alert.lastSentAt ?? alert.createdAt;
+          const found = await this.jobOpeningsQueryService.findNewMatchesSince(
             // `saved` is a board-only scope; a digest matches on the alert's filters alone.
             { ...filterState, page: 1, limit: 50, sort: 'newest', saved: false },
             sinceTs
           );
+          const matches = found.filter((role) => isForDigest(alert.filterState, role));
 
           if (matches.length === 0) {
             this.logger.log(`Alert ${alert.uid}: no new matches since ${sinceTs.toISOString()}`);

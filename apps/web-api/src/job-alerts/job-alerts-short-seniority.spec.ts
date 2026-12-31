@@ -22,14 +22,32 @@ const alertRow = (fields: object = {}) => ({
   lastSentAt: null,
   createdAt: ago(200),
   updatedAt: ago(200),
+  deletedAt: null,
   member: { uid: 'm1', email: 'ada@example.com', name: 'Ada', deletedAt: null },
   ...fields,
 });
 
-function setup(alert: any = alertRow()) {
+const role = (uid: string, seniority: string, days: number) => ({
+  uid,
+  seniority,
+  publishedAt: ago(days),
+  roleTitle: 'Engineer',
+  location: [],
+  team: null,
+});
+const ROLES = [
+  role('full, 2 days', 'Senior (L4)', 2),
+  role('short, 3 days', 'Senior', 3),
+  role('full, 20 days', 'Senior (L4)', 20),
+  role('short, 20 days', 'Senior', 20),
+];
+
+function setup(alert: any = alertRow(), others: any[] = [], roles = ROLES) {
   const prisma = {
     jobAlert: {
-      findMany: jest.fn(async () => [alert]),
+      findMany: jest.fn(async ({ where }: any) =>
+        [alert, ...others].filter((row) => Object.entries(where).every(([field, value]) => row[field] === value))
+      ),
       findFirst: jest.fn(async () => alert),
       findUnique: jest.fn(async () => null),
       create: jest.fn(async ({ data }: any) => ({ ...alert, ...data })),
@@ -37,7 +55,10 @@ function setup(alert: any = alertRow()) {
     },
     jobAlertSendRun: { findMany: jest.fn(async () => []), create: jest.fn(async () => ({})) },
     jobOpening: {
-      findMany: jest.fn(async (_args: any) => [{ uid: 'j1', roleTitle: 'Engineer', location: [], team: null }]),
+      findMany: jest.fn(
+        async ({ where }: any): Promise<any[]> =>
+          roles.filter(({ publishedAt }) => publishedAt > where.AND[1].publishedAt.gt)
+      ),
       groupBy: jest.fn(async (_args: any): Promise<any[]> => []),
     },
   };
@@ -45,11 +66,10 @@ function setup(alert: any = alertRow()) {
   const dispatch = new JobAlertsDispatchService(prisma as any, query, {} as any);
   const sent = jest.spyOn(dispatch as any, 'sendDigestEmail').mockResolvedValue(undefined);
   const alerts = new JobAlertsService(prisma as any, query, dispatch);
-  /** What one run asks the database for: the filters, and roles published after which date. */
+  /** One run: the alerts that got an email, with the roles in it. */
   const run = async () => {
     await dispatch.dispatch({ runId: 'r1' } as any);
-    const [where, since] = (prisma.jobOpening.findMany.mock.calls[0][0] as any).where.AND;
-    return { and: where.AND, since: since.publishedAt.gt };
+    return sent.mock.calls.map(([email]: any) => [email.alertUid, email.matches.map(({ uid }: any) => uid)]);
   };
   return { prisma, query, alerts, sent, run };
 }
@@ -59,24 +79,45 @@ describe('a job alert with a short seniority label (LAB-3838)', () => {
   afterEach(() => jest.useRealTimers());
 
   it('gets the roles of the level, stored in either form', async () => {
-    const { run, sent } = setup();
-    expect((await run()).and).toEqual([{ roleCategory: { in: ['Engineering'] } }, BOTH_FORMS]);
+    const { run, sent, prisma } = setup();
+    await run();
+    expect((prisma.jobOpening.findMany.mock.calls[0][0] as any).where.AND[0].AND).toEqual([
+      { roleCategory: { in: ['Engineering'] } },
+      BOTH_FORMS,
+    ]);
     expect((sent.mock.calls[0][0] as any).filterState.seniority).toEqual(['Senior (L4)']);
   });
 
+  const FULL = { ...SHORT, seniority: ['Senior (L4)'] };
+  const BOTH = { ...SHORT, seniority: ['Senior', 'Senior (L4)'] };
+  const [FULL_2, SHORT_3, FULL_20, SHORT_20] = ROLES.map(({ uid }) => uid);
+
   it.each([
-    ['never sent, saved long ago: the last 14 days', { lastSentAt: null, createdAt: ago(200) }, ago(14)],
-    ['sent long ago: the last 14 days', { lastSentAt: ago(60) }, ago(14)],
-    ['sent 3 days ago: since then', { lastSentAt: ago(3) }, ago(3)],
-    ['saved 2 days ago: since then', { lastSentAt: null, createdAt: ago(2) }, ago(2)],
-    [
-      'the full value, which now gets the roles with the short one too: the last 14 days',
-      { lastSentAt: ago(60), filterState: { ...SHORT, seniority: ['Senior (L4)'] } },
-      ago(14),
-    ],
-    ['no seniority: as before', { lastSentAt: ago(60), filterState: { roleCategory: ['Engineering'] } }, ago(60)],
-  ])('%s', async (_what, fields, since) => {
-    expect((await setup(alertRow(fields)).run()).since).toEqual(since);
+    ['short, never sent', { filterState: SHORT }, [FULL_2, SHORT_3, SHORT_20]],
+    ['short, sent long ago', { filterState: SHORT, lastSentAt: ago(60) }, [FULL_2, SHORT_3, SHORT_20]],
+    ['short, sent lately', { filterState: SHORT, lastSentAt: ago(2.5) }, [FULL_2]],
+    ['short, saved lately', { filterState: SHORT, createdAt: ago(2.5) }, [FULL_2]],
+    ['full, sent 25 days ago', { filterState: FULL, lastSentAt: ago(25) }, [FULL_2, SHORT_3, FULL_20]],
+    ['both forms', { filterState: BOTH }, [FULL_2, SHORT_3, FULL_20, SHORT_20]],
+    ['no seniority', { filterState: { roleCategory: ['Engineering'] } }, [FULL_2, SHORT_3, FULL_20, SHORT_20]],
+  ])('older than 14 days only with a value stored in the alert: %s', async (_what, fields, roles) => {
+    expect(await setup(alertRow(fields)).run()).toEqual([['alert-1', roles]]);
+  });
+
+  it('sends nothing when only older roles with the other form are left', async () => {
+    const { run, prisma } = setup(alertRow(), [], [ROLES[2]]);
+    expect(await run()).toEqual([]);
+    expect(prisma.jobAlert.update).not.toHaveBeenCalled();
+  });
+
+  it('a stopped alert gets no email, and the live one next to it does', async () => {
+    const { run } = setup(alertRow({ uid: 'stopped', deletedAt: ago(1) }), [alertRow({ uid: 'live' })]);
+    expect((await run()).map(([uid]) => uid)).toEqual(['live']);
+  });
+
+  it.each([{ q: 7 }, { seniority: 7 }])('a broken row (%j) does not stop the others', async (filterState) => {
+    const { run } = setup(alertRow({ uid: 'broken', filterState }), [alertRow({ uid: 'good' })]);
+    expect((await run()).map(([uid]) => uid)).toEqual(['good']);
   });
 
   it('comes out of the API with the value of the board, in the list and after a rename, and the row keeps its hash', async () => {

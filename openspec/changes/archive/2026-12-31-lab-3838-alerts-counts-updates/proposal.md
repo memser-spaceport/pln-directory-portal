@@ -9,7 +9,7 @@
 ## What Changes
 
 - A short seniority label is read as the board's value: in alerts, in the board's filter and in its facet.
-- An alert with a seniority looks back 14 days at most.
+- Roles that an alert gets only through the other form of its level go back 14 days at most.
 - The filter options and the priorities count the teams of the list, by the list's own rule.
 - `GET /v1/push-notifications` accepts `readOnly` and `search`, and answers with `applied`.
 
