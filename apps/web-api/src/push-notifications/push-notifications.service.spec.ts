@@ -237,4 +237,27 @@ describe('PushNotificationsService.getUnreadLinksForUser', () => {
       { uid: 'pub-1', link: '/n/1' },
     ]);
   });
+
+  // A private notification can itself carry requiredPermissions. On its own it is the only
+  // gated link, so the gate decides the whole result: kept when the member holds the right,
+  // dropped otherwise. This isolates the private-bucket gate (nothing else in the result).
+  it('keeps a private link that needs a right when the member holds it', async () => {
+    setLinks([{ uid: 'priv-gated', link: '/p/9', requiredPermissions: ['teams:private'] }], [], []);
+    getMemberAccess.mockResolvedValue({ effectivePermissions: ['teams:private'] });
+    hasPermission.mockImplementation(async (_m: string, code: string) => ({ allowed: code === 'teams:private' }));
+
+    const result = await service.getUnreadLinksForUser('member-1');
+
+    expect(result).toEqual([{ uid: 'priv-gated', link: '/p/9' }]);
+  });
+
+  it('drops a private link that needs a right the member does not hold', async () => {
+    setLinks([{ uid: 'priv-gated', link: '/p/9', requiredPermissions: ['teams:private'] }], [], []);
+    getMemberAccess.mockResolvedValue({ effectivePermissions: [] });
+    hasPermission.mockResolvedValue({ allowed: false });
+
+    const result = await service.getUnreadLinksForUser('member-1');
+
+    expect(result).toEqual([]);
+  });
 });
