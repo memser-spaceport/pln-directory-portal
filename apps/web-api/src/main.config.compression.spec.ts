@@ -28,7 +28,8 @@ describe('the API sends large JSON answers packed (LAB-3835)', () => {
     // The options of `main.ts`.
     app = await NestFactory.create(RowsModule, { logger: false, bodyParser: false });
     mainConfig(app);
-    await app.init();
+    // One port for all tests: supertest opens a new one per request, which another program can hold.
+    await app.listen(0, '127.0.0.1');
   });
   afterAll(() => app.close());
 

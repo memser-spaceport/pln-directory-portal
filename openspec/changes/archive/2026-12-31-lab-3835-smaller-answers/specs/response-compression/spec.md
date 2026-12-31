@@ -2,7 +2,7 @@
 
 ### Requirement: Large JSON answers are packed
 
-The API SHALL send a JSON answer of 32 KB or more with `Content-Encoding: gzip` when the request accepts gzip. The text after unpacking SHALL be the same as without packing. Such an answer SHALL have `Accept-Encoding` in `Vary`, also when the client does not accept gzip and gets it plain.
+The API SHALL send a JSON answer of 32 KB or more with `Content-Encoding: gzip` when the request accepts gzip. The text after unpacking SHALL be the same as without packing. Such an answer SHALL have `Accept-Encoding` in `Vary`, also when the client does not accept gzip and gets it plain. The answer to `HEAD`, and a `304`, SHALL have it too.
 
 #### Scenario: A browser asks for a long list
 

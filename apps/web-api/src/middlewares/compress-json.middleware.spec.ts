@@ -29,6 +29,8 @@ async function streamJson(res: Response, cacheControl?: string) {
 describe('compressJson', () => {
   let server: http.Server;
   let port: number;
+  /** What the callbacks given to `res.end` and the late calls reported. */
+  let seen: string[] = [];
 
   beforeAll((done) => {
     const app = express();
@@ -54,6 +56,40 @@ describe('compressJson', () => {
       }
       res.end();
     });
+    app.get('/ended-twice', (_req, res) => {
+      res.json(LARGE);
+      res.end();
+      res.end('late');
+    });
+    app.get('/end-callback', (_req, res) => {
+      res.set({ 'Content-Type': 'application/json', 'Content-Length': String(COMPRESS_MIN_BYTES) });
+      res.end(JSON.stringify(LARGE), () => seen.push('end-callback'));
+    });
+    app.get('/end-encoding-callback', (_req, res) => {
+      res.set({ 'Content-Type': 'application/json', 'Content-Length': String(COMPRESS_MIN_BYTES) });
+      res.end(JSON.stringify(LARGE), 'utf8', () => seen.push('end-encoding-callback'));
+    });
+    app.get('/sent-meanwhile', (_req, res) => {
+      res.json(LARGE);
+      res.removeHeader('Content-Length');
+      res.write('other');
+      // The real end, past the middleware.
+      setTimeout(() => http.ServerResponse.prototype.end.call(res), 100);
+    });
+    app.get('/client-gone', (_req, res) => {
+      const setHeader = res.setHeader.bind(res);
+      res.json(LARGE);
+      res.setHeader = (name, value) => {
+        seen.push(`header ${name}`);
+        return setHeader(name, value);
+      };
+      res.destroy();
+      setTimeout(() => seen.push('waited'), 100);
+    });
+    const mounted = express();
+    mounted.use((_req, res) => res.json(LARGE));
+    app.use('/forest', mounted);
+    app.use('/plain-mount', mounted);
     app.use((_req: Request, res: Response) => res.json(LARGE));
     server = app.listen(0, '127.0.0.1', () => {
       port = (server.address() as AddressInfo).port;
@@ -164,6 +200,58 @@ describe('compressJson', () => {
       expect((await ask(path)).headers['content-encoding']).toBe('gzip');
     }
   );
+
+  it.each([
+    '/v1/member-sign-in/codes',
+    '/v1/admin/spv-spotlights/uid-1/login-links',
+    '/v1/members/uid-1/cv-imports/latest',
+    '/v1/service/activation-emails/team-update/run',
+    '/v1/service/calendar-emails/preview',
+  ])('leaves %s as it is', async (path) => {
+    expect((await ask(path)).headers['content-encoding']).toBeUndefined();
+  });
+
+  it('knows the whole path inside a mounted app', async () => {
+    expect((await ask('/forest/some/list?page=1')).headers['content-encoding']).toBeUndefined();
+    expect((await ask('/plain-mount/some/list?next=/forest/')).headers['content-encoding']).toBe('gzip');
+  });
+
+  it('ignores a second end while the answer is being packed', async () => {
+    const { headers, body } = await ask('/ended-twice');
+    expect(headers['content-encoding']).toBe('gzip');
+    expect(JSON.parse(gunzipSync(body).toString())).toEqual(LARGE);
+  });
+
+  it.each(['end-callback', 'end-encoding-callback'])('/%s: calls the callback given to end, once', async (name) => {
+    seen = [];
+    const { headers, body } = await ask(`/${name}`);
+    await wait(50);
+    expect(headers['content-encoding']).toBe('gzip');
+    expect(JSON.parse(gunzipSync(body).toString())).toEqual(LARGE);
+    expect(seen).toEqual([name]);
+  });
+
+  it('does nothing more when something else was sent while packing', async () => {
+    const { headers, body } = await ask('/sent-meanwhile');
+    expect(headers['content-encoding']).toBeUndefined();
+    expect(body.toString()).toBe('other');
+  });
+
+  it('does nothing more when the client is gone', async () => {
+    seen = [];
+    await expect(ask('/client-gone')).rejects.toThrow();
+    await wait(200);
+    expect(seen).toEqual(['waited']);
+  });
+
+  it('gives HEAD and 304 the Vary of the 200', async () => {
+    const { headers } = await ask('/large');
+    const head = await ask('/large', { 'Accept-Encoding': 'gzip' }, 'HEAD');
+    const again = await ask('/large', { 'Accept-Encoding': 'gzip', 'If-None-Match': String(headers.etag) });
+    expect([head.status, again.status]).toEqual([200, 304]);
+    expect([headers.vary, head.headers.vary, again.headers.vary]).toEqual(Array(3).fill('Accept-Encoding'));
+    expect((await ask('/just-below', undefined, 'HEAD')).headers.vary).toBeUndefined();
+  });
 
   it('answers HEAD, 204 and 304 with no body', async () => {
     const head = await ask('/large', { 'Accept-Encoding': 'gzip' }, 'HEAD');
