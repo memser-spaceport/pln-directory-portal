@@ -10,7 +10,6 @@ import { APP_ENV } from './utils/constants';
 import { createForestAdminAgent } from './utils/forest-admin/agent';
 import { SetupService } from './setup.service';
 import { setupSwagger } from './swagger/swagger.setup';
-import { installGracefulShutdown } from './shutdown';
 
 // trigger redeploy 6
 export async function bootstrap() {
@@ -44,10 +43,6 @@ export async function bootstrap() {
       Sentry.captureException(error);
     }
   }
-
-  // Own SIGTERM/SIGINT so the pod exits cleanly instead of crashing on
-  // @prisma/client's exit hook calling process.exit('SIGTERM'). See ./shutdown.
-  installGracefulShutdown(app);
 
   await app.listen(process.env.PORT || 3000);
 }
