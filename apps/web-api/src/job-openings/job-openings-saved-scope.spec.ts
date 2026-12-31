@@ -308,11 +308,11 @@ describe('the saved scope on the facet counts', () => {
 
     const seniorityWhere = jobOpeningGroupBy.mock.calls.find((call) => call[0].by?.[0] === 'seniority')?.[0].where;
     expect(seniorityWhere.AND).toContainEqual(SAVED_BY_MEMBER_1);
-    expect(seniorityWhere.AND).not.toContainEqual({ seniority: { in: ['Senior'] } });
+    expect(seniorityWhere.AND).not.toContainEqual({ seniority: { in: ['Senior (L4)', 'Senior'] } });
 
     const roleCategoryWhere = jobOpeningGroupBy.mock.calls.find((call) => call[0].by?.[0] === 'roleCategory')?.[0]
       .where;
-    expect(roleCategoryWhere.AND).toContainEqual({ seniority: { in: ['Senior'] } });
+    expect(roleCategoryWhere.AND).toContainEqual({ seniority: { in: ['Senior (L4)', 'Senior'] } });
   });
 
   it('counts the saves inside what the rail currently describes', async () => {
@@ -325,7 +325,7 @@ describe('the saved scope on the facet counts', () => {
     expect(where.AND).toContainEqual(SAVED_BY_MEMBER_1);
     /* Unlike the seniority facet, this one keeps every other filter — the
        question is "how many of these would remain", not "what could you pick". */
-    expect(where.AND).toContainEqual({ seniority: { in: ['Senior'] } });
+    expect(where.AND).toContainEqual({ seniority: { in: ['Senior (L4)', 'Senior'] } });
   });
 
   it('counts the saves without the box being ticked, which is when it has something to say', async () => {

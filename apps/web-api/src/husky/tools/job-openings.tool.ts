@@ -5,13 +5,13 @@ import { JobsListQueryParams } from 'libs/contracts/src/schema/job-opening';
 import { LogService } from '../../shared/log.service';
 import { PrismaService } from '../../shared/prisma.service';
 import { JobOpeningsQueryService } from '../../job-openings/job-openings-query.service';
-import { SENIORITY_DISPLAY } from '../../job-alerts/job-alerts.utils';
+import { SENIORITY_DISPLAY } from '../../job-openings/seniority-level';
 import { longestWord, resolveFocusAreaTitles } from './fuzzy-match.util';
 
 // `JobOpening.seniority` is filtered by exact match, and is stored with an L-level suffix
 // (e.g. "Senior (L4)") that a model has no way to guess from the question alone — without
 // this, "senior" (a very natural thing to ask for) matches nothing. Accept either the
-// canonical stored label or its short display form (job-alerts.utils.ts's own mapping) and
+// canonical stored label or its short display form (seniority-level.ts's own mapping) and
 // expand to both when querying, since some historical rows only ever got the short form.
 const SENIORITY_ALIASES = new Map<string, string[]>();
 for (const [canonical, short] of Object.entries(SENIORITY_DISPLAY)) {

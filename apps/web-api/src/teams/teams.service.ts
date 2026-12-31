@@ -42,6 +42,7 @@ import { ENRICHABLE_TEAM_FIELDS } from '../team-enrichment/team-enrichment.types
 import { MEMBER_PERMISSIONS, TEAM_PERMISSIONS } from '../access-control-v2/access-control-v2.constants';
 import { TEAM_SEARCH_SELECT } from './team-search-select';
 import { TeamSearchFilters, TeamSearchOptions } from './team-search-filters';
+import { listedTeamWhere } from './listed-team-where';
 import { teamSearchWhere } from './team-search-where';
 import { teamSearchStats } from './team-search-stats';
 import { recentTeamWhere } from './team-recent-where';
@@ -1808,7 +1809,7 @@ export class TeamsService {
 
   async getPriorityCounts(where: Prisma.TeamWhereInput) {
     const baseWhere: Prisma.TeamWhereInput = {
-      accessLevel: { not: 'L0' },
+      ...listedTeamWhere(),
       ...where,
     };
 

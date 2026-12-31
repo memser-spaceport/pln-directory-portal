@@ -2,8 +2,8 @@ import {
   canonicalizeFilterState,
   hashFilterState,
   generateAutoName,
-  seniorityLabel,
 } from './job-alerts.utils';
+import { seniorityLabel } from '../job-openings/seniority-level';
 
 describe('canonicalizeFilterState', () => {
   it('trims whitespace, dedupes, sorts arrays', () => {

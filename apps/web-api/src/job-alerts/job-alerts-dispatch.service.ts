@@ -12,13 +12,26 @@ import { AwsService } from '../utils/aws/aws.service';
 import { DEFAULT_MEMBER_SERVICES_EMAIL, defaultMemberServicesFrom } from '../utils/email/member-services-from';
 import { JOB_INGEST_COMPLETED, JobIngestCompletedPayload } from './job-alerts.events';
 import { issueJobAlertToken } from './job-alerts-token.util';
-import { seniorityLabel } from './job-alerts.utils';
+import { seniorityLabel } from '../job-openings/seniority-level';
+import { DAY_IN_MS } from '../constants/time';
+import { readFilterState } from './job-alerts.utils';
 
 const DIGEST_TEMPLATE = path.join(__dirname, 'shared', 'jobAlertDigest.hbs');
 const CONFIRMATION_TEMPLATE = path.join(__dirname, 'shared', 'jobAlertConfirmation.hbs');
 const MAX_ROLES_IN_EMAIL = 10;
 const BATCH_SIZE = 50;
 const EMAIL_CONCURRENCY = 5;
+/**
+ * An alert with a seniority looks back this many days at most. Since LAB-3838 it also gets the roles stored with the
+ * other form of the level, and its first email must not have all of those since the alert was saved.
+ */
+const SENIORITY_WINDOW_DAYS = 14;
+
+function matchesSince(alert: { lastSentAt: Date | null; createdAt: Date }, filterState: JobAlertFilterState): Date {
+  const since = alert.lastSentAt ?? alert.createdAt;
+  if (filterState.seniority.length === 0) return since;
+  return new Date(Math.max(since.getTime(), Date.now() - SENIORITY_WINDOW_DAYS * DAY_IN_MS));
+}
 
 const buildAppUrl = (pathname: string) => {
   const base = process.env.WEB_UI_BASE_URL || process.env.APPLICATION_BASE_URL;
@@ -132,8 +145,8 @@ export class JobAlertsDispatchService {
 
     const tasks = alerts.map((alert) =>
       limit(async () => {
-        const filterState = alert.filterState as unknown as JobAlertFilterState;
-        const sinceTs = alert.lastSentAt ?? alert.createdAt;
+        const filterState = readFilterState(alert.filterState);
+        const sinceTs = matchesSince(alert, filterState);
 
         try {
           const matches = await this.jobOpeningsQueryService.findNewMatchesSince(
