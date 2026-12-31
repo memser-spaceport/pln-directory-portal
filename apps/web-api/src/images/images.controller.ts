@@ -1,8 +1,8 @@
 import { Controller, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ApiBody, ApiConsumes, ApiParam } from '@nestjs/swagger';
+import { ApiBody, ApiConsumes } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { Api, ApiDecorator, initNestServer } from '@ts-rest/nest';
+import { Api, initNestServer } from '@ts-rest/nest';
 import { apiImages } from '../../../../libs/contracts/src/lib/contract-images';
 import {
   ANONYMOUS_IMAGE_UPLOAD_LIMIT,
@@ -12,7 +12,6 @@ import {
 import { ImagesService } from './images.service';
 
 const server = initNestServer(apiImages);
-type RouteShape = typeof server.routeShapes;
 
 /**
  * POST /v1/images stays open. Sign-up and onboarding upload before a member
@@ -23,17 +22,6 @@ type RouteShape = typeof server.routeShapes;
 @Controller()
 export class ImagesController {
   constructor(private readonly imagesService: ImagesService) {}
-
-  @Api(server.route.getImages)
-  findAll() {
-    return this.imagesService.findAll();
-  }
-
-  @Api(server.route.getImage)
-  @ApiParam({ name: 'uid', type: 'string' })
-  findOne(@ApiDecorator() { params: { uid } }: RouteShape['getImage']) {
-    return this.imagesService.findOne(uid);
-  }
 
   @Api(server.route.uploadImage)
   @ApiConsumes('multipart/form-data')
