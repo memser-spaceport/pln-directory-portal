@@ -5,12 +5,15 @@ import helmet from 'helmet';
 import { CsrfFilter, nestCsrf } from 'ncsrf';
 import { NotFoundExceptionFilter } from './filters/not-found-exception.filter';
 import { CSRFGuard } from './guards/csfr.guard';
+import { compressJson } from './middlewares/compress-json.middleware';
 import { buildHttpCorsOptionsDelegate } from './utils/constants';
 import { resolveTrustProxyHops } from './utils/trust-proxy';
 
 export function mainConfig(app: INestApplication) {
   // `req.ip` is the real client behind the ALB, so the throttler limits each client on its own (LAB-3086).
   app.getHttpAdapter().getInstance().set('trust proxy', resolveTrustProxyHops(process.env.TRUST_PROXY_HOPS));
+  // First of the middlewares, so error answers are covered too. Large JSON only; streams and files go as they are.
+  app.use(compressJson);
   // API Versioning
   app.enableVersioning({
     type: VersioningType.URI,
