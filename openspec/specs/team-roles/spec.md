@@ -53,7 +53,7 @@ When a Team Admin gives the role, they and the member SHALL both be approved (`A
 
 The stored row decides, not the marks in the request. The rule SHALL be the same for `PUT /v1/teams/:uid`, the MCP tool `update_team_roster` and the LabOS agent. A refused change SHALL be 403 with `Only a team lead or a directory admin can change roles`, and nothing of that save SHALL be stored, the other fields of the team included.
 
-A row in `teamMemberRoles` with no `status` SHALL change nothing. A request with no `teamAdmin` SHALL keep the stored mark, unless it makes the member a lead. A request that names a member twice, or gives one member both marks, SHALL be 400. An edit of someone who is no longer on the team, or an add of someone who already is, SHALL be 409 with `The team's members have changed. Reload the page and try again.`, and nothing SHALL be stored. Removing someone who is already gone SHALL pass.
+A row in `teamMemberRoles` with no `status` SHALL change nothing. A request with no `teamAdmin` SHALL keep the stored mark, unless it makes the member a lead. A request that names a member twice, or gives one member both marks, SHALL be 400. An edit of someone who is no longer on the team, or an add of someone who already is, SHALL be 409 with `The team's members have changed. Reload the page and try again.`, and nothing SHALL be stored. This SHALL hold when the member leaves while the save is being written, not only when they were already gone when it began: the write SHALL be 409, never a 500, and nothing SHALL be stored. Removing someone who is already gone SHALL pass.
 
 Someone whose role on the team has ended is not on the team. A Team Lead or a Directory Admin MAY add them again: the stored row SHALL lose its `endDate` and SHALL get the marks of the request, not its old ones. The same add by a Team Admin SHALL be 409, or 403 when the stored row has a mark. An edit on `PUT /v1/teams/:uid` SHALL NOT bring anyone back. The `update` of `update_team_roster` adds a member who is not on the team, so it follows the rule of an add.
 
@@ -113,6 +113,12 @@ A member MAY leave a team, or change their own title, from their own profile, wh
 - **GIVEN** a member who left team T after the lead opened the form
 - **WHEN** the lead saves T with a new title for that member and a new description
 - **THEN** the response is 409 and the description is as before
+
+#### Scenario: The member leaves while the save is being written
+
+- **GIVEN** a member of team T whose roster the lead's save has already read
+- **WHEN** the member removes themselves from T before the save writes their row, and the save then tries to write it
+- **THEN** the response is 409, not a 500, and nothing is stored
 
 #### Scenario: A lead of another team
 
