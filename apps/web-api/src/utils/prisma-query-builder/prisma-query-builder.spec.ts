@@ -58,3 +58,36 @@ describe('PrismaQueryBuilder member contact fields', () => {
     expect(query.where).toEqual({ email: 'a@b.co' });
   });
 });
+
+describe('PrismaQueryBuilder application addresses of a team (LAB-3818)', () => {
+  const team: PrismaQueryableFields = {
+    name: { _type: 'string' },
+    jobReferEmail: { _type: 'string', _nullable: true },
+    jobReferCcEmails: { _type: 'string', _many: true },
+  };
+
+  it('cannot be used in a filter, an order or distinct', () => {
+    const query = new PrismaQueryBuilder(team).build({
+      jobReferEmail__startswith: 'a',
+      jobReferCcEmails__with: 'a@example.com',
+      name: 'Acme',
+      orderBy: 'jobReferEmail,-name',
+      distinct: 'jobReferEmail',
+    });
+    expect(query.where).toEqual({ name: 'Acme' });
+    expect(query.orderBy).toEqual([{ name: 'desc' }]);
+    expect(query.distinct).toBeUndefined();
+  });
+
+  it('cannot be used in a filter through another record', () => {
+    const query = new PrismaQueryBuilder({ name: { _type: 'string' }, maintainingTeam: team }).build({
+      'maintainingTeam.jobReferEmail__startswith': 'a',
+      'maintainingTeam.name': 'Acme',
+    });
+    expect(query.where).toEqual({ maintainingTeam: { name: 'Acme' } });
+  });
+
+  it('can still be selected', () => {
+    expect(new PrismaQueryBuilder(team).build({ select: 'jobReferEmail' }).select).toEqual({ jobReferEmail: true });
+  });
+});
